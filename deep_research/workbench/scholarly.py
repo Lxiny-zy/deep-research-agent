@@ -275,14 +275,14 @@ def check_register(markdown: str, policy: QualityPolicy) -> list[Finding]:
                     if _JI_YOU.search(sentence):
                         findings.append(
                             Finding(
-                                "paired-frame", "error", f"成对套话「{label}」", _short(sentence)
+                                "paired-frame", "warning", f"成对套话「{label}」", _short(sentence)
                             )
                         )
                     continue
                 head = sentence.find(first)
                 if head >= 0 and sentence.find(second, head + len(first)) > head:
                     findings.append(
-                        Finding("paired-frame", "error", f"成对套话「{label}」", _short(sentence))
+                        Finding("paired-frame", "warning", f"成对套话「{label}」", _short(sentence))
                     )
                     break
             if len(re.sub(r"\s", "", sentence)) > policy.max_sentence_chars:
@@ -431,9 +431,7 @@ def check_claims(markdown: str) -> list[Finding]:
                 if matched:
                     hits.setdefault(code, []).append(sentence)
     return [
-        _advice(code, _CLAIM_MESSAGES[code], hits[code])
-        for code in _CLAIM_MESSAGES
-        if code in hits
+        _advice(code, _CLAIM_MESSAGES[code], hits[code]) for code in _CLAIM_MESSAGES if code in hits
     ]
 
 

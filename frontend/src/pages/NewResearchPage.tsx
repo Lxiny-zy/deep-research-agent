@@ -32,8 +32,8 @@ import { useRunningHead } from '../lib/runningHead'
 const DEFAULT_QUERY = '快照式高光谱成像中，深度展开网络相比端到端网络的优势与局限是什么？'
 const SAMPLES = [
   'CASSI 系统中编码孔径失配对重建质量的影响有哪些量化研究？',
-  '2024 年以来扩散模型用于光谱重建的代表工作与主要瓶颈',
-  '衍射光学元件（DOE）端到端联合设计的主流优化方法对比',
+  '长上下文大语言模型推理阶段的 KV Cache 压缩方法与精度损耗对比',
+  '单细胞多组学数据整合中的批次效应校正算法适用边界与基准评测',
 ]
 
 export default function NewResearchPage() {
@@ -55,19 +55,22 @@ function ResearchComposer() {
   const [searchParams] = useSearchParams()
   const isFollowUp = searchParams.get('followup') === '1'
   const initialProjectId = isFollowUp ? searchParams.get('project') || '' : ''
+  const initialTemplate = searchParams.get('template') || 'autoResearch'
   const [thread, setThread] = useState<ConversationTurn[]>(() => loadThread())
   const [draftContext] = useState(() =>
     isFollowUp
       ? JSON.stringify(initialProjectId ? { thread, projectId: initialProjectId } : thread)
       : '',
   )
-  const draft = useResearchDraft(isFollowUp ? '' : DEFAULT_QUERY, draftContext, initialProjectId)
+  const draft = useResearchDraft(
+    isFollowUp || initialTemplate !== 'autoResearch' ? '' : DEFAULT_QUERY,
+    draftContext,
+    initialProjectId,
+  )
   const { query, params, workflow, project_id: projectId } = draft
   const projects = useProjects()
   const templates = useTemplates()
-  const [templateKey, setTemplateKey] = useState(
-    () => searchParams.get('template') || 'autoResearch',
-  )
+  const [templateKey, setTemplateKey] = useState(initialTemplate)
 
   // 实时驱动全屏 CelestialCanvas 几何拓扑形变
   useEffect(() => {
@@ -78,7 +81,12 @@ function ResearchComposer() {
   }, [templateKey])
 
   const activeTemplate = templates.data?.find((item) => item.key === templateKey)
-  const isDataTask = activeTemplate?.input_kind === 'dataset'
+  const isDataTask = activeTemplate
+    ? activeTemplate.input_kind === 'dataset'
+    : templateKey === 'dataAnalysis'
+  const isPaperTask = activeTemplate
+    ? activeTemplate.input_kind === 'paper'
+    : ['peerReview', 'paperRead'].includes(templateKey)
   const templateSupportsLibrary = activeTemplate
     ? activeTemplate.supports_library !== false
     : !['peerReview', 'paperRead', 'dataAnalysis'].includes(templateKey)
@@ -102,9 +110,15 @@ function ResearchComposer() {
   const strategyWorkflow = strategies.find((item) => item.key === strategy)?.workflow
   const tiers = useTiers()
   const usage = useUsage()
-  const [tierChoice, setTierChoice] = useState<TierKey | null>(null)
+  const [tierChoice, setTierChoice] = useState<{
+    template: string
+    key: TierKey
+  } | null>(null)
+  const activeTierChoice: TierKey | null =
+    tierChoice?.template === templateKey ? tierChoice.key : null
+  const showTiers = !isDataTask && !isPaperTask && strategy !== 'none'
   const tier: TierKey =
-    tierChoice ??
+    (showTiers ? activeTierChoice : null) ??
     (strategy === 'deep'
       ? 'deep'
       : strategy === 'quick'
@@ -176,7 +190,7 @@ function ResearchComposer() {
     listWorkflows()
       .then((items) => {
         if (stale) return
-        const visible = items.filter(isUserFacingWorkflow)
+        const visible = items.filter((item) => isUserFacingWorkflow(item) && item.name !== 'quick')
         setWorkflows(visible)
         const selected =
           visible.find((item) => item.name === preferred) ??
@@ -202,11 +216,16 @@ function ResearchComposer() {
 
   async function launch(finalQuery: string, clarified = false) {
     setPhase('正在创建研究任务')
-    const hasParams = Object.values(params).some((item) => item != null)
+    const effectiveParams = isPaperTask
+      ? Object.fromEntries(
+          Object.entries(params).filter(([key]) => key !== 'require_corroboration'),
+        )
+      : params
+    const hasParams = Object.values(effectiveParams).some((item) => item != null)
     const { run_id } = await createRun(
       {
         query: finalQuery,
-        params: hasParams ? params : null,
+        params: hasParams ? effectiveParams : null,
         workflow: customWorkflow,
         template: activeTemplate ? activeTemplate.key : null,
         strategy: customWorkflow ? null : strategy,
@@ -227,12 +246,12 @@ function ResearchComposer() {
         project_id: effectiveProjectId || null,
         history: thread,
         clarified,
-        attachments: attachments.payloads,
+        attachments: isDataTask ? [] : attachments.payloads,
       },
       requestRef.current?.signal,
       JSON.stringify({
         query,
-        params,
+        params: effectiveParams,
         workflow,
         projectId: effectiveProjectId,
         thread,
@@ -248,10 +267,12 @@ function ResearchComposer() {
             ]
           : null,
         demoData,
-        attachments: attachments.payloads.map((item) => ({
-          id: item.id,
-          image_regions: item.image_regions ?? [],
-        })),
+        attachments: isDataTask
+          ? []
+          : attachments.payloads.map((item) => ({
+              id: item.id,
+              image_regions: item.image_regions ?? [],
+            })),
       }),
     )
     if (requestRef.current?.signal.aborted) return
@@ -430,7 +451,7 @@ function ResearchComposer() {
           <div
             className={`composer-monolith${monolithDrag ? ' is-dragging' : ''}`}
             onDragOver={(event) => {
-              if (busy || attachments.full) return
+              if (isDataTask || busy || attachments.full) return
               if (event.dataTransfer.types.includes('Files')) {
                 event.preventDefault()
                 setMonolithDrag(true)
@@ -442,7 +463,7 @@ function ResearchComposer() {
               }
             }}
             onDrop={(event) => {
-              if (!event.dataTransfer.files.length) return
+              if (isDataTask || !event.dataTransfer.files.length) return
               event.preventDefault()
               setMonolithDrag(false)
               if (!busy && !attachments.full) attachments.add(event.dataTransfer.files)
@@ -526,7 +547,7 @@ function ResearchComposer() {
             />
 
             <div className="monolith-tray">
-              {isDataTask && (
+              {isDataTask ? (
                 <DatasetPicker
                   value={dataset}
                   onChange={setDataset}
@@ -534,19 +555,20 @@ function ResearchComposer() {
                   onDemoChange={setDemoData}
                   disabled={busy}
                 />
+              ) : (
+                <AttachmentDropzone
+                  items={attachments.items}
+                  onAdd={attachments.add}
+                  onRemove={attachments.remove}
+                  disabled={busy}
+                  full={attachments.full}
+                  error={attachments.selectionError}
+                  hint={attachHint}
+                  onImageRegionsChange={
+                    templateKey === 'slides' ? attachments.setImageRegions : undefined
+                  }
+                />
               )}
-              <AttachmentDropzone
-                items={attachments.items}
-                onAdd={attachments.add}
-                onRemove={attachments.remove}
-                disabled={busy}
-                full={attachments.full}
-                error={attachments.selectionError}
-                hint={attachHint}
-                onImageRegionsChange={
-                  templateKey === 'slides' ? attachments.setImageRegions : undefined
-                }
-              />
             </div>
 
             {clarify && (
@@ -593,9 +615,10 @@ function ResearchComposer() {
                   <TierSelector
                     tiers={tiers.data}
                     value={tier}
-                    onChange={setTierChoice}
+                    onChange={(key) => setTierChoice({ template: templateKey, key })}
                     usage={usage.data}
                     disabled={busy}
+                    showTiers={showTiers}
                   />
                 )}
 
@@ -635,7 +658,7 @@ function ResearchComposer() {
                     {isResearch && workflows.length > 0 && (
                       <div className="home-disclosure">
                         <label className="field-label" htmlFor="workflow">
-                          研究策略
+                          编排流程
                           <span className="select-with-icon">
                             <AppIcon name="workflow" size={15} aria-hidden="true" />
                             <select
@@ -646,8 +669,9 @@ function ResearchComposer() {
                             >
                               {workflows.map((item) => (
                                 <option key={item.name} value={item.name}>
-                                  {BUILTIN_TEMPLATE_META[item.name]?.title || item.name}
-                                  {isDefaultWorkflow(item) ? '（默认）' : ''}
+                                  {item.name === 'deep'
+                                    ? '使用当前模板检索策略（默认）'
+                                    : `${BUILTIN_TEMPLATE_META[item.name]?.title || item.name}${isDefaultWorkflow(item) ? '（默认）' : ''}`}
                                 </option>
                               ))}
                             </select>
@@ -666,6 +690,7 @@ function ResearchComposer() {
                       onChange={(next) => draft.update({ params: next })}
                       globalRequireCorroboration={config?.require_corroboration ?? false}
                       autoExpand={drawerOpen}
+                      singlePaperMode={isPaperTask}
                     />
                     <ResourcePreflightPanel
                       key={customWorkflow ?? strategyWorkflow ?? workflow}
@@ -709,7 +734,10 @@ function ResearchComposer() {
                   type="button"
                   key={example}
                   className="home-example"
-                  onClick={() => draft.update({ query: example })}
+                  onClick={() => {
+                    draft.update({ query: example })
+                    if (isDataTask && !dataset) setDemoData(true)
+                  }}
                 >
                   <AppIcon name="arrow-up-right" size={13} aria-hidden="true" />
                   <span>{example.length > 44 ? example.slice(0, 44) + '…' : example}</span>
@@ -736,6 +764,7 @@ function ResearchComposer() {
               }
               demoData={demoData}
               attachmentCount={attachments.payloads.length}
+              strategy={strategy}
             />
           )}
         </div>

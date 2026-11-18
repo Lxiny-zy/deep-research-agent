@@ -6,7 +6,7 @@ import hashlib
 from typing import Any
 
 from ..agents.base import Blackboard, RunContext
-from ..agents.researcher import Researcher
+from ..agents.researcher import Researcher, apply_researcher_role_card
 from ..bibliography import document_identity
 from ..guardrails import report_eligible, verify_claim_consistency
 from ..models import Finding, ResearchResult, Source
@@ -154,7 +154,8 @@ class ReviewEvidenceCoverage:
             llm=ctx.llm_for("researcher"), tracer=ctx.tracer, settings=ctx.settings
         )
         researcher.verification_llm = ctx.llm_for("evidence_verifier")
-        researcher.system = ctx.system_prompt(researcher.system)
+        researcher.global_rules = ctx.global_rules
+        apply_researcher_role_card(researcher, bb, ctx)
         rounds = coerce_policy(contract.quality).review_evidence_rounds
         documents: list[dict[str, Any]] = []
         before_consistency: dict[str, str] = {}

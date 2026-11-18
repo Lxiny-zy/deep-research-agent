@@ -202,6 +202,41 @@ describe('DeliverablesPanel', () => {
     expect(screen.getByText('提示')).toBeInTheDocument()
     expect(screen.getByLabelText('学术质量改进建议')).toHaveTextContent(message)
     expect(screen.queryByText('部分完成 · 有待改进项')).not.toBeInTheDocument()
+    expect(screen.queryByText(/项需处理/)).not.toBeInTheDocument()
+    expect(screen.getByText('含排版/文体建议')).toBeInTheDocument()
+    expect(screen.getByLabelText('质量概览')).toHaveTextContent('1/1 通过')
+  })
+
+  it('formats json deliverables as JSON 数据 and explains the 6-point peer-review cap', () => {
+    render(
+      <DeliverablesPanel
+        runId="r1"
+        loading={false}
+        error={null}
+        registry={{
+          ...registry,
+          status: 'pass',
+          items: [
+            ...registry.items,
+            {
+              name: 'stats.json',
+              format: 'json',
+              title: '统计摘要',
+              role: 'data',
+              size: 512,
+              sha256: 'f'.repeat(64),
+              mime_type: 'application/json',
+              status: 'pass',
+              issues: [],
+            },
+          ],
+          gates: [{ name: 'review', status: 'pass', issues: [], metrics: {} }],
+        }}
+      />,
+    )
+    expect(screen.getByText(/JSON 数据/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '评审评分说明' }))
+    expect(screen.getByText(/存在关键缺陷时不超过 6 分/)).toBeInTheDocument()
   })
 
   it('leaves content revision to the run page and keeps the file registry', () => {
@@ -437,6 +472,27 @@ describe('RunTaskSummary', () => {
     )
     expect(screen.getByText(/未重新检索/)).toBeInTheDocument()
     expect(screen.getByRole('link', { name: '查看原任务' })).toHaveAttribute('href', '/runs/survey')
+  })
+
+  it('links a research continuation back to its parent task', () => {
+    render(
+      <RunTaskSummary
+        info={{
+          template: template(),
+          contract: { ...contract, papers: [], focus: '' },
+          extras: {},
+          analysis: null,
+          intake: null,
+          continuation_source: { parent_run_id: 'parent-run' },
+        }}
+      />,
+    )
+    expect(screen.getByText('补充研究')).toBeInTheDocument()
+    expect(screen.getByText(/在原任务基础上补充检索与核验/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '查看原任务' })).toHaveAttribute(
+      'href',
+      '/runs/parent-run',
+    )
   })
   it('shows the review score and intake failures', () => {
     render(

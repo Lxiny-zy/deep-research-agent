@@ -144,6 +144,7 @@ describe('NewResearchPage workflow list race', () => {
   it('hides the global intent gate and runtime orchestration from the workflow selector', async () => {
     mocks.listWorkflows.mockResolvedValue([
       ...WORKFLOWS,
+      { name: 'quick', description: '快速查询', default: 'False', custom: 'False' },
       { name: 'brief', description: '内部简报', default: 'False', custom: 'False' },
       { name: 'hsi_review', description: 'HSI 文献审查', default: 'False', custom: 'False' },
     ])
@@ -154,14 +155,16 @@ describe('NewResearchPage workflow list race', () => {
       </MemoryRouter>,
     )
 
-    const selector = await screen.findByRole('combobox')
+    const selector = await screen.findByLabelText(/编排流程/)
     expect([...selector.querySelectorAll('option')].map((option) => option.value)).toEqual([
       'deep',
       'beta',
       'hsi_review',
     ])
+    expect(selector).toHaveTextContent('使用当前模板检索策略（默认）')
     expect(selector).not.toHaveTextContent('guarded')
     expect(selector).not.toHaveTextContent('brief')
+    expect(selector).not.toHaveTextContent('快速查询')
   })
 
   it('把严格双源门禁的单次覆盖随创建请求提交', async () => {

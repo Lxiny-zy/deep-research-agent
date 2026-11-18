@@ -29,17 +29,76 @@ def test_legacy_labels_are_normalized_without_guessing_unknown_values() -> None:
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
+        ("快照式高光谱成像文献综述", "literature_review"),
+        ("CASSI 重建算法性能对比", "method_comparison"),
+        ("CASSI重建算法性能对比", "method_comparison"),
+        ("HSI 数据集调研", "dataset_discovery"),
+        ("HSI数据集调研", "dataset_discovery"),
+        ("DOE 光谱成像可复现性核查", "reproducibility_check"),
         ("literature review of optical reconstruction", "literature_review"),
-        ("compare the methods used by these papers", "method_comparison"),
+        ("compare the methods for hyperspectral imaging", "method_comparison"),
         ("benchmark survey for CASSI", "benchmark_survey"),
-        ("check reproducibility of the reported results", "reproducibility_check"),
-        ("discover relevant datasets", "dataset_discovery"),
+        (
+            "check reproducibility of coded aperture spectral reconstruction",
+            "reproducibility_check",
+        ),
+        ("discover relevant hyperspectral datasets", "dataset_discovery"),
     ],
 )
 def test_hsi_domain_intents_route_from_stable_phrases(text: str, expected: str) -> None:
     intent, signal = rules.match_query_intent(text)
     assert intent == expected
     assert signal is not None and signal.code.startswith("hsi_")
+
+
+@pytest.mark.parametrize(
+    ("text", "expected_rule_intent"),
+    [
+        ("大语言模型长上下文推理的文献综述", "unknown"),
+        ("图神经网络在分子性质预测中的方法对比与数据集调研", "comparative"),
+        ("生物信息学蛋白质结构预测研究现状", "unknown"),
+        ("图神经网络基准测试调研", "unknown"),
+        ("深度学习推荐系统基准测试调研", "recommendation"),
+        ("强化学习复现实验与可复现性核查", "unknown"),
+        ("PostgreSQL 与 MySQL 性能对比", "comparative"),
+        ("literature review of transformer scaling laws", "unknown"),
+        ("compare the methods used by these papers", "unknown"),
+        ("check reproducibility of the reported results", "unknown"),
+        ("discover relevant datasets for protein folding", "unknown"),
+        ("does this benchmark survey cover vector databases", "unknown"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_non_optics_academic_queries_never_hijack_hsi_rules(
+    text: str, expected_rule_intent: str
+) -> None:
+    intent, signal = rules.match_query_intent(text)
+    assert intent == expected_rule_intent
+    assert signal is None or not signal.code.startswith("hsi_")
+
+    decision = await IntentCascade(enable_llm=False).classify_query(text)
+    assert not decision.intent.startswith("hsi_")
+    assert decision.intent not in {
+        "literature_review",
+        "method_comparison",
+        "benchmark_survey",
+        "reproducibility_check",
+        "dataset_discovery",
+    }
+    route = plan_route(decision, available_workflows=set(WORKFLOWS))
+    assert route.workflow != "hsi_review"
+
+
+def test_hsi_rules_accept_conversation_context_qualifier() -> None:
+    intent_plain, signal_plain = rules.match_query_intent("帮我整理一份系统文献综述")
+    assert intent_plain == "unknown" and signal_plain is None
+
+    intent_ctx, signal_ctx = rules.match_query_intent(
+        "帮我整理一份系统文献综述",
+        context="上一轮讨论：编码孔径快照式光谱成像（CASSI）",
+    )
+    assert intent_ctx == "literature_review"
+    assert signal_ctx is not None and signal_ctx.code == "hsi_literature_review"
 
 
 def test_hsi_domain_intents_use_review_workflow() -> None:

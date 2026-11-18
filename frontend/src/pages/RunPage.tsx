@@ -59,11 +59,14 @@ const HSI_INTENTS = new Set([
 function runIncludesHsiTables(
   intent: RunDetail['intent'] | undefined,
   workflowName?: string | null,
+  templateKey?: string | null,
 ) {
+  const effectiveWorkflow = intent?.execution_policy?.workflow || workflowName || ''
+  if (effectiveWorkflow === 'hsi_review') return true
+  if (templateKey && templateKey !== 'autoResearch') return false
+  if (effectiveWorkflow) return false
   return Boolean(
-    workflowName === 'hsi_review' ||
-    intent?.execution_policy?.workflow === 'hsi_review' ||
-    (intent && (HSI_INTENTS.has(intent.intent) || intent.intent.startsWith('hsi_'))),
+    intent && (HSI_INTENTS.has(intent.intent) || intent.intent.startsWith('hsi_')),
   )
 }
 
@@ -153,11 +156,13 @@ export default function RunPage() {
   const refetchDetail = detail.refetch
   const persistedIntent = detail.data?.intent
   const executionPolicy = persistedIntent?.execution_policy
-  // 后端信号优先：execution_policy / workflow_name 是本次运行真正走的编排。
-  // intent 名单只兜住那两者都缺失的历史 run（见 HSI_INTENTS 的注释）。
+  const runTemplate = useRunTemplate(id)
+  // 后端信号优先：execution_policy / workflow_name / 任务模板是本次运行真正走的编排。
+  // intent 名单只兜住上述信号都缺失的历史开放研究 run（见 HSI_INTENTS 的注释）。
   const includeHsiTables = runIncludesHsiTables(
     persistedIntent,
     executionPolicy?.workflow ?? detail.data?.orchestration?.workflow_name,
+    runTemplate.data?.template.key,
   )
   // The structured document is fetched only after persistence reaches a
   // terminal state. Streaming and the legacy detail payload remain the
@@ -168,7 +173,6 @@ export default function RunPage() {
     includeHsiTables,
   })
   const deliverables = useDeliverables(id, dbFinished && Boolean(detail.data?.report))
-  const runTemplate = useRunTemplate(id)
   const narrative = useNarrative(id, !dbFinished)
   const workspace = useWorkspace(id, !dbFinished)
 

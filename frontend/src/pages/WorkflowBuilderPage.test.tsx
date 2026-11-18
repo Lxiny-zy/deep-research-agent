@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { ApiError } from '../api/client'
+import { dependenciesFromEdges, hasSingleTerminalAgent } from '../components/workflowEditorLogic'
 import type { WorkflowDef, WorkflowDefInput, WorkflowInfo } from '../types'
 import WorkflowBuilderPage from './WorkflowBuilderPage'
 
@@ -175,13 +176,32 @@ describe('WorkflowBuilderPage builtin templates', () => {
     expect(mocks.createMutate.mock.calls[0][0].name).toMatch(/^deep-copy-/)
   })
 
-  it('clones the HSI review template with its dedicated evidence chain', async () => {
+  it('clones the HSI review template with its dedicated evidence chain and valid terminal report step', async () => {
     const { container } = await renderPage()
 
     fireEvent.click(within(builtinCard(container, 2)).getByRole('button', { name: /克隆为自定义/ }))
-    expect(screen.getByTestId('workflow-editor').getAttribute('data-workflow')).toMatch(
-      /^hsi_review-copy-/,
-    )
+    const editor = screen.getByTestId('workflow-editor')
+    expect(editor.getAttribute('data-workflow')).toMatch(/^hsi_review-copy-/)
+    const clonedSteps = JSON.parse(editor.dataset.steps!)
+    expect(clonedSteps).toEqual([
+      { kind: 'agent', agent: 'planner' },
+      { kind: 'agent', agent: 'researcher' },
+      { kind: 'reflect_loop', reflector: 'reflector', researcher: 'researcher', max_rounds: 2 },
+      { kind: 'agent', agent: 'synthesizer' },
+    ])
+    const nodeKeys = clonedSteps.map((_: unknown, index: number) => `node-${index + 1}`)
+    const edges = nodeKeys.slice(1).map((target: string, index: number) => ({
+      source: nodeKeys[index],
+      target,
+    }))
+    expect(
+      hasSingleTerminalAgent(
+        clonedSteps,
+        nodeKeys,
+        dependenciesFromEdges(nodeKeys, edges),
+        new Set(['synthesizer']),
+      ),
+    ).toBe(true)
   })
 })
 

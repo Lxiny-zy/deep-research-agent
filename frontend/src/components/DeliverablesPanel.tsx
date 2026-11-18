@@ -36,7 +36,7 @@ const GATE_HELP: Record<string, string> = {
   length: '篇幅接近模板下限时提示补充，明显不足时需要修订。',
   consistency: 'Word、PDF、HTML 与 Markdown 源的图片数量一致，PDF 可完整抽出正文。',
   slides: '每页都有要点与演讲备注，且没有文字溢出页面的风险。',
-  review: '同行评审必须给出 1–10 的整数评分。',
+  review: '核对同行评审条目的原文锚定、前后一致性、可执行修改建议与评分上限（存在关键缺陷时不超过 6 分）。',
   pdf: 'PDF 能成功生成并通过字形与末段完整性自检。',
   territory: '所有交付物中的地名称谓符合规范。',
   render: '每种承诺的交付格式都成功生成；个别格式失败时其余格式照常交付。',
@@ -71,8 +71,16 @@ function splitIssues(issues: string[]): { hard: string[]; advice: string[] } {
   }
 }
 
+function isAdvisoryOnlyGate(gate: GateResult): boolean {
+  if (gate.status !== 'warn') return false
+  if ((gate.flagged?.length ?? 0) > 0 || (gate.unverified?.length ?? 0) > 0) return false
+  if (gate.blocking_issues != null) return gate.blocking_issues.length === 0
+  const legacy = splitIssues(gate.issues)
+  return legacy.hard.length === 0 && (gate.advisories?.length ?? legacy.advice.length) > 0
+}
+
 function QualitySummary({ gates }: { gates: GateResult[] }) {
-  const passed = gates.filter((gate) => gate.status === 'pass').length
+  const passed = gates.filter((gate) => gate.status === 'pass' || isAdvisoryOnlyGate(gate)).length
   const citation = gates.find((gate) => gate.name === 'citation')
   const revision = gates.find((gate) => gate.name === 'revision')
   const used = Number(citation?.metrics?.used ?? NaN)
@@ -119,9 +127,18 @@ function GateRow({ gate }: { gate: GateResult }) {
   const meta = STATUS_META[gate.status]
   const label = GATE_LABEL[gate.name] ?? gate.name
   const legacy = splitIssues(gate.issues)
-  const hard = gate.blocking_issues ?? legacy.hard
+  const hard =
+    gate.blocking_issues != null
+      ? [
+          ...new Set([
+            ...gate.blocking_issues,
+            ...(gate.flagged ?? []),
+            ...(gate.unverified ?? []),
+          ]),
+        ]
+      : legacy.hard
   const advice = gate.advisories ?? legacy.advice
-  const advisoryOnly = gate.blocking_issues?.length === 0 && advice.length > 0
+  const advisoryOnly = isAdvisoryOnlyGate(gate)
   return (
     <li className={`run-gate is-${gate.status}`}>
       <div className="run-gate-head">
@@ -306,7 +323,10 @@ export default function DeliverablesPanel({
   const primary = registry.items.find((item) => item.name === registry.primary)
   const others = registry.items.filter((item) => item.name !== registry.primary)
   const previewable = (item: DeliverableItem) => ['html', 'pdf', 'png'].includes(item.format)
-  const failing = registry.gates.filter((gate) => gate.status !== 'pass').length
+  const failing = registry.gates.filter(
+    (gate) => gate.status !== 'pass' && !isAdvisoryOnlyGate(gate),
+  ).length
+  const advisoryGates = registry.gates.filter(isAdvisoryOnlyGate).length
 
   return (
     <section className="panel run-deliverables" aria-labelledby="deliverables-title">
@@ -483,11 +503,15 @@ export default function DeliverablesPanel({
           </button>
         </div>
       )}
-      <details className="run-gates" open={registry.status !== 'pass'}>
+      <details className="run-gates" open={registry.status !== 'pass' || failing > 0}>
         <summary>
           <AppIcon name="chevron-right" size={14} aria-hidden="true" />
           验收门明细（{registry.gates.length} 项）
-          {failing > 0 && <span className="badge warning">{failing} 项需处理</span>}
+          {failing > 0 ? (
+            <span className="badge warning">{failing} 项需处理</span>
+          ) : (
+            advisoryGates > 0 && <span className="hint">含排版/文体建议</span>
+          )}
         </summary>
         <ul className="run-gate-list">
           {registry.gates.map((gate) => (

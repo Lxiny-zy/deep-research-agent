@@ -494,4 +494,74 @@ describe('QaPage', () => {
     expect(screen.queryByText('这段历史长思考链不应在完成态渲染')).not.toBeInTheDocument()
     expect(turn.querySelector('.qa-colophon')).toHaveTextContent('27.9s · 3,076 tok')
   })
+
+  it('eliminates dead workspace.invalid links in session citations and highlights located library sources', async () => {
+    const libUrl = 'https://workspace.invalid/sources/doc-1#chunk-2'
+    mocks.getConversation.mockResolvedValue({
+      ...conversation,
+      run_id: 'run-1',
+      messages: [
+        {
+          ...conversation.messages[0],
+          query: '知识库中的关键实验结论是什么？',
+          answer: '实验表明该方法显著降低重建误差 [1]。',
+          citations: [libUrl],
+          evidence: [
+            {
+              statement: '显著降低重建误差',
+              source_url: libUrl,
+              evidence_quote: 'The method reduces reconstruction RMSE by 18.4% across benchmarks.',
+              source_reference: '内部技术报告.pdf（实验结果 / 第 6 页 / 片段 2）',
+              origin: 'library',
+            },
+          ],
+        },
+      ],
+    })
+    const { container } = renderAt('/qa/c1')
+    const turn = await screen.findByRole('article', { name: '第 1 轮问答' })
+    expect(container.querySelector('a[href*="workspace.invalid"]')).toBeNull()
+
+    const panel = screen.getByRole('complementary', { name: '问答说明与引用' })
+    const item = panel.querySelector('#qa-session-source-0')
+    expect(item).not.toBeNull()
+    expect(item).toHaveTextContent('内部技术报告')
+    expect(item).toHaveTextContent('私有知识库')
+    expect(item).toHaveTextContent('第 6 页')
+    expect(within(panel).getByRole('link', { name: '在资料库查看' })).toHaveAttribute(
+      'href',
+      '/library',
+    )
+    expect(item).not.toHaveClass('is-highlighted')
+
+    const inlineCite = within(turn).getByRole('button', {
+      name: /定位引用 1：内部技术报告\.pdf/,
+    })
+    fireEvent.click(inlineCite)
+    expect(panel).toHaveClass('is-open')
+    expect(item).toHaveClass('is-highlighted')
+  })
+
+  it('auto-enables web search scope when clicking the literature-search starter', async () => {
+    mocks.createConversation.mockResolvedValue({ ...conversation, id: 'c-starter', messages: [] })
+    mocks.askQuestion.mockResolvedValue(conversation.messages[0])
+    renderAt('/qa')
+    const starters = screen.getByLabelText('示例问题')
+    const searchStarter = within(starters).getAllByRole('button')[0]
+    expect(searchStarter).toHaveTextContent('文献检索')
+    fireEvent.click(searchStarter)
+    await waitFor(() =>
+      expect(mocks.askQuestion).toHaveBeenCalledWith(
+        'c-starter',
+        expect.stringContaining('扩散模型'),
+        expect.any(AbortSignal),
+        expect.objectContaining({
+          sources: ['web'],
+          answerMode: 'direct',
+        }),
+        expect.any(Function),
+        expect.any(Function),
+      ),
+    )
+  })
 })

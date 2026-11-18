@@ -45,8 +45,7 @@ _ANALYSIS_SYSTEM = (
     "用 Markdown 输出，章节用二级标题（## ），不用加粗段落代替标题。"
     "本任务没有编号文献素材，不添加 [n] 引用或参考文献列表。"
     "同类比较合并呈现，表题连续编号并注明变量、单位与缺失值口径；"
-    "单位和变量含义必须来自台账，不按常识补齐。"
-    + SCIENTIFIC_MARKDOWN
+    "单位和变量含义必须来自台账，不按常识补齐。" + SCIENTIFIC_MARKDOWN
 )
 
 
@@ -960,10 +959,34 @@ def _numbers(text: str) -> set[str]:
     }
 
 
+_STRUCTURAL_REF = re.compile(
+    r"(?:(?:图|表|公式|式)\s*[（(]?[A-Za-z]?\d+(?:[.-]\d+)*[A-Za-z]?[）)]?"
+    r"|\b(?:Figure|Fig\.?|Table|Tab\.?|Equation|Eq\.?)\s*\(?[A-Za-z]?\d+(?:[.-]\d+)*[A-Za-z]?\)?"
+    r"|[（(]\s*注\s*\d+\s*[）)])",
+    re.IGNORECASE,
+)
+_CONFIDENCE_PERCENT = re.compile(r"(?<![A-Za-z0-9_.])99(?:\.0+)?\s*[%％]")
+
+
 def check_numbers(body: str, facts: str, *, input_description: str = "") -> list[str]:
-    """正文里出现、却不在统计台账里的数字（排除章节序号与 α=0.05 这类常量）。"""
-    allowed = _numbers(facts) | {"0.05", "0", "1", "2", "3", "4", "5", "10", "95", "100"}
+    """正文里出现、却不在统计台账里的数字（排除章节序号、图表/公式交叉引用与常用显著性阈值）。"""
+    allowed = _numbers(facts) | {
+        "0.05",
+        "0.01",
+        "0.001",
+        "0",
+        "1",
+        "2",
+        "3",
+        "4",
+        "5",
+        "10",
+        "95",
+        "100",
+    }
     stripped = re.sub(r"(?m)^\s*#+.*$|^\s*\d+[.)、]\s", "", body)
+    stripped = _STRUCTURAL_REF.sub("结构引用", stripped)
+    stripped = _CONFIDENCE_PERCENT.sub("置信水平", stripped)
     row_reference = re.compile(r"第\s*(\d+)\s*(?:行|条(?:记录|数据|样本)?|个(?:样本|记录))")
     declared_rows = {match[1] for match in row_reference.finditer(input_description)}
     # A declared record number identifies input provenance; it cannot justify
@@ -1241,7 +1264,10 @@ class DataAnalyst:
 
                 try:
                     raw_body = await repair_paragraphs(
-                        ctx.llm_for(self.name), reviewer, last_body, last_audit,
+                        ctx.llm_for(self.name),
+                        reviewer,
+                        last_body,
+                        last_audit,
                         local_problems=local_problems,
                     )
                 except (LeaseLostError, WritingProgressError, TokenBudgetExceeded):
@@ -1249,9 +1275,12 @@ class DataAnalyst:
                 except Exception as exc:
                     local_revision_failed = True
                     ctx.tracer.emit(
-                        "SYNTHESIZER", "info", "局部修订未完成，保留已有统计报告。",
+                        "SYNTHESIZER",
+                        "info",
+                        "局部修订未完成，保留已有统计报告。",
                         data={
-                            "category": "local_revision_stopped", "error_type": type(exc).__name__,
+                            "category": "local_revision_stopped",
+                            "error_type": type(exc).__name__,
                         },
                     )
                     return last_body
@@ -1316,9 +1345,12 @@ class DataAnalyst:
                 for paragraph in validation_paragraphs(draft):
                     numbers = check_numbers(paragraph, facts, input_description=question)
                     if numbers:
-                        local_problems.append((
-                            paragraph.strip(), "数字不在统计台账中：" + "、".join(numbers),
-                        ))
+                        local_problems.append(
+                            (
+                                paragraph.strip(),
+                                "数字不在统计台账中：" + "、".join(numbers),
+                            )
+                        )
             if policy.register_check:
                 from .gate_classification import STYLE_CODES
 
@@ -1346,21 +1378,22 @@ class DataAnalyst:
             hard.extend(scope_issues)
             table_record = table_records.setdefault(draft, bb.scratch.get(TABLES_KEY) or {})
             table_problems = await review_tables(
-                    draft,
-                    table_record,
-                    [],
-                    {},
-                    ctx.llm_for("evidence_verifier"),
-                    ctx.settings.llm_max_input_chars,
-                    ledger=result.snapshot(),
-                )
+                draft,
+                table_record,
+                [],
+                {},
+                ctx.llm_for("evidence_verifier"),
+                ctx.settings.llm_max_input_chars,
+                ledger=result.snapshot(),
+            )
             hard.extend(table_problems)
             if table_problems or scope_issues or coverage.get("status") == "fail":
                 local_problems = None
             return Assessment(
                 hard=hard,
                 soft=soft,
-                can_revise=not local_revision_failed and audit["can_revise"]
+                can_revise=not local_revision_failed
+                and audit["can_revise"]
                 and coverage.get("can_revise", True),
                 local_problems=local_problems,
                 stop_reason="revision_failed" if local_revision_failed else "",

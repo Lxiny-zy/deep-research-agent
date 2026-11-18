@@ -24,7 +24,8 @@ def test_role_preview_uses_the_same_prompt_as_runtime(behavior, mode):
         name="custom", behavior=behavior, system_prompt="domain instruction", prompt_mode=mode
     )
     actual = (
-        agent._impl.extraction_system() if behavior == "research"
+        agent._impl.extraction_system()
+        if behavior == "research"
         else leaf_system_prompt(agent._impl.system, load_global_rules())
     )
     assert preview["effective_system_prompt"].startswith(actual)
@@ -43,10 +44,17 @@ def test_behavior_impls_cover_all_behaviors():
     assert set(impls) == set(BEHAVIORS)
 
 
-@pytest.mark.parametrize("behavior", [
-    "survey_writer", "paper_reader", "peer_reviewer",
-    "research_writer", "slide_writer", "mindmap_writer",
-])
+@pytest.mark.parametrize(
+    "behavior",
+    [
+        "survey_writer",
+        "paper_reader",
+        "peer_reviewer",
+        "research_writer",
+        "slide_writer",
+        "mindmap_writer",
+    ],
+)
 @pytest.mark.parametrize("mode", ["append", "replace"])
 def test_specialized_cards_keep_executor_and_template_contracts(behavior, mode):
     from deep_research.catalog.runtime import terminal_roles_for_cards
@@ -55,7 +63,10 @@ def test_specialized_cards_keep_executor_and_template_contracts(behavior, mode):
     from deep_research.workbench.writers import TemplateWriter
 
     agent = CardAgent(
-        name="domain-writer", behavior=behavior, system_prompt="DOMAIN_RULE", prompt_mode=mode,
+        name="domain-writer",
+        behavior=behavior,
+        system_prompt="DOMAIN_RULE",
+        prompt_mode=mode,
     )
     assert isinstance(agent._impl, TemplateWriter)
     assert type(agent._impl) is behavior_impls()[behavior]
@@ -67,9 +78,11 @@ def test_specialized_cards_keep_executor_and_template_contracts(behavior, mode):
     assert "DOMAIN_RULE" in actual and "固定行为契约" in actual
     if template.sections:
         assert template.sections[0].title in actual
-    assert "domain-writer" in terminal_roles_for_cards([
-        AgentCardView(id="card", name="domain-writer", behavior=behavior),
-    ])
+    assert "domain-writer" in terminal_roles_for_cards(
+        [
+            AgentCardView(id="card", name="domain-writer", behavior=behavior),
+        ]
+    )
 
 
 @pytest.mark.asyncio
@@ -182,3 +195,110 @@ async def test_catalog_runtime_close_attempts_all_cached_llms():
     with pytest.raises(RuntimeError, match="first close failed"):
         await rt.aclose()
     assert first.closed and second.closed
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("behavior", "marker"),
+    [("slide_writer", "CUSTOM_SLIDE_RULE"), ("mindmap_writer", "CUSTOM_MAP_RULE")],
+)
+async def test_slide_and_mindmap_cards_apply_custom_prompt_at_runtime(behavior, marker):
+    from deep_research.models import ResearchResult
+    from deep_research.workbench.support import digest
+    from deep_research.workbench.templates import get_template
+    from tests.fakes import verified_finding
+
+    captured_systems: list[str] = []
+
+    class CapturingParseLLM(FakeLLM):
+        async def parse(self, system, user, schema, *, temperature=0.2, retries=2):
+            captured_systems.append(system)
+            return await super().parse(
+                system, user, schema, temperature=temperature, retries=retries
+            )
+
+    card = CardAgent(name=f"card-{behavior}", behavior=behavior, system_prompt=marker)
+    llm = CapturingParseLLM()
+    ctx = RunContext(llm=llm, search_tool=FakeSearch(), tracer=Tracer(), settings=Settings())
+    finding = verified_finding(
+        statement="Alpha achieves 32 dB.",
+        source_url="https://example.com/a",
+        evidence_quote="Alpha achieves 32 dB.",
+    )
+    bb = Blackboard(
+        query="测试主题",
+        results=[ResearchResult(sub_question="q", findings=[finding], summary="s")],
+    )
+    template = get_template(card._impl.template_key)
+    assert template is not None
+    await card._impl.write(bb, ctx, template, None, "- [1] Alpha achieves 32 dB.")
+    assert captured_systems
+    assert marker in captured_systems[0]
+    assert "JSON" in captured_systems[0]
+    assert digest(card._impl.system_prompt(template, None)) != digest(
+        type(card._impl)().system_prompt(template, None)
+    )
+
+
+def test_single_paper_writers_exempt_corroboration_and_slide_postprocess_reads_run_settings():
+    from deep_research.models import Quantity, Report, ResearchResult
+    from deep_research.workbench.support import evidence_id
+    from deep_research.workbench.templates import get_template
+    from deep_research.workbench.writers import SlideWriter, _corroboration_for_template
+    from tests.fakes import verified_finding
+
+    single_finding = verified_finding(
+        statement="Method X reaches 34.5 dB on KAIST.",
+        source_url="https://arxiv.org/abs/2205.10102",
+        evidence_quote="Method X reaches 34.5 dB on KAIST.",
+    ).model_copy(
+        update={
+            "entity": "Method X",
+            "quantity": Quantity(metric="PSNR", value=34.5, unit="dB", raw="34.5 dB"),
+            "corroborating_urls": [],
+        }
+    )
+    strict_settings = Settings(require_corroboration=True)
+    bb = Blackboard(
+        query="https://arxiv.org/abs/2205.10102",
+        results=[ResearchResult(sub_question="paper", findings=[single_finding], summary="s")],
+        scratch={"_run_settings": {"require_corroboration": True}},
+    )
+    for key in ("peerReview", "paperRead"):
+        template = get_template(key)
+        assert template is not None
+        assert _corroboration_for_template(bb, template, strict_settings) is False
+
+    slides_template = get_template("slides")
+    assert slides_template is not None
+    plain_settings = Settings(require_corroboration=False)
+    assert _corroboration_for_template(bb, slides_template, plain_settings) is True
+
+    finding_id = evidence_id(single_finding)
+    bb.scratch["_slide_deck"] = {
+        "title": "Deck",
+        "subtitle": "",
+        "slides": [
+            {
+                "title": "结果",
+                "bullets": ["关键对比 [1]"],
+                "notes": "备注 [1]",
+                "citations": [1],
+                "visual": {
+                    "kind": "table",
+                    "title": "对比",
+                    "table": {
+                        "columns": ["方法", "PSNR"],
+                        "rows": [{"entity": "Method X", "finding_ids": [finding_id]}],
+                    },
+                },
+            }
+        ],
+    }
+    report = Report(
+        query="q",
+        markdown="# Deck\n\n## 1. 结果\n\n- 关键对比 [1]\n",
+        citations=["https://arxiv.org/abs/2205.10102"],
+    )
+    extras = SlideWriter().postprocess(bb, report, slides_template)
+    assert "structured_output_issue" in extras

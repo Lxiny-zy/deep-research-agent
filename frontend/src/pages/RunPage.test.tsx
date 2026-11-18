@@ -496,6 +496,23 @@ describe('RunPage database synchronization', () => {
     })
   })
 
+  it('does not opt into HSI tables when a non-HSI workflow is persisted even if intent is literature_review', () => {
+    useResearchStreamMock.mockReturnValue(makeStream('done'))
+    useRunDetailMock.mockReturnValue({
+      data: makeDetail('done', 'complete', 'lit_review', makeIntent('literature_review')),
+      isError: false,
+      error: null,
+      refetch: vi.fn(),
+    } as unknown as ReturnType<typeof useRunDetail>)
+
+    renderRunPage()
+
+    expect(useRunDocumentMock).toHaveBeenCalledWith('run-1', {
+      enabled: true,
+      includeHsiTables: false,
+    })
+  })
+
   it.each(['error', 'needs_review'] as const)(
     'refetches after SSE %s and polls until the database is terminal',
     async (terminal) => {

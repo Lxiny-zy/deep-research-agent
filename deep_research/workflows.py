@@ -142,7 +142,7 @@ PAPER_READ = Workflow(
 DATA_ANALYSIS = Workflow(
     name="data_analysis",
     description="数据分析：确定性统计与显著性检验、生成图表，并撰写只解释给定数字的报告",
-    steps=[Step(agent="attachment_reader"), Step(agent="data_analyst")],
+    steps=[Step(agent="data_analyst")],
 )
 
 SLIDES = Workflow(

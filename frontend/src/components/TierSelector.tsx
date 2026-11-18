@@ -6,6 +6,7 @@ interface Props {
   onChange: (tier: TierKey) => void
   usage?: UsageQuota
   disabled?: boolean
+  showTiers?: boolean
 }
 
 function quotaText(usage: UsageQuota): string | null {
@@ -18,8 +19,24 @@ function quotaText(usage: UsageQuota): string | null {
  * 创作舱底栏内联研究规模微胶囊（Inline Tier Micro-Pills）：
  * 轻量 / 标准 / 深度三档紧凑切换，附内联今日额度微徽章。
  */
-export default function TierSelector({ tiers, value, onChange, usage, disabled }: Props) {
+export default function TierSelector({
+  tiers,
+  value,
+  onChange,
+  usage,
+  disabled,
+  showTiers = true,
+}: Props) {
   const quota = usage ? quotaText(usage) : null
+  if (!showTiers) {
+    if (!quota) return null
+    return (
+      <span className={'home-quota' + (usage?.exhausted ? ' is-exhausted' : '')} role="status">
+        {usage?.exhausted ? '今日额度已用完 · ' : ''}
+        {quota}
+      </span>
+    )
+  }
   return (
     <fieldset className="monolith-pill-group" disabled={disabled}>
       <legend className="visually-hidden">研究规模</legend>

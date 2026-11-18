@@ -67,6 +67,57 @@ const DEEP_STEPS: WorkflowStep[] = [
   { kind: 'agent', agent: 'synthesizer' },
 ]
 
+/**
+ * Custom workflow validation (frontend `hasSingleTerminalAgent` and backend
+ * `validate_workflow_steps_terminal` / `validate_workflow_graph_terminal`)
+ * requires the sole terminal step to be a report-producing role (`synthesizer`
+ * or a workbench writer). Builtin `hsi_review` runs a post-synthesis `critic`
+ * inside the builtin registry, so its custom-clone scaffold uses bounded
+ * 2-round evidence reflection ending cleanly on `synthesizer`.
+ */
+const HSI_REVIEW_CLONE_STEPS: WorkflowStep[] = [
+  { kind: 'agent', agent: 'planner' },
+  { kind: 'agent', agent: 'researcher' },
+  { kind: 'reflect_loop', reflector: 'reflector', researcher: 'researcher', max_rounds: 2 },
+  { kind: 'agent', agent: 'synthesizer' },
+]
+
+const DEFAULT_REPORT_ROLES = new Set([
+  'synthesizer',
+  'research_writer',
+  'survey_writer',
+  'peer_reviewer',
+  'paper_reader',
+])
+
+/**
+ * Ensure cloned template steps end at a single report-producing terminal step
+ * so custom workflow drafts always pass studio & backend terminal validation.
+ */
+export function normalizeClonedSteps(
+  steps: ReadonlyArray<WorkflowStep>,
+  roles: ReadonlyArray<{ name: string; produces_report?: boolean }> = [],
+): WorkflowStep[] {
+  const reportRoles =
+    roles.length > 0
+      ? new Set([
+          'synthesizer',
+          ...roles
+            .filter((role) => role.produces_report ?? role.name === 'synthesizer')
+            .map((role) => role.name),
+        ])
+      : DEFAULT_REPORT_ROLES
+  const lastReportIndex = steps.reduce(
+    (found, step, index) =>
+      step.kind === 'agent' && reportRoles.has(step.agent ?? '') ? index : found,
+    -1,
+  )
+  if (lastReportIndex >= 0 && lastReportIndex < steps.length - 1) {
+    return steps.slice(0, lastReportIndex + 1).map((step) => ({ ...step }))
+  }
+  return steps.map((step) => ({ ...step }))
+}
+
 export const BUILTIN_TEMPLATE_META: Record<string, TemplateMeta> = {
   deep: {
     title: '深度研究',
@@ -91,6 +142,6 @@ export const BUILTIN_TEMPLATE_META: Record<string, TemplateMeta> = {
     description: '面向 AI4S / HSI 文献的证据审查与批判性复核。',
     icon: 'book',
     chain: [PLAN, RESEARCH, REFLECT, SYNTH, { label: '批判复核', icon: 'shield' }],
-    steps: [...DEEP_STEPS, { kind: 'agent', agent: 'critic' }],
+    steps: HSI_REVIEW_CLONE_STEPS,
   },
 }

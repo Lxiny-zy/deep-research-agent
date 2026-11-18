@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { findQuote, normalizeForMatch } from './pdfMatch'
+import { findQuote, normalizeForMatch, parsePageHint } from './pdfMatch'
 
 describe('findQuote', () => {
   const pages = [
@@ -148,5 +148,61 @@ describe('findQuote', () => {
         quote,
       )?.page,
     ).toBe(0)
+  })
+
+  it('uses preferredPage to break ties across repeated occurrences without guessing same-page duplicates', () => {
+    const repeated = [
+      ['Abstract: PSNR reaches 38.4 dB on the CAVE benchmark.'],
+      ['Experiments: PSNR reaches 38.4 dB on the CAVE benchmark.'],
+    ]
+    expect(findQuote(repeated, 'PSNR reaches 38.4 dB on the CAVE benchmark.')).toBeNull()
+    expect(findQuote(repeated, 'PSNR reaches 38.4 dB on the CAVE benchmark.', 1)).toEqual({
+      page: 1,
+      ranges: [{ page: 1, item: 0, start: 13, end: 56 }],
+    })
+    expect(
+      findQuote(
+        [['PSNR reaches 38.4 dB. PSNR reaches 38.4 dB.']],
+        'PSNR reaches 38.4 dB.',
+        0,
+      ),
+    ).toBeNull()
+  })
+
+  it('locates long direct-mode chunks spanning page headers/footers via distinctive clause anchors', () => {
+    const pdfPages = [
+      [
+        '3.2 Method Overview',
+        'Our multi-stage unfolding architecture integrates physical mask priors into each spectral attention head for snapshot imaging.',
+        'Specifically, the spectral-wise self-attention branch',
+      ],
+      [
+        'IEEE T-PAMI 2026 — Page 2',
+        'models long-range wavelength correlations without spatial pooling artifacts.',
+        'Across ten benchmark scenes on KAIST, this design improves reconstruction fidelity by 1.85 dB over prior baselines.',
+      ],
+    ]
+    const directChunk = [
+      '## 3.2 Method Overview',
+      'Our multi-stage unfolding architecture integrates physical mask priors into each spectral attention head for snapshot imaging.',
+      'Specifically, the spectral-wise self-attention branch models long-range wavelength correlations without spatial pooling artifacts.',
+      'Across ten benchmark scenes on KAIST, this design improves reconstruction fidelity by 1.85 dB over prior baselines.',
+    ].join('\n')
+
+    const match = findQuote(pdfPages, directChunk)!
+    expect(match).not.toBeNull()
+    expect(match.page).toBe(0)
+    expect(new Set(match.ranges.map((range) => range.page))).toEqual(new Set([0, 1]))
+  })
+
+  it('parses 1-based page hints from Chinese and English locators while ignoring chunk ids and years', () => {
+    expect(parsePageHint('mst.pdf 第 4 页')).toBe(4)
+    expect(parsePageHint('报告（实验设置 / 第 12-13 页 / 片段 3）')).toBe(12)
+    expect(parsePageHint('Smith et al., pp. 7–8')).toBe(7)
+    expect(parsePageHint('Section 2, p. 5')).toBe(5)
+    expect(parsePageHint('Page 9')).toBe(9)
+    expect(parsePageHint('https://doi.org/10.1/x#p3')).toBe(3)
+    expect(parsePageHint('https://example.org/doc.pdf#page=11')).toBe(11)
+    expect(parsePageHint('https://workspace.invalid/attachments/aaa?chunk=3', 'Wagadarikar 2008')).toBeNull()
   })
 })

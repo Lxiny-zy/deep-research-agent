@@ -21,7 +21,7 @@ import logging
 from typing import Any
 
 from ..agents.base import Blackboard, RunContext
-from ..agents.researcher import Researcher
+from ..agents.researcher import Researcher, apply_researcher_role_card
 from ..guardrails import verify_claim_consistency
 from ..models import Source, SubQuestion
 from ..registry import register
@@ -240,16 +240,22 @@ class PaperIntake:
                     continue
                 if not sources:
                     failures.append({"url": paper.url, "error": "未取得任何可用正文"})
-                if paper.kind == "arxiv" and sources and all(
-                    source.scholarly is not None and source.scholarly.section == "abstract"
-                    for source in sources
+                if (
+                    paper.kind == "arxiv"
+                    and sources
+                    and all(
+                        source.scholarly is not None and source.scholarly.section == "abstract"
+                        for source in sources
+                    )
                 ):
                     # 只取得作者摘要：照常使用，但不能当作已完整读过这篇论文
                     document["truncated"] = True
-                    failures.append({
-                        "url": paper.url,
-                        "error": "未取得 arXiv 全文，仅有作者摘要；方法与实验等章节无法核查",
-                    })
+                    failures.append(
+                        {
+                            "url": paper.url,
+                            "error": "未取得 arXiv 全文，仅有作者摘要；方法与实验等章节无法核查",
+                        }
+                    )
                 collected.extend(sources)
                 document["source_urls"] = [source.url for source in sources]
             if not collected and len(transient) == len(papers):
@@ -306,6 +312,7 @@ class PaperIntake:
         researcher.tracer = ctx.tracer
         researcher.settings = ctx.settings
         researcher.global_rules = ctx.global_rules
+        apply_researcher_role_card(researcher, bb, ctx)
         from .attachment_reader import source_batches
 
         question = _question_for(contract.template, focus)

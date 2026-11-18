@@ -29,13 +29,15 @@ export default function SettingsPanel({
   onChange,
   globalRequireCorroboration = false,
   autoExpand = false,
+  singlePaperMode = false,
 }: {
   value: ResearchParams
   onChange: (next: ResearchParams) => void
   globalRequireCorroboration?: boolean
   autoExpand?: boolean
+  singlePaperMode?: boolean
 }) {
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useState(autoExpand)
   const [prevAutoExpand, setPrevAutoExpand] = useState(autoExpand)
   if (autoExpand !== prevAutoExpand) {
     setPrevAutoExpand(autoExpand)
@@ -104,25 +106,30 @@ export default function SettingsPanel({
               <span className="run-params-switch-copy">
                 <strong>严格双源门禁</strong>
                 <small>
-                  {corroborationOverride == null
-                    ? '沿用全局设置'
-                    : corroborationOverride
-                      ? '本次研究已开启'
-                      : '本次研究已关闭'}
+                  {singlePaperMode
+                    ? '单篇论文精读/评审自动按原文逐字核验，不适用跨源双源门禁'
+                    : corroborationOverride == null
+                      ? '沿用全局设置'
+                      : corroborationOverride
+                        ? '本次研究已开启'
+                        : '本次研究已关闭'}
                 </small>
               </span>
-              <span className={`toggle-switch${corroborationOverride == null ? ' inherited' : ''}`}>
+              <span
+                className={`toggle-switch${!singlePaperMode && corroborationOverride == null ? ' inherited' : ''}`}
+              >
                 <input
                   type="checkbox"
                   role="switch"
                   aria-label="本次研究启用严格双源门禁"
-                  checked={effectiveCorroboration}
+                  checked={singlePaperMode ? false : effectiveCorroboration}
+                  disabled={singlePaperMode}
                   onChange={(event) => setCorroboration(event.target.checked)}
                 />
                 <span className="toggle-track" aria-hidden="true" />
               </span>
             </label>
-            {corroborationOverride != null && (
+            {!singlePaperMode && corroborationOverride != null && (
               <button
                 type="button"
                 className="btn btn-ghost btn-sm"

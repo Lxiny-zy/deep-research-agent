@@ -153,15 +153,24 @@ AUTO_RESEARCH = TaskTemplate(
     input_placeholder="例如：快照式高光谱成像中，深度展开网络相比端到端网络的优势与局限？",
     sections=(
         SectionSpec(
-            "summary", "摘要", "3–5 句给出核心结论", ("概述", "执行摘要", "Summary"),
+            "summary",
+            "摘要",
+            "3–5 句给出核心结论",
+            ("概述", "执行摘要", "Summary"),
             avoid="罗列检索过程或来源清单；写入正文没有展开的结论",
         ),
         SectionSpec(
-            "analysis", "分析", "按主题展开，每段都有引用", ("详细分析", "主题分析"),
+            "analysis",
+            "分析",
+            "按主题展开，每段都有引用",
+            ("详细分析", "主题分析"),
             avoid="逐条复述素材而不归纳；把不同数据集、指标或设置下的数值直接比较",
         ),
         SectionSpec(
-            "conclusion", "结论", "回答原始问题并指出不确定性", ("总结", "结论与建议"),
+            "conclusion",
+            "结论",
+            "回答原始问题并指出不确定性",
+            ("总结", "结论与建议"),
             avoid="引入正文没有出现的新证据；整句重复摘要",
         ),
     ),
@@ -172,6 +181,7 @@ AUTO_RESEARCH = TaskTemplate(
     ),
     min_length=600,
     min_citations=3,
+    accepts_attachments=True,
     tier_default="deep",
     tags=("检索", "综合"),
 )
@@ -192,30 +202,45 @@ LIT_REVIEW = TaskTemplate(
     input_placeholder="例如：面向快照光谱成像的深度展开重建方法",
     sections=(
         SectionSpec(
-            "abstract", "摘要", "综述范围、检索口径与主要发现", ("Abstract",),
+            "abstract",
+            "摘要",
+            "综述范围、检索口径与主要发现",
+            ("Abstract",),
             avoid="罗列文献而不给出主要发现",
         ),
         SectionSpec(
-            "introduction", "引言", "研究背景、动机与综述边界", ("背景", "Introduction"),
+            "introduction",
+            "引言",
+            "研究背景、动机与综述边界",
+            ("背景", "Introduction"),
             avoid="泛泛铺陈领域重要性而不交代综述边界",
         ),
         SectionSpec(
-            "themes", "主题综述", "按主题分节，每节对比代表工作",
+            "themes",
+            "主题综述",
+            "按主题分节，每节对比代表工作",
             ("研究现状", "方法综述", "技术路线分类", "研究进展", "Related Work"),
             avoid="逐篇罗列文献而不按主题比较异同",
         ),
         SectionSpec(
-            "comparison", "方法对比", "用表格或段落横向比较主流方法",
+            "comparison",
+            "方法对比",
+            "用表格或段落横向比较主流方法",
             ("对比分析", "比较", "横向评估", "Comparison"),
             avoid="把不同数据集、指标或设置下的数值直接比高低；比较维度前后不一",
         ),
         SectionSpec(
-            "open_problems", "开放问题", "尚未解决的问题与未来方向",
+            "open_problems",
+            "开放问题",
+            "尚未解决的问题与未来方向",
             ("未来方向", "挑战", "展望", "Future Work", "Open Problems"),
             avoid="只写「有待进一步研究」而不指出具体缺口及其依据",
         ),
         SectionSpec(
-            "conclusion", "结论", "收束全文", ("总结",),
+            "conclusion",
+            "结论",
+            "收束全文",
+            ("总结",),
             avoid="引入正文没有出现的新证据；整句重复摘要",
         ),
     ),
@@ -240,7 +265,7 @@ PEER_REVIEW = TaskTemplate(
     title="同行评审",
     tagline="以严格审稿人视角给出摘要、优缺点、详细意见与 1–10 分推荐",
     description=(
-        "针对一篇论文（arXiv 链接、DOI、PDF 或摘要文本）撰写严格的同行评审意见，"
+        "针对一篇论文（arXiv 链接、DOI、PDF 或论文全文）撰写严格的同行评审意见，"
         "包含五个固定部分，并给出 1–10 分的总体评分。"
     ),
     icon="shield",
@@ -248,18 +273,27 @@ PEER_REVIEW = TaskTemplate(
     default_strategy="none",
     input_kind="paper",
     input_label="待评审论文",
-    input_placeholder="粘贴 arXiv 链接 / DOI / 论文摘要，例如 https://arxiv.org/abs/2501.12705",
+    input_placeholder="粘贴 arXiv 链接 / DOI / 论文全文，或上传论文 PDF，例如 https://arxiv.org/abs/2501.12705",
     sections=(
         SectionSpec(
-            "summary", "论文摘要", "用自己的话概括问题、方法与主要结论", ("Summary",),
+            "summary",
+            "论文摘要",
+            "用自己的话概括问题、方法与主要结论",
+            ("Summary",),
             avoid="照抄论文摘要；混入评价",
         ),
         SectionSpec(
-            "strengths", "优点", "逐条列出，每条说明为什么是优点", ("Strengths",),
+            "strengths",
+            "优点",
+            "逐条列出，每条说明为什么是优点",
+            ("Strengths",),
             avoid="空泛称赞而不指向具体章节、图表或实验",
         ),
         SectionSpec(
-            "weaknesses", "不足", "逐条列出，区分根本性与可修复问题", ("Weaknesses",),
+            "weaknesses",
+            "不足",
+            "逐条列出，区分根本性与可修复问题",
+            ("Weaknesses",),
             avoid="把表述问题与根本性缺陷混为一谈；写没有原文依据的推测",
         ),
         SectionSpec(
@@ -309,23 +343,38 @@ PAPER_READ = TaskTemplate(
     input_placeholder="粘贴 arXiv 链接 / DOI / PDF 地址，可附上你关心的问题",
     sections=(
         SectionSpec(
-            "one_liner", "一句话总结", "一句话说清这篇论文做了什么", ("TL;DR",),
+            "one_liner",
+            "一句话总结",
+            "一句话说清这篇论文做了什么",
+            ("TL;DR",),
             avoid="复述论文标题",
         ),
         SectionSpec(
-            "contributions", "核心贡献", "逐条列出作者声称的贡献", ("贡献",),
+            "contributions",
+            "核心贡献",
+            "逐条列出作者声称的贡献",
+            ("贡献",),
             avoid="把作者声称的贡献写成已证实的结论",
         ),
         SectionSpec(
-            "method", "方法", "关键模型、公式与设计选择", ("方法概述",),
+            "method",
+            "方法",
+            "关键模型、公式与设计选择",
+            ("方法概述",),
             avoid="只列模块名称而不说明设计动机与关键公式",
         ),
         SectionSpec(
-            "results", "主要结果", "关键实验与数值结果", ("实验结果", "结果"),
+            "results",
+            "主要结果",
+            "关键实验与数值结果",
+            ("实验结果", "结果"),
             avoid="只报数值而不注明数据集、指标与对比基线",
         ),
         SectionSpec(
-            "limitations", "局限与未解问题", "作者承认与你发现的局限", ("局限",),
+            "limitations",
+            "局限与未解问题",
+            "原文明确说明的局限与适用边界（未报告的关键实验条件如实注明）",
+            ("局限",),
             avoid="把素材没有涉及的内容写成论文缺陷",
         ),
         SectionSpec(
@@ -363,7 +412,10 @@ DATA_ANALYSIS = TaskTemplate(
         SectionSpec("statistics", "统计结果", "描述统计与检验结果（含 p 值）", ("统计分析",)),
         SectionSpec("figures", "图表", "每张图的含义与口径", ("可视化",)),
         SectionSpec(
-            "findings", "结论", "用中文总结发现与局限", ("发现", "总结"),
+            "findings",
+            "结论",
+            "用中文总结发现与局限",
+            ("发现", "总结"),
             avoid="把相关关系写成因果关系",
         ),
     ),
@@ -374,7 +426,7 @@ DATA_ANALYSIS = TaskTemplate(
     # 用字数下限衡量它只会把规模小但完整的分析误报为「需关注」。
     min_length=0,
     min_citations=0,
-    accepts_attachments=True,
+    accepts_attachments=False,
     tier_default="light",
     tags=("数据", "统计"),
     supports_library=False,
@@ -432,6 +484,7 @@ MINDMAP = TaskTemplate(
     examples=("高光谱计算成像的知识体系：光学编码、重建算法、数据集与评价",),
     writer_brief="覆盖用户指定范围，不凑节点数；区分概念、事实与问题，事实绑定引用，关系与层级清晰。",
     min_citations=0,
+    accepts_attachments=True,
     tier_default="light",
     tags=("导图", "知识结构"),
 )

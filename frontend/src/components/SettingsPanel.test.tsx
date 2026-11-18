@@ -67,4 +67,24 @@ describe('SettingsPanel 严格双源门禁覆盖', () => {
     expect(screen.getByLabelText('子问题数上限')).toBeInTheDocument()
     expect(screen.getByRole('switch', { name: '本次研究启用严格双源门禁' })).toBeInTheDocument()
   })
+
+  it('在单篇论文模式下禁用跨源双源门禁并给出逐字核验说明', () => {
+    render(
+      <SettingsPanel
+        value={{ require_corroboration: true }}
+        onChange={() => {}}
+        globalRequireCorroboration
+        autoExpand
+        singlePaperMode
+      />,
+    )
+
+    const gate = screen.getByRole('switch', { name: '本次研究启用严格双源门禁' })
+    expect(gate).toBeDisabled()
+    expect(gate).not.toBeChecked()
+    expect(
+      screen.getByText('单篇论文精读/评审自动按原文逐字核验，不适用跨源双源门禁'),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '沿用全局' })).not.toBeInTheDocument()
+  })
 })

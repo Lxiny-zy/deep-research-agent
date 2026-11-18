@@ -9,7 +9,7 @@ import WorkflowEditor from '../components/WorkflowEditor'
 import { AppIcon, type AppIconName } from '../components/AppIcon'
 import { ApiError, listWorkflows } from '../api/client'
 import { useCustomWorkflows, useRoles, useWorkflowMutations } from '../hooks/useCatalog'
-import type { TemplateClone } from '../lib/workflowTemplates'
+import { normalizeClonedSteps, type TemplateClone } from '../lib/workflowTemplates'
 import type { WorkflowDef, WorkflowDefInput, WorkflowInfo, WorkflowViewport } from '../types'
 
 function errMsg(e: unknown): string {
@@ -105,7 +105,7 @@ export default function WorkflowBuilderPage() {
       name: `${template.name}-copy-${Date.now().toString(36).slice(-4)}`,
       display_name: `${template.title}副本`,
       description: template.description,
-      steps: template.steps,
+      steps: normalizeClonedSteps(template.steps, roles.data ?? []),
       nodes: [],
       edges: [],
       // 不给 viewport：让编排 Studio 首次打开时自动 fitView 到预填链。

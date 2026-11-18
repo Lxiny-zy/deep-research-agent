@@ -1541,7 +1541,27 @@
   overflow-wrap: anywhere;
 }
 
-.qa-context-source-title:hover {
+.qa-context-head-row {
+  align-items: center;
+  display: flex;
+  justify-content: space-between;
+  min-width: 0;
+}
+
+.qa-context-close {
+  display: none;
+}
+
+.qa-context-sources li.is-highlighted {
+  background: var(--primary-soft);
+  border-radius: var(--radius-md);
+  box-shadow: inset 2px 0 0 var(--primary);
+  margin: 0 -8px;
+  padding-left: 8px;
+  padding-right: 8px;
+}
+
+.qa-context-source-title:hover:not(.is-local) {
   color: var(--primary-text);
 }
 
@@ -1554,7 +1574,8 @@
   gap: 4px 6px;
 }
 
-.qa-context-source-locations a {
+.qa-context-source-locations a,
+.qa-context-location-badge {
   background: var(--z1-well);
   border: 1px solid var(--border);
   border-radius: var(--radius-full);
@@ -1563,10 +1584,22 @@
   white-space: nowrap;
 }
 
+.qa-context-location-badge.is-origin {
+  color: var(--mark-text);
+  font-weight: 560;
+}
+
 .qa-context-source-locations a:hover {
   border-color: var(--primary);
   color: var(--primary-text);
   text-decoration: none;
+}
+
+.qa-context-source-locations .qa-context-action-link {
+  background: var(--primary-soft);
+  border-color: color-mix(in srgb, var(--primary) 34%, transparent);
+  color: var(--primary-text);
+  font-weight: 560;
 }
 
 .qa-context-source-snippet {
@@ -2762,6 +2795,26 @@
 
   .qa-context {
     display: none;
+  }
+
+  .qa-context.is-open {
+    background: var(--surface-solid);
+    border: 1px solid var(--border-strong);
+    border-radius: 22px;
+    bottom: 16px;
+    box-shadow: var(--z3-shadow, var(--z2-shadow));
+    display: flex;
+    max-width: calc(100vw - 24px);
+    padding: 12px;
+    position: fixed;
+    right: 12px;
+    top: 82px;
+    width: 340px;
+    z-index: 40;
+  }
+
+  .qa-context.is-open .qa-context-close {
+    display: inline-flex;
   }
 }
 

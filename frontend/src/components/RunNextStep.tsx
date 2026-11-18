@@ -80,7 +80,7 @@ export default function RunNextStep({
   const lead = environmentOnly
     ? '生成记录显示文档组件不可用。先检查交付环境，已有报告可继续阅读。'
     : !review
-      ? '正式文件已生成，相关段落在正文中以〔待核〕标出，结论请对照原始来源确认。'
+      ? '正式文件已生成，相关段落在正文中以〔待核〕标出，结论请对照原始来源确认；如需修订或补充研究，将在保留当前报告与文件的前提下另建新任务进行。'
       : primary === 'rewrite'
         ? '复用已有资料修订正文，不重新检索；原任务和文件保留，修订在新任务里进行。'
         : primary === 'research'
@@ -231,6 +231,7 @@ export default function RunNextStep({
             {primary === 'research' && canRewrite && revise('rewrite', false)}
             {primary === 'rewrite' && canResearch && revise('research', false)}
             {!review && canRewrite && revise('rewrite', false)}
+            {!review && canResearch && revise('research', false)}
             {onReadReport && (
               <button className="run-next-read" type="button" onClick={onReadReport}>
                 阅读报告

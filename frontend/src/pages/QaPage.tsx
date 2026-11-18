@@ -28,13 +28,36 @@ import {
 import { appendQaActivity } from '../lib/qaActivity'
 import { useCancelQaRequest } from '../hooks/useCancelQaRequest'
 import { PAGE_VOICE } from '../lib/pageVoice'
-import type { QaActivity, QaConversation, QaMessage } from '../types'
+import type {
+  QaActivity,
+  QaConversation,
+  QaEvidence,
+  QaMessage,
+  QaSourceOption,
+} from '../types'
 
-const STARTERS = [
-  { tag: '文献检索', text: '查找 DOE 光谱成像系统误差补偿的最新文献' },
-  { tag: '评价指标', text: 'CASSI 重建中常用的评价指标有哪些？' },
-  { tag: '方法梳理', text: 'Zernike 系数盲估计有哪些代表性方法？' },
-  { tag: '对比分析', text: '比较 SD-CASSI 与 DD-CASSI 的系统结构差异' },
+const STARTERS: {
+  tag: string
+  text: string
+  sources?: QaSourceOption[]
+}[] = [
+  {
+    tag: '文献检索',
+    text: '检索近三年扩散模型用于蛋白质结构生成的代表性工作与评测基准',
+    sources: ['web'],
+  },
+  {
+    tag: '方法对比',
+    text: '对比 Transformer 线性注意力与状态空间模型（Mamba）在长序列建模中的复杂度与归纳偏置差异',
+  },
+  {
+    tag: '实验设计',
+    text: '因果推断中双重差分（DID）需要满足哪些平行趋势检验与稳健性消融设计？',
+  },
+  {
+    tag: '物理机制',
+    text: '编码孔径快照光谱成像（CASSI）重建中常用的保真度与光谱评价指标有哪些？',
+  },
 ]
 
 /** 阅读提示与回答内的核验记录分工：这里说明如何使用和判断回答。 */
@@ -53,6 +76,19 @@ function formatSessionStamp(value: string | null | undefined): string {
   const hours = String(date.getHours()).padStart(2, '0')
   const minutes = String(date.getMinutes()).padStart(2, '0')
   return `${month}.${day} ${hours}:${minutes}`
+}
+
+function safeHref(raw: string | null | undefined): string | null {
+  const trimmed = raw?.trim()
+  if (!trimmed || !/^https?:\/\//i.test(trimmed)) return null
+  try {
+    const parsed = new URL(trimmed)
+    const host = parsed.hostname.toLowerCase()
+    if (host === 'workspace.invalid' || host.endsWith('.invalid')) return null
+    return trimmed
+  } catch {
+    return null
+  }
 }
 
 function sessionModeStamp(
@@ -122,6 +158,9 @@ function QaWorkspace({ id, requestedRunId }: { id?: string; requestedRunId?: str
   const [withWeb, setWithWeb] = useState(false)
   const [strictVerification, setStrictVerification] = useState(false)
   const [activeVerification, setActiveVerification] = useState(false)
+  const [contextOpen, setContextOpen] = useState(false)
+  const [highlightedSourceIndex, setHighlightedSourceIndex] = useState<number | null>(null)
+  const starterSourcesRef = useRef<QaSourceOption[]>([])
   const createdId = useRef<string | undefined>(undefined)
   const projects = useProjects()
 
@@ -177,9 +216,12 @@ function QaWorkspace({ id, requestedRunId }: { id?: string; requestedRunId?: str
         createdId.current = created.id
       }
       targetRef.current = target
-      const sources: ('library' | 'web')[] = []
-      if (withLibrary) sources.push('library')
-      if (withWeb) sources.push('web')
+      const extraSources = starterSourcesRef.current
+      starterSourcesRef.current = []
+      const selectedSources = new Set<QaSourceOption>(extraSources)
+      if (withLibrary) selectedSources.add('library')
+      if (withWeb) selectedSources.add('web')
+      const sources = [...selectedSources]
       const revisionMessageId = revision?.id ?? resume?.request_payload?.revision_message_id
       const scope: QaScope = recovery
         ? { ...savedQaScope(recovery), resumeMessageId: recovery.id }
@@ -191,7 +233,7 @@ function QaWorkspace({ id, requestedRunId }: { id?: string; requestedRunId?: str
                 sources,
                 projectId: withLibrary ? projectId : undefined,
                 answerMode:
-                  strictVerification && (runId || withLibrary || withWeb) ? 'verified' : 'direct',
+                  strictVerification && (runId || sources.length > 0) ? 'verified' : 'direct',
               }
       setActiveVerification(scope.answerMode === 'verified')
       const requestId = pendingQaId(target, text, scope, resume?.request_id ?? undefined)
@@ -284,9 +326,11 @@ function QaWorkspace({ id, requestedRunId }: { id?: string; requestedRunId?: str
     `${messages.length}:${streamingAnswer.length}:${pending ?? ''}`,
   )
 
-  function submit(text = draft) {
+  function submit(text = draft, extraSources?: QaSourceOption[]) {
     const value = text.trim()
     if (!value || ask.isPending || !canAsk || (withLibrary && !projectId)) return
+    if (extraSources?.includes('web') && !withWeb) setWithWeb(true)
+    starterSourcesRef.current = extraSources ?? []
     setDraft('')
     thread.jumpToLatest()
     ask.mutate(value)
@@ -303,6 +347,26 @@ function QaWorkspace({ id, requestedRunId }: { id?: string; requestedRunId?: str
     return { url, label: evidence?.source_reference || evidence?.source_title || url }
   })
   const groupedSources = groupSources(sources)
+
+  function locateSource(item: QaEvidence) {
+    const label = item.source_reference || item.source_title || item.source_url
+    const rawTitle = (label.match(/^(.*?)（([^（）]*)）$/)?.[1] ?? label).trim() || label
+    const matchIndex = groupedSources.findIndex(
+      (group) =>
+        group.url === item.source_url ||
+        group.locations.some((loc) => loc.url === item.source_url) ||
+        group.rawTitle === rawTitle,
+    )
+    setContextOpen(true)
+    if (matchIndex >= 0) {
+      setHighlightedSourceIndex(matchIndex)
+      requestAnimationFrame(() => {
+        document
+          .getElementById(`qa-session-source-${matchIndex}`)
+          ?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' })
+      })
+    }
+  }
 
   return (
     <div className="qa-layout">
@@ -425,12 +489,20 @@ function QaWorkspace({ id, requestedRunId }: { id?: string; requestedRunId?: str
             )}
           </div>
           {messages.length > 0 && (
-            <div className="qa-header-telemetry" aria-hidden="true">
-              <span className="qa-telemetry-pill">{messages.length} 轮问答</span>
+            <div className="qa-header-telemetry">
+              <span className="qa-telemetry-pill" aria-hidden="true">
+                {messages.length} 轮问答
+              </span>
               {groupedSources.length > 0 && (
-                <span className="qa-telemetry-pill is-accent">
+                <button
+                  type="button"
+                  className="qa-telemetry-pill is-accent qa-context-toggle"
+                  aria-expanded={contextOpen}
+                  aria-controls="qa-context-panel"
+                  onClick={() => setContextOpen((open) => !open)}
+                >
                   {groupedSources.length} 篇引文
-                </span>
+                </button>
               )}
             </div>
           )}
@@ -482,6 +554,7 @@ function QaWorkspace({ id, requestedRunId }: { id?: string; requestedRunId?: str
               <QaMessageView
                 key={message.id}
                 message={message}
+                onLocate={locateSource}
                 continuationStatus={
                   latestQaContinuation(message.id, conversation.data?.messages ?? [])?.status
                 }
@@ -745,7 +818,7 @@ function QaWorkspace({ id, requestedRunId }: { id?: string; requestedRunId?: str
                 type="button"
                 key={starter.text}
                 className="qa-starter"
-                onClick={() => submit(starter.text)}
+                onClick={() => submit(starter.text, starter.sources)}
               >
                 <span className="qa-starter-head">
                   <span className="qa-starter-index" aria-hidden="true">
@@ -761,10 +834,25 @@ function QaWorkspace({ id, requestedRunId }: { id?: string; requestedRunId?: str
         )}
       </section>
 
-      <aside className="qa-context" aria-label="问答说明与引用">
+      <aside
+        id="qa-context-panel"
+        className={'qa-context' + (contextOpen ? ' is-open' : '')}
+        aria-label="问答说明与引用"
+      >
         <section className="qa-context-block">
-          <div className="qa-context-kicker" aria-hidden="true">
-            § 引文边注
+          <div className="qa-context-head-row">
+            <div className="qa-context-kicker" aria-hidden="true">
+              § 引文边注
+            </div>
+            {contextOpen && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm qa-context-close"
+                onClick={() => setContextOpen(false)}
+              >
+                收起引文
+              </button>
+            )}
           </div>
           <h2 className="qa-context-title">
             本会话引用
@@ -779,41 +867,91 @@ function QaWorkspace({ id, requestedRunId }: { id?: string; requestedRunId?: str
                   group.url,
                   ...group.locations.map((loc) => loc.url),
                 ])
-                const matchedQuote = allEvidence
-                  .find((ev) => groupUrls.has(ev.source_url) && ev.evidence_quote.trim().length > 2)
+                const matchedItems = allEvidence.filter((ev) => groupUrls.has(ev.source_url))
+                const primaryEvidence = matchedItems[0]
+                const matchedQuote = matchedItems
+                  .find((ev) => ev.evidence_quote.trim().length > 2)
                   ?.evidence_quote.trim()
                 const snippet =
                   matchedQuote && matchedQuote.length > 130
                     ? `${matchedQuote.slice(0, 130)}…`
                     : matchedQuote
+                const groupHref = safeHref(group.url)
+                const isLibrarySource =
+                  primaryEvidence?.origin === 'library' || group.url.includes('/sources/')
+                const isTaskAttachment =
+                  primaryEvidence?.origin === 'paper' ||
+                  primaryEvidence?.origin === 'research' ||
+                  group.url.includes('/attachments/')
+                const isHighlighted = highlightedSourceIndex === index
                 return (
-                  <li key={group.rawTitle}>
+                  <li
+                    key={group.rawTitle}
+                    id={`qa-session-source-${index}`}
+                    className={isHighlighted ? 'is-highlighted' : undefined}
+                  >
                     <span className="qa-context-ref-num" aria-hidden="true">
                       [{String(index + 1).padStart(2, '0')}]
                     </span>
                     <div className="qa-context-source">
-                      <a
-                        className="qa-context-source-title"
-                        href={group.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        title={group.rawTitle}
-                      >
-                        {group.title}
-                      </a>
-                      {group.locations.length > 0 && (
+                      {groupHref ? (
+                        <a
+                          className="qa-context-source-title"
+                          href={groupHref}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          title={group.rawTitle}
+                        >
+                          {group.title}
+                        </a>
+                      ) : (
+                        <span className="qa-context-source-title is-local" title={group.rawTitle}>
+                          {group.title}
+                        </span>
+                      )}
+                      {(group.locations.length > 0 || !groupHref) && (
                         <span className="qa-context-source-locations">
-                          {group.locations.map((location) => (
-                            <a
-                              key={location.url}
-                              href={location.url}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              title={location.detail}
+                          {!groupHref && isLibrarySource && (
+                            <span className="qa-context-location-badge is-origin">私有知识库</span>
+                          )}
+                          {!groupHref && !isLibrarySource && isTaskAttachment && (
+                            <span className="qa-context-location-badge is-origin">任务材料</span>
+                          )}
+                          {group.locations.map((location) => {
+                            const locHref = safeHref(location.url)
+                            return locHref ? (
+                              <a
+                                key={location.url}
+                                href={locHref}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                title={location.detail}
+                              >
+                                {location.text}
+                              </a>
+                            ) : (
+                              <span
+                                key={location.url}
+                                className="qa-context-location-badge"
+                                title={location.detail}
+                              >
+                                {location.text}
+                              </span>
+                            )
+                          })}
+                          {!groupHref && runId && isTaskAttachment && (
+                            <Link
+                              className="qa-context-action-link"
+                              to={`/runs/${encodeURIComponent(runId)}/read`}
                             >
-                              {location.text}
-                            </a>
-                          ))}
+                              在精读台打开
+                            </Link>
+                          )}
+                          {!groupHref && isLibrarySource && (
+                            <Link className="qa-context-action-link" to="/library">
+                              在资料库查看
+                            </Link>
+                          )}
                         </span>
                       )}
                       {snippet && (

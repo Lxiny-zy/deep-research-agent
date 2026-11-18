@@ -14,6 +14,7 @@ export default function RunTaskSummary({ info }: { info: RunTemplateInfo | undef
   // 任务类型已经显示在页头；没有任何可补充的事实时不再单占一行。
   const hasFacts = Boolean(
     info.revision_source ||
+      info.continuation_source ||
       info.derived_source ||
       (contract?.papers && contract.papers.length > 0) ||
       intake ||
@@ -47,6 +48,17 @@ export default function RunTaskSummary({ info }: { info: RunTemplateInfo | undef
             <dd>
               本次复用原任务资料继续修订。{' '}
               <a href={`/runs/${encodeURIComponent(info.revision_source.parent_run_id)}`}>
+                查看原任务
+              </a>
+            </dd>
+          </>
+        )}
+        {info.continuation_source && (
+          <>
+            <dt>补充研究</dt>
+            <dd>
+              在原任务基础上补充检索与核验。{' '}
+              <a href={`/runs/${encodeURIComponent(info.continuation_source.parent_run_id)}`}>
                 查看原任务
               </a>
             </dd>

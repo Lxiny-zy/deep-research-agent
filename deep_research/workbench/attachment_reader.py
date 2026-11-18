@@ -11,7 +11,7 @@
 from __future__ import annotations
 
 from ..agents.base import Blackboard, RunContext
-from ..agents.researcher import Researcher, source_context
+from ..agents.researcher import Researcher, apply_researcher_role_card, source_context
 from ..guardrails import verify_claim_consistency
 from ..models import ExtractedFindingList, Source
 from ..persistence.repository import LeaseLostError
@@ -31,9 +31,7 @@ def source_batches(
     capacity = getattr(
         researcher.llm, "input_capacity_chars", researcher.settings.llm_max_input_chars
     )
-    rules = len(
-        structured_system_prompt(researcher.extraction_system(), ExtractedFindingList)
-    )
+    rules = len(structured_system_prompt(researcher.extraction_system(), ExtractedFindingList))
     available = max(0, capacity - rules - len(question) - 128)
     # Repair/framing space scales to the real remaining context, not a token budget.
     room = max(0, available - min(8192, max(256, available // 8)))
@@ -83,6 +81,7 @@ class AttachmentReader:
         researcher.tracer = ctx.tracer
         researcher.settings = ctx.settings
         researcher.global_rules = ctx.global_rules
+        apply_researcher_role_card(researcher, bb, ctx)
         before = len(bb.results)
         for attachment in attachments:
             sources = attachment.sources()

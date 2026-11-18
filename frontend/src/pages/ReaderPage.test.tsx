@@ -26,11 +26,15 @@ const mocks = vi.hoisted(() => ({
 }))
 vi.mock('../api/client', async () => ({ ...(await vi.importActual('../api/client')), ...mocks }))
 vi.mock('../components/PdfViewer', () => ({
-  default: (props: { documentId: string; highlight?: { quote: string; token: number } | null }) => (
+  default: (props: {
+    documentId: string
+    highlight?: { quote: string; preferredPage?: number | null; token: number } | null
+  }) => (
     <div
       data-testid="pdf"
       data-doc={props.documentId}
       data-quote={props.highlight?.quote ?? ''}
+      data-preferred-page={props.highlight?.preferredPage ?? ''}
       data-token={props.highlight?.token}
     />
   ),
@@ -527,6 +531,7 @@ describe('ReaderPage', () => {
     )
     fireEvent.click(screen.getByRole('button', { name: '定位这条记录' }))
     expect(screen.getByTestId('pdf')).toHaveAttribute('data-quote', 'PSNR reaches 38.4 dB on CAVE')
+    expect(screen.getByTestId('pdf')).toHaveAttribute('data-preferred-page', '4')
   })
 
   it('retries the same citation even when the clock has not advanced', async () => {

@@ -112,3 +112,46 @@ it.each(['selection', 'hidden', 'version'] as const)(
     expect(locate).not.toHaveBeenCalled()
   },
 )
+
+it('translates peer-review item types and severities into Chinese', async () => {
+  mocks.getReadingMap.mockResolvedValueOnce({
+    document_version: version,
+    source_version: version,
+    template: 'peerReview',
+    review_bound: true,
+    review_issues: [],
+    total: 4,
+    offset: 0,
+    limit: 20,
+    units: [
+      { ...unit('U1'), peer_type: 'question', severity: 'general' },
+      { ...unit('U2'), peer_type: 'suggestion', severity: 'expression' },
+      { ...unit('U3'), peer_type: 'comment' },
+      { ...unit('U4'), peer_type: 'recommendation' },
+    ],
+    focus_items: [],
+    focus_total: 0,
+    focus_truncated: false,
+    peer_review: null,
+  })
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  render(
+    <QueryClientProvider client={client}>
+      <ReadingMapPanel
+        runId="run"
+        documentVersion={version}
+        embedded
+        onRefreshVersion={() => {}}
+      />
+    </QueryClientProvider>,
+  )
+
+  expect(await screen.findByRole('button', { name: /1\. U1/ })).toHaveTextContent(
+    '质询问题 · 一般问题',
+  )
+  expect(screen.getByRole('button', { name: /2\. U2/ })).toHaveTextContent('修改建议 · 表述问题')
+  expect(screen.getByRole('button', { name: /3\. U3/ })).toHaveTextContent('评注')
+  expect(screen.getByRole('button', { name: /4\. U4/ })).toHaveTextContent('总体建议')
+})

@@ -28,6 +28,8 @@ interface TextRun {
 
 export interface PdfHighlight {
   quote: string
+  /** 1-based page hint parsed from source locator/reference when available. */
+  preferredPage?: number | null
   /** 同一句引文再次点击也要重新定位，所以带一个递增序号 */
   token: number
 }
@@ -198,6 +200,8 @@ export default function PdfViewer({
   const [width, setWidth] = useState(0)
   const [height, setHeight] = useState(0)
   const [marks, setMarks] = useState<Map<number, Rect[]> | null>(null)
+  const [fallbackPage, setFallbackPage] = useState<number | null>(null)
+  const centeredFallback = useRef<number | null>(null)
   const centeredMarks = useRef<Map<number, Rect[]> | null>(null)
   const [locateStatus, setLocateStatus] = useState('')
   const [attempt, setAttempt] = useState(0)
@@ -285,11 +289,14 @@ export default function PdfViewer({
   const scale = zoom === 'fit' ? fitScale : zoom
 
   const quote = highlight?.quote
+  const preferredPage = highlight?.preferredPage
   const token = highlight?.token
   useEffect(() => {
     setMarks(null)
+    setFallbackPage(null)
+    centeredFallback.current = null
     setLocateStatus('')
-    if (!doc || !quote) return
+    if (!doc || (!quote && !preferredPage)) return
     const controller = new AbortController()
     const { signal } = controller
     setLocateStatus('正在定位引文…')
@@ -314,12 +321,24 @@ export default function PdfViewer({
         }
         pages.push(textRuns(textCache.get(number)!.items).map((run) => run.str))
       }
-      const match = findQuote(pages, quote)
+      const preferredIndex =
+        typeof preferredPage === 'number' &&
+        Number.isInteger(preferredPage) &&
+        preferredPage >= 1 &&
+        preferredPage <= doc.numPages
+          ? preferredPage - 1
+          : null
+      const match = quote ? findQuote(pages, quote, preferredIndex) : null
       signal.throwIfAborted()
       // Offscreen pages initially use the first page's dimensions. Resolve all
       // preceding page sizes before measuring a distant quote's scroll offset.
       setSizes(measuredSizes)
       if (!match) {
+        if (preferredIndex !== null) {
+          setFallbackPage(preferredIndex)
+          setLocateStatus(`已跳转至引文所在第 ${preferredIndex + 1} 页`)
+          return
+        }
         setLocateStatus('未找到唯一的完整引文，无法准确定位')
         return
       }
@@ -348,7 +367,27 @@ export default function PdfViewer({
       window.clearTimeout(timer)
       controller.abort()
     }
-  }, [doc, quote, token])
+  }, [doc, quote, preferredPage, token])
+
+  useLayoutEffect(() => {
+    if (fallbackPage === null) return
+    const page = pageRefs.current[fallbackPage]
+    const container = scroller.current
+    if (!page || !container) return
+    const pageTop =
+      page.getBoundingClientRect().top -
+      container.getBoundingClientRect().top +
+      container.scrollTop
+    container.scrollTo?.({
+      top: Math.max(0, pageTop - 12),
+      behavior:
+        centeredFallback.current === fallbackPage ||
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches
+          ? 'instant'
+          : 'smooth',
+    })
+    centeredFallback.current = fallbackPage
+  }, [fallbackPage, scale, height, token])
 
   useLayoutEffect(() => {
     const first = marks?.entries().next().value

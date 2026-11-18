@@ -32,10 +32,18 @@ def blocks_formal_export(gate: GateResult, template: str) -> bool:
     return (
         gate.status == "fail"
         and (
-            gate.name in {
-                "citation", "source_processing", "node_evidence", "provided_corpus",
-                "review_coverage", "evidence_quote_length", "user_requirements", "task_content",
-                "table_evidence", "table_scope",
+            gate.name
+            in {
+                "citation",
+                "source_processing",
+                "node_evidence",
+                "provided_corpus",
+                "review_coverage",
+                "evidence_quote_length",
+                "user_requirements",
+                "task_content",
+                "table_evidence",
+                "table_scope",
             }
             or (template == "dataAnalysis" and gate.name == "prose_evidence")
         )
@@ -114,6 +122,8 @@ def classify_gates(
         hard, soft = split_blocked(gate, list(dict.fromkeys(blocked)))
         settle(gate, hard, soft)
         gate.advisories = list(dict.fromkeys(advice))
+        if gate.status == "warn" and not gate.blocking_issues and not gate.flagged:
+            gate.status = "pass"
         known_advisories.update(advice)
     for gate in gates:
         if gate.name != "revision":
@@ -148,6 +158,8 @@ def classify_gates(
         if malformed or (isinstance(declared, int) and declared > len(remaining)):
             hard.append("修订问题记录缺失或无法完整分类")
         settle(gate, hard, revisable)
+        if gate.status == "warn" and not gate.blocking_issues and not gate.flagged:
+            gate.status = "pass"
 
 
 def blocking_status(gates: list[GateResult]) -> str:

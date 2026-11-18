@@ -15,7 +15,19 @@ N0–N11 此前已完成下述范围的工程实现与部署，真实内容和�
 
 ## 当前状态
 
-### 全站前端 Celestial Stage V2（无界星轨剧场 × 聚光灯创作舱）重构（2026-11-18，本地完成，待用户人工验收）
+### 全栈工作台契约、通用学科去耦、角色贯通与门禁归类升级（2026-11-18，本地完成，基于基线 `f3bad51`）
+
+在完成安全回滚基线提交（`f3bad51`）及全栈只读审查后，按 `docs/REFACTORING_HANDOFF.md` 边界分 4 条无冲突轨道并行实施通用编排、门禁投影与前端交互收敛（未改动历史评测报告、未引入累计 Token/调用硬上限、保持数据库与 OpenAPI `schema.d.ts` 兼容）：
+
+- **问题与依据 → 原职责与目标职责**：
+  1. **通用学科意图与抽取去耦（`P0-A1`）**：原 `intent/rules.py` 的 5 条 `hsi_*` 规则匹配无学科限定的通用学术词（如「文献综述」「方法对比」「数据集调研」「可复现性」），且 `Researcher.SYSTEM` 对一切课题硬编码光学波段/色散元件字段；现改为仅当查询或上下文包含显式高光谱/计算光学限定词时才命中 `hsi_*`，`Researcher.SYSTEM` 改为通用实验条件优先、光学字段按领域条件适用，前端 `RunPage.runIncludesHsiTables` 同步收窄至 `hsi_review` 或无非光学模板覆盖的历史高光谱运行。
+  2. **门禁错误码归类与纯建议项归一（`P0-A2`、`P1-B1`）**：原 `workflow_state.classify_issue` 按中文子串（`"一致性"`、`"格式"`、`"原文"`）归类，将同行评审核对失败误导为「去重新生成文件」、将引文措辞对齐误归入「补证据」；现升级为优先消费 `gate.name` 与 `finding.code`，并将 `scholarly.py` 的 `paired-frame` 设为 `"warning"`，在 `gate_classification.py` 与 `DeliverablesPanel.tsx` 中将零阻断/零待核的纯建议门禁归一为通过（不再虚挂「1 项需处理」）。
+  3. **自定义角色卡全链路贯通与单篇论文豁免双源门禁（`P0-A4`、`P0-A6`、`P1-C3`）**：`SlideWriter` 与 `MindmapWriter` 重写 `system_prompt` 并统一接入 `write()` 与 `WritingProgress` 哈希，修复自定义角色卡静默失效及 `SlideWriter.postprocess` 的 `_run_settings` 读取路径；在 `AttachmentReader`、`PaperIntake`、`ReviewEvidenceCoverage` 补齐 `apply_researcher_role_card`（保留 JSON 抽取契约）；在 `writers.py` 与 `report/service.py:requires_corroboration` 统一对 `input_kind == "paper"`（`peerReview` / `paperRead`）豁免跨源双源门禁，前端 `SettingsPanel` 在单篇模式下同步禁用并说明。
+  4. **数据分析台账边界、模板契约与后置溯源补齐（`P0-A3`、`P0-A5`、`P1-B2`、`P1-B3`、`P2-2`）**：移除 `DATA_ANALYSIS` 中被 `DataAnalyst` 忽略的无效 `attachment_reader` 步骤并在前端隐藏数据分析附件框，为 `analysis.check_numbers` 补充 `图 N / 表 N / 公式 N` 结构引用与 `0.01/0.001/99%` 掩码；修正 `templates.py`（补齐 `AUTO_RESEARCH` / `MINDMAP` 的 `accepts_attachments=True`、移除 `PEER_REVIEW` 仅贴摘要误导、对齐 `PAPER_READ` 局限性表述）、`gates.py` 幻灯片页数文案、`quality.py` 问答修订次数说明及 `workbench/api.py` 的 `continuation_source` 导出；前端 `NewResearchPage` 按模板隔离 `tierChoice`、在无检索模式收起空转档位单选（保留今日额度徽章）、清理 `#workflow` 重复 `quick` 项、补充指定材料空输入预警，并在 `ReadingMapPanel`、`RunNextStep`（`done + 待核` 下的「补充研究」按钮）与 `RunTaskSummary` 补齐枚举与溯源链接。
+  5. **问答引用安全定位、精读页码锚点与画布克隆修复（`P0-A6`、`P1-C1`、`P1-C2`）**：`QaPage` 与 `QaAnswerBody` 过滤 `workspace.invalid` 死链，支持本地引用角标 `[n]` 联动定位右侧卡片与开启 `文献检索` 示例的 `web` 源；`pdfMatch.ts` 与 `ReaderPage` / `PdfViewer` 新增页码提示解析（`parsePageHint`）与长分块子句锚点匹配；`workflowTemplates.ts` 与 `WorkflowBuilderPage` 修正克隆内置 `hsi_review` 的终态报告节点校验。
+- **实测验证与回退方式**：`python -m ruff check deep_research tests scripts eval`（0 错误）、`ruff format --check`（全部通过）、`python -m mypy deep_research`（291 个源文件 0 错误）、`python scripts/check_dependency_locks.py`、`npm run api:check`（OpenAPI 类型一致）全部通过；后端 `pytest -q -m "not pg"` 跨 Track 2 套件 **495 项通过**、跨 API/工作台/门禁/角色/统计联调套件 **371 项通过**（0 失败）；前端 `npm run lint`（0 警告）、`npm run build && npm run check:bundle`（首包 gzip `129,463` 字节）、全量 Vitest **86 文件 / 613 项全部通过**（新增 23 项单测）、Playwright 受控真实浏览器回归 **59/59 项全部通过**。尚未处理项：线上真实模型独立样本前后对比评测及服务器部署待用户确认后另行执行；如需回退，可直接基于本地 Git 基线提交 `f3bad51` 按文件或整批回退。
+
+### 全站前端 Celestial Stage V2（无界星轨剧场 × 聚光灯创作舱）重构（2026-11-18，已归入基线 `f3bad51`）
 
 用户验收第一版后指出仍保留传统后台骨架与灰卡其套娃框模板感，明确选定「方向 A：无界星轨剧场 × 聚光灯一体式创作舱」并授权打破旧双栏表单 DOM 约束、同步更新前端布局测试。本批仅修改 `frontend/` 源码、前端测试与样式文档，不改动后端编排、提示词、审核规则、数据库或 OpenAPI `schema.d.ts`。
 

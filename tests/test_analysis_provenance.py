@@ -95,3 +95,28 @@ def test_legacy_correlation_snapshot_does_not_invent_unrecorded_counts():
     for row in snapshot["correlations"]:
         row.pop("n")
     assert "有效样本量 n=" not in ledger_facts(snapshot)
+
+
+def test_check_numbers_masks_figure_table_equation_refs_and_alpha_thresholds():
+    facts = "均值=5.8, n=149"
+    prose = (
+        "相关性热力图见图 6，分组汇总见表 4 与 Table S2，判据见公式 (2)（注 7）；"
+        "在 p < 0.01 与 p < 0.001 水平下报告 99% 置信区间，均值为 5.8。"
+    )
+    assert check_numbers(prose, facts) == []
+    assert check_numbers("相关性热力图见图 6，相关系数为 0.678。", facts) == ["0.678"]
+    assert check_numbers("第99行人为置空。", facts) == ["99"]
+
+
+def test_data_analysis_workflow_and_template_attachment_metadata():
+    from deep_research import workflows
+    from deep_research.workbench import templates
+
+    assert [step.agent for step in workflows.DATA_ANALYSIS.steps] == ["data_analyst"]
+    assert templates.AUTO_RESEARCH.accepts_attachments is True
+    assert templates.MINDMAP.accepts_attachments is True
+    assert templates.DATA_ANALYSIS.accepts_attachments is False
+    assert "论文摘要" not in templates.PEER_REVIEW.input_placeholder
+    assert "论文全文" in templates.PEER_REVIEW.input_placeholder
+    limitations = next(s for s in templates.PAPER_READ.sections if s.key == "limitations")
+    assert "原文明确说明的局限" in limitations.guidance

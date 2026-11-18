@@ -347,3 +347,35 @@ it('shows download progress and surfaces a stalled parser with a retry', async (
   fireEvent.click(screen.getByRole('button', { name: '重新加载' }))
   await waitFor(() => expect(screen.getByText('共 1 页')).toBeInTheDocument())
 })
+
+it('jumps to preferredPage with a clear status note when the snippet cannot be matched verbatim', async () => {
+  mocks.getDocument.mockReturnValue({
+    promise: Promise.resolve({
+      numPages: 4,
+      getPage: async (number: number) => ({
+        ...firstPage,
+        getTextContent: async () => ({ items: [{ str: `Page ${number} OCR differs` }] }),
+      }),
+    }),
+    destroy: vi.fn().mockResolvedValue(undefined),
+  })
+  const { container, rerender } = render(<PdfViewer runId="r" documentId="d" />)
+  await screen.findByText('共 4 页')
+  const scroller = container.querySelector('.pdf-scroller') as HTMLDivElement
+  const holders = [...container.querySelectorAll<HTMLDivElement>('.pdf-page')]
+  scroller.scrollTop = 0
+  vi.spyOn(scroller, 'getBoundingClientRect').mockReturnValue({ top: 0 } as DOMRect)
+  vi.spyOn(holders[3], 'getBoundingClientRect').mockReturnValue({ top: 2400 } as DOMRect)
+  const scrollTo = vi.fn()
+  scroller.scrollTo = scrollTo
+
+  rerender(
+    <PdfViewer
+      runId="r"
+      documentId="d"
+      highlight={{ quote: 'Unmatched LaTeX macro snippet', preferredPage: 4, token: 1 }}
+    />,
+  )
+  await screen.findByText('已跳转至引文所在第 4 页')
+  expect(scrollTo).toHaveBeenCalledWith({ top: 2388, behavior: 'smooth' })
+})

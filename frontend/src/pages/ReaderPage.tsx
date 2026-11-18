@@ -22,6 +22,7 @@ import { useQaDraft } from '../hooks/useQaDraft'
 import { useConversations } from '../hooks/useConversations'
 import { useRunDetail, useRunDocument } from '../hooks/useRuns'
 import { flattenFindings, reportEvidenceToFindings } from '../lib/evidence'
+import { parsePageHint } from '../lib/pdfMatch'
 import { documentForEvidence } from '../lib/readerDocuments'
 import {
   latestQaContinuation,
@@ -42,6 +43,19 @@ const PdfViewer = lazy(() => import('../components/PdfViewer'))
 
 function isActive(status: string | undefined): boolean {
   return status === 'pending' || status === 'running' || status === 'cancelling'
+}
+
+function anchorPreferredPage(
+  anchor: ReadingNavigation['anchor'] & { page_hint?: number | null; locator?: string },
+): number | null {
+  if (
+    typeof anchor.page_hint === 'number' &&
+    Number.isInteger(anchor.page_hint) &&
+    anchor.page_hint >= 1
+  ) {
+    return anchor.page_hint
+  }
+  return parsePageHint(anchor.locator)
 }
 
 export default function ReaderPage() {
@@ -163,8 +177,10 @@ export default function ReaderPage() {
       setDocumentId(target.id)
       setPane('pdf')
       setMapNotice('')
+      const preferredPage = anchorPreferredPage(navigation.anchor)
       setHighlight((previous) => ({
         quote: navigation.anchor.quote,
+        ...(preferredPage ? { preferredPage } : {}),
         token: (previous?.token ?? 0) + 1,
       }))
     }
@@ -298,8 +314,15 @@ export default function ReaderPage() {
     const target = documentForEvidence(evidence.source_url, documents) ?? current
     if (target) setDocumentId(target.id)
     setPane('pdf')
+    const preferredPage = parsePageHint(
+      (evidence as { locator?: string }).locator,
+      evidence.source_reference,
+      evidence.source_title,
+      evidence.source_url,
+    )
     setHighlight((previous) => ({
       quote: evidence.evidence_quote,
+      ...(preferredPage ? { preferredPage } : {}),
       token: (previous?.token ?? 0) + 1,
     }))
   }
@@ -314,7 +337,12 @@ export default function ReaderPage() {
     setDocumentId(target.id)
     setPane('pdf')
     setMapNotice('')
-    setHighlight((previous) => ({ quote: anchor.quote, token: (previous?.token ?? 0) + 1 }))
+    const preferredPage = anchorPreferredPage(anchor)
+    setHighlight((previous) => ({
+      quote: anchor.quote,
+      ...(preferredPage ? { preferredPage } : {}),
+      token: (previous?.token ?? 0) + 1,
+    }))
   }
 
   if (reader.isError) {

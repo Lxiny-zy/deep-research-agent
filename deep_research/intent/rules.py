@@ -210,12 +210,39 @@ _RISK_HINTS: tuple[tuple[str, re.Pattern[str]], ...] = (
 )
 
 # --- 任务意图规则：仅覆盖模式极稳定的表达，其余弃权 ---
+_HSI_RULE_CODES: frozenset[str] = frozenset(
+    {
+        "hsi_literature_review",
+        "hsi_method_comparison",
+        "hsi_benchmark_survey",
+        "hsi_reproducibility_check",
+        "hsi_dataset_discovery",
+    }
+)
+
+# 仅当查询（或对话上下文）明确出现高光谱 / 光谱成像 / 计算光学领域限定词时，
+# 才允许命中 hsi_* 规则路由到 hsi_review；通用学科的「文献综述 / 方法对比 / 数据集调研」
+# 一律跳过 hsi_*，避免跨学科任务被误判为光学综述。
+_HSI_DOMAIN_QUALIFIER = re.compile(
+    r"(?:高光谱|多光谱|光谱成像|光谱重建|快照式|压缩光谱|编码孔径|色散|衍射光学|"
+    r"计算光学|光学重建|光学成像|光学编码)"
+    r"|(?<![a-z0-9])(?:hyperspectral|multispectral|hsi|cassi|doe)(?![a-z0-9])"
+    r"|(?<![a-z0-9])(?:"
+    r"spectral\s+(?:imaging|reconstruction)"
+    r"|optical\s+(?:imaging|reconstruction|coding)"
+    r"|coded\s+aperture"
+    r"|snapshot\s+spectral"
+    r"|compressive\s+spectral"
+    r")(?![a-z0-9])",
+    re.IGNORECASE,
+)
+
 _QUERY_RULES: tuple[tuple[QueryIntent, str, re.Pattern[str]], ...] = (
     (
         "literature_review",
         "hsi_literature_review",
         re.compile(
-            r"(?:文献综述|文献回顾|文献调研|系统综述)"
+            r"(?:文献综述|文献回顾|文献调研|系统综述|研究现状|研究综述)"
             r"|\b(?:literature|systematic)\s+reviews?\b"
         ),
     ),
@@ -223,16 +250,16 @@ _QUERY_RULES: tuple[tuple[QueryIntent, str, re.Pattern[str]], ...] = (
         "method_comparison",
         "hsi_method_comparison",
         re.compile(
-            r"(?:方法比较|方法对比|算法比较|算法对比)"
-            r"|\b(?:method|algorithm|approach)\s+comparison\b"
-            r"|\bcompare\s+(?:the\s+)?(?:methods?|algorithms?|approaches?)\b"
+            r"(?:方法比较|方法对比|算法比较|算法对比|性能比较|性能对比)"
+            r"|\b(?:method|algorithm|approach|performance)\s+comparison\b"
+            r"|\bcompare\s+(?:[a-z0-9_-]+\s+){0,3}(?:methods?|algorithms?|approaches?|performance)\b"
         ),
     ),
     (
         "benchmark_survey",
         "hsi_benchmark_survey",
         re.compile(
-            r"(?:基准测试调研|基准综述|基准调查|benchmark调研)"
+            r"(?:基准测试调研|基准综述|基准调查|benchmark\s*调研)"
             r"|\bbenchmark\s+(?:survey|review)\b"
         ),
     ),
@@ -242,8 +269,8 @@ _QUERY_RULES: tuple[tuple[QueryIntent, str, re.Pattern[str]], ...] = (
         re.compile(
             r"(?:可复现性|复现性|复现实验|重复实验)"
             r"|\b(?:reproducibility|replicability)\s+(?:check|study|audit)\b"
-            r"|\b(?:check|audit)\s+(?:the\s+)?(?:reproducibility|replicability)\b"
-            r"|\breproduce\s+(?:the\s+)?(?:results?|experiment)\b"
+            r"|\b(?:check|audit)\s+(?:[a-z0-9_-]+\s+){0,3}(?:reproducibility|replicability)\b"
+            r"|\breproduce\s+(?:[a-z0-9_-]+\s+){0,3}(?:results?|experiments?)\b"
         ),
     ),
     (
@@ -252,7 +279,7 @@ _QUERY_RULES: tuple[tuple[QueryIntent, str, re.Pattern[str]], ...] = (
         re.compile(
             r"(?:数据集发现|数据集调研|数据集检索|数据集推荐)"
             r"|\bdataset\s+(?:discovery|survey)\b"
-            r"|\b(?:find|discover)\s+(?:relevant\s+)?datasets?\b"
+            r"|\b(?:find|discover)\s+(?:[a-z0-9_-]+\s+){0,3}datasets?\b"
         ),
     ),
     (
@@ -442,10 +469,28 @@ def match_risk_hints(text: str) -> list[IntentSignal]:
     ]
 
 
-def match_query_intent(text: str) -> tuple[QueryIntent, IntentSignal | None]:
+def has_hsi_domain_qualifier(text: str, context: str = "") -> bool:
+    """判断问题或对话上下文是否包含高光谱 / 计算光学领域限定词。"""
+    if _HSI_DOMAIN_QUALIFIER.search(normalize(text)):
+        return True
+    return bool(context and _HSI_DOMAIN_QUALIFIER.search(normalize(context)))
+
+
+def match_query_intent(
+    text: str,
+    context: str = "",
+) -> tuple[QueryIntent, IntentSignal | None]:
     """返回首个命中的任务意图；未命中则 ("unknown", None) 交给 L2。"""
     normalized = normalize(text)
+    hsi_qualified: bool | None = None
     for intent, code, pattern in _QUERY_RULES:
+        if code in _HSI_RULE_CODES:
+            if hsi_qualified is None:
+                hsi_qualified = bool(_HSI_DOMAIN_QUALIFIER.search(normalized)) or bool(
+                    context and _HSI_DOMAIN_QUALIFIER.search(normalize(context))
+                )
+            if not hsi_qualified:
+                continue
         match = pattern.search(normalized)
         if match:
             return intent, IntentSignal(tier="rule", code=code, detail=match.group(0)[:80])

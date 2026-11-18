@@ -72,7 +72,10 @@ class QualityPolicy(BaseModel):
 
 QUALITY_FIELDS: tuple[QualityField, ...] = (
     QualityField(
-        "adaptive_review", "按任务调整修订强度", "返工与收敛", "bool",
+        "adaptive_review",
+        "按任务调整修订强度",
+        "返工与收敛",
+        "bool",
         "轻量或快速交付最多自动修订一次，仍执行必要的事实、数值与引用检查。"
         "精读和审稿沿用完整修订额度；关闭后所有任务使用设定的总额度。",
     ),
@@ -185,10 +188,12 @@ QUALITY_FIELDS: tuple[QualityField, ...] = (
         "问答自动修订总次数",
         "返工与收敛",
         "int",
-        "严格核验模式的局部修订总上限，默认一次；直接回答不自动修订。"
+        "严格核验模式的局部修订总上限，默认 2 次；直接回答不自动修订。"
         "同时受机械和断言的分项上限约束。"
         "局部修订失败不会再启动整篇重写，保留可核验内容与待确认点。",
-        0, 6, "次",
+        0,
+        6,
+        "次",
     ),
     QualityField(
         "qa_claim_max_revisions",
@@ -285,15 +290,18 @@ def writer_policy(value: Any, scratch: dict[str, Any]) -> QualityPolicy:
     policy = coerce_policy(value)
     # Old checkpoints did not declare adaptive behavior. Keep their frozen
     # revision limit and writing-progress identity when resuming paid work.
-    declared = value.get("adaptive_review", False) if isinstance(value, dict) else (
-        isinstance(value, QualityPolicy) and value.adaptive_review
+    declared = (
+        value.get("adaptive_review", False)
+        if isinstance(value, dict)
+        else (isinstance(value, QualityPolicy) and value.adaptive_review)
     )
     if declared:
         from .contract import contract_from_scratch
 
         contract = contract_from_scratch(scratch)
         if (
-            contract is not None and contract.template not in {"paperRead", "peerReview"}
+            contract is not None
+            and contract.template not in {"paperRead", "peerReview"}
             and contract.tier == "light"
         ):
             policy = policy.model_copy(update={"max_revisions": min(1, policy.max_revisions)})

@@ -76,7 +76,10 @@ const TEMPLATES = [
     ],
   },
   template('peerReview', '同行评审', 'peer_review'),
-  template('dataAnalysis', '数据分析', 'data_analysis'),
+  {
+    ...template('dataAnalysis', '数据分析', 'data_analysis'),
+    examples: ['各组实验指标是否存在统计显著差异？'],
+  },
   ...(['slides', 'mindmap'] as const).map((key) => ({
     ...template(key, key === 'slides' ? '幻灯片' : '思维导图', key),
     default_strategy: 'quick' as const,
@@ -527,5 +530,77 @@ describe('NewResearchPage task templates', () => {
       dataset_source: { filename: 'joined.xlsx', sheet: '合并结果',
         file_sha256: 'b'.repeat(64), input_sha256: 'a'.repeat(64) },
     })
+  })
+
+  it('isolates manual tier choices per template and hides dead tier radios on closed tasks while keeping quota', async () => {
+    render(
+      <MemoryRouter>
+        <NewResearchPage />
+      </MemoryRouter>,
+    )
+    await screen.findByLabelText(/资料库项目/)
+    fireEvent.click(screen.getByLabelText(/思维导图/))
+    expect(screen.getByRole('radiogroup', { name: '研究规模' })).toBeInTheDocument()
+    fireEvent.click(screen.getByLabelText('标准'))
+
+    // 切换到文献综述时不应被思维导图的手动档位锁死，仍回到深度策略默认 deep
+    fireEvent.click(screen.getByLabelText(/文献综述/))
+    expect(screen.getByLabelText('深度')).toBeChecked()
+
+    // 切到仅指定文献、同行评审、数据分析时隐藏无效档位胶囊，但保留今日额度展示
+    fireEvent.click(screen.getByLabelText('仅指定文献'))
+    expect(screen.queryByRole('radiogroup', { name: '研究规模' })).not.toBeInTheDocument()
+    expect(screen.getByText(/今日研究 2\/10 次/)).toBeInTheDocument()
+
+    fireEvent.click(screen.getByLabelText(/同行评审/))
+    expect(screen.queryByRole('radiogroup', { name: '研究规模' })).not.toBeInTheDocument()
+    expect(screen.getByText(/今日研究 2\/10 次/)).toBeInTheDocument()
+  })
+
+  it('clears default optics query on ?template=dataAnalysis, hides attachment dropzone, and auto-enables demo data on example click', async () => {
+    render(
+      <MemoryRouter initialEntries={['/?template=dataAnalysis']}>
+        <NewResearchPage />
+      </MemoryRouter>,
+    )
+    const input = screen.getByLabelText('数据分析输入')
+    expect(input).toHaveValue('')
+    expect(screen.queryByLabelText('上传附件')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /各组实验指标是否存在统计显著差异/ }))
+    expect(input).toHaveValue('各组实验指标是否存在统计显著差异？')
+    expect(screen.getByLabelText(/用示例数据演示/)).toBeChecked()
+
+    fireEvent.click(screen.getByRole('button', { name: '开始数据分析' }))
+    await waitFor(() => expect(mocks.createRun).toHaveBeenCalled())
+    expect(mocks.createRun.mock.calls[0][0]).toMatchObject({
+      template: 'dataAnalysis',
+      demo_data: true,
+      attachments: [],
+    })
+  })
+
+  it('disables strict dual-source gate on single-paper templates and strips stale corroboration overrides', async () => {
+    render(
+      <MemoryRouter>
+        <NewResearchPage />
+      </MemoryRouter>,
+    )
+    await screen.findByLabelText(/资料库项目/)
+    fireEvent.click(screen.getByRole('button', { name: /高级设置/ }))
+    fireEvent.click(screen.getByRole('switch', { name: '本次研究启用严格双源门禁' }))
+    expect(screen.getByRole('switch', { name: '本次研究启用严格双源门禁' })).toBeChecked()
+
+    fireEvent.click(screen.getByLabelText(/同行评审/))
+    const gate = screen.getByRole('switch', { name: '本次研究启用严格双源门禁' })
+    expect(gate).toBeDisabled()
+    expect(gate).not.toBeChecked()
+
+    fireEvent.change(screen.getByLabelText('同行评审输入'), {
+      target: { value: 'https://arxiv.org/abs/2205.10102' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: '开始同行评审' }))
+    await waitFor(() => expect(mocks.createRun).toHaveBeenCalled())
+    expect(mocks.createRun.mock.calls[0][0].params).toBeNull()
   })
 })

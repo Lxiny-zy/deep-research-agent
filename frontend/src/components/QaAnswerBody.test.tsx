@@ -236,3 +236,28 @@ it('does not make provisional streaming citations clickable', () => {
   expect(screen.queryByRole('button')).not.toBeInTheDocument()
   expect(screen.queryByRole('link')).not.toBeInTheDocument()
 })
+
+it('enables inline locate buttons for workspace library/task citations and filters invalid hrefs', () => {
+  const libraryEvidence: QaEvidence = {
+    source_url: 'https://workspace.invalid/sources/lib-1#chunk-0',
+    origin: 'library',
+    statement: '扩散先验提升结构合理性',
+    evidence_quote: 'diffusion priors improve structural validity',
+    source_title: 'ProteinDiff 2024',
+  }
+  const locate = vi.fn()
+  render(
+    <QaAnswerBody
+      text="结构生成依赖扩散先验 [1]，详见 [开放页面](https://a.com) 与 [内部快照](https://workspace.invalid/sources/lib-1)。"
+      citations={[libraryEvidence.source_url]}
+      evidence={[libraryEvidence]}
+      onLocate={locate}
+    />,
+  )
+  expect(screen.getByRole('link', { name: '开放页面' })).toHaveAttribute('href', 'https://a.com')
+  expect(screen.queryByRole('link', { name: '内部快照' })).toBeNull()
+  const citeBtn = screen.getByRole('button', { name: '定位引用 1：ProteinDiff 2024' })
+  expect(citeBtn).not.toHaveClass('is-unavailable')
+  fireEvent.click(citeBtn)
+  expect(locate).toHaveBeenCalledWith(libraryEvidence)
+})

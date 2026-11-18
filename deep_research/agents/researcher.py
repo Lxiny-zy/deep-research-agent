@@ -6,7 +6,7 @@ import asyncio
 import hashlib
 import json
 from collections.abc import Callable
-from typing import cast
+from typing import Any, cast
 
 from ..config import Settings
 from ..execution_policy import COMMITTED_RESEARCH_PROGRESS_KEY, resource_busy
@@ -49,20 +49,23 @@ SYSTEM = (
     "表格保留标题、表头、单位与相关结果行之间的完整连续原文，不只复制数字。"
     "无法在同一来源片段中取得完整支持时，缩小结论范围或拆分，不得拼接片段冒充连续原文。"
     "statement 中用作者或方法名称说明归属，不附原论文的文献编号；原文编号只随逐字引句保留。"
-    "若该发现是在描述某个具名对象（方法名、光学方案名、数据集名），必须填写 entity "
+    "若该发现是在描述某个具名对象（方法名、模型/系统方案名、数据集名），必须填写 entity "
     "为该对象的名字——它是对照表的行。一篇论文常同时报告自己与多个 baseline 的数字，"
     "所以 entity 是那个方法，不是那篇论文。"
-    "若该发现包含具体数值（指标、参数、波段、耗时等），必须同时填写 quantity："
+    "若该发现包含具体数值（性能指标、样本规模、参数量、耗时、延迟等），必须同时填写 quantity："
     "metric 指标名、value 数值、unit 单位原文写法、rendered 原文中的数字写法"
     "（如 38.36，用于确定容差）、comparator（原文表述为「超过/至少/低于」时填 >/>=/<，"
     "确切等值填 = 或留空）。数值与单位必须逐字出自 evidence_quote——程序会独立比对，"
     "抄错一位或错配单位都会被判定为不支持。"
     "unit 只填写引文明示的单位；不能仅凭指标常识补写 dB、秒等原文没有的单位。"
-    "同时填写 conditions：该数值成立的实验条件（数据集、测试划分、波段数、光谱范围、"
-    "场景数量或编号、采集方式、空间尺寸、标定、原型验证、编码方式、色散元件、关键协议、训练数据、硬件）。其中"
+    "同时填写 conditions：该数值成立的领域适用实验条件（数据集/样本规模、评测协议或划分、"
+    "输入设置、对照基线、训练数据、关键超参数或硬件/采集条件；若属光学/光谱成像课题，"
+    "并记录波段数、光谱范围、场景数量或编号、空间尺寸、编码方式、色散元件与标定/原型验证；"
+    "非光学/光谱课题切勿猜测或填写光学专属字段）。其中 "
     "spectral_range、scenes、acquisition、calibration、prototype_validation、coding_mode、"
-    "dispersive_element 必须从 evidence_quote 原文逐字抽取，原文没写就留空，"
-    "不要根据数据集名或上下文推测。条件是数值可比性的前提，原文没写就留空，不要推测。"
+    "dispersive_element 仅在来源原文明确给出时从 evidence_quote 逐字抽取，"
+    "原文没写或非该领域一律留空，不要根据数据集名或上下文推测。"
+    "条件是数值可比性的前提，原文没写就留空，不要推测。"
     "纯定性的发现不填 quantity 与 conditions。"
     "只输出抽取内容，省略没有信息的可选字段；不得生成 verification 或来源核验状态。"
     "首次抽取只填 findings、repairs 留空；收到带候选编号的定向修复要求时只填 repairs、"
@@ -457,6 +460,65 @@ class Researcher:
             },
         )
         return result
+
+
+def _extract_card_spec(entry: Any) -> tuple[str, str] | None:
+    if isinstance(entry, dict):
+        if entry.get("enabled", True) is False:
+            return None
+        if entry.get("behavior", "research") != "research":
+            return None
+        prompt = str(entry.get("system_prompt") or "").strip()
+        mode = str(entry.get("prompt_mode") or "append")
+    else:
+        if getattr(entry, "enabled", True) is False:
+            return None
+        if getattr(entry, "behavior", "research") != "research":
+            return None
+        prompt = str(getattr(entry, "system_prompt", "") or "").strip()
+        mode = str(getattr(entry, "prompt_mode", "append") or "append")
+    if not prompt:
+        return None
+    return prompt, (mode if mode in {"append", "replace"} else "append")
+
+
+def _resolve_researcher_card(bb: Blackboard, ctx: RunContext) -> tuple[str, str] | None:
+    runtime = getattr(getattr(ctx, "_llm_resolver", None), "__self__", None)
+    cards = getattr(runtime, "_cards", None)
+    if isinstance(cards, dict) and "researcher" in cards:
+        spec = _extract_card_spec(cards["researcher"])
+        if spec is not None:
+            return spec
+    snapshot = bb.scratch.get("_catalog_runtime")
+    if isinstance(snapshot, dict):
+        raw_cards = snapshot.get("cards")
+        if isinstance(raw_cards, list):
+            for item in raw_cards:
+                name = item.get("name") if isinstance(item, dict) else getattr(item, "name", None)
+                if name == "researcher":
+                    spec = _extract_card_spec(item)
+                    if spec is not None:
+                        return spec
+    role_cards = bb.scratch.get("role_cards")
+    if isinstance(role_cards, dict) and "researcher" in role_cards:
+        spec = _extract_card_spec(role_cards["researcher"])
+        if spec is not None:
+            return spec
+    return None
+
+
+def apply_researcher_role_card(
+    researcher: Researcher, bb: Blackboard, ctx: RunContext
+) -> Researcher:
+    """Apply an active custom `researcher` role-card prompt overlay safely."""
+    spec = _resolve_researcher_card(bb, ctx)
+    if spec is None:
+        return researcher
+    custom_prompt, prompt_mode = spec
+    from ..prompting import role_prompt_parts
+
+    researcher.system = role_prompt_parts("research", custom_prompt, prompt_mode)["role_prompt"]
+    return researcher
 
 
 def source_context(sources: list[Source]) -> str:

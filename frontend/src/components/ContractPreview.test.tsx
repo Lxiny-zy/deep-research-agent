@@ -123,3 +123,43 @@ describe('ContractPreview dataset source', () => {
     expect(screen.getByText('超过 1000000 字符上限')).toBeInTheDocument()
   })
 })
+
+const TOPIC_TEMPLATE = {
+  key: 'litReview',
+  title: '文献综述',
+  input_kind: 'topic',
+} as TaskTemplate
+
+describe('ContractPreview closed-corpus topic guard', () => {
+  it('warns when strategy is none and neither attachments nor paper links are provided', () => {
+    render(
+      <ContractPreview
+        template={TOPIC_TEMPLATE}
+        contract={contract({ template: 'litReview', papers: [] })}
+        loading={false}
+        error={null}
+        attachmentCount={0}
+        strategy="none"
+      />,
+    )
+    expect(
+      screen.getByText(
+        '请上传至少一份文献附件或在输入框中粘贴有效链接，否则无法开始仅指定材料任务',
+      ),
+    ).toBeInTheDocument()
+  })
+
+  it('acknowledges uploaded attachments when strategy is none', () => {
+    render(
+      <ContractPreview
+        template={TOPIC_TEMPLATE}
+        contract={contract({ template: 'litReview', papers: [] })}
+        loading={false}
+        error={null}
+        attachmentCount={1}
+        strategy="none"
+      />,
+    )
+    expect(screen.getByText('使用上传的 1 个文件，不做开放检索')).toBeInTheDocument()
+  })
+})

@@ -266,10 +266,34 @@ it('reports a finished run with flagged items as complete, with revision as an o
 
   expect(screen.getByRole('heading', { name: '完成（附 2 项待核）' })).toBeInTheDocument()
   expect(screen.getByText(/正式文件已生成/)).toBeInTheDocument()
+  expect(screen.getByText(/另建新任务进行/)).toBeInTheDocument()
   const revise = screen.getByRole('button', { name: '修订待核段落' })
   expect(revise).toHaveClass('btn-secondary')
   fireEvent.click(revise)
   expect(onRevise).toHaveBeenCalledWith('rewrite')
+})
+
+it('offers research continuation alongside rewrite on a finished run with flagged items', () => {
+  const onRevise = vi.fn()
+  render(
+    <RunNextStep
+      status="done"
+      issues={[]}
+      flagged={['缺少对比实验的独立来源证据']}
+      registry={registry({
+        status: 'warn',
+        content_revision: offer,
+        research_continuation: offer,
+      })}
+      onRevise={onRevise}
+    />,
+  )
+
+  expect(screen.getByRole('button', { name: '修订待核段落' })).toBeInTheDocument()
+  const cont = screen.getByRole('button', { name: /补充研究/ })
+  expect(cont).toHaveClass('btn-secondary')
+  fireEvent.click(cont)
+  expect(onRevise).toHaveBeenCalledWith('research')
 })
 
 it('stays out of the way when there is nothing to act on', () => {

@@ -28,6 +28,7 @@ const FORMAT_LABEL: Record<DeliverableFormat, string> = {
   mindmap: '导图',
   xlsx: 'Excel',
   zip: 'ZIP',
+  json: 'JSON 数据',
 }
 
 const TEMPLATE_ICONS = new Set<AppIconName>([

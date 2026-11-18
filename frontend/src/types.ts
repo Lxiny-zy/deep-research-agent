@@ -822,7 +822,16 @@ export type TemplateKey =
   | 'slides'
   | 'mindmap'
 
-export type DeliverableFormat = 'md' | 'docx' | 'pdf' | 'html' | 'pptx' | 'mindmap' | 'xlsx' | 'zip'
+export type DeliverableFormat =
+  | 'md'
+  | 'docx'
+  | 'pdf'
+  | 'html'
+  | 'pptx'
+  | 'mindmap'
+  | 'xlsx'
+  | 'zip'
+  | 'json'
 
 export interface TemplateSection {
   key: string
@@ -961,6 +970,8 @@ export interface GateResult {
   issues: string[]
   metrics: Record<string, unknown>
   blocking_issues?: string[] | null
+  flagged?: string[] | null
+  unverified?: string[] | null
   advisories?: string[]
 }
 
@@ -1004,6 +1015,7 @@ export interface DeliverableRegistry {
 
 export interface RunTemplateInfo {
   revision_source?: { parent_run_id: string; source_version: string } | null
+  continuation_source?: { parent_run_id: string; [key: string]: unknown } | null
   derived_source?: { parent_run_id: string; from_template: TemplateKey; template: DerivedTemplate } | null
   template: TaskTemplate
   contract: TaskContract | null

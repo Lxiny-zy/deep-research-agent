@@ -76,7 +76,8 @@ async def create_render_operation(
 
 @router.get("/runs/{run_id}/render-operations")
 async def find_render_operation(
-    run_id: str, request: Request,
+    run_id: str,
+    request: Request,
     request_id: str = Query(min_length=8, max_length=64, pattern=r"^[A-Za-z0-9_-]+$"),
 ) -> dict[str, Any]:
     from ..render_service import service_for
@@ -89,9 +90,13 @@ async def find_render_operation(
     try:
         alias = await run_blocking(operation_alias, detail, service.root, request_id)
     except (ArtifactError, ValueError) as exc:
-        raise HTTPException(409, {
-            "code": "delivery_integrity", "message": "渲染回执校验失败",
-        }) from exc
+        raise HTTPException(
+            409,
+            {
+                "code": "delivery_integrity",
+                "message": "渲染回执校验失败",
+            },
+        ) from exc
     job = await service.queue.by_key(alias["key"]) if alias else None
     if job is None:
         raise HTTPException(404, "渲染操作不存在")
@@ -101,9 +106,12 @@ async def find_render_operation(
 
 @router.get("/runs/{run_id}/render-operations/{operation_id}")
 async def get_render_operation(
-    run_id: str, operation_id: str, request: Request,
-    request_id: str | None = Query(default=None, min_length=8, max_length=64,
-                                   pattern=r"^[A-Za-z0-9_-]+$"),
+    run_id: str,
+    operation_id: str,
+    request: Request,
+    request_id: str | None = Query(
+        default=None, min_length=8, max_length=64, pattern=r"^[A-Za-z0-9_-]+$"
+    ),
 ) -> dict[str, Any]:
     from .render_operations import operation_alias, owned_job, receipt
 
@@ -120,18 +128,20 @@ async def get_render_operation(
                 operation_alias, detail, request.app.state.settings.artifact_root, request_id
             )
         except (ArtifactError, ValueError) as exc:
-            raise HTTPException(409, {
-                "code": "delivery_integrity", "message": "渲染回执校验失败",
-            }) from exc
+            raise HTTPException(
+                409,
+                {
+                    "code": "delivery_integrity",
+                    "message": "渲染回执校验失败",
+                },
+            ) from exc
         if alias is None or alias["key"] != job.key:
             raise HTTPException(404, "渲染操作不存在")
     return receipt(job, alias["specification"] if alias else None)
 
 
 @router.get("/runs/{run_id}/render-operations/{operation_id}/result")
-async def get_render_operation_result(
-    run_id: str, operation_id: str, request: Request
-) -> Response:
+async def get_render_operation_result(run_id: str, operation_id: str, request: Request) -> Response:
     import hashlib
 
     from .. import render_tasks
@@ -153,11 +163,14 @@ async def get_render_operation_result(
         ) from exc
     fmt = job.payload["format"]
     mime, suffix = {
-        "md": ("text/markdown", ".md"), "csv": ("text/csv", ".csv"),
+        "md": ("text/markdown", ".md"),
+        "csv": ("text/csv", ".csv"),
         "xlsx": ("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", ".xlsx"),
-        "tex": ("application/x-tex", ".tex"), "bib": ("application/x-bibtex", ".bib"),
+        "tex": ("application/x-tex", ".tex"),
+        "bib": ("application/x-bibtex", ".bib"),
         "bundle": ("application/zip", "-bundle.zip"),
-        "pdf": ("application/pdf", ".pdf"), "paper-pdf": ("application/pdf", "-paper.pdf"),
+        "pdf": ("application/pdf", ".pdf"),
+        "paper-pdf": ("application/pdf", "-paper.pdf"),
     }[fmt]
     if fmt == "csv" and content:
         content = "\ufeff" + content
@@ -343,7 +356,8 @@ async def _stored_bundle(
 
 @router.get("/runs/{run_id}/deliverables")
 async def get_deliverables(
-    run_id: str, request: Request,
+    run_id: str,
+    request: Request,
     version: str | None = Query(None, pattern=r"^[0-9a-f]{64}$"),
 ) -> dict[str, Any]:
     """交付登记：每个交付物的格式、角色、大小、哈希与验收结论，外加每道门的结果。"""
@@ -356,9 +370,7 @@ async def get_deliverables(
         from .completion import synchronize_completion
 
         try:
-            await synchronize_completion(
-                request.app.state.repo, run_id, request.app.state.settings
-            )
+            await synchronize_completion(request.app.state.repo, run_id, request.app.state.settings)
         except (ArtifactError, ValueError):
             # A concurrent corruption/new publication cannot promote the run
             # to done, but it must not hide other independently verified files.
@@ -403,9 +415,10 @@ async def revise_content(
     if detail is None:
         raise HTTPException(404, "run not found")
     key = digest(["content-revision", principal.id, body.request_id])
-    request_hash = digest([principal.id, run_id, body.source_version] + (
-        [body.mode] if body.mode != "rewrite" else []
-    ))
+    request_hash = digest(
+        [principal.id, run_id, body.source_version]
+        + ([body.mode] if body.mode != "rewrite" else [])
+    )
     try:
         existing = await repo.find_run_once(key, request_hash)
     except IdempotencyConflictError as exc:
@@ -588,7 +601,8 @@ async def download_deliverable(
 
 @router.get("/runs/{run_id}/deliverables.zip")
 async def download_delivery_bundle(
-    run_id: str, request: Request,
+    run_id: str,
+    request: Request,
     version: str | None = Query(None, pattern=r"^[0-9a-f]{64}$"),
 ) -> Response:
     """A complete package requires every committed member to verify."""
@@ -613,12 +627,16 @@ async def download_delivery_bundle(
         return output.getvalue()
 
     data = await run_blocking(archive_bytes)
-    return Response(data, media_type="application/zip", headers={
-        "Content-Disposition": f'attachment; filename="delivery-{run_id}.zip"',
-        "Cache-Control": "private, no-store",
-        "X-Content-Version": bundle.content_version,
-        "X-Content-SHA256": hashlib.sha256(data).hexdigest(),
-    })
+    return Response(
+        data,
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": f'attachment; filename="delivery-{run_id}.zip"',
+            "Cache-Control": "private, no-store",
+            "X-Content-Version": bundle.content_version,
+            "X-Content-SHA256": hashlib.sha256(data).hexdigest(),
+        },
+    )
 
 
 @router.get("/runs/{run_id}/workspace")
@@ -769,6 +787,9 @@ async def get_run_template(run_id: str, request: Request) -> dict[str, Any]:
         "intake": intake if isinstance(intake, dict) else None,
         "revision_source": scratch.get("content_revision") if isinstance(scratch, dict) else None,
         "derived_source": scratch.get("derived_from") if isinstance(scratch, dict) else None,
+        "continuation_source": (
+            scratch.get("research_continuation") if isinstance(scratch, dict) else None
+        ),
     }
 
 

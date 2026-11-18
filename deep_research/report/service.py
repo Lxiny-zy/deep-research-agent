@@ -17,6 +17,10 @@ class ReportNotFoundError(LookupError):
 
 
 def requires_corroboration(detail: RunDetail) -> bool:
+    from ..workbench.publish import resolve_template
+
+    if resolve_template(detail).input_kind == "paper":
+        return False
     if detail.manifest is not None and "require_corroboration" in detail.manifest.settings:
         return detail.manifest.settings.get("require_corroboration") is True
     execution = detail.orchestration
@@ -53,12 +57,20 @@ class ReportService:
         reading_limits = await run_blocking(collect_reading_limits, detail.sources, detail.results)
         from ..workbench.presentation_notes import append_presentation
 
-        displayed_markdown = await run_blocking(
-            append_presentation, detail.report.markdown, detail
-        ) if detail.report is not None else ""
-        displayed_report = detail.report.model_copy(update={
-            "markdown": append_reading_limits(displayed_markdown, reading_limits),
-        }) if detail.report is not None else None
+        displayed_markdown = (
+            await run_blocking(append_presentation, detail.report.markdown, detail)
+            if detail.report is not None
+            else ""
+        )
+        displayed_report = (
+            detail.report.model_copy(
+                update={
+                    "markdown": append_reading_limits(displayed_markdown, reading_limits),
+                }
+            )
+            if detail.report is not None
+            else None
+        )
         document = await run_blocking(
             self.assembler,
             displayed_report,
@@ -108,11 +120,16 @@ class ReportService:
                 displayed_body = body_text(document.bibliography.source_body)
                 # The source report remains the only audited body. Only our
                 # exact append-only, citation-free record display may follow it.
-                suffix = displayed_body[len(original_body):] if displayed_body.startswith(
-                    original_body
-                ) else None
+                suffix = (
+                    displayed_body[len(original_body) :]
+                    if displayed_body.startswith(original_body)
+                    else None
+                )
                 bind_review(
-                    document.bibliography, checker, detail.report.markdown, record,
+                    document.bibliography,
+                    checker,
+                    detail.report.markdown,
+                    record,
                     trusted_display_suffix=suffix,
                 )
             if checker is not None and record is not None:

@@ -1,6 +1,6 @@
 import { AppIcon } from './AppIcon'
 import { formatLabel } from '../lib/workbench'
-import type { DatasetSheetProfile, TaskContract, TaskTemplate } from '../types'
+import type { DatasetSheetProfile, StrategyKey, TaskContract, TaskTemplate } from '../types'
 
 interface Props {
   template: TaskTemplate
@@ -18,6 +18,8 @@ interface Props {
   demoData?: boolean
   /** 已解析完成、会随任务提交的附件数 */
   attachmentCount?: number
+  /** 当前选择的检索策略；仅指定材料（none）且无任何输入时给出明确警示 */
+  strategy?: StrategyKey | null
 }
 
 /**
@@ -32,9 +34,12 @@ export default function ContractPreview({
   uploadedDataset,
   demoData = false,
   attachmentCount = 0,
+  strategy,
 }: Props) {
   const needsPaper = template.input_kind === 'paper'
   const needsData = template.input_kind === 'dataset'
+  const effectiveStrategy = strategy ?? contract?.strategy
+  const needsProvidedMaterial = !needsPaper && !needsData && effectiveStrategy === 'none'
   return (
     <section
       className="contract-whisper contract"
@@ -121,6 +126,30 @@ export default function ContractPreview({
                   <span className="contract-warning">
                     <AppIcon name="alert" size={13} aria-hidden="true" />
                     还没有数据：请上传 CSV / TSV / XLSX 或粘贴表格；也可勾选示例数据演示
+                  </span>
+                )}
+              </dd>
+            </div>
+          )}
+          {needsProvidedMaterial && (
+            <div className="contract-row">
+              <dt>指定材料</dt>
+              <dd>
+                {contract.papers.length ? (
+                  <ul className="contract-list">
+                    {contract.papers.map((paper) => (
+                      <li key={paper.url}>
+                        <span className="contract-tag">{paper.kind}</span>
+                        <span>{paper.value}</span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : attachmentCount > 0 ? (
+                  `使用上传的 ${attachmentCount} 个文件，不做开放检索`
+                ) : (
+                  <span className="contract-warning">
+                    <AppIcon name="alert" size={13} aria-hidden="true" />
+                    请上传至少一份文献附件或在输入框中粘贴有效链接，否则无法开始仅指定材料任务
                   </span>
                 )}
               </dd>

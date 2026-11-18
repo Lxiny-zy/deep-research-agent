@@ -30,10 +30,14 @@ const labels: Record<string, string> = {
   critical: '关键问题',
   major: '主要问题',
   minor: '一般问题',
+  general: '一般问题',
+  expression: '表述问题',
+  question: '质询问题',
+  suggestion: '修改建议',
   strength: '优点',
   weakness: '不足',
-  comment: '建议',
-  recommendation: '总体意见',
+  comment: '评注',
+  recommendation: '总体建议',
 }
 const label = (value?: string | null) => (value ? labels[value] || value : '未知')
 const errorText = (value: unknown) =>

@@ -235,3 +235,48 @@ def test_renderer_does_not_mark_files_failed_for_style_advice_in_strict_mode(set
     rendered.input_version = value.input_version
     record = assess_completion(detail, rendered)
     assert record["status"] == "done" and message in record["advisories"]
+
+
+@pytest.mark.asyncio
+async def test_advisory_status_slide_shortfall_and_continuation_provenance(settings):
+    from types import SimpleNamespace
+
+    from deep_research.persistence.memory_repository import InMemoryRepository
+    from deep_research.workbench.api import get_run_template
+    from deep_research.workbench.gate_classification import classify_gates
+    from deep_research.workbench.gates import structure_gate
+    from deep_research.workbench.scholarly import check_register
+
+    findings = check_register("该方法不仅提升了重建精度，而且降低了参数开销。", QualityPolicy())
+    paired = [item for item in findings if item.code == "paired-frame"]
+    assert paired and all(item.severity == "warning" for item in paired)
+
+    scholarly = GateResult(
+        "scholarly",
+        "warn",
+        ["成对套话"],
+        {"findings": [{"code": "paired-frame", "message": "成对套话"}]},
+    )
+    classify_gates([scholarly])
+    assert scholarly.status == "pass"
+    assert scholarly.advisories == ["成对套话"]
+
+    slides_template = get_template("slides")
+    assert slides_template is not None
+    slide_gate = structure_gate("# Deck", slides_template, {"deck": {"slides": [{}, {}, {}]}})
+    assert slide_gate.status == "warn"
+    assert slide_gate.issues == ["内容页 3 页，少于大纲 7 页"]
+
+    repo = InMemoryRepository()
+    exec_record = execution(settings)
+    exec_record.checkpoint["scratch"]["research_continuation"] = {
+        "source_run_id": "run-origin-1",
+        "reason": "补检索",
+    }
+    run_id = await repo.create_run("Q", execution=exec_record)
+    req = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(repo=repo)))
+    payload = await get_run_template(run_id, req)  # type: ignore[arg-type]
+    assert payload["continuation_source"] == {
+        "source_run_id": "run-origin-1",
+        "reason": "补检索",
+    }

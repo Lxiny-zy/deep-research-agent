@@ -13,6 +13,19 @@ const EMPTY_CITATIONS: string[] = []
 const EMPTY_EVIDENCE: QaEvidence[] = []
 const REMARK_PLUGINS = [remarkGfm, ...mathRemarkPlugins, remarkCitations]
 
+function safeHref(raw: string | null | undefined): string | null {
+  const trimmed = raw?.trim()
+  if (!trimmed || !/^https?:\/\//i.test(trimmed)) return null
+  try {
+    const parsed = new URL(trimmed)
+    const host = parsed.hostname.toLowerCase()
+    if (host === 'workspace.invalid' || host.endsWith('.invalid')) return null
+    return trimmed
+  } catch {
+    return null
+  }
+}
+
 interface CitationContextValue {
   citations: string[]
   evidence: QaEvidence[]
@@ -47,12 +60,15 @@ const components: Components = {
     const { citations, evidence, onLocate, streaming, binding, referenceOnly } = useContext(CitationContext)
     const [choosing, setChoosing] = useState(false)
     useEffect(() => setChoosing(false), [href])
-    if (!href?.startsWith(CITE_HREF_PREFIX))
+    if (!href?.startsWith(CITE_HREF_PREFIX)) {
+      const external = safeHref(href)
+      if (!external) return <span>{children}</span>
       return (
-        <a href={href} target="_blank" rel="noopener noreferrer">
+        <a href={external} target="_blank" rel="noopener noreferrer">
           {children}
         </a>
       )
+    }
     const occurrence = citationOccurrence(href, binding)
     const locations = occurrence?.locations ?? citationLocations(href)
     const number = locations[0]
@@ -139,7 +155,21 @@ const components: Components = {
         </>
       )
     }
-    if (!/^https?:\/\//i.test(url) || url.startsWith('https://workspace.invalid/')) {
+    const externalHref = safeHref(url)
+    if (!externalHref && onLocate && source) {
+      return (
+        <button
+          type="button"
+          className="qa-inline-cite"
+          aria-label={`定位引用 ${number}：${label}`}
+          title={`${origin} · ${label}`}
+          onClick={() => onLocate(source)}
+        >
+          {children}
+        </button>
+      )
+    }
+    if (!externalHref) {
       return (
         <span
           className="qa-inline-cite is-unavailable"
@@ -153,7 +183,7 @@ const components: Components = {
     return (
       <a
         className="qa-inline-cite"
-        href={url}
+        href={externalHref}
         target="_blank"
         rel="noopener noreferrer"
         aria-label={`查看引用 ${number}：${label}`}
