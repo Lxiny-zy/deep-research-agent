@@ -571,11 +571,15 @@ describe('RunPage database synchronization', () => {
     expect(screen.getByTestId('status')).toHaveTextContent('needs_review')
     expect(screen.getByTestId('report-markdown')).toHaveTextContent('待复核正文')
     expect(screen.getByTestId('report-markdown')).toHaveAttribute('data-live', 'false')
-    expect(screen.getByRole('list', { name: '待复核问题' })).toHaveTextContent('必需 PDF 生成失败')
-    expect(screen.getByRole('list', { name: '待复核问题' }).children).toHaveLength(3)
-    expect(screen.getByText('展开其余 1 项问题')).toBeInTheDocument()
+    // 「下一步」是页面上唯一的修订入口：问题与操作在同一处，交付面板不再重复按钮。
+    expect(screen.getByRole('heading', { name: '还有 4 项需要处理' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /^待处理/ }))
+    expect(screen.getByRole('list', { name: '待处理：4 项' })).toHaveTextContent('必需 PDF 生成失败')
+    expect(screen.getByRole('list', { name: '待处理：4 项' }).children).toHaveLength(3)
+    expect(screen.getByText('展开其余 1 项')).toBeInTheDocument()
     expect(screen.getByText('表格需要修订').closest('details')).not.toHaveAttribute('open')
-    expect(screen.getByRole('button', { name: '继续修订内容' })).toBeEnabled()
+    expect(screen.getAllByRole('button', { name: /修订/ })).toHaveLength(1)
+    expect(screen.getByRole('button', { name: '修订正文（4 项）' })).toBeEnabled()
     expect(screen.queryByRole('button', { name: '恢复运行' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: '继续追问' })).toBeEnabled()
     expect(screen.queryByRole('button', { name: '取消运行' })).not.toBeInTheDocument()
@@ -618,7 +622,8 @@ describe('RunPage database synchronization', () => {
 
       expect(screen.getByTestId('status')).toHaveTextContent('needs_review')
       expect(screen.getByTestId('report-markdown')).toHaveTextContent('已保存的报告')
-      expect(screen.getByRole('list', { name: '待复核问题' })).toHaveTextContent(
+      fireEvent.click(screen.getByRole('button', { name: /^待处理/ }))
+      expect(screen.getByRole('list', { name: '待处理：1 项' })).toHaveTextContent(
         '已持久化的版面问题',
       )
       expect(screen.queryByText('过时的引用问题')).not.toBeInTheDocument()
@@ -648,9 +653,10 @@ describe('RunPage database synchronization', () => {
     renderRunPage()
 
     expect(screen.getByTestId('status')).toHaveTextContent('done')
-    expect(screen.getByText(/完成（附 2 项待核）/)).toBeInTheDocument()
-    expect(screen.getByRole('list', { name: '待核事项' })).toHaveTextContent('缺少章节：局限')
-    expect(screen.queryByRole('list', { name: '待复核问题' })).not.toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: '完成（附 2 项待核）' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /^待处理/ }))
+    expect(screen.getByRole('list', { name: '待处理：2 项' })).toHaveTextContent('缺少章节：局限')
+    expect(screen.queryByText(/未通过验收/)).not.toBeInTheDocument()
   })
 
   it('lets a persisted terminal status override a stale live stream', () => {
@@ -683,6 +689,50 @@ describe('RunPage database synchronization', () => {
     expect(report).not.toHaveClass('is-streaming')
     expect(screen.getByTestId('report-markdown')).toHaveTextContent('complete')
     expect(screen.queryByRole('group', { name: '报告阅读布局' })).not.toBeInTheDocument()
+  })
+
+  it('renders DeepSeek-style CoT only while live and skips reasoning replay once persisted', () => {
+    useResearchStreamMock.mockReturnValue({
+      ...makeStream('streaming', '# live draft'),
+      events: [
+        {
+          stage: 'LLM',
+          type: 'info',
+          message: '',
+          elapsed: 1,
+          data: { call_id: 'c1', model: 'm1', reasoning_delta: '直播阶段思考内容' },
+        },
+      ],
+    })
+    useRunDetailMock.mockReturnValue({
+      data: makeDetail('running'),
+      isError: false,
+      error: null,
+      refetch: vi.fn(),
+    } as unknown as ReturnType<typeof useRunDetail>)
+
+    const { container, rerender } = renderRunPage()
+    expect(useResearchStreamMock).toHaveBeenLastCalledWith('run-1', 0, { skipReasoning: false })
+    expect(container.querySelector('.deepseek-cot')).not.toBeNull()
+    expect(screen.getByText('思考中')).toBeInTheDocument()
+    expect(screen.getByText('直播阶段思考内容')).toBeInTheDocument()
+
+    useRunDetailMock.mockReturnValue({
+      data: makeDetail('done', '已落库报告'),
+      isError: false,
+      error: null,
+      refetch: vi.fn(),
+    } as unknown as ReturnType<typeof useRunDetail>)
+    rerender(
+      <MemoryRouter initialEntries={['/runs/run-1']}>
+        <Routes>
+          <Route path="/runs/:id" element={<RunPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    expect(useResearchStreamMock).toHaveBeenLastCalledWith('run-1', 0, { skipReasoning: true })
+    expect(container.querySelector('.model-reasoning-panel')).toBeNull()
+    expect(screen.queryByText('直播阶段思考内容')).not.toBeInTheDocument()
   })
 })
 

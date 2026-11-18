@@ -10,15 +10,8 @@ const ACTION: Record<WorkflowAction, string> = {
   security: '处理安全问题', review: '继续核验', none: '无需操作',
 }
 
-export default function WorkflowStatePanel({
-  state,
-  onAction,
-  busy = false,
-}: {
-  state?: WorkflowState | null
-  onAction?: (action: WorkflowAction) => void
-  busy?: boolean
-}) {
+/** 只呈现阶段进度；要做什么操作统一在任务页顶部的「下一步」里。 */
+export default function WorkflowStatePanel({ state }: { state?: WorkflowState | null }) {
   if (!state) return null
   return (
     <section className="panel workflow-state-panel" aria-labelledby="workflow-state-title">
@@ -50,17 +43,6 @@ export default function WorkflowStatePanel({
           </div>
         ))}
       </div>
-      {state.issue_total > 0 && (
-        <div className="workflow-state-foot">
-          <p className="workflow-state-hint">当前有 {state.issue_total} 项待处理，问题已按补证据、修订正文、格式和安全类型分流。</p>
-          {['rewrite', 'retrieve', 'read'].includes(state.next_action) && onAction && (
-            <button type="button" className="btn btn-primary btn-sm" onClick={() => onAction(state.next_action)} disabled={busy}>
-              <AppIcon name="edit" size={13} aria-hidden="true" />
-              {busy ? '正在创建后续任务…' : state.next_action === 'rewrite' ? '继续修订正文' : '继续补充研究'}
-            </button>
-          )}
-        </div>
-      )}
     </section>
   )
 }

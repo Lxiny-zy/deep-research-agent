@@ -39,6 +39,76 @@ def item(key, quote, citation=1, statement=""):
     )
 
 
+@pytest.mark.parametrize("wrong", [False, True])
+async def test_cited_coordinated_list_anchors_each_assertion_separately(wrong):
+    text = "CASSI 退化模型、MAP/HQS 推导、参数估计器结构与迭代方案均有明确描述 [1]。"
+    evidence = [
+        item("model", "Beta uses another measurement model." if wrong
+             else "CASSI measurement model."),
+        item("derivation", "MAP uses HQS to split the two subproblems."),
+        item("structure", r"It consists of $conv1\times1$ and three fully connected layers."),
+        item("iteration", r"$(\alpha,\beta)=\mathcal{E}(y,\Phi)$ defines the iteration."),
+    ]
+    reviewer = SupportReviewer(SelectedJudge([e["id"] for e in evidence]), evidence, 50000)
+    decision = (await reviewer.review([SupportUnit("u", text, citations=[1])]))[0]
+    assert (decision.verdict == "supported") == (not wrong)
+
+
+@pytest.mark.parametrize("value", [90, 91])
+async def test_coordinated_list_does_not_lend_numbers_between_named_methods(value):
+    text = f"Alpha 得分为95、Beta 得分为{value}、两者的训练结构均有记录 [1]。"
+    evidence = [item("a", "Alpha score 95."), item("b", "Beta score 90."),
+                item("structure", "The training uses two layers.")]
+    reviewer = SupportReviewer(SelectedJudge([e["id"] for e in evidence]), evidence, 50000)
+    decision = (await reviewer.review([SupportUnit("u", text, citations=[1])]))[0]
+    assert (decision.verdict == "supported") == (value == 90)
+
+
+@pytest.mark.parametrize("verdict", ["supported", "unsupported"])
+@pytest.mark.parametrize("malformed_ids", [False, True])
+async def test_resolved_legacy_anchor_failure_requires_a_fresh_semantic_judgement(
+    verdict, malformed_ids,
+):
+    text = "CASSI 退化模型、MAP/HQS 推导、参数估计器结构均有明确描述 [1]。"
+    evidence = [item("model", "CASSI measurement model."),
+                item("derivation", "MAP uses HQS to split the two subproblems."),
+                item("structure", "The estimator consists of three fully connected layers.")]
+    original_reviewer = ProseReviewer(SelectedJudge([e["id"] for e in evidence]), evidence,
+                                     50000, source_version="frozen")
+    record = await original_reviewer.review(text)
+    assert record["status"] == "pass"
+    legacy = deepcopy(record)
+    legacy["status"] = "fail"
+    legacy["issues"] = ["旧逐句锚点规则未通过"]
+    legacy["decisions"][0].update(verdict="unsupported", evidence_ids=[], reason="旧锚点问题",
+        alignment_review={"status": "fail", "code": "selected_excerpt_missing_anchor",
+                          "selected_evidence_ids": [e["id"] for e in evidence]})
+    if malformed_ids:
+        legacy["decisions"][0]["alignment_review"]["selected_evidence_ids"] = [{"id": "model"}]
+    frozen = deepcopy(legacy)
+
+    class FreshJudge(SelectedJudge):
+        calls = 0
+
+        async def parse(self, system, user, schema, **kwargs):
+            self.calls += 1
+            result = await super().parse(system, user, schema, **kwargs)
+            for decision in result.decisions:
+                decision.verdict = verdict
+                if verdict == "unsupported":
+                    decision.evidence_ids = []
+                    decision.reason = "当前语义核验仍拒绝"
+            return result
+
+    judge = FreshJudge([e["id"] for e in evidence])
+    current = ProseReviewer(judge, evidence, 50000, source_version="frozen")
+    assert current.prime(text, legacy)
+    checked = await current.review(text)
+    assert judge.calls == (0 if malformed_ids else 1)
+    assert checked["decisions"][0]["verdict"] == ("unsupported" if malformed_ids else verdict)
+    assert legacy == frozen
+
+
 @pytest.mark.parametrize("text, evidence, selected", [
     ("Alpha 得分为 95 [1]。", [item("a", "Alpha score 90"), item("b", "Alpha score 95")], ["a"]),
     ("Alpha 得分为 95 [1]。", [item("a", "Alpha score 90", statement="Alpha 得分为95")], ["a"]),

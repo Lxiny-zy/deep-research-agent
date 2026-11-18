@@ -17,6 +17,44 @@ def progress(tmp_path, scope=None, **kwargs):
     )
 
 
+async def test_draft_from_before_quota_removal_is_reused(settings, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from deep_research.agents.base import Blackboard, RunContext
+    from deep_research.checkpoints import RUN_SETTINGS_KEY
+    from deep_research.observability import Tracer
+    from deep_research.workbench import quality
+    from deep_research.workbench.writing_progress import for_writer
+    from tests.fakes import FakeLLM, FakeSearch
+
+    historical = quality.QualityPolicy().model_dump()
+    historical.update(task_max_model_calls=5, qa_max_model_calls=16)
+    settings.quality = historical
+    bb = Blackboard(query="q", scratch={RUN_SETTINGS_KEY: {"quality": historical}})
+    ctx = RunContext(
+        llm=FakeLLM(), search_tool=FakeSearch(), tracer=Tracer(), settings=settings,
+        artifact_store=ArtifactStore(tmp_path), run_id="quota-removal",
+    )
+    writes = []
+
+    async def write(revision):
+        writes.append(revision)
+        return "Previously generated draft"
+
+    # The earlier policy included both quota fields in its serialized identity.
+    with monkeypatch.context() as old:
+        old.setattr(quality, "coerce_policy", lambda _: SimpleNamespace(
+            model_dump=lambda **_: historical,
+        ))
+        saved = for_writer(bb, ctx, "research_writer", "system")
+        await write_with_revisions(write, lambda _: Assessment(), max_revisions=0, progress=saved)
+    restored = for_writer(bb, ctx, "research_writer", "system")
+    body, _ = await write_with_revisions(
+        write, lambda _: Assessment(), max_revisions=0, progress=restored,
+    )
+    assert body == "Previously generated draft" and len(writes) == 1
+
+
 async def test_completed_draft_is_reused_after_interruption_during_review(tmp_path):
     writes = []
 

@@ -164,11 +164,11 @@ async def test_optional_search_uses_context_without_a_query_planning_model(setti
     assert result.source_evidence and not result.findings
 
 
-async def test_model_search_reserves_the_last_request_for_the_answer(settings):
+async def test_all_selected_search_backends_run_before_the_single_answer(settings):
     from deep_research.tools.composite import MultiBackendSearch
 
     tracer = Tracer()
-    budget = tracer.call_budget = ModelCallBudget(3)
+    budget = tracer.call_budget = ModelCallBudget()
     searched = []
 
     class Search(FakeSearch):
@@ -195,10 +195,10 @@ async def test_model_search_reserves_the_last_request_for_the_answer(settings):
         tracer=tracer, settings=settings,
     )
     result = await answer_question("查找相关方法", history=[], ctx=ctx, include_web=True)
-    assert searched == ["a", "b"] and budget.used == 3
+    assert searched == ["a", "b", "c"] and budget.used == 4
     assert tracer.call_budget is budget and len(model.prompts) == 1
     assert result.answer == ANSWER and not result.fallback
-    assert any(t["tool"] == "search_status" for t in result.thoughts)
+    assert not any(t["tool"] == "search_status" for t in result.thoughts)
 
 
 async def _wire_setup(reader_client, monkeypatch, *, failures=0):
@@ -269,8 +269,8 @@ async def test_default_http_paper_question_one_wire_request_and_reconnect_reuses
         message = conversation.json()["messages"][-1]
         assert message["answer"] == ANSWER and message["status"] == "done"
         assert message["request_payload"]["answer_mode"] == "direct"
-        budget = next(t for t in message["thoughts"] if t["tool"] == "model_budget")
-        assert budget["used"] == 1 and budget["limit"] == 2
+        budget = next(t for t in message["thoughts"] if t["tool"] == "model_requests")
+        assert budget["used"] == 1 and "limit" not in budget
         calls = [t["call"] for t in message["thoughts"] if t["tool"] == "model_call"]
         assert len(calls) == 1 and calls[0]["role"] == "synthesizer"
         assert not message["revision"]["available"]
@@ -279,19 +279,19 @@ async def test_default_http_paper_question_one_wire_request_and_reconnect_reuses
             await model.aclose()
 
 
-async def test_default_paper_question_has_a_hard_two_wire_request_ceiling(
+async def test_default_paper_question_uses_transport_retries_without_a_turn_quota(
     reader_client, monkeypatch,
 ):
-    client, cid, requests, models = await _wire_setup(reader_client, monkeypatch, failures=100)
+    client, cid, requests, models = await _wire_setup(reader_client, monkeypatch, failures=2)
     try:
         response = await client.post(
             f"/api/qa/conversations/{cid}/messages", headers=_headers(ALICE),
             json={"query": "按照最好的创新点分析原理", "request_id": "direct-retry-budget"},
         )
         assert response.status_code == 201, response.text
-        assert len(requests) == 2
-        assert response.json()["status"] == "fallback"
-        assert "调用上限" in response.json()["answer"]
+        assert len(requests) == 3
+        assert response.json()["status"] == "done"
+        assert response.json()["answer"] == ANSWER
     finally:
         for model in models:
             await model.aclose()

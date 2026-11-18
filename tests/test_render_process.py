@@ -106,6 +106,15 @@ async def test_real_child_failure_releases_slots_and_never_publishes(tmp_path, m
 
 async def test_absolute_deadline_also_kills_a_busy_renderer(tmp_path, monkeypatch):
     service, _, job, claimed = await setup(tmp_path, monkeypatch, "cpu")
+    # This test needs a busy child, independent of document-library import time.
+    # Read the parent's request first so assignment to its process job precedes CPU work.
+    child = (
+        "import os,sys; from pathlib import Path; sys.stdin.readline(); "
+        "Path(sys.argv[1]).write_text(str(os.getpid())); exec('while True:\\n    pass')"
+    )
+    monkeypatch.setattr(RenderProcess, "command", lambda _: [
+        sys.executable, "-c", child, str(tmp_path / "entered.txt"),
+    ])
     service.progress_timeout = 100
     service.execution_timeout = 3
     await service._execute(claimed)

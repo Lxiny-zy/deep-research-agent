@@ -14,6 +14,7 @@ interface Props {
   disabled?: boolean
   full?: boolean
   error?: string | null
+  hint?: string
   onImageRegionsChange?: (key: string, regions: PdfImageRegion[]) => void
 }
 
@@ -35,8 +36,9 @@ function kindLabel(item: AttachmentItem): string {
 }
 
 /**
- * 任务附件区：拖放或点击上传，逐个显示解析状态（解析中 / 已就绪 + 片段数 / 失败原因）。
- * 模型会在检索前先阅读这些文件，结论同样经过逐字核验并在报告中标注文件与位置。
+ * 创作舱内嵌轻盈附件条（Inline Monolith Attachment Bar）：
+ * 空态仅为一行轻巧胶囊触发器（告别笨重虚线大框），支持直接拖拽文献进入创作舱；
+ * 已上传文件渲染为通透玻璃标本签，保留解析进度与 PDF 图像区域框选入口。
  */
 export default function AttachmentDropzone({
   items,
@@ -45,6 +47,7 @@ export default function AttachmentDropzone({
   disabled,
   full,
   error,
+  hint,
   onImageRegionsChange,
 }: Props) {
   const inputId = useId()
@@ -59,37 +62,32 @@ export default function AttachmentDropzone({
 
   function onDrop(event: DragEvent<HTMLDivElement>) {
     event.preventDefault()
+    event.stopPropagation()
     setDragging(false)
     if (disabled || full) return
     if (event.dataTransfer.files.length) onAdd(event.dataTransfer.files)
   }
 
+  const defaultHint = `支持拖拽 PDF、Word、PPT、Excel、MD、CSV · 单个 ${DOCUMENT_LIMIT_LABEL} 内（最多 ${MAX_ATTACHMENTS} 个）`
+
   return (
-    <div className="attach">
+    <div
+      className={`attach${dragging ? ' is-dragging' : ''}`}
+      onDragOver={(event) => {
+        event.preventDefault()
+        if (!disabled && !full) setDragging(true)
+      }}
+      onDragLeave={() => setDragging(false)}
+      onDrop={onDrop}
+    >
       <div
-        className={`attach-zone${dragging ? ' is-dragging' : ''}${disabled || full ? ' is-disabled' : ''}`}
-        onDragOver={(event) => {
-          event.preventDefault()
-          if (!disabled && !full) setDragging(true)
-        }}
-        onDragLeave={() => setDragging(false)}
-        onDrop={onDrop}
+        className={`attach-zone attach-inline${dragging ? ' is-dragging' : ''}${disabled || full ? ' is-disabled' : ''}`}
       >
-        <span className="attach-zone-icon" aria-hidden="true">
-          <AppIcon name="download" size={18} className="attach-zone-arrow" />
-        </span>
-        <span className="attach-zone-copy">
-          <strong>
-            拖入文件，或
-            <label htmlFor={inputId} className="attach-zone-pick">
-              选择文件
-            </label>
-          </strong>
-          <small>
-            PDF、Word、PPT、Excel、Markdown、TXT、CSV · 单个 {DOCUMENT_LIMIT_LABEL} 以内 · 最多{' '}
-            {MAX_ATTACHMENTS} 个
-          </small>
-        </span>
+        <label htmlFor={inputId} className="attach-pill">
+          <AppIcon name="plus" size={14} aria-hidden="true" />
+          <span>添加文献 / 参考附件</span>
+        </label>
+        <span className="attach-inline-hint">{hint ?? defaultHint}</span>
         <input
           id={inputId}
           type="file"
@@ -105,59 +103,66 @@ export default function AttachmentDropzone({
         />
       </div>
       {error && (
-        <p role="alert" className="attach-item-error">
+        <p role="alert" className="attach-selection-error attach-item-error">
           {error}
         </p>
       )}
       {items.length > 0 && (
         <ul className="attach-list" aria-label="已添加的附件">
-          {items.map((item) => (
-            <li key={item.key} className={`attach-item is-${item.status}`}>
-              <span className="attach-item-icon" aria-hidden="true">
-                <AppIcon name={KIND_ICON[item.summary?.kind ?? ''] ?? 'file'} size={16} />
-              </span>
-              <span className="attach-item-body">
-                <span className="attach-item-name" title={item.name}>
-                  {item.name}
-                </span>
-                <span className="attach-item-meta">
-                  <span className="attach-item-kind">{kindLabel(item)}</span>
-                  {humanSize(item.size)}
-                  {item.status === 'queued' && ' · 等待上传'}
-                  {item.status === 'uploading' && ' · 正在解析…'}
-                  {item.status === 'ready' &&
-                    item.summary &&
-                    ` · ${item.summary.chunk_count} 个片段${item.summary.truncated ? '（已截取）' : ''}`}
-                  {item.status === 'error' && (
-                    <span className="attach-item-error"> · {item.error}</span>
-                  )}
-                </span>
-                {item.status === 'uploading' && (
-                  <span className="attach-progress" aria-hidden="true" />
-                )}
-              </span>
-              <span className="attach-item-state" aria-hidden="true">
-                {item.status === 'uploading' && (
-                  <AppIcon name="loader" size={15} className="spin" />
-                )}
-                {item.status === 'ready' && <AppIcon name="check-circle" size={15} />}
-                {item.status === 'error' && <AppIcon name="alert" size={15} />}
-              </span>
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm icon-button"
-                aria-label={`移除 ${item.name}`}
-                onClick={() => onRemove(item.key)}
-              >
-                <AppIcon name="x" size={14} aria-hidden="true" />
-              </button>
-              {onImageRegionsChange &&
+          {items.map((item) => {
+            const canPickRegion = Boolean(
+              onImageRegionsChange &&
                 item.status === 'ready' &&
                 item.file &&
-                item.summary?.kind === 'pdf' && (
+                item.summary?.kind === 'pdf',
+            )
+            return (
+              <li
+                key={item.key}
+                className={`attach-item is-${item.status}${canPickRegion ? ' has-region-action' : ''}`}
+              >
+                <span className="attach-item-icon" aria-hidden="true">
+                  <AppIcon name={KIND_ICON[item.summary?.kind ?? ''] ?? 'file'} size={14} />
+                </span>
+                <span className="attach-item-body">
+                  <span className="attach-item-name" title={item.name}>
+                    {item.name}
+                  </span>
+                  <span className="attach-item-meta">
+                    <span className="attach-item-kind">{kindLabel(item)}</span>
+                    {humanSize(item.size)}
+                    {item.status === 'queued' && ' · 等待上传'}
+                    {item.status === 'uploading' && ' · 正在解析…'}
+                    {item.status === 'ready' &&
+                      item.summary &&
+                      ` · ${item.summary.chunk_count} 个片段${item.summary.truncated ? '（已截取）' : ''}`}
+                    {item.status === 'error' && (
+                      <span className="attach-item-error"> · {item.error}</span>
+                    )}
+                  </span>
+                  {item.status === 'uploading' && (
+                    <span className="attach-progress" aria-hidden="true" />
+                  )}
+                </span>
+                <span className="attach-item-state" aria-hidden="true">
+                  {item.status === 'uploading' && (
+                    <AppIcon name="loader" size={14} className="spin" />
+                  )}
+                  {item.status === 'ready' && <AppIcon name="check-circle" size={14} />}
+                  {item.status === 'error' && <AppIcon name="alert" size={14} />}
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm icon-button attach-item-remove"
+                  aria-label={`移除 ${item.name}`}
+                  onClick={() => onRemove(item.key)}
+                >
+                  <AppIcon name="x" size={13} aria-hidden="true" />
+                </button>
+                {canPickRegion && (
                   <button
                     type="button"
-                    className="btn btn-secondary btn-sm"
+                    className="btn btn-secondary btn-sm attach-region-btn"
                     disabled={disabled}
                     onClick={() => setEditing(item.key)}
                   >
@@ -167,8 +172,9 @@ export default function AttachmentDropzone({
                       : ''}
                   </button>
                 )}
-            </li>
-          ))}
+              </li>
+            )
+          })}
         </ul>
       )}
       {editedItem?.file && onImageRegionsChange && (

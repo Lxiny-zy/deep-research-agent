@@ -440,6 +440,8 @@ export interface WorkflowState {
   next_action: WorkflowAction
   phases: WorkflowPhase[]
   issue_counts: Record<string, number>
+  /** 逐条问题按处理方式分类；早于该字段的历史记录没有 */
+  issue_groups?: Partial<Record<WorkflowAction, string[]>>
   issue_total: number
 }
 

@@ -317,4 +317,21 @@ describe('PrintableReport：屏幕侧栏在纸上的等价物', () => {
 
     expect(screen.getByText(/不保证论断在开放世界为真/)).toBeInTheDocument()
   })
+
+  it('打印预览完整渲染行内与独立陈列 CASSI 数学公式，分式与算子结构完好且无 KaTeX 报错', () => {
+    const cassiMath =
+      '给定 $\\mathbf{x} \\in \\mathbb{R}^{N_\\lambda}$ 与矩阵 $\\mathbf{\\Phi}$，退化模型为\n\n' +
+      '$$\\hat{\\mathbf{x}} = \\arg\\min_{\\mathbf{x}} \\frac{1}{2}\\|\\mathbf{y} - \\mathbf{\\Phi}\\mathbf{x}\\|_2^2 + \\tau R(\\mathbf{x})$$'
+
+    const { container } = render(
+      <PrintableReport preview markdown={cassiMath} query="CASSI 重建模型" />,
+    )
+
+    expect(container.querySelector('.print-root.print-preview')).toBeInTheDocument()
+    expect(container.querySelectorAll('.katex').length).toBeGreaterThanOrEqual(3)
+    expect(container.querySelectorAll('.katex-display')).toHaveLength(1)
+    expect(container.querySelector('.katex-display .mfrac')).toBeInTheDocument()
+    expect(container.querySelector('.katex-display .frac-line')).toBeInTheDocument()
+    expect(container.querySelectorAll('.katex-error')).toHaveLength(0)
+  })
 })

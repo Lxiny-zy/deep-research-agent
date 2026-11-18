@@ -23,7 +23,14 @@ from pydantic import BaseModel
 
 from .config import Settings
 from .context_budget import ContextBudget, TokenEstimator, estimate_tokens, observe_context_usage
-from .model_calls import ModelCall, ModelOperation, current_operation, model_operation
+from .model_calls import (
+    ModelCall,
+    ModelOperation,
+    capture_model_calls,
+    current_operation,
+    input_metrics,
+    model_operation,
+)
 from .observability import Tracer
 from .prompting import prompt_messages, structured_system_prompt
 from .provider_limits import current_interactive, provider_request
@@ -64,8 +71,60 @@ def lower_reasoning_effort(effort: str | None) -> str | None:
 
 
 class ModelStreamInterrupted(RuntimeError):
+    retry_safe = False
+
     def __init__(self) -> None:
         super().__init__("模型已返回部分思考或正文，但连接中断；未自动重发同一请求。")
+
+
+# JSON 字符串只认 \" \\ \/ \b \f \n \r \t \uXXXX。模型照抄论文公式时常只写一个反斜杠：
+# \alpha、\mathbf、\sigma 是非法转义，整次输出解析失败、重新生成；\tau、\frac、\beta、
+# \nabla、\rho 恰好是合法转义，会被静默读成制表符、换页符、退格、换行、回车加剩下的字母
+# （"\tau" 变成 TAB + "au"），逐字摘录从此与原文对不上，公式也被破坏。
+# 这里在解析前把这类反斜杠补成两个；写对的 \\tau 与真正的换行 \n 不受影响。
+_BACKSLASH = re.compile(r"\\(.)", re.S)
+# 以 t / r / n 开头、去掉首字母后不会是正常词的命令：前面出现真正的制表符、回车、换行的
+# 可能可以忽略。
+_LATEX_AFTER_ESCAPE = frozenset(
+    {
+        "tau", "theta", "times", "text", "textbf", "textit", "texttt", "textrm", "textsf",
+        "textnormal", "tilde", "top", "tanh", "tfrac", "triangle", "triangleq", "therefore",
+        "thickapprox", "thicksim", "tag",
+        "rho", "right", "rightarrow", "rangle", "rceil", "rfloor", "rvert", "rVert", "rbrace",
+        "rbrack", "ref",
+        "nabla", "notin", "nolimits", "nonumber", "newline", "nleq", "ngeq", "nsubseteq",
+        "nparallel",
+    }
+)  # fmt: skip
+# 去掉首字母后可能是行首的正常内容（变量 u、e、i，缩写 eq、eg，单词 an、o）：
+# 只有后面紧跟公式记号时才当作命令。
+_LATEX_IF_MATH_FOLLOWS = frozenset({"nu", "ne", "neq", "neg", "ni", "not", "to", "tt", "tan", "rm"})
+_MATH_FOLLOWS = frozenset("_^{}$\\()|")
+
+
+def _repair_backslashes(text: str) -> str:
+    def fix(match: re.Match[str]) -> str:
+        char = match[1]
+        if char in '"\\/':
+            return match[0]
+        rest = match.string[match.end() : match.end() + 24]
+        if char == "u":
+            return match[0] if re.match(r"[0-9a-fA-F]{4}", rest) else "\\" + match[0]
+        if char not in "bfnrt":
+            return "\\" + match[0]
+        letters = re.match(r"[A-Za-z]*", rest)
+        word = char + (letters[0] if letters else "")
+        if len(word) == 1:
+            return match[0]
+        # 退格与换页不会是模型想写的字符：后面跟着字母就是 \beta、\begin、\frac 这类命令。
+        if char in "bf" or word in _LATEX_AFTER_ESCAPE:
+            return "\\" + match[0]
+        follow = rest[len(word) - 1 : len(word)]
+        if word in _LATEX_IF_MATH_FOLLOWS and follow in _MATH_FOLLOWS and follow:
+            return "\\" + match[0]
+        return match[0]
+
+    return _BACKSLASH.sub(fix, text)
 
 
 def extract_json(text: str) -> dict:
@@ -77,7 +136,7 @@ def extract_json(text: str) -> dict:
     start, end = text.find("{"), text.rfind("}")
     if start != -1 and end != -1 and end > start:
         text = text[start : end + 1]
-    return json.loads(text)
+    return json.loads(_repair_backslashes(text))
 
 
 class InputCapacityError(ValueError):
@@ -429,18 +488,43 @@ class LLM:
             }, ensure_ascii=False, sort_keys=True,
         ).encode()).hexdigest()
 
+        metadata: dict[str, Any] = {}
+
         async def compute() -> T:
-            result = await self.parse(
-                system, user, schema, temperature=temperature, **options
-            )
+            with capture_model_calls() as calls:
+                result = await self.parse(
+                    system, user, schema, temperature=temperature, **options
+                )
+            if calls and calls[-1]["status"] == "succeeded":
+                origin = calls[-1]
+                metadata.update({
+                    "source_call_id": origin["call_id"],
+                    "source_operation_id": origin["operation_id"],
+                    "source_attempt": origin["attempt"],
+                    "source_attempt_call_ids": [call["call_id"] for call in calls],
+                    **{key: origin[key] for key in (
+                        "input_fingerprint", "input_chars", "input_message_count",
+                        "input_metric_scope", "request_fingerprint", "request_metric_scope",
+                    ) if key in origin},
+                })
             return result
 
-        def on_hit() -> None:
+        def on_hit(origin: dict[str, Any]) -> None:
+            requested = input_metrics(prompt_messages(
+                structured_system_prompt(system, schema), user,
+                split=self._prefix_messages_supported,
+            ))
             self.tracer.emit("LLM", "info", "复用本轮相同证据的核验结果", data={
-                "verification_reuse": {"role": self._call_role, "schema": schema.__name__},
+                "verification_reuse": {
+                    "role": self._call_role, "schema": schema.__name__,
+                    **origin,
+                    **{f"requested_{key}": value for key, value in requested.items()},
+                },
             })
 
-        return await self.tracer.verification_cache.get_or_compute(key, compute, on_hit, cache_if)
+        return await self.tracer.verification_cache.get_or_compute(
+            key, compute, on_hit, cache_if, metadata=metadata,
+        )
 
     async def stream(
         self,
@@ -559,6 +643,7 @@ class LLM:
                         self.model,
                         operation=operation,
                         retry_reason=protocol_retry,
+                        request={**request, **stream_options},
                     )
                     call_id = call.id
                     resp = await self.client.chat.completions.create(
@@ -666,6 +751,11 @@ class LLM:
             if call is not None:
                 call.finish(usage=usage_report, finish_reason=finish_reason)
         except BaseException as exc:
+            if output_started and isinstance(exc, asyncio.CancelledError):
+                # asyncio.timeout converts this cancellation into TimeoutError.
+                # Keep the non-replayable marker on its cause without changing
+                # explicit user cancellation into a task failure.
+                exc.__dict__["retry_safe"] = False
             if call is not None:
                 call.finish(error=exc, usage=usage_report, finish_reason=finish_reason)
             if isinstance(exc, (asyncio.CancelledError, GeneratorExit)) or _uncertain_usage(exc):

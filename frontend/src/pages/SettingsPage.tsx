@@ -77,7 +77,7 @@ function toForm(c: ConfigView): FormState {
   }
 }
 
-/** 只读「当前生效配置」摘要：LLM 与检索 key 在角色广场维护,此处仅展示实际生效值 + 兜底来源。 */
+/** 只读「当前生效配置」摘要：LLM 与检索 key 在角色广场维护，此处仅展示实际生效值 + 兜底来源。 */
 function EffectiveConfig({ config }: { config: ConfigView }) {
   const models = useModels()
   const keys = useSearchKeys()
@@ -122,7 +122,10 @@ function EffectiveConfig({ config }: { config: ConfigView }) {
   return (
     <div className="settings-effective" aria-label="当前生效配置">
       <div className="settings-effective-head">
-        <span className="settings-effective-title">当前生效配置</span>
+        <span className="settings-effective-title">
+          <span className="settings-effective-dot" aria-hidden="true" />
+          当前生效配置
+        </span>
         <Link to="/agents" className="inline-link">
           去角色广场管理 <AppIcon name="arrow-up-right" size={13} aria-hidden="true" />
         </Link>
@@ -156,12 +159,12 @@ function EffectiveConfig({ config }: { config: ConfigView }) {
   )
 }
 
-const SECTIONS: { id: string; label: string; icon: AppIconName }[] = [
-  { id: 'settings-model', label: '模型', icon: 'bot' },
-  { id: 'settings-search', label: '检索', icon: 'search' },
-  { id: 'settings-research', label: '研究参数', icon: 'sliders' },
-  { id: 'settings-quality', label: '交付质量', icon: 'shield' },
-  { id: 'settings-advanced', label: '高级', icon: 'workflow' },
+const SECTIONS: { id: string; code: string; label: string; icon: AppIconName }[] = [
+  { id: 'settings-model', code: '01', label: '模型', icon: 'bot' },
+  { id: 'settings-search', code: '02', label: '检索', icon: 'search' },
+  { id: 'settings-research', code: '03', label: '研究参数', icon: 'sliders' },
+  { id: 'settings-quality', code: '04', label: '交付质量', icon: 'shield' },
+  { id: 'settings-advanced', code: '05', label: '高级', icon: 'workflow' },
 ]
 
 function FieldLabel({
@@ -249,7 +252,7 @@ export default function SettingsPage() {
           .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top)
         if (visible[0]) setActiveSection(visible[0].target.id)
       },
-      { rootMargin: '-80px 0px -60% 0px' },
+      { rootMargin: '-78px 0px -60% 0px' },
     )
     for (const section of SECTIONS) {
       const element = document.getElementById(section.id)
@@ -305,7 +308,10 @@ export default function SettingsPage() {
       </PageHeader>
 
       <div className="settings-layout">
-        <nav className="settings-nav" aria-label="设置分区">
+        <nav className="atelier-loupe settings-nav" aria-label="设置分区">
+          <div className="settings-nav-head" aria-hidden="true">
+            <span>§ 配置目录</span>
+          </div>
           {SECTIONS.map((section) => (
             <a
               key={section.id}
@@ -317,7 +323,10 @@ export default function SettingsPage() {
                 jump(section.id)
               }}
             >
-              <AppIcon name={section.icon} size={16} aria-hidden="true" />
+              <span className="settings-nav-code" aria-hidden="true">
+                {section.code}
+              </span>
+              <AppIcon name={section.icon} size={15} aria-hidden="true" />
               {section.label}
             </a>
           ))}
@@ -346,12 +355,15 @@ export default function SettingsPage() {
             >
               <fieldset className="settings-fields" disabled={update.isPending}>
                 <section
-                  className="panel settings-card"
+                  className="panel settings-card has-crop-marks"
                   id="settings-model"
                   aria-labelledby="settings-model-title"
                 >
                   <div className="settings-card-head">
                     <div>
+                      <span className="atelier-kicker" aria-hidden="true">
+                        § 01 · 默认模型与访问凭据
+                      </span>
                       <h2 id="settings-model-title">模型</h2>
                       <p className="hint">模型档案不可用或未绑定角色时，系统使用这里的兜底配置。</p>
                     </div>
@@ -362,34 +374,36 @@ export default function SettingsPage() {
                     </span>
                   </div>
                   <EffectiveConfig config={data} />
-                  <div className="settings-grid">
-                    <label className="settings-item">
-                      <FieldLabel
-                        label="默认模型 ID"
-                        help={SETTINGS_HELP.llm_model}
-                        tipLabel="默认模型 ID 说明"
-                      />
-                      <input
-                        className="input"
-                        required
-                        value={form.llm_model}
-                        onChange={(e) => setForm({ ...form, llm_model: e.target.value })}
-                        placeholder="gpt-4o-mini"
-                      />
-                    </label>
-                    <label className="settings-item">
-                      <FieldLabel
-                        label="Base URL"
-                        help={SETTINGS_HELP.llm_base_url}
-                        tipLabel="Base URL 说明"
-                      />
-                      <input
-                        className="input"
-                        value={form.llm_base_url}
-                        onChange={(e) => setForm({ ...form, llm_base_url: e.target.value })}
-                        placeholder="https://api.openai.com/v1"
-                      />
-                    </label>
+                  <div className="settings-well">
+                    <div className="settings-grid">
+                      <label className="settings-item">
+                        <FieldLabel
+                          label="默认模型 ID"
+                          help={SETTINGS_HELP.llm_model}
+                          tipLabel="默认模型 ID 说明"
+                        />
+                        <input
+                          className="input tabular"
+                          required
+                          value={form.llm_model}
+                          onChange={(e) => setForm({ ...form, llm_model: e.target.value })}
+                          placeholder="gpt-4o-mini"
+                        />
+                      </label>
+                      <label className="settings-item">
+                        <FieldLabel
+                          label="Base URL"
+                          help={SETTINGS_HELP.llm_base_url}
+                          tipLabel="Base URL 说明"
+                        />
+                        <input
+                          className="input mono"
+                          value={form.llm_base_url}
+                          onChange={(e) => setForm({ ...form, llm_base_url: e.target.value })}
+                          placeholder="https://api.openai.com/v1"
+                        />
+                      </label>
+                    </div>
                   </div>
                   {!editingGlobalKey ? (
                     <div className="settings-credential">
@@ -412,7 +426,7 @@ export default function SettingsPage() {
                   ) : (
                     <div className="settings-credential is-editing">
                       <input
-                        className="input"
+                        className="input mono"
                         type="password"
                         aria-label="全局模型 API Key"
                         name="global-llm-key-new"
@@ -438,12 +452,15 @@ export default function SettingsPage() {
                 </section>
 
                 <section
-                  className="panel settings-card"
+                  className="panel settings-card has-crop-marks"
                   id="settings-search"
                   aria-labelledby="search-backend-title"
                 >
                   <div className="settings-card-head">
                     <div>
+                      <span className="atelier-kicker" aria-hidden="true">
+                        § 02 · 学术检索连接器
+                      </span>
                       <h2 className="settings-label" id="search-backend-title">
                         默认检索档案
                         <InfoTip text={SETTINGS_HELP.search_profiles} label="默认检索档案说明" />
@@ -462,34 +479,36 @@ export default function SettingsPage() {
                       无法加载检索档案，请重试。
                     </p>
                   )}
-                  <div className="settings-options">
-                    {(searchProfiles.data ?? BUILTIN_SEARCH_PROFILES).map((profile) => {
-                      const checked = form.search_profile_ids.includes(profile.id)
-                      return (
-                        <label
-                          className={`settings-option${checked ? ' is-checked' : ''}${
-                            profile.enabled ? '' : ' is-disabled'
-                          }`}
-                          key={profile.id}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            disabled={!profile.enabled}
-                            onChange={(event) => {
-                              const selected = new Set(form.search_profile_ids)
-                              if (event.target.checked) selected.add(profile.id)
-                              else if (selected.size > 1) selected.delete(profile.id)
-                              setForm({ ...form, search_profile_ids: [...selected] })
-                            }}
-                          />
-                          <span>
-                            {profile.name}
-                            {!profile.enabled ? '（已停用）' : ''}
-                          </span>
-                        </label>
-                      )
-                    })}
+                  <div className="settings-well">
+                    <div className="settings-options">
+                      {(searchProfiles.data ?? BUILTIN_SEARCH_PROFILES).map((profile) => {
+                        const checked = form.search_profile_ids.includes(profile.id)
+                        return (
+                          <label
+                            className={`settings-option${checked ? ' is-checked' : ''}${
+                              profile.enabled ? '' : ' is-disabled'
+                            }`}
+                            key={profile.id}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              disabled={!profile.enabled}
+                              onChange={(event) => {
+                                const selected = new Set(form.search_profile_ids)
+                                if (event.target.checked) selected.add(profile.id)
+                                else if (selected.size > 1) selected.delete(profile.id)
+                                setForm({ ...form, search_profile_ids: [...selected] })
+                              }}
+                            />
+                            <span>
+                              {profile.name}
+                              {!profile.enabled ? '（已停用）' : ''}
+                            </span>
+                          </label>
+                        )
+                      })}
+                    </div>
                   </div>
                   <p className="hint">
                     密钥只在检索资源页维护。内置档案的渠道 Key
@@ -498,62 +517,67 @@ export default function SettingsPage() {
                 </section>
 
                 <section
-                  className="panel settings-card"
+                  className="panel settings-card has-crop-marks"
                   id="settings-research"
                   aria-labelledby="settings-research-title"
                 >
                   <div className="settings-card-head">
                     <div>
+                      <span className="atelier-kicker" aria-hidden="true">
+                        § 03 · 运行与并发策略
+                      </span>
                       <h2 id="settings-research-title">研究参数</h2>
                       <p className="hint">
                         研究行为的全局默认值，单次任务仍可在工作台的高级设置里临时覆盖。
                       </p>
                     </div>
                   </div>
-                  <div className="settings-grid settings-grid-3">
-                    {NUM_FIELDS.map((f) => (
-                      <label key={f.key} className="settings-item" title={SETTINGS_HELP[f.key]}>
+                  <div className="settings-well">
+                    <div className="settings-grid settings-grid-3">
+                      {NUM_FIELDS.map((f) => (
+                        <label key={f.key} className="settings-item" title={SETTINGS_HELP[f.key]}>
+                          <FieldLabel
+                            label={f.label}
+                            help={SETTINGS_HELP[f.key]}
+                            helpId={`settings-help-${f.key}`}
+                          />
+                          <input
+                            aria-label={f.label}
+                            aria-describedby={`settings-help-${f.key}`}
+                            className="input tabular"
+                            type="number"
+                            required
+                            min={f.min}
+                            max={f.max}
+                            value={form[f.key]}
+                            onChange={(e) => setNum(f.key, e.target.value)}
+                          />
+                          <span className="settings-range">
+                            范围 {f.min.toLocaleString()}–{f.max.toLocaleString()}
+                          </span>
+                        </label>
+                      ))}
+                      <label className="settings-item" title={SETTINGS_HELP.request_timeout}>
                         <FieldLabel
-                          label={f.label}
-                          help={SETTINGS_HELP[f.key]}
-                          helpId={`settings-help-${f.key}`}
+                          label="请求超时（秒）"
+                          help={SETTINGS_HELP.request_timeout}
+                          helpId="settings-help-request_timeout"
+                          tipLabel="请求超时说明"
                         />
                         <input
-                          aria-label={f.label}
-                          aria-describedby={`settings-help-${f.key}`}
-                          className="input"
+                          aria-label="请求超时（秒）"
+                          aria-describedby="settings-help-request_timeout"
+                          className="input tabular"
                           type="number"
                           required
-                          min={f.min}
-                          max={f.max}
-                          value={form[f.key]}
-                          onChange={(e) => setNum(f.key, e.target.value)}
+                          min={1}
+                          max={600}
+                          value={form.request_timeout}
+                          onChange={(e) => setNum('request_timeout', e.target.value)}
                         />
-                        <span className="settings-range">
-                          范围 {f.min.toLocaleString()}–{f.max.toLocaleString()}
-                        </span>
+                        <span className="settings-range">范围 1–600</span>
                       </label>
-                    ))}
-                    <label className="settings-item" title={SETTINGS_HELP.request_timeout}>
-                      <FieldLabel
-                        label="请求超时（秒）"
-                        help={SETTINGS_HELP.request_timeout}
-                        helpId="settings-help-request_timeout"
-                        tipLabel="请求超时说明"
-                      />
-                      <input
-                        aria-label="请求超时（秒）"
-                        aria-describedby="settings-help-request_timeout"
-                        className="input"
-                        type="number"
-                        required
-                        min={1}
-                        max={600}
-                        value={form.request_timeout}
-                        onChange={(e) => setNum('request_timeout', e.target.value)}
-                      />
-                      <span className="settings-range">范围 1–600</span>
-                    </label>
+                    </div>
                   </div>
                   <div className="settings-switches">
                     <SwitchRow
@@ -579,12 +603,15 @@ export default function SettingsPage() {
               </fieldset>
 
               <section
-                className="panel settings-card settings-quality"
+                className="panel settings-card settings-quality has-crop-marks"
                 id="settings-quality"
                 aria-labelledby="settings-quality-title"
               >
                 <div className="settings-card-head">
                   <div>
+                    <span className="atelier-kicker" aria-hidden="true">
+                      § 04 · 学术交付验收标准
+                    </span>
                     <h2 id="settings-quality-title">交付质量</h2>
                     <p className="hint">
                       科研交付物的验收口径：引用下限、学术文体、返工次数等。修改后对新建任务生效，
@@ -628,7 +655,9 @@ export default function SettingsPage() {
 
               <div className="settings-savebar">
                 <span
-                  className={`settings-save-status${hasChanges ? ' is-dirty' : ''}`}
+                  className={`settings-save-status${hasChanges ? ' is-dirty' : ''}${
+                    update.isSuccess && !update.isPending && !hasChanges ? ' is-saved' : ''
+                  }`}
                   role={update.isError ? 'alert' : 'status'}
                 >
                   {!update.isError && hasChanges && !update.isPending && '有未保存的更改'}
@@ -675,12 +704,15 @@ export default function SettingsPage() {
           )}
 
           <section
-            className="panel settings-card settings-advanced"
+            className="panel settings-card settings-advanced has-crop-marks"
             id="settings-advanced"
             aria-labelledby="settings-advanced-title"
           >
             <div className="settings-card-head">
               <div>
+                <span className="atelier-kicker" aria-hidden="true">
+                  § 05 · 编排工作流与专家角色
+                </span>
                 <h2 id="settings-advanced-title">高级</h2>
                 <p className="hint">
                   自定义研究流程与智能体角色。日常任务直接在工作台选择任务类型即可，不需要改这里。

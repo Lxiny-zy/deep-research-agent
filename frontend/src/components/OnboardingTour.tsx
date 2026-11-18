@@ -1,21 +1,25 @@
 import { useState } from 'react'
 import { createPortal } from 'react-dom'
 import { AppIcon, type AppIconName } from './AppIcon'
+import { OpticalMark } from './OpticalMark'
 import { useDialogFocus } from '../hooks/useDialogFocus'
 
-const steps: { icon: AppIconName; title: string; text: string }[] = [
+const steps: { icon: AppIconName; code: string; title: string; text: string }[] = [
   {
     icon: 'flask',
+    code: '§ 01 · 立题与选型',
     title: '选定科研任务与命题',
     text: '覆盖课题调研、文献综述、论文精读、同行评审、数据分析、汇报幻灯片与思维导图，可按需搭配私有文献库与检索策略。',
   },
   {
     icon: 'shield',
+    code: '§ 02 · 原文对勘',
     title: '原文逐字核验与补证',
     text: '每条论断均与来源原文逐字比对并检验语义支持度；证据缺口自动触发补充检索，交付前再经引用、数值与学术文体门禁复核。',
   },
   {
     icon: 'download',
+    code: '§ 03 · 同源成稿',
     title: '同源生成多格式交付',
     text: '定稿同源导出 Markdown、Word、PDF、PPT、Excel 与交互导图，完整留存于任务记录中，随时支持原文回查与多轮追问。',
   },
@@ -55,8 +59,14 @@ export default function OnboardingTour({
             <AppIcon name="x" size={16} aria-hidden="true" />
           </button>
         </div>
-        <div className="welcome-tour-visual" aria-hidden="true">
-          <AppIcon name={steps[step].icon} size={28} strokeWidth={1.8} />
+        <div className="welcome-tour-visual-row" aria-hidden="true">
+          <div className="welcome-tour-visual">
+            <AppIcon name={steps[step].icon} size={24} strokeWidth={1.7} />
+          </div>
+          <span className="welcome-tour-mark">
+            <OpticalMark size={22} variant="glyph" />
+            <span>{steps[step].code}</span>
+          </span>
         </div>
         <div className="welcome-tour-copy" aria-live="polite" aria-atomic="true">
           <h2 id="welcome-tour-title">{steps[step].title}</h2>
@@ -81,7 +91,11 @@ export default function OnboardingTour({
           </button>
           <div className="row gap-sm">
             {step > 0 && (
-              <button type="button" className="btn btn-secondary" onClick={() => setStep(step - 1)}>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => setStep(step - 1)}
+              >
                 <AppIcon name="arrow-left" size={15} aria-hidden="true" />
                 上一步
               </button>

@@ -1,0 +1,180 @@
+{
+  "recorded_at": "2026-11-16T11:26:39.658281+00:00",
+  "snapshot_id": "cbedc4518365c5a7edee6c307e2b6c19e9db6509bb50e0d1b411cf22f38a16da",
+  "image": "deep-research-agent:snapshot-cbedc4518365",
+  "image_id": "sha256:11e0f8ff13cc5acfcdc148b07b00b52514145aa41a10b215b5ed7e16ebe592f9",
+  "staging": "/www/wwwroot/deep-research-agent-deploy/no-task-quota-peer-lit-20261116-cbedc4518365",
+  "readyz": 200,
+  "migration": "0045",
+  "checks": {
+    "statistic_math_delivery_recovery": 436,
+    "completion_upgrade_and_races": 89,
+    "ruff": "passed",
+    "mypy": "passed",
+    "inline_pdf_math_and_layout": 83,
+    "peer_witness_alignment_recovery": 247,
+    "peer_lit_fulltext_recovery": 292
+  },
+  "data_analysis": {
+    "run_id": "24c2d1d4-be6c-4421-be5b-6b43e6cbdc1f",
+    "status": "done",
+    "tokens": 98820,
+    "initial_execution_seconds": 204.27061601541936,
+    "model_calls": 10,
+    "call_outcomes": "all succeeded",
+    "revalidation_added_model_calls": 0,
+    "original_report_and_ledger_unchanged": true,
+    "verified_files": 7,
+    "failed_gates": 0,
+    "current_snapshot_formats": "all 7 pass; no failed gates; report and tokens unchanged",
+    "independent_statistics_review": "pass; current production XLSX matches independent frozen CSV recomputation",
+    "offline_html_review": "desktop and 390px mobile pass; 13 table columns reachable; 2 figures loaded"
+  },
+  "paper_read": {
+    "run_id": "df6e30ed-27c6-4d3a-bcac-568a1c0e44d5",
+    "status": "done_with_flagged_content",
+    "original_execution_seconds": 1646.061,
+    "known_tokens": 1301152,
+    "model_calls": 63,
+    "call_outcomes": {
+      "succeeded": 62,
+      "failed_rate_limit": 1
+    },
+    "revalidation_added_calls": 0,
+    "formats": 4,
+    "format_status": "all pass",
+    "content_findings": 3,
+    "revision_run_id": "3cade1b7-c36c-4051-8e1b-bebf787176be",
+    "revision_status": "done",
+    "revision_tokens": 797719,
+    "revision_calls": 43,
+    "revision_elapsed_seconds": 1024.4820948708802,
+    "revision_prose_evidence": "pass; no issues",
+    "revision_formats": "all 4 pass on current cbedc4518365",
+    "revision_model_outcomes": "all succeeded; no repeated operation IDs",
+    "revision_added_tokens_for_rerender": 0,
+    "original_parent_report_unchanged": true,
+    "pdf_layout_advisories_on_current_snapshot": [],
+    "offline_html_review": "1280px desktop and 390px light/dark pass; 77 SVG formulas; no overflow or visible TeX"
+  },
+  "academic_qa": {
+    "direct_transport": "done",
+    "direct_initial_model_calls": 1,
+    "initial_answer_quality_issue": "Unconditional ATE used in a decomposition that generally requires ATT.",
+    "explicit_correction": "done; corrected equation recorded; strict verification and further content review remain",
+    "verified_status": "done",
+    "verified_calls": 8,
+    "verified_tokens": 60774,
+    "verified_replay_same_answer_without_new_calls": true,
+    "new_direct_conversation": "9e68909e-0050-4ca9-baf2-6d1f6f7e7771",
+    "new_direct_calls": 1,
+    "new_direct_tokens": 3076,
+    "new_direct_core_review": "pass; source verification not enabled",
+    "paper_followup_conversation": "d804df81-3974-4c7b-aa43-3797399d63f6",
+    "paper_followup_status": "done",
+    "paper_followup_calls": 15,
+    "paper_followup_tokens": 148522,
+    "paper_followup_core_review": "pass; same source paragraph scope retained",
+    "paper_followup_replay": "same message ID and answer"
+  },
+  "remaining": [
+    "Finish and inspect active litReview revision d4360707-2192-474c-bd18-7abcbe6c19d1 without restarting it",
+    "Run autoResearch, slides and mindmap with original saved inputs under current source",
+    "Research-to-slides and research-to-mindmap derivations after autoResearch",
+    "Inspect actual scientific content and rendered artifacts for all remaining cases and close demonstrated defects"
+  ],
+  "evidence_root": "artifacts/acceptance/20261116-no-task-quota",
+  "goal_status": "active",
+  "serial_driver": {
+    "script": "artifacts/acceptance/20261116-no-task-quota/continue_after_peer.py",
+    "status": "running",
+    "observer_session": 74001,
+    "active_template": "litReview revision",
+    "run_id": "d4360707-2192-474c-bd18-7abcbe6c19d1",
+    "remaining_order": [
+      "autoResearch",
+      "slides",
+      "mindmap",
+      "autoResearch-derived-slides",
+      "autoResearch-derived-mindmap"
+    ],
+    "note": "Confirm live state before resuming; stop only local driver before any further deployment, preserving already submitted server tasks."
+  },
+  "peer_review": {
+    "run_id": "fb720656-a0a8-4f6b-83f7-94b2fb3d5ea4",
+    "status": "done_with_flagged_content",
+    "elapsed_seconds": 2291.5618308167905,
+    "known_tokens": 2128291,
+    "model_calls": 106,
+    "call_outcomes": {
+      "succeeded": 105,
+      "failed_rate_limit": 1
+    },
+    "retry_notes": "one schema_retry and one transport_retry after rate limit",
+    "formats": 5,
+    "format_status": "all pass; downloaded hashes match",
+    "content_findings": 2,
+    "local_corrected_rule_issues": 0,
+    "original_report_unchanged": true,
+    "required_next_step": "completed; original first-run failure remains historical",
+    "revision_run_id": "eafcd9d4-50ce-437e-b33b-ff3885a0d8d1",
+    "revision_status": "done",
+    "revision_calls": 4,
+    "revision_tokens": 90285,
+    "revision_seconds": 178.324705529958,
+    "report_and_body_identical_to_parent": true,
+    "revision_prose_evidence": "pass; no issues",
+    "revision_peer_review": "pass; no issues",
+    "revision_formats": "5 pass; hashes match",
+    "revision_pdf_layout_advisories": []
+  },
+  "local_reading_server": {
+    "bind": "127.0.0.1:8916",
+    "purpose": "serve downloaded acceptance HTML for local browser inspection; browser session closed",
+    "status": "closed after browser inspection"
+  },
+  "literature_review": {
+    "run_id": "1c98b061-844c-416e-afc4-f6b8d85c99ad",
+    "status": "needs_review",
+    "last_observed_calls": 96,
+    "last_observed_known_tokens": 1349708,
+    "call_outcomes": {
+      "succeeded": 93,
+      "failed": 1,
+      "started": 2
+    },
+    "latest_progress_event_seconds": 2266.07,
+    "latest_progress": "Targeted retry for two full-text parts without usable judgements; new persisted model calls confirmed.",
+    "elapsed_seconds": 2723.808981606737,
+    "model_calls": 112,
+    "known_tokens": 1755781,
+    "original_call_outcomes": {
+      "succeeded": 111,
+      "failed_rate_limit": 1
+    },
+    "formats": "only failed Markdown",
+    "prose_issues": 22,
+    "revision_stop_reason": "verification_incomplete",
+    "revision_run_id": "d4360707-2192-474c-bd18-7abcbe6c19d1",
+    "revision_status": "running",
+    "revision_last_observed_calls": 64,
+    "revision_last_observed_tokens": 895767,
+    "revision_last_observed_outcomes": {
+      "succeeded": 60,
+      "failed_rate_limit": 2,
+      "started": 2
+    },
+    "revision_latest_progress": "New survey_writer stream completed; checking revised prose and full text; latest event elapsed 2082.37 seconds",
+    "revision_writing_call_started_and_completed": true
+  },
+  "pending_release": {
+    "snapshot_id": "ff1a07f9571d2ce67e9464ac3ce6602eeb9cdc6997a57dc6ed10af70d6732ae6",
+    "local_directory": "artifacts/releases/20261116-peer-witness-check-final",
+    "runtime_base_image": "deep-research-agent:snapshot-a88d7fa2c6b5",
+    "suggested_staging": "/www/wwwroot/deep-research-agent-deploy/no-task-quota-peer-witness-20261116-ff1a07f9571d",
+    "status": "superseded by combined cbedc4518365 release; old candidate never uploaded or activated",
+    "checks": "247 tests, ruff and mypy passed",
+    "scope": "Formula literal witness recovery; coordinated assertion anchors; preserve specialist witnesses while requiring fresh semantic review; delivery format 72",
+    "superseded_local_candidate": "2059ffea4fb0 retained locally; use ff1a07f9571d final candidate"
+  }
+}

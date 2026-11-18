@@ -1,9 +1,8 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import OnboardingTour from './OnboardingTour'
-import tourCss from '../styles/prism/tour.css?raw'
-import detailsCss from '../styles/prism/details.css?raw'
+import primitivesCss from '../styles/primitives.css?raw'
 
-const css = tourCss + detailsCss
+const css = primitivesCss
 
 describe('OnboardingTour', () => {
   it('steps through the tour and completes on the last step', () => {

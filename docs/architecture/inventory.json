@@ -1,0 +1,1037 @@
+{
+  "measured_at": "2026-11-17T06:55:35.019071+00:00",
+  "head": "0b5034becfac99e88bb0591ef53b241c3f7ec79d",
+  "totals": {
+    "files": 66292,
+    "bytes": 2213539700,
+    "tracked_files_present": 1174,
+    "tracked_bytes": 13518335
+  },
+  "top_level": {
+    "design-review": {
+      "files": 700,
+      "bytes": 1036107970,
+      "tracked_files": 0,
+      "tracked_bytes": 0
+    },
+    "frontend": {
+      "files": 21450,
+      "bytes": 389719982,
+      "tracked_files": 311,
+      "tracked_bytes": 2473899
+    },
+    "artifacts": {
+      "files": 22985,
+      "bytes": 347529956,
+      "tracked_files": 0,
+      "tracked_bytes": 0
+    },
+    ".claude": {
+      "files": 2258,
+      "bytes": 99257029,
+      "tracked_files": 0,
+      "tracked_bytes": 0
+    },
+    ".venv-desktop": {
+      "files": 9261,
+      "bytes": 96354191,
+      "tracked_files": 0,
+      "tracked_bytes": 0
+    },
+    ".venv": {
+      "files": 5457,
+      "bytes": 72895504,
+      "tracked_files": 0,
+      "tracked_bytes": 0
+    },
+    ".mypy_cache": {
+      "files": 3,
+      "bytes": 66617573,
+      "tracked_files": 0,
+      "tracked_bytes": 0
+    },
+    "docs": {
+      "files": 248,
+      "bytes": 23825574,
+      "tracked_files": 92,
+      "tracked_bytes": 2974636
+    },
+    ".git": {
+      "files": 1166,
+      "bytes": 22657369,
+      "tracked_files": 0,
+      "tracked_bytes": 0
+    },
+    "tests": {
+      "files": 658,
+      "bytes": 16103432,
+      "tracked_files": 311,
+      "tracked_bytes": 2851997
+    },
+    "deep_research": {
+      "files": 824,
+      "bytes": 13950034,
+      "tracked_files": 292,
+      "tracked_bytes": 3877960
+    },
+    "(root files)": {
+      "files": 32,
+      "bytes": 7216574,
+      "tracked_files": 23,
+      "tracked_bytes": 547636
+    },
+    "apevon-update-2026-10": {
+      "files": 393,
+      "bytes": 5851954,
+      "tracked_files": 0,
+      "tracked_bytes": 0
+    },
+    "dist": {
+      "files": 1,
+      "bytes": 5282368,
+      "tracked_files": 0,
+      "tracked_bytes": 0
+    },
+    "apevon-full-package": {
+      "files": 193,
+      "bytes": 3858391,
+      "tracked_files": 0,
+      "tracked_bytes": 0
+    },
+    "build": {
+      "files": 292,
+      "bytes": 3837648,
+      "tracked_files": 0,
+      "tracked_bytes": 0
+    },
+    "scripts": {
+      "files": 64,
+      "bytes": 614752,
+      "tracked_files": 47,
+      "tracked_bytes": 388126
+    },
+    ".pytest_cache": {
+      "files": 5,
+      "bytes": 506032,
+      "tracked_files": 0,
+      "tracked_bytes": 0
+    },
+    "alembic": {
+      "files": 139,
+      "bytes": 460088,
+      "tracked_files": 47,
+      "tracked_bytes": 105582
+    },
+    "eval": {
+      "files": 24,
+      "bytes": 356425,
+      "tracked_files": 14,
+      "tracked_bytes": 161800
+    },
+    ".playwright-cli": {
+      "files": 40,
+      "bytes": 176054,
+      "tracked_files": 0,
+      "tracked_bytes": 0
+    },
+    ".ruff_cache": {
+      "files": 56,
+      "bytes": 139654,
+      "tracked_files": 0,
+      "tracked_bytes": 0
+    },
+    "framework": {
+      "files": 32,
+      "bytes": 122446,
+      "tracked_files": 32,
+      "tracked_bytes": 122446
+    },
+    "deep_research_agent.egg-info": {
+      "files": 6,
+      "bytes": 84447,
+      "tracked_files": 0,
+      "tracked_bytes": 0
+    },
+    ".github": {
+      "files": 2,
+      "bytes": 11099,
+      "tracked_files": 2,
+      "tracked_bytes": 11099
+    },
+    "docker": {
+      "files": 3,
+      "bytes": 3154,
+      "tracked_files": 3,
+      "tracked_bytes": 3154
+    }
+  },
+  "subdirectories": {
+    "frontend/node_modules": {
+      "files": 20594,
+      "bytes": 373213855
+    },
+    "artifacts/acceptance": {
+      "files": 268,
+      "bytes": 156886340
+    },
+    ".venv-desktop/Lib": {
+      "files": 9232,
+      "bytes": 93512269
+    },
+    "artifacts/runs": {
+      "files": 19727,
+      "bytes": 92741633
+    },
+    "artifacts/releases": {
+      "files": 68,
+      "bytes": 87993484
+    },
+    ".venv/Lib": {
+      "files": 5424,
+      "bytes": 71551804
+    },
+    "frontend/dist": {
+      "files": 513,
+      "bytes": 13708201
+    },
+    "artifacts/browser-regression": {
+      "files": 84,
+      "bytes": 4729492
+    },
+    "artifacts/repair-20261022": {
+      "files": 42,
+      "bytes": 4014047
+    },
+    "build/lib": {
+      "files": 292,
+      "bytes": 3837648
+    },
+    ".venv-desktop/Scripts": {
+      "files": 27,
+      "bytes": 2836633
+    },
+    "frontend/src": {
+      "files": 302,
+      "bytes": 2378327
+    },
+    ".venv/Scripts": {
+      "files": 28,
+      "bytes": 1338521
+    },
+    "artifacts/redesign-shots": {
+      "files": 14,
+      "bytes": 1164877
+    },
+    "frontend/tests": {
+      "files": 17,
+      "bytes": 113348
+    },
+    "frontend/scripts": {
+      "files": 8,
+      "bytes": 22173
+    },
+    ".venv/include": {
+      "files": 1,
+      "bytes": 4919
+    },
+    ".venv-desktop/Include": {
+      "files": 1,
+      "bytes": 4919
+    },
+    "frontend/public": {
+      "files": 4,
+      "bytes": 2116
+    },
+    "artifacts/.framework": {
+      "files": 2780,
+      "bytes": 0
+    }
+  },
+  "largest_files": [
+    {
+      "path": "design-review/workspace/design.db",
+      "bytes": 277348352
+    },
+    {
+      "path": "design-review/data/tables/render_job.jsonl",
+      "bytes": 221014425
+    },
+    {
+      "path": "design-review/data/tables/workflow_run.jsonl",
+      "bytes": 119761137
+    },
+    {
+      "path": "design-review/data/tables/research_result.jsonl",
+      "bytes": 67255778
+    },
+    {
+      "path": ".mypy_cache/3.11/cache.db",
+      "bytes": 66617344
+    },
+    {
+      "path": ".claude/worktrees/agent-a48664a8e5095642c/.mypy_cache/3.11/cache.db",
+      "bytes": 66260992
+    },
+    {
+      "path": "design-review/workspace/design.db-wal",
+      "bytes": 31777592
+    },
+    {
+      "path": "design-review/data/tables/event.jsonl",
+      "bytes": 28668786
+    },
+    {
+      "path": "frontend/node_modules/@napi-rs/canvas-win32-x64-msvc/skia.win32-x64-msvc.node",
+      "bytes": 27436032
+    },
+    {
+      "path": "design-review/data/tables/finding.jsonl",
+      "bytes": 20847104
+    },
+    {
+      "path": "design-review/data/artifacts/runs/d1977cc8-ff35-49b5-9b91-ce6ad0eaefdb/output/specim-1-2-seamblending-24-3-seam-spectr-206be1e8/d-881cd14fcb361e6c/report-69e2af41.pdf",
+      "bytes": 19990184
+    },
+    {
+      "path": "design-review/data/tables/source.jsonl",
+      "bytes": 17813661
+    },
+    {
+      "path": "design-review/data/artifacts/attachments/work/att-b6d395373256df47eca5e932/source/original.pdf",
+      "bytes": 14110634
+    },
+    {
+      "path": "design-review/data/artifacts/attachments/work/att-fe8aaa9708c6562af5647757/source/original.pdf",
+      "bytes": 11112613
+    },
+    {
+      "path": "design-review/data/artifacts/attachments/work/att-82af9f217498cfe2ddc236c6/source/original.pdf",
+      "bytes": 10895923
+    },
+    {
+      "path": "frontend/node_modules/@napi-rs/canvas-win32-x64-msvc/icudtl.dat",
+      "bytes": 10876560
+    },
+    {
+      "path": "frontend/node_modules/@esbuild/win32-x64/esbuild.exe",
+      "bytes": 10617344
+    },
+    {
+      "path": ".venv/Lib/site-packages/cryptography/hazmat/bindings/_rust.pyd",
+      "bytes": 9897472
+    },
+    {
+      "path": "frontend/node_modules/typescript/lib/typescript.js",
+      "bytes": 9112572
+    }
+  ],
+  "skipped_links": [],
+  "errors": [],
+  "python_imports": {
+    "modules": 291,
+    "edges": 1563,
+    "top_inbound": [
+      [
+        "deep_research.models",
+        84
+      ],
+      [
+        "deep_research.persistence.repository",
+        56
+      ],
+      [
+        "deep_research.prompting",
+        38
+      ],
+      [
+        "deep_research.guardrails",
+        34
+      ],
+      [
+        "deep_research.observability",
+        34
+      ],
+      [
+        "deep_research.config",
+        34
+      ],
+      [
+        "deep_research.workbench.support",
+        32
+      ],
+      [
+        "deep_research.workbench.contract",
+        31
+      ],
+      [
+        "deep_research.blocking",
+        26
+      ],
+      [
+        "deep_research.agents.base",
+        26
+      ],
+      [
+        "deep_research.bibliography",
+        25
+      ],
+      [
+        "deep_research.llm",
+        24
+      ],
+      [
+        "deep_research.tools.base",
+        24
+      ],
+      [
+        "deep_research.artifacts",
+        22
+      ],
+      [
+        "deep_research.workbench.delivery.markdown",
+        21
+      ],
+      [
+        "deep_research.workbench.quality",
+        21
+      ],
+      [
+        "deep_research.registry",
+        20
+      ],
+      [
+        "deep_research.workbench.delivery.math_markdown",
+        20
+      ],
+      [
+        "deep_research.workbench.prose_review",
+        19
+      ],
+      [
+        "deep_research.workbench.templates",
+        19
+      ]
+    ],
+    "top_outbound": [
+      [
+        "deep_research.api",
+        69
+      ],
+      [
+        "deep_research.workbench.writers",
+        44
+      ],
+      [
+        "deep_research.workbench.publish",
+        42
+      ],
+      [
+        "deep_research.orchestrator",
+        40
+      ],
+      [
+        "deep_research.workbench.api",
+        37
+      ],
+      [
+        "deep_research.workbench.qa",
+        30
+      ],
+      [
+        "deep_research.execution",
+        27
+      ],
+      [
+        "deep_research.workbench.analysis",
+        27
+      ],
+      [
+        "deep_research.workbench.qa_api",
+        24
+      ],
+      [
+        "deep_research.agents.researcher",
+        21
+      ],
+      [
+        "deep_research.report.service",
+        20
+      ],
+      [
+        "deep_research.workflow",
+        20
+      ],
+      [
+        "deep_research.catalog_api",
+        18
+      ],
+      [
+        "deep_research.workbench.content_revision",
+        18
+      ],
+      [
+        "deep_research.workbench.prose_review",
+        17
+      ],
+      [
+        "deep_research.workbench.peer_coverage",
+        17
+      ],
+      [
+        "deep_research.agents",
+        16
+      ],
+      [
+        "deep_research.workbench.writing_progress",
+        16
+      ],
+      [
+        "deep_research.workbench.intake",
+        16
+      ],
+      [
+        "deep_research.workbench.delivery_render",
+        15
+      ]
+    ],
+    "zero_inbound": [
+      "deep_research.catalog",
+      "deep_research.cli",
+      "deep_research.desktop",
+      "deep_research.http",
+      "deep_research.intent.dataset",
+      "deep_research.library",
+      "deep_research.maintenance",
+      "deep_research.migrate",
+      "deep_research.migration_preflight",
+      "deep_research.persistence.init_db",
+      "deep_research.tools",
+      "deep_research.workbench.delivery"
+    ]
+  },
+  "parse_errors": [],
+  "detail_groups": {
+    "design-review": {
+      "(files)": {
+        "bytes": 228,
+        "files": 1
+      },
+      "data": {
+        "bytes": 709393656,
+        "files": 613
+      },
+      "harness": {
+        "bytes": 27918,
+        "files": 11
+      },
+      "shots": {
+        "bytes": 18372923,
+        "files": 75
+      },
+      "workspace": {
+        "bytes": 310928184,
+        "files": 3
+      }
+    },
+    ".claude": {
+      "(files)": {
+        "bytes": 10215,
+        "files": 1
+      },
+      "worktrees": {
+        "bytes": 99246814,
+        "files": 2257
+      }
+    },
+    "frontend/dist": {
+      ".svg": {
+        "bytes": 1635,
+        "files": 3
+      },
+      ".html": {
+        "bytes": 1172,
+        "files": 1
+      },
+      ".js": {
+        "bytes": 1948117,
+        "files": 37
+      },
+      ".css": {
+        "bytes": 464071,
+        "files": 5
+      },
+      "fonts": {
+        "bytes": 8635724,
+        "files": 285
+      },
+      ".mjs": {
+        "bytes": 1265413,
+        "files": 1
+      },
+      "pdfjs auxiliary": {
+        "bytes": 1392069,
+        "files": 181
+      }
+    },
+    "frontend/node_modules/@fontsource": {
+      "noto-serif-sc": {
+        "bytes": 87245909,
+        "files": 1695
+      },
+      "playfair-display": {
+        "bytes": 1534344,
+        "files": 174
+      }
+    },
+    "frontend/node_modules/@fontsource-variable": {
+      "inter": {
+        "bytes": 1909049,
+        "files": 58
+      },
+      "source-serif-4": {
+        "bytes": 2203306,
+        "files": 52
+      }
+    }
+  },
+  "source_groups": {
+    "backend": {
+      "files": 291,
+      "lines": 91114,
+      "bytes": 3820772
+    },
+    "backend_workbench": {
+      "files": 127,
+      "lines": 42081,
+      "bytes": 1785296
+    },
+    "frontend_production": {
+      "files": 214,
+      "lines": 45304,
+      "bytes": 1606778
+    },
+    "frontend_tests": {
+      "files": 85,
+      "lines": 13096,
+      "bytes": 484434
+    },
+    "frontend_generated_api": {
+      "files": 1,
+      "lines": 9370,
+      "bytes": 279349
+    },
+    "backend_tests": {
+      "files": 318,
+      "lines": 71523,
+      "bytes": 2871912
+    },
+    "scripts": {
+      "files": 52,
+      "lines": 10039,
+      "bytes": 431827
+    },
+    "eval": {
+      "files": 11,
+      "lines": 3923,
+      "bytes": 156808
+    },
+    "migrations": {
+      "files": 46,
+      "lines": 2930,
+      "bytes": 104925
+    }
+  },
+  "largest_source_files": [
+    {
+      "path": "frontend/src/api/schema.d.ts",
+      "lines": 9370,
+      "bytes": 279349
+    },
+    {
+      "path": "frontend/src/styles/pages/run.css",
+      "lines": 3029,
+      "bytes": 58937
+    },
+    {
+      "path": "deep_research/api.py",
+      "lines": 2991,
+      "bytes": 133284
+    },
+    {
+      "path": "tests/test_api.py",
+      "lines": 2647,
+      "bytes": 99502
+    },
+    {
+      "path": "tests/test_workbench.py",
+      "lines": 1894,
+      "bytes": 81341
+    },
+    {
+      "path": "deep_research/workflow.py",
+      "lines": 1774,
+      "bytes": 83791
+    },
+    {
+      "path": "deep_research/persistence/sql_repository.py",
+      "lines": 1745,
+      "bytes": 74762
+    },
+    {
+      "path": "deep_research/workbench/writers.py",
+      "lines": 1703,
+      "bytes": 82883
+    },
+    {
+      "path": "deep_research/orchestrator.py",
+      "lines": 1635,
+      "bytes": 78259
+    },
+    {
+      "path": "frontend/src/api/client.ts",
+      "lines": 1519,
+      "bytes": 51363
+    },
+    {
+      "path": "deep_research/workbench/analysis.py",
+      "lines": 1469,
+      "bytes": 64918
+    },
+    {
+      "path": "deep_research/workbench/publish.py",
+      "lines": 1405,
+      "bytes": 57266
+    },
+    {
+      "path": "deep_research/artifacts.py",
+      "lines": 1323,
+      "bytes": 51956
+    },
+    {
+      "path": "tests/test_repository.py",
+      "lines": 1319,
+      "bytes": 51140
+    },
+    {
+      "path": "frontend/src/types.ts",
+      "lines": 1243,
+      "bytes": 32588
+    },
+    {
+      "path": "deep_research/workbench/qa.py",
+      "lines": 1221,
+      "bytes": 51700
+    },
+    {
+      "path": "deep_research/guardrails.py",
+      "lines": 1191,
+      "bytes": 50161
+    },
+    {
+      "path": "deep_research/planning.py",
+      "lines": 1174,
+      "bytes": 46457
+    },
+    {
+      "path": "deep_research/workbench/statistic_bindings.py",
+      "lines": 1072,
+      "bytes": 50239
+    },
+    {
+      "path": "deep_research/workbench/support.py",
+      "lines": 1036,
+      "bytes": 49747
+    }
+  ],
+  "scope": "Local workspace logical file sizes including ignored data, .git and local environments; no symlink traversal. No file contents from .env, database rows or original evaluation payloads read. Not physical disk allocation, online usage or image-layer size. Line counts include comments/blanks. AST imports include conditional/type-checking imports, exclude dynamic imports and do not prove dead code. Measurements precede the documentation generated in this task.",
+  "script_reference_scan": [
+    {
+      "script": "scripts/accept_aliyun_delivery.py",
+      "references_in_current_text": []
+    },
+    {
+      "script": "scripts/accept_analysis_scope_live.py",
+      "references_in_current_text": []
+    },
+    {
+      "script": "scripts/accept_attachment_capacity_live.py",
+      "references_in_current_text": []
+    },
+    {
+      "script": "scripts/accept_bound_figure_live.py",
+      "references_in_current_text": []
+    },
+    {
+      "script": "scripts/accept_content_revision_live.py",
+      "references_in_current_text": []
+    },
+    {
+      "script": "scripts/accept_delivery_live.py",
+      "references_in_current_text": [
+        "docs/IMPROVEMENT_PLAN.md",
+        "scripts/accept_analysis_scope_live.py",
+        "scripts/accept_attachment_capacity_live.py",
+        "scripts/accept_bound_figure_live.py",
+        "scripts/accept_content_revision_live.py",
+        "scripts/accept_evidence_contract_live.py",
+        "scripts/accept_extraction_contract_live.py",
+        "scripts/accept_extraction_repair_live.py",
+        "scripts/accept_figure_review_live.py",
+        "scripts/accept_library_http_live.py",
+        "scripts/accept_paper_qa_live.py",
+        "scripts/accept_paper_revision_live.py",
+        "scripts/accept_prompt_cache_live.py",
+        "scripts/accept_prose_review_live.py",
+        "scripts/accept_qa_modality_live.py",
+        "scripts/accept_qa_requests_live.py",
+        "scripts/accept_quote_spans_live.py",
+        "scripts/accept_review_revision_live.py",
+        "scripts/accept_scientific_recovery_live.py",
+        "scripts/accept_scientific_report_live.py",
+        "scripts/accept_support_live.py",
+        "scripts/accept_writer_recovery_live.py",
+        "scripts/probe_formula_source_sharing_live.py"
+      ]
+    },
+    {
+      "script": "scripts/accept_evidence_contract_live.py",
+      "references_in_current_text": []
+    },
+    {
+      "script": "scripts/accept_extraction_contract_live.py",
+      "references_in_current_text": []
+    },
+    {
+      "script": "scripts/accept_extraction_repair_live.py",
+      "references_in_current_text": []
+    },
+    {
+      "script": "scripts/accept_figure_review_live.py",
+      "references_in_current_text": []
+    },
+    {
+      "script": "scripts/accept_library_http_live.py",
+      "references_in_current_text": []
+    },
+    {
+      "script": "scripts/accept_paper_qa_live.py",
+      "references_in_current_text": []
+    },
+    {
+      "script": "scripts/accept_paper_revision_live.py",
+      "references_in_current_text": []
+    },
+    {
+      "script": "scripts/accept_prompt_cache_live.py",
+      "references_in_current_text": []
+    },
+    {
+      "script": "scripts/accept_prose_review_live.py",
+      "references_in_current_text": []
+    },
+    {
+      "script": "scripts/accept_qa_modality_live.py",
+      "references_in_current_text": []
+    },
+    {
+      "script": "scripts/accept_qa_requests_live.py",
+      "references_in_current_text": []
+    },
+    {
+      "script": "scripts/accept_quote_spans_live.py",
+      "references_in_current_text": []
+    },
+    {
+      "script": "scripts/accept_review_revision_live.py",
+      "references_in_current_text": []
+    },
+    {
+      "script": "scripts/accept_scientific_recovery_live.py",
+      "references_in_current_text": []
+    },
+    {
+      "script": "scripts/accept_scientific_report_live.py",
+      "references_in_current_text": []
+    },
+    {
+      "script": "scripts/accept_support_live.py",
+      "references_in_current_text": []
+    },
+    {
+      "script": "scripts/accept_writer_recovery_live.py",
+      "references_in_current_text": []
+    },
+    {
+      "script": "scripts/analyze_orchestration_runs.py",
+      "references_in_current_text": [
+        "tests/test_orchestration_identity_analysis.py"
+      ]
+    },
+    {
+      "script": "scripts/chaos_demo.py",
+      "references_in_current_text": [
+        "Makefile",
+        "deep_research/execution.py",
+        "tests/test_chaos_demo_hook.py"
+      ]
+    },
+    {
+      "script": "scripts/check_dependency_locks.py",
+      "references_in_current_text": [
+        ".github/workflows/ci.yml",
+        "Makefile",
+        "tests/test_dependency_locks.py",
+        "verify.bat"
+      ]
+    },
+    {
+      "script": "scripts/check_mindmap_browser.js",
+      "references_in_current_text": []
+    },
+    {
+      "script": "scripts/check_mindmap_readability.py",
+      "references_in_current_text": []
+    },
+    {
+      "script": "scripts/check_research_browser.js",
+      "references_in_current_text": []
+    },
+    {
+      "script": "scripts/check_research_layout.py",
+      "references_in_current_text": []
+    },
+    {
+      "script": "scripts/check_workbench_coverage.py",
+      "references_in_current_text": [
+        ".github/workflows/ci.yml",
+        "docs/README.md",
+        "docs/WORKBENCH_COVERAGE.md"
+      ]
+    },
+    {
+      "script": "scripts/deploy_snapshot_aliyun.py",
+      "references_in_current_text": []
+    },
+    {
+      "script": "scripts/export_openapi.py",
+      "references_in_current_text": [
+        "frontend/scripts/generate-api.mjs"
+      ]
+    },
+    {
+      "script": "scripts/prepare_release_snapshot.py",
+      "references_in_current_text": []
+    },
+    {
+      "script": "scripts/probe_formula_source_sharing_live.py",
+      "references_in_current_text": []
+    },
+    {
+      "script": "scripts/replay_library_progress.py",
+      "references_in_current_text": []
+    },
+    {
+      "script": "scripts/smoke_container.py",
+      "references_in_current_text": [
+        ".github/workflows/ci.yml"
+      ]
+    },
+    {
+      "script": "scripts/smoke_installed_package.py",
+      "references_in_current_text": [
+        ".github/workflows/ci.yml",
+        "Makefile",
+        "verify.bat"
+      ]
+    },
+    {
+      "script": "scripts/train_intent_model.py",
+      "references_in_current_text": [
+        "Makefile",
+        "README.md",
+        "deep_research/intent/dataset.py",
+        "deep_research/intent/model.py",
+        "docs/INTENT_RECOGNITION.md",
+        "tests/test_intent.py"
+      ]
+    },
+    {
+      "script": "scripts/verify_delivery_retry.py",
+      "references_in_current_text": []
+    },
+    {
+      "script": "scripts/verify_evidence_panel.py",
+      "references_in_current_text": [
+        ".github/workflows/ci.yml"
+      ]
+    },
+    {
+      "script": "scripts/verify_frontend_experience.py",
+      "references_in_current_text": []
+    },
+    {
+      "script": "scripts/verify_library_http.py",
+      "references_in_current_text": []
+    },
+    {
+      "script": "scripts/verify_math_delivery.py",
+      "references_in_current_text": []
+    },
+    {
+      "script": "scripts/verify_pdf_evidence_locator.js",
+      "references_in_current_text": []
+    },
+    {
+      "script": "scripts/verify_pdf_reader.py",
+      "references_in_current_text": [
+        ".github/workflows/ci.yml"
+      ]
+    },
+    {
+      "script": "scripts/verify_qa_stream_processes.py",
+      "references_in_current_text": []
+    },
+    {
+      "script": "scripts/verify_runner_sandbox.py",
+      "references_in_current_text": [
+        ".github/workflows/ci.yml",
+        "README.md",
+        "docs/OPERATIONS.md"
+      ]
+    },
+    {
+      "script": "scripts/verify_search_resources_ui.py",
+      "references_in_current_text": [
+        ".github/workflows/ci.yml"
+      ]
+    },
+    {
+      "script": "scripts/verify_welcome_login.py",
+      "references_in_current_text": [
+        ".github/workflows/ci.yml"
+      ]
+    },
+    {
+      "script": "scripts/verify_worker_http.py",
+      "references_in_current_text": [
+        ".github/workflows/ci.yml",
+        "docs/OPERATIONS.md"
+      ]
+    },
+    {
+      "script": "scripts/verify_workspace_ui.py",
+      "references_in_current_text": [
+        ".github/workflows/ci.yml",
+        "scripts/verify_frontend_experience.py"
+      ]
+    }
+  ],
+  "script_reference_scope": "Filename or scripts.module references in current text under scripts/docs/frontend/deep_research/tests/eval/.github plus root entry files; excludes archive, validation, node_modules and dist. Missing matches are candidates for documentation review, not deletion proof.",
+  "concurrent_changes_observed": {
+    "files": [
+      "frontend/src/components/RunNextStep.tsx",
+      "frontend/src/styles/journal/surface.css"
+    ],
+    "note": "Changed after the analysis baseline by another writer; untouched by this task. Later frontend additions may also be present. Metrics remain a measurement-time snapshot."
+  }
+}

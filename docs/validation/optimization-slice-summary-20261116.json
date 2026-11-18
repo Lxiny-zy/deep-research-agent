@@ -1,0 +1,36 @@
+{
+  "recorded_at": "2026-11-16T13:03:30.884063+00:00",
+  "scope": "system_formula_dataflow_and_verification_provenance_no_report_repair",
+  "deployment": "not_deployed_local_candidate",
+  "source_sha256": {
+    "deep_research/llm.py": "c4b78fa5efba9954b74363ca20946716f6d810648a7d22d28c7aa8153ed9f29b",
+    "deep_research/model_calls.py": "c6f5171ce6920dba412e1e40249d82734811da2da64fe98ab5077c045de9b7d6",
+    "deep_research/verification_cache.py": "be53d67c11292e4682e503bd3c2805e270792f71ccfc99079a67e07757f0228b",
+    "deep_research/workbench/formula_review.py": "f957fbcd394086f798ebfcf8a9d89bb81e689e5d58bf4e98130fdc66d9f1d011",
+    "scripts/analyze_orchestration_runs.py": "4c6d6a76c1907ae86a3c64044952458fae57959c260b413cad986841e7072af0",
+    "scripts/probe_formula_source_sharing_live.py": "3ad9887bc26f1e4bc431cf2df9d18d5a80b0712a8ea4ba3a9ac67ad27a1c65d3",
+    "tests/test_verification_cache.py": "2dc61c1ae74fb46e1c7355f1f80490928b396f4e47d1ea05aaf1db991b790100",
+    "tests/test_orchestration_identity_analysis.py": "f310b9e0ef5945e265c7e675b9e4ba3483de285615055a75ed1d57bd40fe3188",
+    "docs/IMPROVEMENT_PLAN.md": "22c9368c1254a34b5fa1274eba83553dc53735bd5f7ee6b79f6c62f2dfca83e1"
+  },
+  "tests": {
+    "tests": 213,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "ruff": "passed on changed runtime/analyzer/tests and inherited live probe",
+  "mypy": "passed on three changed runtime files and analyzer",
+  "frozen_baseline_files": 20,
+  "frozen_formula_plan_sha256": "64063da8934a6213f4a1dc92479a394095a78330fa23e31a7602ac9cc7b7abfe",
+  "frozen_serializer_unchanged": true,
+  "formula_holdout_summary": "artifacts/acceptance/20261116-system-diagnosis/holdout/verified-summary.json",
+  "first_failures_retained": "docs/validation/verification-provenance-initial-20261116.xml",
+  "historical_uncommitted_changes": "preserved; current files also include inherited work",
+  "limits": [
+    "Controlled provenance tests establish attribution, not actual production savings",
+    "Formula real evaluation covers one independent source and four paired cases, not full tasks",
+    "Old calls lack input fingerprints; source presentations are not proof of redundant requests"
+  ],
+  "next_action": "Freeze independent multi-assertion/source scope protocol before any full-text batching implementation"
+}

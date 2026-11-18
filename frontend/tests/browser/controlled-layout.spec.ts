@@ -18,6 +18,8 @@ const viewports = [
   [1200, 580],
 ]
 
+const SAMPLE_QUERY = '快照式高光谱成像的深度展开方法有哪些适用条件？'
+
 for (const theme of ['light', 'dark']) {
   for (const [width, height] of viewports) {
     test(`controlled layout ${width}x${height} ${theme}`, async ({ page, api }, testInfo) => {
@@ -25,48 +27,77 @@ for (const theme of ['light', 'dark']) {
       await page.addInitScript((value) => localStorage.setItem('sr_theme', value), theme)
       api.submissionError = `受控故障：${'long-endpoint-name-'.repeat(18)}；输入已保留。`
       await page.goto('/')
-      await expect(page.locator('.home-config')).toBeVisible()
       await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
-      await page.locator('#query').fill('快照式高光谱成像的深度展开方法有哪些适用条件？')
+      await expect(page.locator('#query')).toBeVisible()
+      await expect(page.locator('#research-project')).toBeVisible()
+      await expect(page.locator('.home-actionbar .btn-lg')).toBeVisible()
+      await page.locator('#query').fill(SAMPLE_QUERY)
       await page.evaluate(() => document.fonts.ready)
 
       async function geometry() {
         await assertNoPageOverflow(page)
         const layout = await page.evaluate(() => {
-          const panel = document.querySelector('.home-config')!
           const footer = document.querySelector('.home-actionbar')!
-          const main = document.querySelector('.home-main')!
-          const button = footer.querySelector('button')!
-          const p = panel.getBoundingClientRect(),
-            f = footer.getBoundingClientRect()
-          const m = main.getBoundingClientRect(),
-            b = button.getBoundingClientRect()
+          const button = (footer.querySelector('.btn-lg') ?? footer.querySelector('button'))!
+          const queryEl = document.querySelector('#query')!
+          const monolith = (document.querySelector('.composer-monolith') ??
+            document.querySelector('.research-composer-body'))!
+          const panel = document.querySelector<HTMLElement>('.home-config')
+          const f = footer.getBoundingClientRect()
+          const b = button.getBoundingClientRect()
+          const q = queryEl.getBoundingClientRect()
+          const m = monolith.getBoundingClientRect()
+          const panelVisible = Boolean(panel && panel.getClientRects().length > 0)
+          const p = panelVisible ? panel!.getBoundingClientRect() : null
           return {
-            panelGap: f.top - p.bottom,
-            mainGap: f.top - m.bottom,
-            position: getComputedStyle(panel).position,
-            top: getComputedStyle(panel).top,
-            footerPosition: getComputedStyle(footer).position,
-            padding: getComputedStyle(footer).paddingLeft,
+            queryGap: f.top - q.bottom,
             buttonContained: b.left >= f.left - 1 && b.right <= f.right + 1,
+            footerInMonolith: f.left >= m.left - 1 && f.right <= m.right + 1,
+            panelInViewport: p ? p.left >= -1 && p.right <= innerWidth + 1 : true,
           }
         })
-        expect(layout.panelGap).toBeGreaterThanOrEqual(-1)
-        expect(layout.mainGap).toBeGreaterThanOrEqual(-1)
-        expect(layout.footerPosition).toBe('static')
+        expect(layout.queryGap).toBeGreaterThanOrEqual(-1)
         expect(layout.buttonContained).toBe(true)
-        if (width > 900 && height > 600) expect(layout.position).toBe('sticky')
-        else expect(['auto', '0px']).toContain(layout.top)
-        if (width <= 760) expect(layout.padding).toBe('10px')
+        expect(layout.footerInMonolith).toBe(true)
+        expect(layout.panelInViewport).toBe(true)
       }
+
+      async function verifyHitTarget(selector: string) {
+        await page.locator(selector).evaluate((el) => el.scrollIntoView({ block: 'center' }))
+        await assertHitTarget(page, selector)
+      }
+
+      await verifyHitTarget('#research-project')
 
       for (const expanded of [false, true]) {
         if (expanded) {
-          await page.locator('.home-disclosure > summary').click()
+          const configPanel = page.locator('.home-config')
+          if (!(await configPanel.isVisible())) {
+            const trigger = page
+              .locator('.home-config-trigger, .home-config-drawer > summary')
+              .first()
+            await trigger.evaluate((el) => el.scrollIntoView({ block: 'center' }))
+            await trigger.click()
+          }
+          await expect(configPanel).toBeVisible()
+
+          const disclosureSummary = page.locator('.home-disclosure > summary')
+          if ((await disclosureSummary.count()) > 0 && (await disclosureSummary.isVisible())) {
+            const isOpen = await page
+              .locator('.home-disclosure')
+              .evaluate((el) => (el as HTMLDetailsElement).open === true)
+            if (!isOpen) await disclosureSummary.click()
+          }
+
+          await expect(page.locator('#workflow')).toBeVisible()
           await page.locator('.run-params-toggle').click()
           await page.locator('.preflight-button').click()
           await expect(page.locator('.preflight-result')).toBeVisible()
+
+          await verifyHitTarget('#workflow')
+          await verifyHitTarget('.preflight-button')
         }
+
         for (const ratio of [0, 0.5, 1]) {
           await page.evaluate(
             (value) =>
@@ -76,16 +107,21 @@ for (const theme of ['light', 'dark']) {
           await geometry()
         }
       }
-      for (const selector of ['#research-project', '#workflow', '.preflight-button'])
-        await assertHitTarget(page, selector)
-      await page.locator('.home-actionbar .btn-lg').click()
+
+      const openDrawer = page.locator('.home-config-drawer[open]')
+      if ((await openDrawer.count()) > 0) {
+        await page.keyboard.press('Escape')
+      }
+
+      const submitBtn = page.locator('.home-actionbar .btn-lg')
+      await submitBtn.evaluate((el) => el.scrollIntoView({ block: 'center' }))
+      await submitBtn.click()
       const error = page.locator('.home-actionbar-error')
       await expect(error).toBeVisible()
       await assertFullyInViewport(page, '.home-actionbar-error')
       await geometry()
-      await expect(page.locator('#query')).toHaveValue(
-        '快照式高光谱成像的深度展开方法有哪些适用条件？',
-      )
+      await expect(page.locator('#query')).toHaveValue(SAMPLE_QUERY)
+
       if ([1504, 390, 320].includes(width)) {
         await page.screenshot({ path: testInfo.outputPath('viewport.png') })
         await page.screenshot({ path: testInfo.outputPath('layout.png'), fullPage: true })

@@ -16,15 +16,27 @@ for (const asset of initial) {
   initialGzipBytes += gzipSync(content).length
 }
 let cssGzipBytes = 0
+// 思源宋体的分片索引（fonts-cjk）在首屏之后才加载，不阻塞渲染，单独计预算
+let fontIndexGzipBytes = 0
 for (const asset of await readdir(new URL('assets/', dist))) {
   const target = new URL(`assets/${asset}`, dist)
-  if (asset.endsWith('.css')) cssGzipBytes += gzipSync(await readFile(target)).length
+  if (asset.endsWith('.css')) {
+    const size = gzipSync(await readFile(target)).length
+    if (/^fonts-cjk-/.test(asset)) fontIndexGzipBytes += size
+    else cssGzipBytes += size
+  }
   if (asset.endsWith('.js') && (await stat(target)).size > 650 * 1024) {
     throw new Error(`JavaScript chunk exceeds 650 KiB: ${asset}`)
   }
 }
-const report = { initial, initialBytes, initialGzipBytes, cssGzipBytes }
+const report = { initial, initialBytes, initialGzipBytes, cssGzipBytes, fontIndexGzipBytes }
 console.log(JSON.stringify(report, null, 2))
 if (initialBytes > 600 * 1024 || initialGzipBytes > 180 * 1024 || cssGzipBytes > 85 * 1024) {
   throw new Error('Bundle budget exceeded (initial JS 600 KiB / gzip 180 KiB; CSS gzip 85 KiB)')
+}
+if (fontIndexGzipBytes > 80 * 1024) {
+  throw new Error('Deferred font index exceeds 80 KiB gzip')
+}
+if (/fonts-cjk-/.test(html)) {
+  throw new Error('The CJK font index must not be render-blocking')
 }

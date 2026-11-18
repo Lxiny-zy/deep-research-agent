@@ -322,8 +322,11 @@ async def synchronize_completion(repo: ResearchRepository, run_id: str, settings
         record = await run_rendering(
             assess_completion, detail, bundle, render_root=settings.artifact_root
         )
+        if bundle.input_version != record["input_version"]:
+            return False  # The published assessment must belong to current frozen inputs.
         if await repo.update_completion(
-            run_id, record, expected_version=previous["content_version"]
+            run_id, record, expected_version=previous["content_version"],
+            expected_input_version=previous.get("input_version"),
         ):
             # A concurrent format retry may have published while we committed.
             if await run_blocking(current_version, detail, settings.artifact_root) == version:

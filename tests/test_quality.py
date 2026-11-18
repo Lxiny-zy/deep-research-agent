@@ -66,6 +66,27 @@ def test_coerce_policy_tolerates_bad_values() -> None:
     assert coerce_policy({"survey_min_citations": 12}).survey_min_citations == 12
 
 
+def test_legacy_task_quotas_are_ignored_without_losing_quality_settings() -> None:
+    policy = coerce_policy({
+        "task_max_model_calls": 1, "qa_max_model_calls": 1,
+        "survey_min_citations": 12, "qa_max_revisions": 3,
+    })
+    assert policy.survey_min_citations == 12 and policy.qa_max_revisions == 3
+    removed = {"task_max_model_calls", "qa_max_model_calls"}
+    assert not removed.intersection(policy.model_dump())
+    assert not removed.intersection(field["key"] for field in quality_schema())
+
+
+def test_removed_quotas_preserve_frozen_settings_identity(settings) -> None:
+    from dataclasses import replace
+
+    historical = QualityPolicy().model_dump()
+    historical.update(task_max_model_calls=5, qa_max_model_calls=16)
+    restored = replace(settings, quality=historical)
+    assert restored.quality == historical
+    assert "task_max_model_calls" not in coerce_policy(restored.quality).model_dump()
+
+
 def test_contract_freezes_policy_and_minimum() -> None:
     template = get_template("litReview")
     assert template is not None

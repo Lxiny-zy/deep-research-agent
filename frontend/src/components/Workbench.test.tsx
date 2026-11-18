@@ -204,26 +204,23 @@ describe('DeliverablesPanel', () => {
     expect(screen.queryByText('部分完成 · 有待改进项')).not.toBeInTheDocument()
   })
 
-  it('starts a separate content revision while retaining the original file registry', async () => {
-    const created = vi.fn()
-    mocks.reviseRunContent.mockResolvedValue({ run_id: 'revision-child' })
-    const failed = {
-      ...registry,
-      status: 'fail' as const,
-      content_revision: { available: true, reason: '', source_version: 'a'.repeat(64) },
-    }
+  it('leaves content revision to the run page and keeps the file registry', () => {
     render(
       <DeliverablesPanel
         runId="original"
-        registry={failed}
+        registry={{
+          ...registry,
+          status: 'fail' as const,
+          content_revision: { available: true, reason: '', source_version: 'a'.repeat(64) },
+          research_continuation: { available: true, reason: '', source_version: 'a'.repeat(64) },
+        }}
         loading={false}
         error={null}
-        onRevisionCreated={created}
+        onRevisionCreated={vi.fn()}
       />,
     )
-    fireEvent.click(screen.getByRole('button', { name: '继续修订内容' }))
-    await waitFor(() => expect(created).toHaveBeenCalledWith('revision-child'))
-    expect(mocks.reviseRunContent).toHaveBeenCalledWith('original', 'a'.repeat(64))
+    // 修订与补充研究只在任务页顶部的「下一步」里出现一次。
+    expect(screen.queryByRole('button', { name: /修订|补充研究/ })).not.toBeInTheDocument()
     expect(screen.getByText('评审（PDF）')).toBeInTheDocument()
   })
 
@@ -253,32 +250,42 @@ describe('DeliverablesPanel', () => {
     expect(mocks.reviseRunContent).toHaveBeenCalledWith('survey', 'c'.repeat(64), 'slides')
   })
 
-  it('does not offer content revision to a read-only user', () => {
+  it('does not offer derived tasks to a read-only user', () => {
     render(
       <DeliverablesPanel
         runId="original"
         registry={{
           ...registry,
           can_retry: false,
-          content_revision: { available: true, reason: '', source_version: 'a'.repeat(64) },
+          derivation: {
+            available: true,
+            reason: '',
+            source_version: 'c'.repeat(64),
+            targets: ['slides', 'mindmap'],
+          },
         }}
         loading={false}
         error={null}
         onRevisionCreated={vi.fn()}
       />,
     )
-    expect(screen.queryByRole('button', { name: '继续修订内容' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '生成幻灯片' })).not.toBeInTheDocument()
   })
 
-  it('refreshes the offered source version after a content conflict', async () => {
+  it('refreshes the offered source version after a derivation conflict', async () => {
     const updated = vi.fn()
     const original = {
       ...registry,
-      content_revision: { available: true, reason: '', source_version: 'a'.repeat(64) },
+      derivation: {
+        available: true,
+        reason: '',
+        source_version: 'a'.repeat(64),
+        targets: ['slides' as const],
+      },
     }
     const next = {
       ...original,
-      content_revision: { ...original.content_revision, source_version: 'b'.repeat(64) },
+      derivation: { ...original.derivation, source_version: 'b'.repeat(64) },
     }
     mocks.reviseRunContent.mockRejectedValue(
       Object.assign(new Error('版本已更新'), { status: 409 }),
@@ -294,7 +301,7 @@ describe('DeliverablesPanel', () => {
         onRevisionCreated={vi.fn()}
       />,
     )
-    fireEvent.click(screen.getByRole('button', { name: '继续修订内容' }))
+    fireEvent.click(screen.getByRole('button', { name: '生成幻灯片' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('版本已更新')
     await waitFor(() => expect(updated).toHaveBeenCalledWith(next))
   })

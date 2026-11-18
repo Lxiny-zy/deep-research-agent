@@ -161,6 +161,21 @@ def quantity_spec(finding):
     }
 
 
+def test_wrong_quantity_metric_identifies_the_table_cell_and_referenced_finding():
+    from deep_research.workbench.tables import TableSpec, render_table
+
+    finding = admitted("CQR improvement 1.2 dB", quantity=Quantity(
+        metric="PSNR improvement", value=1.2, rendered="1.2", unit="dB",
+    ))
+    spec = quantity_spec(finding)
+    spec["columns"][0].update(label="绝对 PSNR", metric="PSNR")
+    with pytest.raises(ValueError, match="其他指标") as rejected:
+        render_table(TableSpec.model_validate(spec), *inputs(finding))
+    message = str(rejected.value)
+    assert "CQR" in message and "绝对 PSNR" in message
+    assert "PSNR improvement" in message and evidence_id(finding) in message
+
+
 @pytest.mark.asyncio
 async def test_bound_table_rechecks_values_citations_scope_and_reviews():
     from deep_research.workbench.tables import render_specs, review_tables, table_issues

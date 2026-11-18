@@ -107,7 +107,26 @@ def _segments(text: str) -> list[str]:
             sentences[-1] += " " + part
         else:
             sentences.append(part)
-    return sentences
+    expanded: list[str] = []
+    for sentence in sentences:
+        # A coordinated list may cite a named model, a derivation and unnamed
+        # implementation details together. Keep the same printed citations on
+        # each listed assertion instead of requiring every source excerpt to
+        # repeat the proper names from the other assertions.
+        masked = _citation_text(sentence)
+        separators = [match.start() for match in re.finditer("、", masked)]
+        if len(separators) < 2:
+            expanded.append(sentence)
+            continue
+        citations = "".join(match[0] for match in _CITATION_GROUP.finditer(masked))
+        if not citations:
+            expanded.append(sentence)
+            continue
+        starts, ends = [0, *[at + 1 for at in separators]], [*separators, len(sentence)]
+        for start, end in zip(starts, ends, strict=True):
+            clause = sentence[start:end].strip()
+            expanded.append(clause if _CITATIONS.search(clause) else clause + " " + citations)
+    return expanded
 
 
 def numeric_fact(text: str) -> bool:

@@ -21,8 +21,8 @@ interface Props {
 }
 
 /**
- * 「系统将如何理解这次任务」：在提交前展示解析出的论文、数据规模、必答章节与约束。
- * 论文类任务没识别到链接时给出明确提示——这比跑完才发现评审对象不对要好得多。
+ * 悬浮轻透任务契约规格条（Floating Blueprint Specification Whisper）：
+ * 在创作舱下方安静浮现本次任务的识别论文、数据规模、必答章节与交付格式。
  */
 export default function ContractPreview({
   template,
@@ -36,13 +36,22 @@ export default function ContractPreview({
   const needsPaper = template.input_kind === 'paper'
   const needsData = template.input_kind === 'dataset'
   return (
-    <section className="home-card contract" aria-live="polite" aria-busy={loading}>
-      <div className="home-card-head">
-        <span className="home-card-title">
-          <AppIcon name="scan-search" size={15} aria-hidden="true" />
+    <section
+      className="contract-whisper contract"
+      aria-live="polite"
+      aria-busy={loading}
+    >
+      <div className="contract-head">
+        <span className="contract-title">
+          <AppIcon name="scan-search" size={14} aria-hidden="true" />
           任务确认
         </span>
-        {loading && <AppIcon name="loader" size={14} className="spin" aria-label="正在解析" />}
+        <span className="contract-head-meta">
+          <span className="contract-kicker" aria-hidden="true">
+            交付契约与章节结构预览
+          </span>
+          {loading && <AppIcon name="loader" size={14} className="spin" aria-label="正在解析" />}
+        </span>
       </div>
       {error ? (
         <p className="hint">暂时无法预览任务契约，提交时仍会按模板处理。</p>

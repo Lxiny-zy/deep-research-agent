@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { AppIcon, type AppIconName } from '../components/AppIcon'
 import EmptyState from '../components/EmptyState'
+import OpticalMark from '../components/OpticalMark'
 import PageHeader from '../components/PageHeader'
 import Skeleton from '../components/Skeleton'
 import { useConfig } from '../hooks/useConfig'
@@ -26,8 +27,16 @@ const SOURCE_MODES: Array<{ value: LibrarySourceKind; label: string; icon: AppIc
   { value: 'pdf', label: 'PDF', icon: 'file-search' },
 ]
 
+const KIND_ICON: Record<LibrarySourceKind, AppIconName> = {
+  pdf: 'file-search',
+  doi: 'book',
+  url: 'external',
+  markdown: 'braces',
+  text: 'file',
+}
+
 function formatSize(chars: number) {
-  return chars >= 10_000 ? `${(chars / 10_000).toFixed(1)} 万字` : `${chars} 字符`
+  return chars >= 10_000 ? `${(chars / 10_000).toFixed(1)} 万字` : `${chars.toLocaleString()} 字符`
 }
 
 function bytesToBase64(bytes: Uint8Array): string {
@@ -259,10 +268,13 @@ export default function LibraryPage() {
           <Skeleton rows={5} />
         </section>
       ) : !activeProject ? (
-        <section className="panel library-onboarding">
+        <section className="panel library-onboarding has-crop-marks">
           <div className="library-onboarding-copy">
             <span className="library-onboarding-icon" aria-hidden="true">
-              <AppIcon name="library" size={24} strokeWidth={1.6} />
+              <OpticalMark size={32} variant="emblem" />
+            </span>
+            <span className="atelier-kicker" aria-hidden="true">
+              § 私有语料典藏馆
             </span>
             <h2>创建首个课题文献库</h2>
             <p className="hint">
@@ -298,11 +310,16 @@ export default function LibraryPage() {
         </section>
       ) : (
         <div className="library-layout">
-          <aside className="panel library-projects" aria-label="研究项目">
+          <aside className="atelier-loupe library-projects" aria-label="研究项目">
             <div className="library-projects-head">
-              <h2 className="panel-title">
-                研究项目 <small>{projects.data?.length ?? 0}</small>
-              </h2>
+              <div>
+                <span className="atelier-kicker" aria-hidden="true">
+                  § 课题目录
+                </span>
+                <h2 className="panel-title">
+                  研究项目 <small>{projects.data?.length ?? 0}</small>
+                </h2>
+              </div>
               {canEdit && (
                 <button
                   type="button"
@@ -320,7 +337,7 @@ export default function LibraryPage() {
               <div className="library-projects-form">{projectForm}</div>
             )}
             <div className="library-project-list">
-              {projects.data?.map((project) => (
+              {projects.data?.map((project, index) => (
                 <button
                   type="button"
                   key={project.id}
@@ -333,7 +350,9 @@ export default function LibraryPage() {
                     setSelectedSourceId('')
                   }}
                 >
-                  <AppIcon name="library" size={16} aria-hidden="true" />
+                  <span className="library-project-pin" aria-hidden="true">
+                    {String(index + 1).padStart(2, '0')}
+                  </span>
                   <span className="library-project-text">
                     <strong>{project.name}</strong>
                     <small>{project.source_count} 个来源</small>
@@ -344,12 +363,18 @@ export default function LibraryPage() {
           </aside>
 
           <div className="library-main">
-            <section className="panel library-summary">
+            <section className="panel library-summary has-crop-marks">
               <div className="library-summary-head">
                 <div>
+                  <span className="atelier-kicker" aria-hidden="true">
+                    § 课题语料总览
+                  </span>
                   <h2>{activeProject.name}</h2>
                   <p className="hint">{activeProject.description || '尚未填写项目说明'}</p>
                 </div>
+                <code className="library-vault-stamp" aria-hidden="true">
+                  {activeProject.id.slice(0, 8)}
+                </code>
               </div>
               <dl className="library-stats">
                 <div>
@@ -417,6 +442,9 @@ export default function LibraryPage() {
               <section className="panel library-importer" aria-labelledby="library-import-title">
                 <div className="panel-header">
                   <div>
+                    <span className="atelier-kicker" aria-hidden="true">
+                      § 文献采集与入库
+                    </span>
                     <h2 className="panel-title" id="library-import-title">
                       导入来源
                     </h2>
@@ -481,12 +509,21 @@ export default function LibraryPage() {
                   {importNeedsFile && (
                     <label className="field-label library-import-wide library-file-drop">
                       PDF 文件（支持多选，每个最大 {DOCUMENT_LIMIT_LABEL}；批量按文件名命名）
-                      <span className="library-file-box">
-                        <AppIcon name="download" size={18} aria-hidden="true" />
-                        <span>
-                          {files.length
-                            ? files.map((file) => file.name).join('、')
-                            : '选择 PDF 文件'}
+                      <span className={`library-file-box${files.length ? ' has-files' : ''}`}>
+                        <span className="library-file-emblem" aria-hidden="true">
+                          <AppIcon name="download" size={18} />
+                        </span>
+                        <span className="library-file-copy">
+                          <strong>
+                            {files.length
+                              ? files.map((file) => file.name).join('、')
+                              : '选择或拖入 PDF 标本文件'}
+                          </strong>
+                          <small>
+                            {files.length
+                              ? `已就绪 ${files.length} 份 PDF · 逐份提取章节与页码锚点`
+                              : `上限 ${DOCUMENT_LIMIT_LABEL}/份 · 自动计算 SHA-256 指纹`}
+                          </small>
                         </span>
                         <input
                           type="file"
@@ -504,7 +541,11 @@ export default function LibraryPage() {
                   )}
                 </div>
                 <div className="library-form-actions">
-                  {importProgress && <span role="status">{importProgress}</span>}
+                  {importProgress && (
+                    <span className="library-import-status" role="status">
+                      {importProgress}
+                    </span>
+                  )}
                   <button
                     type="button"
                     className="btn btn-primary"
@@ -530,9 +571,14 @@ export default function LibraryPage() {
 
             <section className="panel library-sources" aria-labelledby="library-sources-title">
               <div className="panel-header">
-                <h2 className="panel-title" id="library-sources-title">
-                  来源审核 <small>{sources.data?.length ?? 0}</small>
-                </h2>
+                <div>
+                  <span className="atelier-kicker" aria-hidden="true">
+                    § 文献标本台账
+                  </span>
+                  <h2 className="panel-title" id="library-sources-title">
+                    来源审核 <small>{sources.data?.length ?? 0}</small>
+                  </h2>
+                </div>
               </div>
               {sources.isLoading && <Skeleton rows={3} />}
               {!sources.isLoading && sources.data?.length === 0 && (
@@ -542,101 +588,132 @@ export default function LibraryPage() {
                   description="导入网页、DOI、文本、Markdown 或 PDF。"
                 />
               )}
-              <div className="library-source-list">
-                {sources.data?.map((source) => {
-                  const open = source.id === selectedSourceId
-                  return (
-                    <article key={source.id} className={`library-source${open ? ' is-open' : ''}`}>
-                      <div className="library-source-row">
-                        <button
-                          type="button"
-                          className="library-source-open"
-                          aria-expanded={open}
-                          onClick={() => setSelectedSourceId(open ? '' : source.id)}
-                        >
-                          <span className="library-source-icon" aria-hidden="true">
-                            <AppIcon name={source.kind === 'pdf' ? 'file' : 'book'} size={16} />
+              {sources.data && sources.data.length > 0 && (
+                <div className="library-source-list">
+                  {sources.data.map((source) => {
+                    const open = source.id === selectedSourceId
+                    const hashShort = source.content_hash ? source.content_hash.slice(0, 12) : ''
+                    return (
+                      <article
+                        key={source.id}
+                        className={`library-source${open ? ' is-open' : ''}`}
+                      >
+                        <div className="library-source-row">
+                          <button
+                            type="button"
+                            className="library-source-open"
+                            aria-expanded={open}
+                            onClick={() => setSelectedSourceId(open ? '' : source.id)}
+                          >
+                            <span className="library-source-icon" aria-hidden="true">
+                              <AppIcon name={KIND_ICON[source.kind] ?? 'book'} size={16} />
+                            </span>
+                            <span className="library-source-text">
+                              <strong>{source.title}</strong>
+                              <small className="library-source-meta">
+                                <span className="library-kind-stamp">
+                                  {source.kind.toUpperCase()}
+                                </span>
+                                <span>{formatSize(source.char_count)}</span>
+                                <span>{source.chunk_count} 个片段</span>
+                                {hashShort && (
+                                  <code
+                                    className="library-hash-stamp"
+                                    title={`SHA-256: ${source.content_hash}`}
+                                  >
+                                    SHA-256 · {hashShort}
+                                  </code>
+                                )}
+                              </small>
+                            </span>
+                            <AppIcon
+                              name={open ? 'chevron-down' : 'chevron-right'}
+                              size={15}
+                              className="library-source-chevron"
+                              aria-hidden="true"
+                            />
+                          </button>
+                          <span
+                            className={`badge ${source.status === 'included' ? 'success' : 'muted'}`}
+                          >
+                            {source.status === 'included' ? '参与研究' : '已排除'}
                           </span>
-                          <span className="library-source-text">
-                            <strong>{source.title}</strong>
-                            <small>
-                              {source.kind.toUpperCase()} · {formatSize(source.char_count)} ·{' '}
-                              {source.chunk_count} 个片段
-                            </small>
-                          </span>
-                          <AppIcon
-                            name={open ? 'chevron-down' : 'chevron-right'}
-                            size={15}
-                            className="library-source-chevron"
-                            aria-hidden="true"
-                          />
-                        </button>
-                        <span
-                          className={`badge ${source.status === 'included' ? 'success' : 'muted'}`}
-                        >
-                          {source.status === 'included' ? '参与研究' : '已排除'}
-                        </span>
-                        {canEdit && (
-                          <div className="library-source-actions">
-                            <button
-                              type="button"
-                              className="btn btn-ghost btn-sm"
-                              onClick={() =>
-                                setStatus.mutate({
-                                  sourceId: source.id,
-                                  status: source.status === 'included' ? 'excluded' : 'included',
-                                })
-                              }
-                            >
-                              <AppIcon
-                                name={source.status === 'included' ? 'eye-off' : 'eye'}
-                                size={14}
-                                aria-hidden="true"
-                              />
-                              {source.status === 'included' ? '排除' : '纳入'}
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-ghost btn-sm icon-button danger"
-                              title="删除来源"
-                              aria-label={`删除来源 ${source.title}`}
-                              onClick={() => {
-                                if (window.confirm(`删除来源“${source.title}”？`)) {
-                                  void deleteSource.mutateAsync(source.id).then(() => {
-                                    if (selectedSourceId === source.id) setSelectedSourceId('')
+                          {canEdit && (
+                            <div className="library-source-actions">
+                              <button
+                                type="button"
+                                className="btn btn-ghost btn-sm"
+                                onClick={() =>
+                                  setStatus.mutate({
+                                    sourceId: source.id,
+                                    status: source.status === 'included' ? 'excluded' : 'included',
                                   })
                                 }
-                              }}
-                            >
-                              <AppIcon name="trash" size={14} aria-hidden="true" />
-                            </button>
+                              >
+                                <AppIcon
+                                  name={source.status === 'included' ? 'eye-off' : 'eye'}
+                                  size={14}
+                                  aria-hidden="true"
+                                />
+                                {source.status === 'included' ? '排除' : '纳入'}
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-ghost btn-sm icon-button danger"
+                                title="删除来源"
+                                aria-label={`删除来源 ${source.title}`}
+                                onClick={() => {
+                                  if (window.confirm(`删除来源“${source.title}”？`)) {
+                                    void deleteSource.mutateAsync(source.id).then(() => {
+                                      if (selectedSourceId === source.id) setSelectedSourceId('')
+                                    })
+                                  }
+                                }}
+                              >
+                                <AppIcon name="trash" size={14} aria-hidden="true" />
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                        {open && selectedSource && (
+                          <div
+                            className="library-chunks"
+                            aria-label={`${selectedSource.title} 的原文片段`}
+                          >
+                            <div className="library-chunks-head" aria-hidden="true">
+                              <span>§ 原文分块检视</span>
+                              {selectedSource.origin_url && (
+                                <span className="library-chunks-origin">
+                                  {selectedSource.origin_url}
+                                </span>
+                              )}
+                            </div>
+                            {chunks.isLoading && <Skeleton rows={3} />}
+                            {chunks.data?.length === 0 && (
+                              <p className="hint">这个来源还没有可用的原文片段。</p>
+                            )}
+                            {chunks.data?.map((chunk) => (
+                              <article key={chunk.id} className="source-chunk">
+                                <header>
+                                  <span className="source-chunk-locator">
+                                    <b>#{String(chunk.ordinal + 1).padStart(2, '0')}</b>
+                                    <span>{chunk.locator}</span>
+                                    {chunk.section && <em>{chunk.section}</em>}
+                                  </span>
+                                  <code title={`SHA-256: ${chunk.content_hash}`}>
+                                    SHA-256 · {chunk.content_hash.slice(0, 10)}
+                                  </code>
+                                </header>
+                                <p>{chunk.content}</p>
+                              </article>
+                            ))}
                           </div>
                         )}
-                      </div>
-                      {open && selectedSource && (
-                        <div
-                          className="library-chunks"
-                          aria-label={`${selectedSource.title} 的原文片段`}
-                        >
-                          {chunks.isLoading && <Skeleton rows={3} />}
-                          {chunks.data?.length === 0 && (
-                            <p className="hint">这个来源还没有可用的原文片段。</p>
-                          )}
-                          {chunks.data?.map((chunk) => (
-                            <article key={chunk.id} className="source-chunk">
-                              <header>
-                                <span>{chunk.locator}</span>
-                                <code>{chunk.content_hash.slice(0, 10)}</code>
-                              </header>
-                              <p>{chunk.content}</p>
-                            </article>
-                          ))}
-                        </div>
-                      )}
-                    </article>
-                  )
-                })}
-              </div>
+                      </article>
+                    )
+                  })}
+                </div>
+              )}
             </section>
           </div>
         </div>

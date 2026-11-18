@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type CSSProperties } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link, useLocation, useNavigate, useOutletContext } from 'react-router-dom'
 import { AppIcon } from '../components/AppIcon'
 import StatusBadge from '../components/StatusBadge'
@@ -6,50 +6,9 @@ import EmptyState from '../components/EmptyState'
 import Skeleton from '../components/Skeleton'
 import OperationsOverview from '../components/OperationsOverview'
 import PageHeader from '../components/PageHeader'
+import RunFingerprint from '../components/RunFingerprint'
 import { useBatchDeleteRuns, useDeleteRun, useRunsList, useTags } from '../hooks/useRuns'
-import { lineGlow, stripFromSummary, tallyLines, thoughtHue } from '../lib/thoughtLines'
 import type { RunStatus } from '../types'
-
-/**
- * 每条任务的谱纹：一条思路一道细线。已证的线带光，暗线是灰的，待显的线短而淡；
- * 旁边是「已证 / 总数」。没有拆分思路的任务留空。
- */
-function RunFingerprint({ spectrum, finished }: { spectrum?: number[]; finished: boolean }) {
-  const lines = stripFromSummary(spectrum, finished)
-  if (lines.length === 0) return null
-  const { lit, dark, pending } = tallyLines(lines)
-  const label =
-    `${lines.length} 个子问题，${lit} 项已核验` +
-    (dark ? `，${dark} 项缺证据` : '') +
-    (pending ? `，${pending} 项检索中` : '')
-  return (
-    <span
-      className={`run-print${lines.length > 12 ? ' is-dense' : ''}`}
-      role="img"
-      aria-label={`取证覆盖：${label}`}
-      title={label}
-    >
-      <span className="run-print-lines" aria-hidden="true">
-        {lines.map((line, index) => (
-          <i
-            key={index}
-            className={`run-print-line is-${line.state}`}
-            style={
-              {
-                '--i': index,
-                '--h': thoughtHue(index, lines.length),
-                '--glow': lineGlow(line.verified),
-              } as CSSProperties
-            }
-          />
-        ))}
-      </span>
-      <span className="run-print-count" aria-hidden="true">
-        <b>{lit}</b>/{lines.length}
-      </span>
-    </span>
-  )
-}
 
 const PAGE = 20
 
@@ -129,6 +88,7 @@ export default function HistoryPage() {
   const allSelected = rows.length > 0 && rows.every((row) => selected.has(row.id))
   const someSelected = !allSelected && rows.some((row) => selected.has(row.id))
   const filtersActive = Boolean(status || q || tag)
+  const pageNumber = Math.floor(offset / PAGE) + 1
 
   useEffect(() => {
     if (data?.length === 0 && offset > 0) setOffset((value) => Math.max(0, value - PAGE))
@@ -206,7 +166,7 @@ export default function HistoryPage() {
 
       <OperationsOverview allowWorkspace={access?.role === 'admin'} />
 
-      <section className="panel history-panel" aria-label="任务列表">
+      <div className="history-command-well" role="region" aria-label="档案检索与筛选">
         <div className="history-toolbar">
           <label className="input-with-icon history-search" htmlFor="search-input">
             <AppIcon name="search" size={15} aria-hidden="true" />
@@ -215,7 +175,7 @@ export default function HistoryPage() {
               id="search-input"
               className="input"
               type="search"
-              placeholder="搜索任务问题…"
+              placeholder="检索研究命题、关键词或方法论…"
               value={qInput}
               onChange={(event) => setQInput(event.target.value)}
             />
@@ -242,10 +202,12 @@ export default function HistoryPage() {
             </button>
           )}
           <div className="history-toolbar-spacer" />
-          {/* 批量删除只在勾选后出现：没有选择时它只是一颗无法点击的按钮 */}
+          <span className="history-ledger-stamp" aria-hidden="true">
+            § 第 {String(pageNumber).padStart(2, '0')} 页
+          </span>
           {selected.size > 0 && (
-            <>
-              <span className="hint">已选 {selected.size} 条</span>
+            <div className="history-bulk-dock">
+              <span className="history-selected-count">已选 {selected.size} 条</span>
               <button
                 className="btn btn-sm danger history-bulk-delete"
                 disabled={batchDel.isPending}
@@ -260,13 +222,13 @@ export default function HistoryPage() {
                 />
                 {batchDel.isPending ? '删除中…' : '删除所选'}
               </button>
-            </>
+            </div>
           )}
         </div>
 
         {tags.data && tags.data.length > 0 && (
           <div className="history-tags" role="group" aria-label="标签筛选">
-            <span className="hint">标签</span>
+            <span className="history-tags-label">§ 标签索引</span>
             {tags.data.map((item) => (
               <button
                 type="button"
@@ -281,6 +243,17 @@ export default function HistoryPage() {
             ))}
           </div>
         )}
+      </div>
+
+      <section className="panel history-panel has-crop-marks" aria-label="任务列表">
+        <div className="history-sheet-head" aria-hidden="true">
+          <span className="atelier-kicker">§ 科研档案总账 · 三线台账</span>
+          <span className="atelier-index">
+            {rows.length > 0
+              ? `卷目 ${String(offset + 1).padStart(2, '0')}–${String(offset + rows.length).padStart(2, '0')}`
+              : '卷目 —'}
+          </span>
+        </div>
 
         {deleteError && (
           <p className="alert error history-alert" role="alert">
@@ -351,11 +324,10 @@ export default function HistoryPage() {
                   aria-label="全选"
                 />
               </span>
-              <span role="columnheader">任务</span>
-              <span role="columnheader" className="history-col-print">
-                取证覆盖
+              <span role="columnheader">研究命题</span>
+              <span role="columnheader" className="history-col-status">
+                状态
               </span>
-              <span role="columnheader">状态</span>
               <span role="columnheader" className="history-col-time">
                 创建时间
               </span>
@@ -365,14 +337,18 @@ export default function HistoryPage() {
               <span role="columnheader" className="history-col-num history-col-elapsed">
                 耗时
               </span>
+              <span role="columnheader" className="history-col-print">
+                核验光谱
+              </span>
               <span role="columnheader" className="history-col-action">
                 <span className="visually-hidden">操作</span>
               </span>
             </div>
             <div className="history-run-list" role="rowgroup">
-              {rows.map((run) => {
+              {rows.map((run, rowIndex) => {
                 const active = ACTIVE_STATUSES.includes(run.status)
                 const isSelected = selected.has(run.id)
+                const folioNo = String(offset + rowIndex + 1).padStart(2, '0')
                 return (
                   <div
                     className={`history-run-row${isSelected ? ' is-selected' : ''}${active ? ' is-live' : ''}`}
@@ -394,9 +370,18 @@ export default function HistoryPage() {
                       />
                     </span>
                     <span role="cell" className="history-col-main">
-                      <Link to={`/runs/${run.id}`} className="history-run-query" title={run.query}>
-                        {run.query}
-                      </Link>
+                      <span className="history-run-heading">
+                        <span className="history-run-folio" aria-hidden="true">
+                          § {folioNo}
+                        </span>
+                        <Link
+                          to={`/runs/${run.id}`}
+                          className="history-run-query"
+                          title={run.query}
+                        >
+                          {run.query}
+                        </Link>
+                      </span>
                       {run.tags.length > 0 && (
                         <span className="history-run-tags">
                           {run.tags.map((item) => (
@@ -406,9 +391,6 @@ export default function HistoryPage() {
                           ))}
                         </span>
                       )}
-                    </span>
-                    <span role="cell" className="history-col-print">
-                      <RunFingerprint spectrum={run.spectrum} finished={!active} />
                     </span>
                     <span role="cell" className="history-col-status">
                       <StatusBadge status={run.status as RunStatus} />
@@ -425,6 +407,14 @@ export default function HistoryPage() {
                     </span>
                     <span role="cell" className="history-col-num history-col-elapsed numeric">
                       {formatElapsed(run.elapsed)}
+                    </span>
+                    <span role="cell" className="history-col-print">
+                      <RunFingerprint
+                        spectrum={run.spectrum}
+                        finished={!active}
+                        elapsed={run.elapsed}
+                        totalTokens={run.total_tokens}
+                      />
                     </span>
                     <span role="cell" className="history-col-action">
                       <button
@@ -447,7 +437,7 @@ export default function HistoryPage() {
 
         {(offset > 0 || hasNext) && (
           <nav className="history-pagination" aria-label="任务记录分页">
-            <span className="hint">第 {Math.floor(offset / PAGE) + 1} 页</span>
+            <span className="hint tabular">第 {pageNumber} 页</span>
             <div className="row">
               <button
                 className="btn btn-sm"

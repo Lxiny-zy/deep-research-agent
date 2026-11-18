@@ -1,0 +1,71 @@
+{
+  "recorded_at": "2026-11-16T05:24:32.254610+00:00",
+  "snapshot_id": "77085a0be932cb9156ba33fe70061fb766800a4f59574e16e7f78d4511c3d024",
+  "git_base": "0b5034becfac99e88bb0591ef53b241c3f7ec79d",
+  "runtime_image": "deep-research-agent:snapshot-77085a0be932",
+  "runtime_image_id": "sha256:c2a679933ee8870b828887231b52e1eaaef0a85c14bdc2349ea7886dcca2b17f",
+  "archive_sha256": "7d89607729a80baaa6a4c662729efe805d5e3493f1cae348e2780c916f6d84e4",
+  "production": {
+    "healthy": true,
+    "readyz": 200,
+    "migration": "0045",
+    "public_frontend_matches_local_build": true,
+    "quality_schema_fields": 17,
+    "quota_fields_removed": true,
+    "staging": "/www/wwwroot/deep-research-agent-deploy/no-task-quota-20261116-77085a0be932",
+    "backup_bytes": 262576266,
+    "backup_gzip_verified": true,
+    "rollback_image": "deep-research-agent:rollback-77085a0be932"
+  },
+  "validation": [
+    {
+      "file": "docs/validation/delivery-release-20261116.xml",
+      "tests": 4250,
+      "failures": 2,
+      "errors": 0,
+      "skipped": 2
+    },
+    {
+      "file": "docs/validation/no-task-quota-final-20261116.xml",
+      "tests": 100,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    {
+      "file": "docs/validation/no-task-quota-recovery-20261116.xml",
+      "tests": 50,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    {
+      "file": "docs/validation/release-timing-final-20261116.xml",
+      "tests": 19,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    }
+  ],
+  "validation_note": "The broader run found two timing-fixture failures; both affected modules passed all 19 tests after deterministic fixture fixes. The final historical-writer identity refinement is covered by the 50-case recovery run. Counts overlap and are not additive. 82 PostgreSQL-marked tests were deselected from the broad local run.",
+  "frontend": {
+    "unit_tests": 560,
+    "test_files": 81,
+    "controlled_browser_tests": 56,
+    "build": "passed",
+    "eslint": "passed",
+    "ruff": "passed",
+    "mypy": "passed"
+  },
+  "runtime_hash_verification": {
+    "files": 594,
+    "candidate_snapshot": "f05ec597fb21752032888046fb2b17d96ebd56d93b7d01a5e7a83b4d48a0c15a",
+    "final_runtime_content_identical": true
+  },
+  "real_delivery_acceptance": {
+    "status": "in_progress",
+    "data_analysis_run": "24c2d1d4-be6c-4421-be5b-6b43e6cbdc1f",
+    "evidence_root": "artifacts/acceptance/20261116-no-task-quota"
+  },
+  "inherited_changes": "Release contains pre-existing uncommitted LLM/recovery, source/read/review, frontend/editorial and selective prose changes; it is not limited to budget removal."
+}

@@ -1,5 +1,19 @@
+import { act, renderHook } from '@testing-library/react'
+import { streamRun } from '../api/client'
 import type { ResearchEvent } from '../types'
-import { isTerminal, reduceStream, type ResearchStreamState } from './useResearchStream'
+import {
+  isTerminal,
+  reduceStream,
+  useResearchStream,
+  type ResearchStreamState,
+} from './useResearchStream'
+
+vi.mock('../api/client', async () => {
+  const actual = await vi.importActual<typeof import('../api/client')>('../api/client')
+  return { ...actual, streamRun: vi.fn() }
+})
+
+const streamRunMock = vi.mocked(streamRun)
 
 const base: ResearchStreamState = {
   events: [],
@@ -189,5 +203,135 @@ describe('reduceStream', () => {
     expect(s.elapsed).toBe(1.2)
     expect(s.tokens).toBe(30)
     expect(s.findings).toBe(5)
+  })
+})
+
+describe('useResearchStream batching & historical CoT pruning', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    streamRunMock.mockReset()
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('batches rapid non-terminal SSE events every 60ms and flushes immediately on terminal event', () => {
+    let push!: (data: string, id?: string) => void
+    streamRunMock.mockImplementationOnce((_runId, onMessage, signal) => {
+      push = onMessage
+      return new Promise((_resolve, reject) => {
+        signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), {
+          once: true,
+        })
+      })
+    })
+
+    const { result } = renderHook(() => useResearchStream('run-live'))
+    expect(result.current.status).toBe('streaming')
+
+    act(() => {
+      push(JSON.stringify(ev({ stage: 'PLANNER', type: 'start', message: '开始拆解' })))
+      push(JSON.stringify(ev({ stage: 'RESEARCHER', type: 'finding', data: { count: 2 } })))
+      push(JSON.stringify(ev({ stage: 'SYNTHESIZER', type: 'token', data: { delta: '草稿' } })))
+    })
+    // 尚未到达 60ms 窗口，批量缓冲未触发同步 setState 风暴
+    expect(result.current.events).toHaveLength(0)
+    expect(result.current.reportMarkdown).toBe('')
+
+    act(() => {
+      vi.advanceTimersByTime(60)
+    })
+    expect(result.current.events).toHaveLength(2)
+    expect(result.current.findings).toBe(2)
+    expect(result.current.reportMarkdown).toBe('草稿')
+
+    // 终态事件到达时立刻刷新，无需再等 60ms
+    act(() => {
+      push(JSON.stringify(ev({ stage: 'SYNTHESIZER', type: 'token', data: { delta: '完整' } })))
+      push(
+        JSON.stringify(
+          ev({
+            stage: 'ORCHESTRATOR',
+            type: 'done',
+            data: { elapsed: 5, total_tokens: 120, sources: 2 },
+          }),
+        ),
+      )
+    })
+    expect(result.current.status).toBe('done')
+    expect(result.current.reportMarkdown).toBe('草稿完整')
+  })
+
+  it('drops reasoning_delta chunks when skipReasoning is true and frees buffered reasoning when toggled', () => {
+    let push!: (data: string) => void
+    streamRunMock.mockImplementationOnce((_runId, onMessage, signal) => {
+      push = onMessage
+      return new Promise((_resolve, reject) => {
+        signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), {
+          once: true,
+        })
+      })
+    })
+
+    const { result, rerender } = renderHook(
+      ({ skip }) => useResearchStream('run-history', 0, { skipReasoning: skip }),
+      { initialProps: { skip: false } },
+    )
+
+    act(() => {
+      push(JSON.stringify(ev({ stage: 'PLANNER', type: 'start', message: '规划' })))
+      push(
+        JSON.stringify(
+          ev({
+            stage: 'LLM',
+            type: 'info',
+            data: { call_id: 'c1', model: 'm1', reasoning_delta: '早期长思考内容' },
+          }),
+        ),
+      )
+      vi.advanceTimersByTime(60)
+    })
+    expect(result.current.events).toHaveLength(2)
+
+    // 详情查询落地后切换 skipReasoning=true：已有思考事件被立即剥离，且不重连 SSE
+    rerender({ skip: true })
+    expect(streamRunMock).toHaveBeenCalledTimes(1)
+    expect(result.current.events).toHaveLength(1)
+    expect(result.current.events[0].message).toBe('规划')
+
+    // 后续回放中的海量 reasoning_delta 直接跳过，但保留 DAG 与终态事件
+    act(() => {
+      for (let i = 0; i < 100; i += 1) {
+        push(
+          JSON.stringify(
+            ev({
+              stage: 'LLM',
+              type: 'info',
+              data: { call_id: 'c2', model: 'm1', reasoning_delta: '历史回放思考块' },
+            }),
+          ),
+        )
+      }
+      push(
+        JSON.stringify(
+          ev({ type: 'info', data: { dag: { layers: [[0]], deps: {} } } }),
+        ),
+      )
+      push(
+        JSON.stringify(
+          ev({
+            stage: 'ORCHESTRATOR',
+            type: 'done',
+            data: { elapsed: 8, total_tokens: 500, sources: 4 },
+          }),
+        ),
+      )
+    })
+    expect(result.current.status).toBe('done')
+    expect(result.current.dag).toEqual({ layers: [[0]], deps: {} })
+    expect(
+      result.current.events.some((item) => typeof item.data?.reasoning_delta === 'string'),
+    ).toBe(false)
   })
 })

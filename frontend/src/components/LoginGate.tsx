@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { clearApiKey, getApiKey, isApiKeyRemembered, setApiKey } from '../api/client'
 import { AppIcon } from './AppIcon'
+import { OpticalMark } from './OpticalMark'
 import { verifyAccessKey } from '../api/transport'
 
 interface Props {
@@ -90,9 +91,14 @@ export default function LoginGate({ onClose, onAuthenticated }: Props) {
       >
         <div className="auth-modal-inner">
           <div className="auth-topline">
-            <span className="auth-symbol">
-              <AppIcon name="key" size={20} aria-hidden="true" />
-            </span>
+            <div className="row gap-sm">
+              <span className="auth-symbol" aria-hidden="true">
+                <OpticalMark size={26} variant="glyph" />
+              </span>
+              <span className="atelier-kicker" aria-hidden="true">
+                § 访问凭据
+              </span>
+            </div>
             <button
               type="button"
               className="btn btn-ghost icon-button"

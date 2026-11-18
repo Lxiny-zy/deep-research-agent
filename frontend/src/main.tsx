@@ -5,6 +5,9 @@ import { createBrowserRouter, RouterProvider } from 'react-router-dom'
 import App from './App'
 import RouteFallback from './components/RouteFallback'
 import './styles/index.css'
+
+// 思源宋体的分片索引不进首屏样式：单独成块，首屏之后再取
+void import('./styles/fonts-cjk.css')
 import ErrorPage, { NotFoundPage } from './pages/ErrorPage'
 
 const queryClient = new QueryClient({

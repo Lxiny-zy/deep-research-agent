@@ -127,6 +127,9 @@ async def test_protocol_retry_is_two_actual_attempts_and_no_private_payload(sett
     assert [item["attempt"] for item in started] == [1, 2]
     assert started[0]["operation_id"] == started[1]["operation_id"]
     assert started[0]["call_id"] != started[1]["call_id"]
+    assert started[0]["input_fingerprint"] == started[1]["input_fingerprint"]
+    assert started[0]["request_fingerprint"] != started[1]["request_fingerprint"]
+    assert started[0]["input_chars"] == len("private-prompt") + len("private-secret")
     assert succeeded[0]["retry_reason"] == "stream_options_unsupported"
     assert succeeded[0]["usage_state"] == "reported"
     assert succeeded[0]["usage"]["total_tokens"] == 10
@@ -150,6 +153,25 @@ async def test_parse_retry_has_one_operation_and_distinct_http_ids(settings):
     assert started[1]["retry_reason"] == "schema_retry"
     assert started[0]["operation_id"] == started[1]["operation_id"]
     assert started[1]["schema"] == "Answer"
+    assert started[0]["input_fingerprint"] != started[1]["input_fingerprint"]
+    assert started[1]["input_chars"] > started[0]["input_chars"]
+
+
+def test_request_metrics_exclude_credentials_and_distinguish_generation_parameters():
+    from deep_research.model_calls import request_metrics
+
+    request = {
+        "model": "model", "messages": [{"role": "user", "content": "private-prompt"}],
+        "reasoning_effort": "low", "extra_headers": {"authorization": "private-credential"},
+    }
+    first = request_metrics(request)
+    changed_credential = request_metrics({**request, "extra_headers": {"authorization": "other"}})
+    assert first == changed_credential
+    changed_effort = request_metrics({**request, "reasoning_effort": "high"})
+    assert first["input_fingerprint"] == changed_effort["input_fingerprint"]
+    assert first["request_fingerprint"] != changed_effort["request_fingerprint"]
+    assert "private-prompt" not in str(first) and "private-credential" not in str(first)
+    assert first["input_chars"] == len("private-prompt")
 
 
 async def test_stream_interruption_is_recorded_once_without_replaying(settings):

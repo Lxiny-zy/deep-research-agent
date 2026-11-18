@@ -403,20 +403,11 @@ async def _answer(
             request.app.state.paper_evidence_cache = cache
         scope.update(paper_cache=cache, cache_scope=f"{principal.id}/{conversation.run_id}")
     agent, search_tool = await api_module._build_agent(request.app, settings)
-    from ..call_budget import ModelCallBudget, ModelCallLimitExceeded
-    from .quality import coerce_policy
+    from ..call_budget import ModelCallBudget
 
-    limit = coerce_policy(settings.quality).qa_max_model_calls
-    if not verified:
-        from .qa_direct import DIRECT_MODEL_CALL_LIMIT, DIRECT_SEARCH_CALL_LIMIT
-
-        limit = min(
-            limit,
-            DIRECT_SEARCH_CALL_LIMIT
-            if scope.get("include_web") or scope.get("extra_search") is not None
-            else DIRECT_MODEL_CALL_LIMIT,
-        )
-    call_budget = ModelCallBudget(limit)
+    # Count requests across roles and retries without a per-turn quota.
+    # Retry policy and review convergence govern additional work.
+    call_budget = ModelCallBudget()
     agent.tracer.call_budget = call_budget
     agent.tracer.cache_scope = f"qa:{principal.id}:{conversation.run_id or conversation.id}"
     agent.tracer.run_id = conversation.run_id
@@ -533,12 +524,6 @@ async def _answer(
         )
     except HTTPException:
         raise
-    except ModelCallLimitExceeded as exc:
-        from .qa import QaAnswer
-
-        result = QaAnswer(answer=str(exc), citations=[], findings=[], fallback=True)
-        if on_event:
-            on_event({"type": "status", "message": str(exc)})
     except Exception as exc:
         raise HTTPException(502, {"code": "qa_failed", "message": f"问答失败：{exc}"}) from exc
     finally:
@@ -548,19 +533,12 @@ async def _answer(
             await search_tool.aclose()
     from .support import evidence_id
 
-    if call_budget.rejected and result.fallback and "调用上限" not in result.answer:
-        result.answer = (
-            f"本轮已达到模型调用上限（{call_budget.limit} 次），以下只保留可核验内容。\n\n"
-            + result.answer
-        )
     result.thoughts.append(
         {
-            "tool": "model_budget",
+            "tool": "model_requests",
             "input": "",
-            "observation": f"本轮使用 {call_budget.used}/{call_budget.limit} 次模型请求。",
+            "observation": f"本轮使用 {call_budget.used} 次模型请求。",
             "used": call_budget.used,
-            "limit": call_budget.limit,
-            "stopped": call_budget.rejected,
         }
     )
 

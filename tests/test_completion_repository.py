@@ -168,6 +168,44 @@ async def test_concurrent_completion_updates_have_one_version_winner(repo, setti
     assert detail.orchestration.checkpoint["scratch"]["_completion"] == winner
 
 
+async def test_verified_delivery_upgrade_compares_both_previous_versions(repo, settings):
+    run_id = await started(repo, settings)
+    original = record()
+    await repo.finalize(
+        run_id, elapsed=12, total_tokens=37, lease_owner="original", completion=original,
+    )
+    upgraded = record("done", version="c", source="d")
+    assert not await repo.update_completion(
+        run_id, upgraded, expected_version="a" * 64, expected_input_version="wrong" * 16,
+    )
+    assert await repo.update_completion(
+        run_id, upgraded, expected_version="a" * 64, expected_input_version="b" * 64,
+    )
+    detail = await repo.get_run(run_id)
+    assert detail.status == "done" and detail.elapsed == 12 and detail.total_tokens == 37
+    assert detail.orchestration.checkpoint["scratch"]["_completion"] == upgraded
+    assert original["status"] == "needs_review"
+
+
+async def test_concurrent_delivery_policy_upgrades_keep_a_single_version_winner(repo, settings):
+    run_id = await started(repo, settings)
+    await repo.finalize(
+        run_id, elapsed=1, total_tokens=2, lease_owner="original", completion=record(),
+    )
+    candidates = [
+        record("done", version="c", source="d"), record("done", version="e", source="f"),
+    ]
+    results = await asyncio.gather(*(
+        repo.update_completion(
+            run_id, candidate, expected_version="a" * 64, expected_input_version="b" * 64,
+        ) for candidate in candidates
+    ))
+    assert sum(results) == 1
+    detail = await repo.get_run(run_id)
+    expected = candidates[results.index(True)]
+    assert detail.orchestration.checkpoint["scratch"]["_completion"] == expected
+
+
 @pytest.mark.parametrize("status", ["running", "cancelling", "cancelled", "error"])
 async def test_completion_retry_cannot_replace_non_delivery_terminal_decisions(
     repo, settings, status

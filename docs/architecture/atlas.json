@@ -1,0 +1,1020 @@
+{
+  "workspace": "../..",
+  "output": "artifacts/project-map/project-map.html",
+  "project": {
+    "title": "Deep Research Agent · 模块与瘦身边界",
+    "subtitle": "SOURCE RELATIONSHIPS · 2026-11-17",
+    "scope": "当前本地工作区的研究主链、问答、持久化、交付、部署及体积边界；不做全项目死代码认证。",
+    "boundary": "main / 0b5034be，包含继承的未提交修改。仅源码与本地元数据；未访问生产、运行迁移、调用模型或改变应用行为。 体积与行数是测量时快照；分析期间检测到其他前端修改，均保留，不能把统计当作原子快照。"
+  },
+  "repositories": [
+    {
+      "name": "deep-research-agent",
+      "path": "."
+    }
+  ],
+  "fileGroups": [
+    {
+      "name": "后端源码",
+      "paths": [
+        "deep_research"
+      ],
+      "extensions": [
+        ".py"
+      ]
+    },
+    {
+      "name": "前端实现与样式",
+      "paths": [
+        "frontend/src/api/acceptance.ts",
+        "frontend/src/api/client.ts",
+        "frontend/src/api/operations.ts",
+        "frontend/src/api/readingMap.ts",
+        "frontend/src/api/transport.ts",
+        "frontend/src/App.tsx",
+        "frontend/src/components/AcceptancePanel.tsx",
+        "frontend/src/components/AgentCardEditor.tsx",
+        "frontend/src/components/AppIcon.tsx",
+        "frontend/src/components/AttachmentDropzone.tsx",
+        "frontend/src/components/BuiltinRoleGallery.tsx",
+        "frontend/src/components/BuiltinTemplateGallery.tsx",
+        "frontend/src/components/ClarifyDialog.tsx",
+        "frontend/src/components/ContractPreview.tsx",
+        "frontend/src/components/DagView.tsx",
+        "frontend/src/components/DatasetMergePicker.tsx",
+        "frontend/src/components/DatasetPicker.tsx",
+        "frontend/src/components/DeliverablesPanel.tsx",
+        "frontend/src/components/EmptyState.tsx",
+        "frontend/src/components/EventTimeline.tsx",
+        "frontend/src/components/EvidencePanel.tsx",
+        "frontend/src/components/FileTree.tsx",
+        "frontend/src/components/InfoTip.tsx",
+        "frontend/src/components/IntentPanel.tsx",
+        "frontend/src/components/IntroPlate.tsx",
+        "frontend/src/components/LoginGate.tsx",
+        "frontend/src/components/MathText.tsx",
+        "frontend/src/components/ModelCallSummary.tsx",
+        "frontend/src/components/ModelProfileCard.tsx",
+        "frontend/src/components/ModelProfileEditor.tsx",
+        "frontend/src/components/ModelReasoningPanel.tsx",
+        "frontend/src/components/ObservationDeck.tsx",
+        "frontend/src/components/OnboardingTour.tsx",
+        "frontend/src/components/OperationsOverview.tsx",
+        "frontend/src/components/OrchestrationPipeline.tsx",
+        "frontend/src/components/PageHeader.tsx",
+        "frontend/src/components/PanelErrorBoundary.tsx",
+        "frontend/src/components/PdfRegionPicker.tsx",
+        "frontend/src/components/PdfViewer.tsx",
+        "frontend/src/components/PrintableReport.tsx",
+        "frontend/src/components/QaActivityView.tsx",
+        "frontend/src/components/QaAnswerBody.tsx",
+        "frontend/src/components/QaAvatar.tsx",
+        "frontend/src/components/QaMessage.tsx",
+        "frontend/src/components/QaStreamingAnswer.tsx",
+        "frontend/src/components/QualitySettings.tsx",
+        "frontend/src/components/ReaderTextView.tsx",
+        "frontend/src/components/ReadingFulltextPassages.tsx",
+        "frontend/src/components/ReadingMapPanel.tsx",
+        "frontend/src/components/ReadingMeasurement.tsx",
+        "frontend/src/components/ReportActions.tsx",
+        "frontend/src/components/ReportView.tsx",
+        "frontend/src/components/ResearchSpectrum.tsx",
+        "frontend/src/components/ResourcePreflightPanel.tsx",
+        "frontend/src/components/RoleBindingSummary.tsx",
+        "frontend/src/components/RouteFallback.tsx",
+        "frontend/src/components/RunNarrative.tsx",
+        "frontend/src/components/RunNextStep.tsx",
+        "frontend/src/components/RunSectionNav.tsx",
+        "frontend/src/components/RunTaskSummary.tsx",
+        "frontend/src/components/SearchKeyCard.tsx",
+        "frontend/src/components/SearchProfilesManager.tsx",
+        "frontend/src/components/SettingsPanel.tsx",
+        "frontend/src/components/Skeleton.tsx",
+        "frontend/src/components/StatsBar.tsx",
+        "frontend/src/components/StatusBadge.tsx",
+        "frontend/src/components/StepRail.tsx",
+        "frontend/src/components/StrategySelector.tsx",
+        "frontend/src/components/StructuredDocumentPreview.tsx",
+        "frontend/src/components/TagEditor.tsx",
+        "frontend/src/components/TaskTemplatePicker.tsx",
+        "frontend/src/components/TierSelector.tsx",
+        "frontend/src/components/WelcomePage.tsx",
+        "frontend/src/components/workflowCanvasLogic.ts",
+        "frontend/src/components/WorkflowEditor.tsx",
+        "frontend/src/components/workflowEditorLogic.ts",
+        "frontend/src/components/WorkflowFlowCanvas.tsx",
+        "frontend/src/components/WorkflowStatePanel.tsx",
+        "frontend/src/hooks/useAttachments.ts",
+        "frontend/src/hooks/useCancelQaRequest.ts",
+        "frontend/src/hooks/useCatalog.ts",
+        "frontend/src/hooks/useConfig.ts",
+        "frontend/src/hooks/useConversations.ts",
+        "frontend/src/hooks/useDialogFocus.ts",
+        "frontend/src/hooks/useEvidenceFocus.ts",
+        "frontend/src/hooks/useLibrary.ts",
+        "frontend/src/hooks/useLiveTelemetryDemo.ts",
+        "frontend/src/hooks/useModalFocus.ts",
+        "frontend/src/hooks/useQaDraft.ts",
+        "frontend/src/hooks/useReasoningFrames.ts",
+        "frontend/src/hooks/useRenderOperation.ts",
+        "frontend/src/hooks/useResearchDraft.ts",
+        "frontend/src/hooks/useResearchStream.ts",
+        "frontend/src/hooks/useRuns.ts",
+        "frontend/src/hooks/useSearchProfiles.ts",
+        "frontend/src/hooks/useThreadScroll.ts",
+        "frontend/src/hooks/useWorkbench.ts",
+        "frontend/src/lib/agentIcons.ts",
+        "frontend/src/lib/behaviors.ts",
+        "frontend/src/lib/bibliography.ts",
+        "frontend/src/lib/clarification.ts",
+        "frontend/src/lib/conversation.ts",
+        "frontend/src/lib/datasetChoice.ts",
+        "frontend/src/lib/download.ts",
+        "frontend/src/lib/evidence.ts",
+        "frontend/src/lib/gateLabels.ts",
+        "frontend/src/lib/introRender.ts",
+        "frontend/src/lib/locateIssue.ts",
+        "frontend/src/lib/modelCalls.ts",
+        "frontend/src/lib/offlineReport.ts",
+        "frontend/src/lib/onboarding.ts",
+        "frontend/src/lib/pageBackdrop.ts",
+        "frontend/src/lib/pageMeta.ts",
+        "frontend/src/lib/pageVoice.ts",
+        "frontend/src/lib/pdfHighlight.css",
+        "frontend/src/lib/pdfHighlight.ts",
+        "frontend/src/lib/pdfMatch.ts",
+        "frontend/src/lib/pdfRegions.ts",
+        "frontend/src/lib/qaActivity.ts",
+        "frontend/src/lib/qaRecovery.ts",
+        "frontend/src/lib/qaRequest.ts",
+        "frontend/src/lib/readerDocuments.ts",
+        "frontend/src/lib/readerPdfCache.ts",
+        "frontend/src/lib/recentEntry.ts",
+        "frontend/src/lib/renderOperation.ts",
+        "frontend/src/lib/reportDocument.ts",
+        "frontend/src/lib/reportTitle.ts",
+        "frontend/src/lib/researchDraft.ts",
+        "frontend/src/lib/researchEvents.ts",
+        "frontend/src/lib/runningHead.ts",
+        "frontend/src/lib/runProgress.ts",
+        "frontend/src/lib/runReplay.ts",
+        "frontend/src/lib/runStatus.ts",
+        "frontend/src/lib/scientificMath.ts",
+        "frontend/src/lib/searchProfiles.ts",
+        "frontend/src/lib/settingsHelp.ts",
+        "frontend/src/lib/sourceLabel.ts",
+        "frontend/src/lib/stageMeta.ts",
+        "frontend/src/lib/theme.ts",
+        "frontend/src/lib/thoughtLines.ts",
+        "frontend/src/lib/uploadLimits.ts",
+        "frontend/src/lib/verificationText.ts",
+        "frontend/src/lib/workbench.ts",
+        "frontend/src/lib/workflowTemplates.ts",
+        "frontend/src/main.tsx",
+        "frontend/src/pages/AgentSquarePage.tsx",
+        "frontend/src/pages/ErrorPage.tsx",
+        "frontend/src/pages/HistoryPage.tsx",
+        "frontend/src/pages/LibraryPage.tsx",
+        "frontend/src/pages/LiveTelemetryPreviewPage.tsx",
+        "frontend/src/pages/NewResearchPage.tsx",
+        "frontend/src/pages/QaPage.tsx",
+        "frontend/src/pages/ReaderPage.tsx",
+        "frontend/src/pages/RunPage.tsx",
+        "frontend/src/pages/ScientificDocumentPreviewPage.tsx",
+        "frontend/src/pages/SettingsPage.tsx",
+        "frontend/src/pages/WorkflowBuilderPage.tsx",
+        "frontend/src/styles/base.css",
+        "frontend/src/styles/features.css",
+        "frontend/src/styles/fonts-cjk.css",
+        "frontend/src/styles/fonts.css",
+        "frontend/src/styles/index.css",
+        "frontend/src/styles/journal/backdrop.css",
+        "frontend/src/styles/journal/deck.css",
+        "frontend/src/styles/journal/depth.css",
+        "frontend/src/styles/journal/index.css",
+        "frontend/src/styles/journal/intro.css",
+        "frontend/src/styles/journal/ledger.css",
+        "frontend/src/styles/journal/qa.css",
+        "frontend/src/styles/journal/shell.css",
+        "frontend/src/styles/journal/surface.css",
+        "frontend/src/styles/pages/acceptance.css",
+        "frontend/src/styles/pages/attachments.css",
+        "frontend/src/styles/pages/auth.css",
+        "frontend/src/styles/pages/catalog.css",
+        "frontend/src/styles/pages/history.css",
+        "frontend/src/styles/pages/library.css",
+        "frontend/src/styles/pages/operations.css",
+        "frontend/src/styles/pages/pdf-regions.css",
+        "frontend/src/styles/pages/qa.css",
+        "frontend/src/styles/pages/reader.css",
+        "frontend/src/styles/pages/reading-interaction.css",
+        "frontend/src/styles/pages/reading-map.css",
+        "frontend/src/styles/pages/run.css",
+        "frontend/src/styles/pages/settings.css",
+        "frontend/src/styles/pages/workbench-home.css",
+        "frontend/src/styles/pages/workflow.css",
+        "frontend/src/styles/print.css",
+        "frontend/src/styles/prism/backdrop.css",
+        "frontend/src/styles/prism/buttons-home.css",
+        "frontend/src/styles/prism/buttons.css",
+        "frontend/src/styles/prism/details.css",
+        "frontend/src/styles/prism/home-form.css",
+        "frontend/src/styles/prism/home-hero.css",
+        "frontend/src/styles/prism/home-tabs.css",
+        "frontend/src/styles/prism/index.css",
+        "frontend/src/styles/prism/intro.css",
+        "frontend/src/styles/prism/motion.css",
+        "frontend/src/styles/prism/overlays.css",
+        "frontend/src/styles/prism/pages.css",
+        "frontend/src/styles/prism/qa.css",
+        "frontend/src/styles/prism/reading-atmosphere.css",
+        "frontend/src/styles/prism/shell.css",
+        "frontend/src/styles/prism/spectrum.css",
+        "frontend/src/styles/prism/surface.css",
+        "frontend/src/styles/prism/theme-transition.css",
+        "frontend/src/styles/prism/topbar.css",
+        "frontend/src/styles/prism/tour.css",
+        "frontend/src/styles/prism/workflow.css",
+        "frontend/src/styles/shell.css",
+        "frontend/src/styles/tokens-dark.css",
+        "frontend/src/styles/tokens-layout.css",
+        "frontend/src/styles/tokens.css",
+        "frontend/src/styles/ui.css",
+        "frontend/src/types.ts"
+      ],
+      "extensions": [
+        ".ts",
+        ".tsx",
+        ".css"
+      ]
+    },
+    {
+      "name": "工具与迁移",
+      "paths": [
+        "scripts",
+        "alembic"
+      ],
+      "extensions": [
+        ".py",
+        ".mjs",
+        ".js"
+      ]
+    }
+  ],
+  "modules": [
+    {
+      "id": "frontend",
+      "name": "前端工作台",
+      "category": "入口",
+      "summary": "React 路由、任务详情与资料阅读；同源调用 API。",
+      "facts": [
+        "页面按路由懒加载；开发预览只在 DEV 分支注册。",
+        "样式由基础层、prism、journal 叠加，不能整体删除旧命名目录。",
+        "字体占现有本地 dist 约 63%，不是首屏实际下载量。"
+      ],
+      "links": [
+        "api",
+        "qa"
+      ],
+      "sources": [
+        {
+          "path": "frontend/src/main.tsx",
+          "match": "const router = createBrowserRouter([",
+          "length": 22
+        },
+        {
+          "path": "frontend/src/styles/index.css",
+          "match": "@import './fonts.css';",
+          "length": 13
+        },
+        {
+          "path": "frontend/src/styles/fonts.css",
+          "match": "@import '@fontsource-variable/source-serif-4/wght.css';",
+          "length": 3
+        }
+      ]
+    },
+    {
+      "id": "api",
+      "name": "API 与请求准入",
+      "category": "入口",
+      "summary": "完成身份、幂等、任务参数与材料校验，再创建可领取任务。",
+      "facts": [
+        "create_run 保留原始提交哈希，避免模板转换改变重放身份。",
+        "_enqueue_run 将 owner、队列限制和初始执行记录一起写入。",
+        "约 2991 行、69 个静态包内依赖；适合按职责拆分，但不是冗余文件。"
+      ],
+      "links": [
+        "queue",
+        "persistence",
+        "config",
+        "projection",
+        "qa"
+      ],
+      "sources": [
+        {
+          "path": "deep_research/api.py",
+          "match": "async def create_run(",
+          "length": 28
+        },
+        {
+          "path": "deep_research/api.py",
+          "match": "async def _enqueue_run(",
+          "length": 35
+        },
+        {
+          "path": "deep_research/api.py",
+          "match": "app.include_router(qa_router",
+          "length": 1
+        }
+      ]
+    },
+    {
+      "id": "queue",
+      "name": "领取与进程拓扑",
+      "category": "调度",
+      "summary": "API 内嵌 worker 和独立 worker 复用持久化领取协议。",
+      "facts": [
+        "inline 与 worker 是部署位置的区别。",
+        "claim_next_run 遵守全局并发和调度策略；领取后才创建执行任务。",
+        "取消、续租和写入围栏属于正确性边界，不能因代码较多删除。"
+      ],
+      "links": [
+        "executor",
+        "persistence"
+      ],
+      "sources": [
+        {
+          "path": "deep_research/api.py",
+          "match": "def _make_inline_worker(",
+          "length": 14
+        },
+        {
+          "path": "deep_research/worker.py",
+          "match": "    async def _tick(self)",
+          "length": 28
+        },
+        {
+          "path": "deep_research/worker.py",
+          "match": "execute = self._execute_override or self.executor.execute",
+          "length": 15
+        }
+      ]
+    },
+    {
+      "id": "executor",
+      "name": "运行生命周期",
+      "category": "编排",
+      "summary": "解析当前配置与冻结设置，建立产物、技能、租约及恢复环境后调用研究代理。",
+      "facts": [
+        "API 与 worker 共用 RunExecutor。",
+        "保存 checkpoint，轮询取消并续租，丢失租约时不再写任务结果。",
+        "恢复和旧配置兼容需要作为一个边界核对。"
+      ],
+      "links": [
+        "workflow",
+        "config",
+        "persistence"
+      ],
+      "sources": [
+        {
+          "path": "deep_research/execution.py",
+          "match": "current_settings = await effective_settings(settings, ctx.catalog)",
+          "length": 32
+        },
+        {
+          "path": "deep_research/execution.py",
+          "match": "async def monitor_execution()",
+          "length": 33
+        },
+        {
+          "path": "deep_research/execution.py",
+          "match": "await agent.run(query)",
+          "length": 3
+        }
+      ]
+    },
+    {
+      "id": "workflow",
+      "name": "计划与工作流执行",
+      "category": "编排",
+      "summary": "DeepResearchAgent 将计划/模板接到 WorkflowEngine，注册角色执行具体步骤。",
+      "facts": [
+        "默认 planner-driven 仍通过 WorkflowEngine；它不是第二套废弃引擎。",
+        "PlanExecutor 是注册角色，执行外部计划的一步并处理重规划。",
+        "checkpoint 同时保存黑板、计划和产物引用，后续恢复依赖这些绑定。"
+      ],
+      "links": [
+        "evidence",
+        "writing",
+        "review",
+        "delivery",
+        "persistence"
+      ],
+      "sources": [
+        {
+          "path": "deep_research/orchestrator.py",
+          "match": "        planner_mode = (",
+          "length": 18
+        },
+        {
+          "path": "deep_research/orchestrator.py",
+          "match": "        engine = WorkflowEngine(",
+          "length": 35
+        },
+        {
+          "path": "deep_research/agents/plan_executor.py",
+          "match": "@register(\"plan_executor\")",
+          "length": 25
+        },
+        {
+          "path": "deep_research/orchestrator.py",
+          "match": "        async def persist_derived()",
+          "length": 25
+        },
+        {
+          "path": "deep_research/orchestrator.py",
+          "match": "completion = await prepare_completion(detail, self.settings, repo=self.repo)",
+          "length": 9
+        }
+      ]
+    },
+    {
+      "id": "evidence",
+      "name": "取证与来源约束",
+      "category": "研究",
+      "summary": "检索/材料抽取、来源策略与已提交进度复用。",
+      "facts": [
+        "来源过滤先于抽取；来源快照按 URL 与内容哈希保留版本。",
+        "研究进度的成功结果有绑定和落盘验证，不能当普通临时文件清理。"
+      ],
+      "links": [
+        "review",
+        "persistence"
+      ],
+      "sources": [
+        {
+          "path": "deep_research/agents/researcher.py",
+          "match": "policy_decisions = [self.source_policy.evaluate(source)",
+          "length": 28
+        },
+        {
+          "path": "deep_research/agents/researcher.py",
+          "match": "saved = await progress_io(progress.load, key, question)",
+          "length": 24
+        },
+        {
+          "path": "deep_research/orchestrator.py",
+          "match": "async def save_checkpoint(execution)",
+          "length": 22
+        }
+      ]
+    },
+    {
+      "id": "writing",
+      "name": "任务写作者",
+      "category": "研究",
+      "summary": "共享 TemplateWriter 加上综述、精读、评审、幻灯片、导图等任务写作者。",
+      "facts": [
+        "writers.py 约 1703 行，44 个静态包内依赖。",
+        "应区分共享写作生命周期和各任务的输出协议；拆分前保留模板和产物契约。"
+      ],
+      "links": [
+        "review",
+        "delivery"
+      ],
+      "sources": [
+        {
+          "path": "deep_research/workbench/writers.py",
+          "match": "class TemplateWriter:",
+          "length": 30
+        },
+        {
+          "path": "deep_research/workbench/writers.py",
+          "match": "class SurveyWriter(TemplateWriter)",
+          "length": 15
+        },
+        {
+          "path": "deep_research/workbench/writers.py",
+          "match": "class PaperReader(TemplateWriter)",
+          "length": 10
+        }
+      ]
+    },
+    {
+      "id": "review",
+      "name": "内容审核与复用",
+      "category": "审核",
+      "summary": "正文支持关系与公式等专门核验，共同绑定正文和来源。",
+      "facts": [
+        "review、support、formula、fulltext 的同名判断不代表同一检查。",
+        "只有输入、来源、政策等绑定满足条件时才能复用成功结果。",
+        "本次没有改变核验门或重写评测报告。"
+      ],
+      "links": [
+        "evidence",
+        "delivery"
+      ],
+      "sources": [
+        {
+          "path": "deep_research/workbench/prose_review.py",
+          "match": "        self.reviewer = SupportReviewer(",
+          "length": 16
+        },
+        {
+          "path": "deep_research/workbench/support.py",
+          "match": "from .formula_review import FormulaReviewer, validate_formula_record",
+          "length": 18
+        },
+        {
+          "path": "deep_research/verification_cache.py",
+          "match": "class VerificationCache",
+          "length": 20
+        }
+      ]
+    },
+    {
+      "id": "delivery",
+      "name": "渲染与交付版本",
+      "category": "交付",
+      "summary": "持久化渲染队列驱动受控子进程，成功文件最后登记为不可变版本。",
+      "facts": [
+        "相同输入可加载旧版本，失败候选不覆盖已发布文件。",
+        "内容版本、交付版本、运行状态是不同事实。",
+        "PDF、DOCX、PPTX、XLSX、导图所需依赖不能按包体大小直接移除。"
+      ],
+      "links": [
+        "persistence",
+        "projection"
+      ],
+      "sources": [
+        {
+          "path": "deep_research/render_service.py",
+          "match": "class RenderService:",
+          "length": 24
+        },
+        {
+          "path": "deep_research/render_tasks.py",
+          "match": "def execute_render(",
+          "length": 24
+        },
+        {
+          "path": "deep_research/workbench/delivery_store.py",
+          "match": "def build_or_load(",
+          "length": 24
+        },
+        {
+          "path": "deep_research/workbench/delivery_store.py",
+          "match": "    index[\"versions\"][version] = registry",
+          "length": 6
+        }
+      ]
+    },
+    {
+      "id": "projection",
+      "name": "报告投影与导出",
+      "category": "交付",
+      "summary": "ReportService 从持久化报告与证据组装 ReportDocument，供 HTTP 导出消费。",
+      "facts": [
+        "report/ 与 workbench/delivery/ 目前都在使用，且共用 Markdown/数学辅助代码。",
+        "先梳理投影、格式渲染和验收的接口，再考虑抽出公共渲染层。"
+      ],
+      "links": [
+        "persistence",
+        "review"
+      ],
+      "sources": [
+        {
+          "path": "deep_research/report/service.py",
+          "match": "    async def document(",
+          "length": 29
+        },
+        {
+          "path": "deep_research/report/pdf.py",
+          "match": "from ..workbench.delivery.math_markdown import math_blocks",
+          "length": 6
+        },
+        {
+          "path": "deep_research/api.py",
+          "match": "from .report.service import ReportNotFoundError, ReportService",
+          "length": 2
+        }
+      ]
+    },
+    {
+      "id": "persistence",
+      "name": "数据库与文件状态",
+      "category": "存储",
+      "summary": "SQL 仓储保留任务、checkpoint、报告与事件；产物目录保留文件版本。",
+      "facts": [
+        "research_run 到 workflow_run/report 均由唯一关联键限制为至多一条；来源和事件可多条。",
+        "最终派生结果事务更新，事件与原始来源快照各有用途。",
+        "原始评测和首轮失败不能因为最终交付成功而删除。"
+      ],
+      "links": [],
+      "sources": [
+        {
+          "path": "deep_research/persistence/orm.py",
+          "match": "class WorkflowRunRow(Base):",
+          "length": 29
+        },
+        {
+          "path": "deep_research/persistence/orm.py",
+          "match": "class ReportRow(Base):",
+          "length": 25
+        },
+        {
+          "path": "deep_research/persistence/orm.py",
+          "match": "class SourceRow(Base):",
+          "length": 16
+        },
+        {
+          "path": "deep_research/persistence/sql_repository.py",
+          "match": "    async def replace_artifacts(",
+          "length": 24
+        },
+        {
+          "path": "deep_research/persistence/sql_repository.py",
+          "match": "    async def save_orchestration(",
+          "length": 29
+        },
+        {
+          "path": "deep_research/persistence/orm.py",
+          "match": "class RenderJobRow(Base):",
+          "length": 30
+        }
+      ]
+    },
+    {
+      "id": "qa",
+      "name": "问答请求链",
+      "category": "问答",
+      "summary": "按会话登记幂等请求并启动独立问答生命周期，direct 与 verified 分流。",
+      "facts": [
+        "会话可绑定研究任务，也可独立存在；消息以会话和 request_id 唯一。",
+        "默认 direct 与显式 verified 是能力选择，不是重复实现。",
+        "继续请求复用完整 checkpoint，仍核对执行上下文。"
+      ],
+      "links": [
+        "config",
+        "evidence",
+        "review",
+        "persistence"
+      ],
+      "sources": [
+        {
+          "path": "deep_research/workbench/qa_api.py",
+          "match": "await requests.reserve(cid, request_id, digest",
+          "length": 29
+        },
+        {
+          "path": "deep_research/workbench/qa.py",
+          "match": "if answer_mode == \"direct\" and revision_seed is None and resume_checkpoint is None:",
+          "length": 14
+        },
+        {
+          "path": "deep_research/persistence/orm.py",
+          "match": "class QaConversationRow(Base):",
+          "length": 40
+        },
+        {
+          "path": "deep_research/workbench/qa_requests.py",
+          "match": "    async def reserve(self, cid: str, rid: str, digest: str, payload: dict) -> QaMessage:",
+          "occurrence": 1,
+          "length": 39
+        }
+      ]
+    },
+    {
+      "id": "config",
+      "name": "配置与运行资源",
+      "category": "配置",
+      "summary": "环境设置、兼容 JSON、数据库设置和共享提示词各有入口。",
+      "facts": [
+        "旧 JSON 仍在 API 启动路径被读；CLI 与网页设置来源不同。",
+        "framework 全局规则和技能是运行资源，不能整目录归档。"
+      ],
+      "links": [
+        "persistence"
+      ],
+      "sources": [
+        {
+          "path": "deep_research/api.py",
+          "match": "overrides = _sanitized_overrides(runtime_config.load_overrides())",
+          "length": 7,
+          "occurrence": 1
+        },
+        {
+          "path": "deep_research/config_service.py",
+          "match": "    async def load(self, base: Settings)",
+          "length": 13
+        },
+        {
+          "path": "deep_research/prompting.py",
+          "match": "        root / \"framework\" / _RULES_FILE",
+          "length": 9
+        }
+      ]
+    },
+    {
+      "id": "release",
+      "name": "交付与构建入口",
+      "category": "部署",
+      "summary": "源码 Docker、增量快照、wheel、桌面打包是不同交付入口。",
+      "facts": [
+        "源码 Docker 重装三组运行依赖并构建前端；快照镜像以指定基础镜像为起点覆盖运行文件。",
+        "快照压缩包中的 tests/scripts 用于可追溯性，未全部 COPY 到增量镜像。",
+        "桌面入口是否继续维护需要产品选择；目前不能按旧时间戳删除。",
+        "当前 .dockerignore 未排除 design-review，允许本地预览数据进入可用构建上下文；显式 COPY 未把该目录放入最终镜像，实际传输量未测量。"
+      ],
+      "links": [
+        "frontend",
+        "config",
+        "executor"
+      ],
+      "sources": [
+        {
+          "path": "Dockerfile",
+          "match": "COPY requirements.lock requirements-pdf.lock requirements-workbench.lock",
+          "length": 16
+        },
+        {
+          "path": "scripts/prepare_release_snapshot.py",
+          "match": "    for folder in (",
+          "length": 16
+        },
+        {
+          "path": "scripts/prepare_release_snapshot.py",
+          "match": "    dockerfile = (",
+          "length": 8
+        },
+        {
+          "path": "build_desktop.ps1",
+          "match": "$pyInstallerArgs = @(",
+          "length": 15
+        },
+        {
+          "path": "pyproject.toml",
+          "match": "[tool.setuptools.data-files]",
+          "length": 10
+        },
+        {
+          "path": ".dockerignore",
+          "match": "# Local assets and temporary audit output",
+          "length": 16
+        }
+      ]
+    },
+    {
+      "id": "localdata",
+      "name": "本地数据与环境",
+      "category": "工作区",
+      "summary": "本地设计预览导出、SQLite、依赖缓存与验收产物占据大部分空间。",
+      "facts": [
+        "design-review 约 988 MiB，其中数据导出和本地 SQLite 是主要体积；未读取数据库行。",
+        "artifacts/acceptance、runs、releases 不能统一当缓存。",
+        ".claude/worktrees 下有 Git 登记的独立工作树，状态核对不等于可删除。"
+      ],
+      "links": [],
+      "sources": [
+        {
+          "path": "design-review/harness/server.py",
+          "match": "    # Persistent workspace:",
+          "length": 9
+        },
+        {
+          "path": "design-review/harness/seed.py",
+          "match": "DATA = Path(__file__).resolve().parents[1] / \"data\" / \"tables\"",
+          "length": 3
+        },
+        {
+          "path": "docs/architecture/inventory.json",
+          "match": "  \"totals\": {",
+          "length": 6
+        }
+      ]
+    },
+    {
+      "id": "compat",
+      "name": "兼容与计量边界",
+      "category": "兼容",
+      "summary": "旧路由、计划格式、配置和预算命名都需要调用依据才能退役。",
+      "facts": [
+        "/api/research 标为 deprecated，但仍注册。",
+        "ModelCallBudget 默认 limit=0 时继续计数；删除整个模块会影响 QA 计量。",
+        "包内零入边包括 CLI、迁移、训练数据等外部入口，不能作为死代码证明。"
+      ],
+      "links": [
+        "api",
+        "workflow",
+        "config"
+      ],
+      "sources": [
+        {
+          "path": "deep_research/api.py",
+          "match": "@app.get(\"/api/research\",",
+          "length": 15
+        },
+        {
+          "path": "deep_research/call_budget.py",
+          "match": "class ModelCallBudget:",
+          "length": 23
+        },
+        {
+          "path": "deep_research/workbench/qa_api.py",
+          "match": "    call_budget = ModelCallBudget()",
+          "length": 6
+        },
+        {
+          "path": "deep_research/planning.py",
+          "match": "def parse_legacy_plan(",
+          "length": 13
+        }
+      ]
+    }
+  ],
+  "views": [
+    {
+      "id": "overview",
+      "title": "模块主链",
+      "subtitle": "调用和数据流；业务模块不是独立部署服务。",
+      "group": "运行关系",
+      "tags": [
+        "当前源码",
+        "非线上拓扑"
+      ],
+      "diagram": "flowchart TB\nfrontend[前端工作台]:::entry -->|提交与读取| api[API 准入]:::entry\napi -->|登记任务| queue[持久队列与 worker]:::support\nqueue -->|领取并执行| executor[运行生命周期]:::core\nexecutor -->|构造运行上下文| workflow[计划与工作流]:::core\nworkflow -->|派发角色| evidence[取证与来源]:::process\nworkflow -->|派发角色| writing[任务写作者]:::process\nworkflow -->|终稿核查| review[内容审核]:::process\nworkflow -->|完成与交付| delivery[渲染与交付]:::process\napi -->|问答请求| qa[问答生命周期]:::process\nqa -->|取证及审核| review\nworkflow -->|checkpoint 与派生结果| persistence[数据库与产物]:::support\ndelivery -->|文件与版本索引| persistence",
+      "modules": [
+        "frontend",
+        "api",
+        "queue",
+        "executor",
+        "workflow",
+        "evidence",
+        "writing",
+        "review",
+        "delivery",
+        "qa",
+        "persistence"
+      ],
+      "notes": [
+        [
+          "阅读顺序",
+          "API 接单 → 队列领取 → 执行生命周期 → 工作流派发 → 证据/写作/审核 → 交付。"
+        ],
+        [
+          "瘦身含义",
+          "先稳定模块接口再拆大文件；图中均有当前调用依据，不能直接删除其中任一层。"
+        ]
+      ]
+    },
+    {
+      "id": "run",
+      "title": "一次研究如何落盘与恢复",
+      "subtitle": "仅追踪研究任务；问答有独立的请求生命周期。",
+      "group": "运行关系",
+      "diagram": "sequenceDiagram\nparticipant U as 前端\nparticipant A as API\nparticipant S as SQL 仓储\nparticipant W as worker\nparticipant X as RunExecutor\nparticipant O as 研究编排\nparticipant E as WorkflowEngine\nparticipant D as 渲染交付\nU->>A: POST /api/runs 与幂等键\nA->>A: 身份 材料 参数校验\nA->>S: create_run_once 与初始执行记录\nA-->>U: 202 与 run_id\nW->>S: claim_next_run 获取租约\nW->>X: execute 领取的任务\nX->>S: 保存初始或恢复 checkpoint\nX->>O: agent.run\nO->>E: engine.run\nloop 已完成步骤\nE->>O: checkpoint_sink\nO->>S: save_orchestration 与事件\nend\nO->>S: replace_artifacts 事务写派生结果\nO->>D: 完成检查与渲染请求\nD->>D: 先写文件 后提交版本索引\nU->>A: 读取状态 回放 下载\nA->>S: 查询持久记录",
+      "modules": [
+        "api",
+        "queue",
+        "executor",
+        "workflow",
+        "persistence",
+        "delivery"
+      ],
+      "notes": [
+        [
+          "进程边界",
+          "inline 模式在 API 内嵌 worker；独立 worker 使用同一领取协议。"
+        ],
+        [
+          "失败与恢复",
+          "运行期续租和取消轮询、checkpoint 绑定、渲染进度与不可重放异常各自生效；本图不宣称所有失败都会自动重试。"
+        ],
+        [
+          "手机视图",
+          "显示同一主链的纵向概览；完整时序可通过 Mermaid/SVG 导出查看。"
+        ]
+      ],
+      "mobileDiagram": "flowchart TB\napi[身份与幂等校验]:::entry -->|登记可领取任务| queue[队列领取与租约]:::support\nqueue --> executor[配置与恢复上下文]:::core\nexecutor --> workflow[计划与工作流执行]:::core\nworkflow -->|已完成步骤保存| persistence[checkpoint 事件与派生结果]:::support\nworkflow -->|完成检查| delivery[渲染并提交文件索引]:::process\ndelivery --> read[按版本读取与下载]:::entry"
+    },
+    {
+      "id": "data",
+      "title": "数据库关联与历史事实",
+      "subtitle": "基数来自 ORM 唯一键和外键；文件版本另由交付索引管理。",
+      "group": "状态与数据",
+      "diagram": "erDiagram\nRESEARCH_RUN ||--o| WORKFLOW_RUN : research_run_id\nRESEARCH_RUN ||--o| REPORT : run_id\nRESEARCH_RUN ||--o{ SOURCE : run_id\nRESEARCH_RUN ||--o{ EVENT : run_id\nRESEARCH_RUN ||--o{ RENDER_JOB : run_id\nRESEARCH_RUN |o--o{ QA_CONVERSATION : optional_run_id\nQA_CONVERSATION ||--o{ QA_MESSAGE : conversation_id\nRESEARCH_RUN {\n string id PK\n string owner_id\n string idempotency_key UK\n string status\n}\nWORKFLOW_RUN {\n string research_run_id FK,UK\n json checkpoint\n string lease_owner\n}\nREPORT {\n string run_id FK,UK\n string markdown\n}\nSOURCE {\n string run_id FK\n string url\n string content_hash\n}\nEVENT {\n string run_id FK\n int seq\n}\nRENDER_JOB {\n string run_id FK\n string key UK\n string status\n}\nQA_CONVERSATION {\n string id PK\n string run_id FK\n}\nQA_MESSAGE {\n string conversation_id FK\n string request_id\n int position\n}",
+      "modules": [
+        "persistence",
+        "delivery",
+        "qa"
+      ],
+      "notes": [
+        [
+          "复合唯一键",
+          "source: run_id+url+content_hash；event: run_id+seq；qa_message: conversation_id+request_id 与 conversation_id+position。"
+        ],
+        [
+          "不能混为缓存",
+          "checkpoint 是恢复状态，report 是当前报告，source 是来源快照，文件索引是不可变交付；内容相似不等于可互相替代。"
+        ]
+      ]
+    },
+    {
+      "id": "delivery",
+      "title": "两组报告代码的实际分工",
+      "subtitle": "先区分投影与交付，再寻找可以共用的渲染实现。",
+      "group": "状态与数据",
+      "diagram": "flowchart TB\napi[HTTP 导出与下载]:::entry -->|读取任务与证据| projection[report 投影层]:::core\nprojection -->|ReportDocument| exports[格式导出任务]:::process\nworkflow[研究任务完成]:::core -->|完整任务记录| bundle[workbench 发布与验收]:::process\nexports -->|渲染任务| delivery[持久渲染队列与子进程]:::support\nbundle -->|生成承诺格式| delivery\ndelivery -->|最后登记版本| persistence[产物文件与版本索引]:::support\nprojection -. 共享数学与 Markdown 辅助 .-> common[workbench delivery 公共函数]:::support",
+      "modules": [
+        "api",
+        "projection",
+        "workflow",
+        "delivery",
+        "persistence"
+      ],
+      "notes": [
+        [
+          "为何暂不合并目录",
+          "report/pdf.py 仍被导出路径使用，也调用 workbench/delivery 数学与 Markdown 辅助。依赖已交叉，目录不是可直接删除的旧新版副本。"
+        ],
+        [
+          "验证边界",
+          "后续整合需覆盖下载内容版本、格式一致性、渲染恢复和原始报告不变，不能只验证页面能打开。"
+        ]
+      ]
+    },
+    {
+      "id": "shipping",
+      "title": "源码、交付包与本地体积",
+      "subtitle": "本地文件大小、源代码大小和镜像大小是三种口径。",
+      "group": "瘦身边界",
+      "diagram": "flowchart TB\nrelease[构建与交付入口]:::entry -->|Dockerfile| image[源码构建镜像]:::process\nrelease -->|基础镜像加运行文件| snapshot[增量快照镜像]:::process\nrelease -->|pyproject 数据文件| wheel[wheel 包]:::process\nrelease -->|PyInstaller| desktop[桌面包]:::process\nimage -->|源码与运行规则| config[应用配置与提示词]:::core\nsnapshot -->|源码与运行规则| config\nwheel -->|打包前端及迁移| frontend[前端 dist]:::core\ndesktop -->|打包前端及迁移| frontend\nlocaldata[本地导出 依赖 缓存 证据]:::support -. 大部分不进入镜像 .-> image\ncompat[历史路由 配置与计划兼容]:::support -. 退役需单独核对 .-> config",
+      "modules": [
+        "release",
+        "config",
+        "frontend",
+        "localdata",
+        "compat"
+      ],
+      "notes": [
+        [
+          "最大本地占用",
+          "测量约 2.06 GiB，design-review 988 MiB、node_modules 356 MiB、artifacts 331 MiB；Git 跟踪文件当前内容约 12.9 MiB。"
+        ],
+        [
+          "发布记录与镜像分开",
+          "源码快照压缩包保存测试/脚本以便追溯，增量 Dockerfile 只复制运行文件。未测量远端镜像层和实际磁盘分配。"
+        ]
+      ]
+    }
+  ],
+  "tables": [
+    {
+      "name": "deliveries/index.json",
+      "title": "交付文件版本索引",
+      "kind": "文件登记",
+      "description": "每个任务自己的产物树内按版本登记文件和哈希，最后写入索引，下载按版本读取。",
+      "sources": [
+        {
+          "path": "deep_research/workbench/delivery_store.py",
+          "match": "INDEX = \"deliveries/index.json\"",
+          "length": 1
+        },
+        {
+          "path": "deep_research/workbench/delivery_store.py",
+          "match": "    index[\"versions\"][version] = registry",
+          "length": 6
+        }
+      ]
+    }
+  ],
+  "routes": [
+    {
+      "prefix": "POST /api/runs",
+      "name": "create_run",
+      "kind": "HTTP",
+      "description": "通过身份和材料校验后登记研究任务，返回 202。",
+      "sources": [
+        {
+          "path": "deep_research/api.py",
+          "match": "@app.post(\"/api/runs\",",
+          "length": 9
+        }
+      ]
+    },
+    {
+      "prefix": "GET /api/research",
+      "name": "legacy_research",
+      "kind": "兼容 HTTP",
+      "description": "仍注册的 deprecated 入口；退役前需核对调用方。",
+      "sources": [
+        {
+          "path": "deep_research/api.py",
+          "match": "@app.get(\"/api/research\",",
+          "length": 10
+        }
+      ]
+    }
+  ]
+}

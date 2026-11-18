@@ -27,6 +27,12 @@ def math_html(
 
         if assets is None:
             raise MathRenderError("公式排版缺少资源登记")
+        if display and 475 < asset.width <= 475 * 1.05:
+            # Fit a slight overflow by rerendering vector glyphs at nearly the
+            # same font size. The SVG placement check still rejects accidental
+            # scaling, and wider expressions still require multiple rows.
+            point_size = size or 12
+            asset = math_asset(tex, display, point_size * 474 / asset.width)
         if asset.width > 475 or asset.height > 680:
             raise MathRenderError("公式超过报告版心，请拆分为多行表达式")
         marker = hashlib.sha256(asset.svg.encode()).digest()[:24]

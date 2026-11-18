@@ -12,7 +12,7 @@ from ..blocking import run_blocking
 from ..guardrails import EvidenceVerifier, verify_claim_consistency
 from ..models import Finding, ResearchResult
 from ..persistence.repository import LeaseLostError
-from ..research_progress import ResearchProgress, ResearchProgressError
+from ..research_progress import ResearchProgress, ResearchProgressError, extraction_progress_scope
 from .attachment_reader import source_batches
 from .contract import contract_from_scratch
 from .intake import _FixedSources
@@ -125,7 +125,7 @@ async def check_methods(
         return bb
     progress = ResearchProgress(ctx.artifact_store, {
         "run_id": ctx.run_id, "role": "peer_methods", "input": initial, "version": VERSION,
-    }) if isinstance(ctx.artifact_store, ArtifactStore) and ctx.run_id else None
+    }, scratch=bb.scratch) if isinstance(ctx.artifact_store, ArtifactStore) and ctx.run_id else None
     researcher = Researcher(
         llm=ctx.llm_for("researcher"), tracer=ctx.tracer, settings=ctx.settings,
         evidence_verifier=EvidenceVerifier(max_quote_chars=policy.max_evidence_quote_chars),
@@ -148,6 +148,10 @@ async def check_methods(
         except LeaseLostError:
             raise
         except Exception as exc:
+            from ..execution_policy import automatic_retry_blocked, resource_busy
+
+            if automatic_retry_blocked(exc) or resource_busy(exc) is not None:
+                raise
             if not read and str(exc).startswith("补读计划仍无效") and unit.sources():
                 # 还没有为本节补读就想保留缺口：先读本节原文再复核，而不是判为核对未完成。
                 entry.update(status="fail", missing_topics=["本章节原文尚未按评审重点补读"])
@@ -210,7 +214,8 @@ async def check_methods(
                         reused = result is not None
                         if result is None:
                             researcher.search = _FixedSources(batch)
-                            result = await researcher.run(focus)
+                            with extraction_progress_scope(progress, key):
+                                result = await researcher.run(focus)
                             if result is not None and progress and unit.findings([result]):
                                 await run_blocking(progress.save, key, result)
                         if result is not None and result.extraction_audit is not None:
@@ -223,6 +228,10 @@ async def check_methods(
                 except (LeaseLostError, ResearchProgressError):
                     raise
                 except Exception as exc:
+                    from ..execution_policy import automatic_retry_blocked, resource_busy
+
+                    if automatic_retry_blocked(exc) or resource_busy(exc) is not None:
+                        raise
                     entry.update(
                         status="fail", missing_topics=[f"章节补读未完成：{type(exc).__name__}"],
                     )

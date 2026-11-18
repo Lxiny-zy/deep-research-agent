@@ -1,11 +1,18 @@
-@import './tokens-layout.css';
+/* ============================================================================
+   ATELIER OPTIQUE · 样式唯一主入口（零重复覆盖层）
+   加载顺序：自托管字体 → 设计令牌 → 基础重置 → 4 层 Z 轴表面 → 原语组件 → 全局外壳 → 各视图专章 → 打印专版
+   ========================================================================== */
+
+@import './fonts.css';
 @import './tokens.css';
-@import './tokens-dark.css';
 @import './base.css';
-@import './ui.css';
+@import './surfaces.css';
+@import './primitives.css';
 @import './shell.css';
-@import './features.css';
-@import './prism/index.css';
-@import './pages/reading-interaction.css';
-@import './prism/reading-atmosphere.css';
+@import './views/welcome.css';
+@import './views/composer.css';
+@import './views/run-stage.css';
+@import './views/dialogue.css';
+@import './views/archive.css';
+@import './views/studio.css';
 @import './print.css';

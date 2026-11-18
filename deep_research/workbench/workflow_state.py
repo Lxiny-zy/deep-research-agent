@@ -115,14 +115,22 @@ def derive_workflow_state(
         detail="已建立任务契约" if workbench else "正在解析任务要求",
     ))
     evidence_gate = _gate(gates, "source_processing")
-    evidence_status: PhaseStatus = "done" if results else "active"
+    analysis = scratch.get("analysis") if isinstance(scratch, dict) else None
+    has_statistics = bool(
+        isinstance(analysis, dict) and workbench.get("template") == "dataAnalysis"
+        and any(analysis.get(key) for key in ("describe", "tests", "correlations"))
+    )
+    evidence_status: PhaseStatus = "done" if results or has_statistics else "active"
     if by_action["retrieve"] or by_action["read"]:
         evidence_status = "needs_review"
     if evidence_gate and evidence_gate.get("status") == "fail":
         evidence_status = "blocked"
     phases.append(_phase(
         "evidence", "证据准备", evidence_status,
-        detail=f"已形成 {len(results)} 组研究结果" if results else "尚未形成可用研究结果",
+        detail=(
+            f"已形成 {len(results)} 组研究结果" if results
+            else "已保存统计计算记录" if has_statistics else "尚未形成可用研究结果"
+        ),
         issues=by_action["retrieve"] + by_action["read"],
         action="retrieve" if by_action["retrieve"] else ("read" if by_action["read"] else "none"),
     ))
@@ -157,6 +165,11 @@ def derive_workflow_state(
         ),
     ))
     repair_status: PhaseStatus = "pending"
+    revision_gate = _gate(gates, "revision")
+    if revision_gate:
+        current_remaining = revision_gate.get("metrics", {}).get("remaining_issues")
+        if isinstance(current_remaining, list):
+            revision_remaining = current_remaining
     if revision_remaining:
         repair_status = "needs_review"
     elif has_report and review_status == "done":
@@ -215,5 +228,7 @@ def derive_workflow_state(
         "next_action": next_action,
         "phases": phases,
         "issue_counts": {kind: len(items) for kind, items in by_action.items() if items},
+        # 逐条问题归到哪一类处理方式：任务页的「下一步」据此分组，不在前端另做一套判断。
+        "issue_groups": {kind: list(items) for kind, items in by_action.items() if items},
         "issue_total": len(all_issues),
     }

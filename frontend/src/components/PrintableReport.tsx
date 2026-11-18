@@ -171,13 +171,15 @@ function EvidenceCard({ finding }: { finding: Finding }) {
           {v.contradicts_claim_ids.length > 0 && `（参见 ${v.contradicts_claim_ids.join('、')}）`}
         </p>
       )}
-      <p>
-        {v.claim_id && <span className="print-claim">claim {v.claim_id}</span>}
-        {/* 完整哈希，不截断：截断版本无法用来核对快照，那就失去了留证的意义。 */}
-        {v.source_content_hash && (
-          <span className="print-hash"> 快照哈希 {v.source_content_hash}</span>
-        )}
-      </p>
+      {(v.claim_id || v.source_content_hash) && (
+        <p className="print-audit-ids">
+          {v.claim_id && <span className="print-claim">claim {v.claim_id}</span>}
+          {/* 完整哈希，不截断：截断版本无法用来核对快照，那就失去了留证的意义。 */}
+          {v.source_content_hash && (
+            <span className="print-hash"> 快照哈希 {v.source_content_hash}</span>
+          )}
+        </p>
+      )}
     </article>
   )
 }
@@ -245,15 +247,18 @@ export default function PrintableReport({
       <header className="print-head">
         <p className="print-kicker">Science Research · Evidence Report</p>
         <h1>{title || displayReportTitle(query)}</h1>
-        <p className="print-meta">
-          {createdAt && <span>生成时间：{createdAt}</span>}
-          {runId && <span> · 运行 {runId}</span>}
-        </p>
+        {(createdAt || runId) && (
+          <p className="print-meta">
+            {createdAt && <span>生成时间：{createdAt}</span>}
+            {createdAt && runId && <span aria-hidden="true"> · </span>}
+            {runId && <span>运行 {runId}</span>}
+          </p>
+        )}
       </header>
 
       <p className="print-disclaimer">{document?.disclaimer?.trim() || PRINT_DISCLAIMER}</p>
       {(supportFailed || document?.final_validation?.support_status === 'fail') && (
-        <p className="print-disclaimer" role="alert">
+        <p className="print-disclaimer is-warning" role="alert">
           待核验草稿：正文结论依据尚未全部核验通过。
         </p>
       )}

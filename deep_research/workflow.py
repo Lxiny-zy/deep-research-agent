@@ -25,8 +25,10 @@ from uuid import uuid4
 from pydantic import BaseModel, Field, TypeAdapter
 
 from .execution_policy import (
+    COMMITTED_EXTRACTION_PROGRESS_KEY,
     COMMITTED_RESEARCH_PROGRESS_KEY,
     TaskYield,
+    automatic_retry_blocked,
     committed_research_progress,
 )
 from .guardrails import ClaimConsistencyVerifier, report_eligible, verify_claim_consistency
@@ -55,9 +57,10 @@ if TYPE_CHECKING:
 
 def _carry_committed_research_progress(target: Blackboard, source: Blackboard) -> None:
     """Preserve durable progress without committing a failed candidate's content."""
-    if progress := committed_research_progress(source.scratch):
-        existing = committed_research_progress(target.scratch)
-        target.scratch[COMMITTED_RESEARCH_PROGRESS_KEY] = {**existing, **progress}
+    for key in (COMMITTED_RESEARCH_PROGRESS_KEY, COMMITTED_EXTRACTION_PROGRESS_KEY):
+        if progress := committed_research_progress(source.scratch, key):
+            existing = committed_research_progress(target.scratch, key)
+            target.scratch[key] = {**existing, **progress}
 
 
 class Step(BaseModel):
@@ -132,6 +135,7 @@ _GRAPH_CONTROL_KEYS = frozenset(
         "_runtime_metrics",
         "_orchestration_run",
         COMMITTED_RESEARCH_PROGRESS_KEY,
+        COMMITTED_EXTRACTION_PROGRESS_KEY,
     }
 )
 _DELTA_ADAPTER = TypeAdapter(dict[str, tuple[Any, Any]])
@@ -736,6 +740,8 @@ class WorkflowEngine:
                 except Exception as exc:
                     last_error = exc
                     _carry_replan_ledger(bb, candidate)
+                    if automatic_retry_blocked(exc):
+                        raise
                     from .execution_policy import resource_busy
 
                     if self._recover_transient and (
@@ -765,6 +771,8 @@ class WorkflowEngine:
                 except (LeaseLostError, ResearchProgressError):
                     raise
                 except Exception as exc:
+                    if automatic_retry_blocked(exc):
+                        raise
                     last_error = exc
                 else:
                     bb = _commit_blackboard(bb, candidate)
@@ -976,7 +984,9 @@ class WorkflowEngine:
                     self.runtime.fail_step(step_run, e)
                     from .execution_policy import transient_failure
 
-                    if self._recover_transient and transient_failure(e):
+                    if automatic_retry_blocked(e) or (
+                        self._recover_transient and transient_failure(e)
+                    ):
                         raise
                     if isinstance(e, (LeaseLostError, ResearchProgressError)):
                         raise
@@ -1336,7 +1346,9 @@ class WorkflowEngine:
                 self.runtime.fail_step(step_run, exc)
                 from .execution_policy import transient_failure
 
-                if self._recover_transient and transient_failure(exc):
+                if automatic_retry_blocked(exc) or (
+                    self._recover_transient and transient_failure(exc)
+                ):
                     raise
                 if isinstance(exc, (LeaseLostError, ResearchProgressError)):
                     raise
@@ -1601,6 +1613,8 @@ class WorkflowEngine:
             except (LeaseLostError, ResearchProgressError):
                 raise
             except Exception as e:  # 单团队失败隔离：记一条 error，返回 None 不拖垮其余团队
+                if automatic_retry_blocked(e):
+                    raise
                 self.ctx.tracer.emit("AGGREGATOR", "error", f"子团队 {idx} 失败，已隔离：{e}")
                 return None
 
@@ -1689,7 +1703,9 @@ class WorkflowEngine:
                 except (LeaseLostError, ResearchProgressError):
                     raise
                 except Exception as exc:
-                    if self._recover_transient and transient_failure(exc):
+                    if automatic_retry_blocked(exc) or (
+                        self._recover_transient and transient_failure(exc)
+                    ):
                         raise
                     bb.scratch["_research_incomplete"] = [
                         "反思阶段未完成，需继续研究后判断证据是否充分。"
@@ -1731,7 +1747,9 @@ class WorkflowEngine:
                 raise
             except Exception as exc:
                 _carry_committed_research_progress(bb, candidate)
-                if self._recover_transient and transient_failure(exc):
+                if automatic_retry_blocked(exc) or (
+                    self._recover_transient and transient_failure(exc)
+                ):
                     raise
                 bb.scratch["_research_incomplete"] = [
                     "补洞检索未完成，需继续研究后判断证据是否充分。"

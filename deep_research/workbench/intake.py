@@ -25,6 +25,7 @@ from ..agents.researcher import Researcher
 from ..guardrails import verify_claim_consistency
 from ..models import Source, SubQuestion
 from ..registry import register
+from ..research_progress import extraction_context_scope
 from ..tools.base import SearchTool
 from .attachments import attachments_from_scratch
 from .contract import PaperReference, contract_from_scratch, pasted_paper_text, provided_material
@@ -310,7 +311,8 @@ class PaperIntake:
         question = _question_for(contract.template, focus)
         for index, batch in enumerate(source_batches(collected, researcher, question), 1):
             researcher.search = _FixedSources(batch)
-            result = await researcher.run(question)
+            with extraction_context_scope(ctx, self.name, question, bb.scratch):
+                result = await researcher.run(question)
             if result is not None:
                 bb.results.append(
                     result.model_copy(update={"sub_question": f"{question}（第 {index} 组章节）"})

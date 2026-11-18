@@ -384,7 +384,36 @@ class ProseReviewer:
             selected = [e for e in self.evidence if e["citation"] in unit.citations]
             allowed = {e["id"] for e in selected}
             if decision.verdict == "uncertain":
+                if decision.formula_review:
+                    from .formula_review import validate_formula_record
+
+                    if validate_formula_record(
+                        unit, decision.formula_review, self.evidence,
+                        self.reviewer.fulltext_corpus,
+                    ) is None:
+                        # Preserve a complete specialist witness independently
+                        # of the unresolved general prose judgement.
+                        self.reviewer.formula_records[unit.id] = decision.formula_review
                 continue
+            prior_alignment = decision.alignment_review or {}
+            if (
+                decision.verdict == "unsupported"
+                and prior_alignment.get("status") == "fail"
+                and prior_alignment.get("code") == "selected_excerpt_missing_anchor"
+            ):
+                previous_ids = prior_alignment.get("selected_evidence_ids")
+                if (
+                    isinstance(previous_ids, list)
+                    and previous_ids
+                    and all(isinstance(key, str) for key in previous_ids)
+                    and set(previous_ids).issubset(allowed)
+                    and self.reviewer.alignment_issue(unit, decision.model_copy(update={
+                        "verdict": "supported", "evidence_ids": previous_ids,
+                    })) is None
+                ):
+                    # Rejudge only this resolved mechanical failure. Do not
+                    # promote the discarded semantic verdict to supported.
+                    continue
             if decision.verdict in {"supported", "non_factual"} and self.reviewer.record_issue(
                 unit, decision
             ):
@@ -506,7 +535,66 @@ class ProseReviewer:
     def cached_review(self, markdown: str) -> dict[str, Any] | None:
         key = self.signature(body_text(markdown, strip_references=not self.implicit))
         cached = self.records.get(key)
-        return {**cached, "input_hash": self.signature(markdown)} if cached is not None else None
+        if cached is None:
+            return None
+        return self.refresh_statistics(markdown, {**cached, "input_hash": self.signature(markdown)})
+
+    def refresh_statistics(self, markdown: str, record: Any) -> Any:
+        """Reapply upgraded numeric bindings to unchanged, already judged prose.
+
+        Semantic evidence, body, scope and policy must still match. Current
+        binding corruption remains an error; this only migrates the older
+        binding format and preserves its previous findings for the audit.
+        """
+        from .analysis_review import statistic_scope_issues
+        from .statistic_bindings import STATISTIC_BINDINGS_VERSION, bind_statistics
+
+        if (
+            self.statistics is None or not isinstance(record, dict)
+            or record.get("input_hash") != self.signature(markdown)
+            or record.get("model_review_skipped")
+            or record.get("scope") not in (
+                "model_assessed_final_prose_support", "model_assessed_partial_prose_support",
+            )
+        ):
+            return record
+        previous = record.get("statistics_bindings")
+        previous_version = previous.get("version") if isinstance(previous, dict) else None
+        recorded_version = record.get("statistics_binding_version")
+        if (
+            not isinstance(previous, dict)
+            or not (previous_version is None or type(previous_version) is int
+                    and previous_version == 1)
+            or not (recorded_version is None or type(recorded_version) is int
+                    and recorded_version == 1)
+            or not isinstance(previous.get("claims"), list)
+            or not previous["claims"]
+            or not isinstance(previous.get("issues"), list)
+            or not all(isinstance(item, str) for item in previous["issues"])
+        ):
+            return record
+        issues = list(dict.fromkeys([
+            *[issue for issue in record.get("issues", []) if issue not in previous["issues"]],
+            *statistic_scope_issues(markdown, self.statistics),
+        ]))
+        refreshed = {
+            **record,
+            "statistics_binding_version": STATISTIC_BINDINGS_VERSION,
+            "statistics_bindings": bind_statistics(markdown, self.statistics),
+            "issues": issues,
+            "status": "fail" if issues or not record.get("decisions") else "pass",
+            "statistics_revalidation": {
+                "version": STATISTIC_BINDINGS_VERSION,
+                "previous_issues": list(previous["issues"]),
+            },
+        }
+        bound, findings = self.check_findings(markdown, refreshed)
+        if not bound or findings:
+            refreshed["status"] = "fail"
+            refreshed["issues"] = list(dict.fromkeys([
+                *issues, *[finding["message"] for finding in findings],
+            ]))
+        return refreshed
 
     def diagnostic_record(self, markdown: str) -> dict[str, Any]:
         """Bind an explicit failure to diagnostic material without another model call."""
@@ -582,9 +670,10 @@ class ProseReviewer:
                 record["issues"].append("缺少完整摘要原文，不能核验摘要翻译")
         if self.statistics is not None:
             from .analysis_review import statistic_scope_issues
-            from .statistic_bindings import bind_statistics
+            from .statistic_bindings import STATISTIC_BINDINGS_VERSION, bind_statistics
 
             record["statistics_bindings"] = bind_statistics(markdown, self.statistics)
+            record["statistics_binding_version"] = STATISTIC_BINDINGS_VERSION
             scope_issues = statistic_scope_issues(markdown, self.statistics)
             if scope_issues:
                 record["status"] = "fail"
@@ -614,6 +703,7 @@ class ProseReviewer:
             return False, [
                 finding("record_stale", "正文、证据或核验规则已变更，原终稿核验记录不再适用")
             ]
+        record = self.refresh_statistics(markdown, record)
         if record.get("model_review_skipped"):
             return True, [
                 finding("diagnostic_only", "诊断摘录未进行成品核验，不能作为正式报告交付")

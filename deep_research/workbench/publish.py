@@ -265,7 +265,7 @@ def delivery_fingerprint(detail: RunDetail) -> str:
     from .support import SUPPORT_POLICY_VERSION
 
     payload = {
-        "format_version": 69,
+        "format_version": 72,
         "support_policy": SUPPORT_POLICY_VERSION,
         "mindmap_policy": MINDMAP_POLICY_VERSION,
         "query": detail.query,
@@ -290,8 +290,10 @@ def delivery_fingerprint(detail: RunDetail) -> str:
         payload["presentation_policy"] = PRESENTATION_POLICY_VERSION
     if isinstance(_scratch(detail).get("analysis"), dict):
         from .analysis_review import STATISTICS_POLICY_VERSION
+        from .statistic_bindings import STATISTIC_BINDINGS_VERSION
 
         payload["statistics_policy"] = STATISTICS_POLICY_VERSION
+        payload["statistics_binding_policy"] = STATISTIC_BINDINGS_VERSION
     return hashlib.sha256(
         json.dumps(payload, ensure_ascii=False, sort_keys=True).encode()
     ).hexdigest()
@@ -361,6 +363,21 @@ def build_bundle(detail: RunDetail) -> DeliveryBundle:
         bind_review(catalog, citation_reviewer, report.markdown, stored_review(scratch))
         prose_record = stored_review(scratch)
         if template.key != "mindmap" and citation_reviewer is not None and prose_record is not None:
+            refreshed = citation_reviewer.refresh_statistics(report.markdown, prose_record)
+            if refreshed is not prose_record and isinstance(refreshed, dict):
+                prior = prose_record.get("statistics_bindings", {}).get("issues", [])
+                resolved = set(prior) - set(refreshed.get("issues", []))
+                extras = {**extras, "prose_review": refreshed}
+                if isinstance(extras.get("revision"), dict):
+                    revision = extras["revision"]
+                    extras["revision"] = {
+                        **revision,
+                        "remaining": [
+                            issue for issue in revision.get("remaining", [])
+                            if issue not in resolved
+                        ],
+                        "statistics_revalidated_issues": sorted(resolved),
+                    }
             prose_check = citation_reviewer.check_findings(report.markdown, prose_record)
             if prose_check[0]:
                 from .flag_markers import prose_targets

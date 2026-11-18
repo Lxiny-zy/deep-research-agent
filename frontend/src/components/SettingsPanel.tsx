@@ -28,12 +28,19 @@ export default function SettingsPanel({
   value,
   onChange,
   globalRequireCorroboration = false,
+  autoExpand = false,
 }: {
   value: ResearchParams
   onChange: (next: ResearchParams) => void
   globalRequireCorroboration?: boolean
+  autoExpand?: boolean
 }) {
   const [open, setOpen] = useState(false)
+  const [prevAutoExpand, setPrevAutoExpand] = useState(autoExpand)
+  if (autoExpand !== prevAutoExpand) {
+    setPrevAutoExpand(autoExpand)
+    if (autoExpand) setOpen(true)
+  }
 
   function set(key: NumericResearchParam, raw: string) {
     const next = { ...value }

@@ -157,7 +157,11 @@ class Researcher:
 
         from ..artifacts import ArtifactStore
         from ..blocking import run_blocking
-        from ..research_progress import ResearchProgress, ResearchProgressError
+        from ..research_progress import (
+            ResearchProgress,
+            ResearchProgressError,
+            extraction_progress_scope,
+        )
 
         progress = (
             ResearchProgress(
@@ -172,6 +176,7 @@ class Researcher:
                     "reflection_round": len(bb.reflections),
                     "corroboration": require_corroboration,
                 },
+                scratch=bb.scratch,
             )
             if isinstance(ctx.artifact_store, ArtifactStore) and ctx.run_id
             else None
@@ -227,16 +232,17 @@ class Researcher:
                         data={"category": "research_progress", "reused": True},
                     )
                     return saved
-                result = await self.run(
-                    question,
-                    context_findings=context_findings,
-                    require_corroboration=require_corroboration,
-                    **(
-                        {"search_queries": queries}
-                        if (queries := planned_search_queries(pending, question))
-                        else {}
-                    ),
-                )
+                with extraction_progress_scope(progress, key):
+                    result = await self.run(
+                        question,
+                        context_findings=context_findings,
+                        require_corroboration=require_corroboration,
+                        **(
+                            {"search_queries": queries}
+                            if (queries := planned_search_queries(pending, question))
+                            else {}
+                        ),
+                    )
                 if progress is not None and result is not None:
                     await progress_io(progress.save, key, result)
                     if result.extraction_audit is not None:

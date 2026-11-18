@@ -457,7 +457,7 @@ def render_table(
                             )
                 citations = sorted({mapping[f.source_url] for f in selected})
                 if column.field == "quantity" and selected:
-                    if any(
+                    invalid = next((f for f in selected if (
                         f.quantity is None
                         or f.quantity.value is None
                         or not math.isfinite(f.quantity.value)
@@ -466,9 +466,16 @@ def render_table(
                             and not math.isfinite(f.quantity.uncertainty)
                         )
                         or f.quantity.metric.casefold() != column.metric.casefold()
-                        for f in selected
-                    ):
-                        raise ValueError("表格数值列引用了其他指标或缺少有效数值")
+                    )), None)
+                    if invalid is not None:
+                        metric = invalid.quantity.metric if invalid.quantity else "无数值指标"
+                        finding_id = ids[selected.index(invalid)]
+                        raise ValueError(
+                            "表格数值列引用了其他指标或缺少有效数值："
+                            f"行「{row.label}」列「{column.label}」要求指标「{column.metric}」，"
+                            f"发现 {finding_id}"
+                            f" 的指标为「{metric}」；请改用该指标的已核验发现或拆分指标列"
+                        )
                     if any(not matches_scope(finding) for finding in selected):
                         raise ValueError("表格发现与指定实验范围不一致")
                     # Never silently combine distinct units or experimental conditions.

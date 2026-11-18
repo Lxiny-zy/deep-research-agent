@@ -6,8 +6,9 @@ import { DATASET_MAX_BYTES, chosenSheet, type DatasetChoice } from '../lib/datas
 import DatasetMergePicker from './DatasetMergePicker'
 
 /**
- * 数据分析的数据入口：文件交给服务端按分析规则解析（CSV / TSV / XLSX，中文编码也能读），
- * 多工作表由用户选择；没有数据时可主动勾选示例数据演示，否则不会替用户补数据。
+ * 数据分析标本入口：
+ * 文件交给服务端按统计规则解析（CSV / TSV / XLSX），多工作表由用户显式选定或合并；
+ * 未上传数据时仅在用户主动勾选下才使用示例数据演示。
  */
 export default function DatasetPicker({
   value,
@@ -37,8 +38,11 @@ export default function DatasetPicker({
         filename: file.name,
         data_base64: await toBase64(file),
       })
-      onChange({ parsed, sheet: parsed.sheets.length === 1 ? parsed.sheets[0].name : null,
-        selectionId: String(++selectionCounter.current) })
+      onChange({
+        parsed,
+        sheet: parsed.sheets.length === 1 ? parsed.sheets[0].name : null,
+        selectionId: String(++selectionCounter.current),
+      })
       onDemoChange(false)
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : '无法解析这个表格')
@@ -51,56 +55,73 @@ export default function DatasetPicker({
   const multiple = (value?.parsed.sheets.length ?? 0) > 1
   return (
     <div className="home-dataset">
-      <label className="btn btn-secondary btn-sm" htmlFor="dataset-file">
-        <AppIcon
-          name={loading ? 'loader' : 'database'}
-          size={14}
-          className={loading ? 'spin' : ''}
-          aria-hidden="true"
+      <div className="home-dataset-bar">
+        <label className="btn btn-secondary btn-sm home-dataset-trigger" htmlFor="dataset-file">
+          <AppIcon
+            name={loading ? 'loader' : 'database'}
+            size={14}
+            className={loading ? 'spin' : ''}
+            aria-hidden="true"
+          />
+          {value ? '更换数据文件' : '上传 CSV / TSV / XLSX'}
+        </label>
+        <input
+          id="dataset-file"
+          type="file"
+          accept=".csv,.tsv,.txt,.xlsx,text/csv,text/tab-separated-values,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+          className="visually-hidden"
+          disabled={disabled || loading}
+          onChange={(event) => {
+            void pick(event.target.files?.[0])
+            event.target.value = ''
+          }}
         />
-        {value ? '更换数据文件' : '上传 CSV / TSV / XLSX'}
-      </label>
-      <input
-        id="dataset-file"
-        type="file"
-        accept=".csv,.tsv,.txt,.xlsx,text/csv,text/tab-separated-values,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-        className="visually-hidden"
-        disabled={disabled || loading}
-        onChange={(event) => {
-          void pick(event.target.files?.[0])
-          event.target.value = ''
-        }}
-      />
-      {value ? (
-        <span className="home-dataset-file">
-          <AppIcon name="file" size={14} aria-hidden="true" />
-          已选择 {value.parsed.filename}
-          {sheet &&
-            `（${sheet.name ? `工作表「${sheet.name}」，` : ''}${sheet.rows} 行 × ${sheet.columns.length} 列）`}
+        {value ? (
+          <span className="home-dataset-file">
+            <AppIcon name="file" size={14} aria-hidden="true" />
+            <span className="home-dataset-filename">
+              已选择 {value.parsed.filename}
+              {sheet &&
+                `（${sheet.name ? `工作表「${sheet.name}」，` : ''}${sheet.rows} 行 × ${sheet.columns.length} 列）`}
+            </span>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm icon-button"
+              aria-label="移除数据文件"
+              onClick={() => onChange(null)}
+            >
+              <AppIcon name="x" size={13} aria-hidden="true" />
+            </button>
+          </span>
+        ) : (
+          <span className="hint">也可以直接把表格粘贴到上方输入框，第一行写分析问题。</span>
+        )}
+      </div>
+      {value && multiple && (
+        <div className="home-dataset-actions">
           <button
             type="button"
-            className="btn btn-ghost btn-sm icon-button"
-            aria-label="移除数据文件"
-            onClick={() => onChange(null)}
+            className="btn btn-secondary btn-sm"
+            disabled={disabled}
+            onClick={() => onChange({ ...value, mode: 'single', merge: null })}
           >
-            <AppIcon name="x" size={13} aria-hidden="true" />
+            选择单张工作表
           </button>
-        </span>
-      ) : (
-        <span className="hint">也可以直接把表格粘贴到上方输入框，第一行写分析问题。</span>
-      )}
-      {value && multiple && (
-        <div>
-          <button type="button" className="btn btn-secondary btn-sm" disabled={disabled}
-            onClick={() => onChange({ ...value, mode: 'single', merge: null })}>选择单张工作表</button>
-          <button type="button" className="btn btn-secondary btn-sm" disabled={disabled}
-            onClick={() => onChange({ ...value, mode: 'merge', sheet: null })}>合并多张工作表</button>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            disabled={disabled}
+            onClick={() => onChange({ ...value, mode: 'merge', sheet: null })}
+          >
+            合并多张工作表
+          </button>
         </div>
       )}
       {value && multiple && value.mode !== 'merge' && (
         <label className="home-dataset-sheet">
           <span>分析哪张工作表</span>
           <select
+            className="input"
             value={value.sheet ?? ''}
             onChange={(event) => onChange({ ...value, sheet: event.target.value || null })}
             disabled={disabled}
@@ -115,8 +136,12 @@ export default function DatasetPicker({
         </label>
       )}
       {value && multiple && value.mode === 'merge' && (
-        <DatasetMergePicker key={value.selectionId ?? value.parsed.filename}
-          value={value} onChange={onChange} disabled={disabled} />
+        <DatasetMergePicker
+          key={value.selectionId ?? value.parsed.filename}
+          value={value}
+          onChange={onChange}
+          disabled={disabled}
+        />
       )}
       {value && value.parsed.skipped.length > 0 && (
         <span className="hint">

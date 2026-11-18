@@ -67,6 +67,7 @@ const numberFormat = new Intl.NumberFormat('zh-CN')
 
 function LiveMetric({
   icon,
+  code,
   label,
   value,
   note,
@@ -74,6 +75,7 @@ function LiveMetric({
   tone,
 }: {
   icon: React.ReactNode
+  code: string
   label: string
   value: string
   note: string
@@ -84,7 +86,12 @@ function LiveMetric({
     <div className={`live-metric${pulsing ? ' is-updating' : ''}${tone ? ` is-${tone}` : ''}`}>
       <span className="live-metric-icon">{icon}</span>
       <span className="live-metric-copy">
-        <span className="live-metric-label">{label}</span>
+        <span className="live-metric-head">
+          <span className="live-metric-label">{label}</span>
+          <span className="live-metric-code" aria-hidden="true">
+            {code}
+          </span>
+        </span>
         <strong className="live-metric-value">{value}</strong>
         <span className="live-metric-note">{note}</span>
       </span>
@@ -234,21 +241,24 @@ export default function StatsBar({
 
       <div className="live-metrics">
         <LiveMetric
-          icon={<AppIcon name="clock" size={17} aria-hidden="true" />}
+          icon={<AppIcon name="clock" size={16} aria-hidden="true" />}
+          code="§ 01"
           label="已耗时"
           value={formatElapsed(elapsed)}
           note={liveActive ? '持续计时中' : '本次运行总耗时'}
           pulsing={liveActive}
         />
         <LiveMetric
-          icon={<AppIcon name="braces" size={17} aria-hidden="true" />}
+          icon={<AppIcon name="braces" size={16} aria-hidden="true" />}
+          code="§ 02"
           label="Token 消耗"
           value={`${isEstimate ? '约 ' : ''}${numberFormat.format(Math.round(tokens))}`}
           note={isEstimate ? '流式阶段含估算值' : liveActive ? '随模型调用累计' : '最终累计用量'}
           pulsing={tokenPulse}
         />
         <LiveMetric
-          icon={<AppIcon name="scan-search" size={17} aria-hidden="true" />}
+          icon={<AppIcon name="scan-search" size={16} aria-hidden="true" />}
+          code="§ 03"
           label={sources != null ? '引用来源' : '研究发现'}
           value={numberFormat.format(Math.round(findings))}
           note={sources != null ? '报告引用的有效来源' : '随检索结果动态增加'}
@@ -256,7 +266,8 @@ export default function StatsBar({
         />
         {quality !== undefined && (
           <LiveMetric
-            icon={<AppIcon name="shield" size={17} aria-hidden="true" />}
+            icon={<AppIcon name="shield" size={16} aria-hidden="true" />}
+            code="§ 04"
             label="质量验收"
             value={verdict ? verdict.label : '待验收'}
             note={

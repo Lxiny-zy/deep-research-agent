@@ -1,5 +1,6 @@
 import io
 import re
+from importlib.resources import files
 
 import pymupdf
 import pytest
@@ -66,3 +67,15 @@ def test_equivalent_cjk_header_forms_pass_but_changed_words_are_rejected():
     verify_pdf(data, "", table_fragments=[(0, "<th>物理算子的使用方式</th>", 60, 100)])
     with pytest.raises(PdfRenderError, match="完整表头"):
         verify_pdf(data, "", table_fragments=[(0, "<th>物里算子的使用方式</th>", 60, 100)])
+
+
+def test_nonbreaking_hyphen_in_rendered_header_is_a_wrapping_choice():
+    with pymupdf.open() as doc:
+        page = doc.new_page()
+        font = str(files("ziamath.fonts").joinpath("STIXTwoMath-Regular.ttf"))
+        page.insert_font(fontname="stix", fontfile=font)
+        page.insert_text((60, 85), "break\u2011down", fontname="stix", fontsize=12)
+        data = doc.tobytes()
+    verify_pdf(data, "", table_fragments=[(0, "<th>break-down</th>", 60, 100)])
+    with pytest.raises(PdfRenderError, match="完整表头"):
+        verify_pdf(data, "", table_fragments=[(0, "<th>break-up</th>", 60, 100)])

@@ -214,3 +214,33 @@ it('opens the same evidence drawer by keyboard for table and chart citations; mi
   expect(within(chart).queryByRole('button', { name: /引用 9/ })).not.toBeInTheDocument()
   expect(within(chart).getByTitle('引用映射不可用，无法定位证据')).toHaveTextContent('[9]')
 })
+
+it('splits wide benchmark tables into balanced continuation panels in print mode', () => {
+  const wideTable: TableBlock = {
+    ...TABLE,
+    columns: Array.from({ length: 9 }, (_, i) => ({
+      key: `col_${i + 1}`,
+      label: `Metric ${i + 1}`,
+      unit: 'dB',
+      align: 'right',
+      numeric: true,
+      note_ref: null,
+    })),
+    rows: [
+      {
+        label: 'HSI simulation data',
+        citation: 1,
+        cells: {
+          col_1: { value: '28', numeric: 28, citations: [1], note_ref: null, disputed: false },
+        },
+      },
+    ],
+  }
+  const { rerender } = render(<StructuredDocumentPreview document={doc({ blocks: [wideTable] })} />)
+  expect(screen.getAllByRole('table')).toHaveLength(1)
+
+  rerender(<StructuredDocumentPreview document={doc({ blocks: [wideTable] })} print />)
+  expect(screen.getAllByRole('table')).toHaveLength(2)
+  expect(screen.getByText(/续表（第 2 \/ 2 组指标）/)).toBeInTheDocument()
+  expect(screen.getAllByText('HSI simulation data')).toHaveLength(2)
+})

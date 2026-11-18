@@ -54,10 +54,8 @@ class QualityPolicy(BaseModel):
     # ---- 返工与收敛 ----
     max_revisions: int = Field(4, ge=0, le=6)
     adaptive_review: bool = True
-    task_max_model_calls: int = Field(0, ge=0, le=4096)
     qa_claim_max_revisions: int = Field(3, ge=0, le=6)
     qa_max_revisions: int = Field(2, ge=0, le=6)
-    qa_max_model_calls: int = Field(16, ge=1, le=128)
     extraction_max_revisions: int = Field(2, ge=0, le=6)
     review_evidence_rounds: int = Field(2, ge=0, le=6)
     fail_on_quality: bool = False
@@ -77,12 +75,6 @@ QUALITY_FIELDS: tuple[QualityField, ...] = (
         "adaptive_review", "按任务调整修订强度", "返工与收敛", "bool",
         "轻量或快速交付最多自动修订一次，仍执行必要的事实、数值与引用检查。"
         "精读和审稿沿用完整修订额度；关闭后所有任务使用设定的总额度。",
-    ),
-    QualityField(
-        "task_max_model_calls", "研究任务模型请求上限", "返工与收敛", "int",
-        "已创建的研究任务内所有角色、模型检索与 HTTP 重试共同使用的请求总额度。"
-        "额度在恢复时继续累计；达到后停止追加请求，保留已有材料和待处理问题。0 表示不限。",
-        0, 4096, "次",
     ),
     QualityField(
         "max_evidence_quote_chars",
@@ -199,22 +191,12 @@ QUALITY_FIELDS: tuple[QualityField, ...] = (
         0, 6, "次",
     ),
     QualityField(
-        "qa_max_model_calls",
-        "问答模型调用总上限",
-        "返工与收敛",
-        "int",
-        "单轮问答内所有角色共用的模型请求次数上限，包含摘要、规划、抽取、核验和重试。"
-        "直接回答另有更紧的限制：通常一次回答，含生成前重试最多两次；含附加模型检索时最多三次。"
-        "到达上限不再请求模型，不会将未完成核验的草稿当作通过。",
-        1, 128, "次",
-    ),
-    QualityField(
         "qa_claim_max_revisions",
         "问答断言修订轮数",
         "返工与收敛",
         "int",
         "严格核验模式中结论未得到引用支持时的修订次数，与引用和数值的机械修订分别计数。"
-        "0 表示仅核验不修订断言；用尽后保留可核验内容。仍受问答修订总次数和调用总上限约束。",
+        "0 表示仅核验不修订断言；用尽后保留可核验内容。仍受问答修订总次数约束。",
         0,
         6,
         "次",

@@ -24,6 +24,10 @@ def test_state_routes_issues_to_actions_and_keeps_phase_order():
     assert state["phases"][-1]["issues"] == ["缺少章节：结论", "证据覆盖不足：缺少方法正文"]
     assert state["issue_counts"]["rewrite"] == 1
     assert state["issue_counts"]["retrieve"] == 1
+    assert state["issue_groups"] == {
+        "rewrite": ["缺少章节：结论"],
+        "retrieve": ["证据覆盖不足：缺少方法正文"],
+    }
     assert [phase["id"] for phase in state["phases"]] == [
         "intake", "evidence", "coverage", "draft", "review", "repair", "render", "acceptance"
     ]

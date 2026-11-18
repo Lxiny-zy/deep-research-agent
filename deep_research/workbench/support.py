@@ -393,6 +393,11 @@ class SupportReviewer:
             )
         return alignment_issue(unit.text, unit.citations, decision.evidence_ids, evidence)
 
+    def _parallel_width(self) -> int:
+        """同时发出的核验调用数：不超过渠道名额，名额未知时为 1（串行）。"""
+        slots = getattr(getattr(self.llm, "settings", None), "provider_max_concurrency", 1)
+        return max(1, min(_PREFETCH_CONCURRENCY_CAP, int(slots) if isinstance(slots, int) else 1))
+
     async def _prefetch_checks(
         self, units: list[SupportUnit], known_citations: set[int], checker: Any
     ) -> None:
@@ -404,8 +409,7 @@ class SupportReviewer:
         """
         from ..token_budget import TokenBudgetExceeded
 
-        slots = getattr(getattr(self.llm, "settings", None), "provider_max_concurrency", 1)
-        width = max(1, min(_PREFETCH_CONCURRENCY_CAP, int(slots) if isinstance(slots, int) else 1))
+        width = self._parallel_width()
         if len(units) < 2 or width < 2:
             return
         gate = asyncio.Semaphore(width)
@@ -421,7 +425,11 @@ class SupportReviewer:
                         await self._check_formula(unit, key)
                 except (LeaseLostError, TokenBudgetExceeded):
                     raise
-                except Exception:
+                except Exception as exc:
+                    from ..execution_policy import automatic_retry_blocked
+
+                    if automatic_retry_blocked(exc):
+                        raise
                     # 预取只是提速：单段出错（含名额繁忙）不取消其他段，
                     # 下面的逐段循环会重做这一段，并按原有方式处理或上抛该异常
                     return
@@ -432,10 +440,15 @@ class SupportReviewer:
                     group.create_task(one(unit))
         except BaseExceptionGroup as grouped:
             # 租约丢失、预算耗尽必须终止本步骤；上层按类型识别，不能裹在异常组里
-            raise grouped.exceptions[0] from None
+            from ..execution_policy import automatic_retry_blocked
+
+            raise next(
+                (exc for exc in grouped.exceptions if automatic_retry_blocked(exc)),
+                grouped.exceptions[0],
+            ) from None
 
     async def _check_formula(self, unit: SupportUnit, key: str) -> SupportDecision | None:
-        from .formula_review import FormulaReviewer
+        from .formula_review import FormulaReviewer, validate_formula_record
 
         current = self.formula_scope_hash(unit)
         if current is None:
@@ -447,6 +460,17 @@ class SupportReviewer:
             record = await FormulaReviewer(
                 self.llm, self.evidence, self.fulltext_corpus, self.capacity
             ).review(unit)
+        if record["status"] != "pass" and validate_formula_record(
+            unit, record, self.evidence, self.fulltext_corpus,
+        ) is None:
+            # A local witness-format correction can restore an already bound
+            # specialist judgement. General prose support still needs review;
+            # preserve the original failed record instead of overwriting it.
+            record = {
+                **record, "status": "pass", "reason": "公式核验通过",
+                "witness_revalidation": {"previous_status": record["status"],
+                                         "previous_reason": record["reason"]},
+            }
         self.formula_records[unit.id] = record
         if record["status"] != "pass":
             mismatch = any(row["verdict"] == "mismatch" for row in record["decisions"])
@@ -676,11 +700,7 @@ class SupportReviewer:
                     )
             else:
                 fitting.append(unit)
-        batches = self._batches(fitting, system_size)
-        for index, batch in enumerate(batches, 1):
-            if self.on_progress is not None:
-                self.on_progress(f"正在核对引用支持（第 {index}/{len(batches)} 批）…")
-            results.update(await self._judge(batch))
+        results.update(await self._judge_batches(self._batches(fitting, system_size)))
         for unit in units:
             decision = results[unit.id]
             if decision.verdict != "uncertain":
@@ -807,9 +827,61 @@ class SupportReviewer:
             ensure_ascii=False,
         )
 
+    async def _judge_batches(self, batches: list[list[SupportUnit]]) -> dict[str, SupportDecision]:
+        """判定全部批次；各批互不依赖，名额允许时并发，结果按批次顺序合并。
+
+        逐段回查已并发（``_prefetch_checks``），这里的引用支持判定此前仍一批等一批：
+        五批、每批两三分钟的正文要串行等十多分钟。并发只改变等待方式，批次划分、
+        提示词、调用次数与判定都不变；协议修复记录按批次顺序写入，不随完成先后变化。
+        """
+        width = min(self._parallel_width(), len(batches))
+        results: dict[str, SupportDecision] = {}
+        if width < 2:
+            for index, batch in enumerate(batches, 1):
+                if self.on_progress is not None:
+                    self.on_progress(f"正在核对引用支持（第 {index}/{len(batches)} 批）…")
+                results.update(await self._judge(batch))
+            return results
+        gate = asyncio.Semaphore(width)
+        outputs: list[dict[str, SupportDecision]] = [{} for _ in batches]
+        repairs: list[list[dict[str, Any]]] = [[] for _ in batches]
+        finished = 0
+        if self.on_progress is not None:
+            self.on_progress(f"正在核对引用支持（共 {len(batches)} 批，同时 {width} 批）…")
+
+        async def one(index: int, batch: list[SupportUnit]) -> None:
+            nonlocal finished
+            async with gate:
+                outputs[index] = await self._judge(batch, repairs=repairs[index])
+            finished += 1
+            if self.on_progress is not None:
+                self.on_progress(f"正在核对引用支持（已完成 {finished}/{len(batches)} 批）…")
+
+        try:
+            async with asyncio.TaskGroup() as group:
+                for index, batch in enumerate(batches):
+                    group.create_task(one(index, batch))
+        except BaseExceptionGroup as grouped:
+            # 与串行时一致：租约丢失、名额繁忙按原类型上抛，由执行层恢复
+            from ..execution_policy import automatic_retry_blocked
+
+            raise next(
+                (exc for exc in grouped.exceptions if automatic_retry_blocked(exc)),
+                grouped.exceptions[0],
+            ) from None
+        for output, repaired in zip(outputs, repairs, strict=True):
+            results.update(output)
+            self.protocol_repairs.extend(repaired)
+        return results
+
     async def _judge(
-        self, units: list[SupportUnit], depth: int = 0
+        self,
+        units: list[SupportUnit],
+        depth: int = 0,
+        *,
+        repairs: list[dict[str, Any]] | None = None,
     ) -> dict[str, SupportDecision]:
+        repairs = self.protocol_repairs if repairs is None else repairs
         output = await self._judge_once(units)
         # 第六轮线上同行评审（aa5b6adb）：16 段一批的判断输出超过渠道上限，整批记为
         # 「核验调用失败」，整篇因此不可修订，26 分钟的核验之后修订 0 轮。截断时对半拆批重试
@@ -820,8 +892,8 @@ class SupportReviewer:
         ):
             half = len(units) // 2
             return {
-                **await self._judge(units[:half], depth + 1),
-                **await self._judge(units[half:], depth + 1),
+                **await self._judge(units[:half], depth + 1, repairs=repairs),
+                **await self._judge(units[half:], depth + 1, repairs=repairs),
             }
         failed = [
             unit
@@ -841,7 +913,7 @@ class SupportReviewer:
             )
             if fits:
                 output.update(await self._judge_once(failed, issues))
-            self.protocol_repairs.append(
+            repairs.append(
                 {
                     "issues": issues,
                     "attempted": fits,
@@ -869,9 +941,9 @@ class SupportReviewer:
         except LeaseLostError:
             raise
         except Exception as exc:
-            from ..execution_policy import resource_busy
+            from ..execution_policy import automatic_retry_blocked, resource_busy
 
-            if resource_busy(exc) is not None:
+            if automatic_retry_blocked(exc) or resource_busy(exc) is not None:
                 raise
             return {
                 unit.id: SupportDecision(

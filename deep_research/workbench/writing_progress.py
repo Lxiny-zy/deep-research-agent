@@ -254,6 +254,12 @@ def for_writer(
         frozen.get("quality", ctx.settings.quality)
         if isinstance(frozen, dict) else ctx.settings.quality
     )
+    # Keep the identity of saved drafts made under the removed task quota.
+    # Its frozen value is metadata only; execution never reads it as a limit.
+    if isinstance(declared_quality, dict):
+        for legacy_key in ("task_max_model_calls", "qa_max_model_calls"):
+            if legacy_key in declared_quality:
+                quality[legacy_key] = declared_quality[legacy_key]
     for key in ("adaptive_review", "task_max_model_calls"):
         if not isinstance(declared_quality, dict) or key not in declared_quality:
             quality.pop(key, None)

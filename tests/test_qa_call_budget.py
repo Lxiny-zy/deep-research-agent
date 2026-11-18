@@ -18,6 +18,12 @@ class Reply(BaseModel):
     value: int
 
 
+async def test_request_counter_records_parallel_work_beyond_legacy_turn_quota():
+    counter = ModelCallBudget()
+    await asyncio.gather(*(counter.reserve_async() for _ in range(160)))
+    assert counter.used == 160 and not counter.rejected
+
+
 async def test_parallel_roles_share_one_request_ceiling(settings):
     settings.llm_api_key = "test-key"
     tracer = Tracer()

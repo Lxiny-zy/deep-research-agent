@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="2" time="5.311" timestamp="2026-11-16T12:53:57.171717+08:00" hostname="WIN-CHHRJ02R9UV"><testcase classname="tests.test_provider_soft_limit" name="test_more_callers_than_slots_all_finish_without_busy_errors" time="0.892" /><testcase classname="tests.test_render_process" name="test_absolute_deadline_also_kills_a_busy_renderer" time="3.056"><failure message="FileNotFoundError: [Errno 2] No such file or directory: 'C:\\Users\\Administrator\\AppData\\Local\\Temp\\pytest-of-Administrator\\pytest-280\\test_absolute_deadline_also_ki0\\entered.txt'">tests\test_render_process.py:113: in test_absolute_deadline_also_kills_a_busy_renderer
+    assert not alive(int((tmp_path / "entered.txt").read_text().strip()))
+                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Administrator\AppData\Local\Programs\Python\Python311\Lib\pathlib.py:1058: in read_text
+    with self.open(mode='r', encoding=encoding, errors=errors) as f:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Administrator\AppData\Local\Programs\Python\Python311\Lib\pathlib.py:1044: in open
+    return io.open(self, mode, buffering, encoding, errors, newline)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   FileNotFoundError: [Errno 2] No such file or directory: 'C:\\Users\\Administrator\\AppData\\Local\\Temp\\pytest-of-Administrator\\pytest-280\\test_absolute_deadline_also_ki0\\entered.txt'</failure></testcase></testsuite></testsuites>

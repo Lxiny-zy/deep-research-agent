@@ -7,9 +7,23 @@
 CLI 支持 `python -m deep_research.cli "研究问题" --plan framework/10_research_plan.json`。
 完整接入说明见 [09_long_research.md](09_long_research.md)，可运行示例见
 [10_research_plan.json](10_research_plan.json)。`run.py` 和旧示例仅供历史参考，
-不会被生产执行器调用。以下架构图及对照表描述原始设计；实际能力以 09 文档为准。
+不会被生产执行器调用。以下先区分当前文件用途，再保留原始设计的架构图与流程；实际能力以 09 文档及当前源码为准。
 
-## 架构图
+## 当前资源与历史资料的边界
+
+| 文件 | 当前用途与加载入口 |
+| --- | --- |
+| [06_global_rules.md](06_global_rules.md) | 运行时共享规则，由 [prompting.py](../deep_research/prompting.py) 读取；Docker 与 wheel 均包含它 |
+| [skills/](skills/) | 运行时技能资源，由 [skills.py](../deep_research/skills.py) 发现、按需解析；Docker 与 wheel 均包含它们 |
+| [09_long_research.md](09_long_research.md)、[10_research_plan.json](10_research_plan.json) | 当前长研究说明与计划示例；示例被 README、CLI 用法和研究步骤契约测试引用，并随 wheel 打包 |
+| [01_planner_system_prompt.md](01_planner_system_prompt.md)、[04_executor_prompt.md](04_executor_prompt.md)、[05_aggregator_prompt.md](05_aggregator_prompt.md) | 参考提示模板，仍列入 wheel 数据文件；默认运行时不是按这三份文件逐段拼装，不能仅凭没有直接加载点便删掉打包资源 |
+| [02_plan_schema.md](02_plan_schema.md)、[03_skill_router.md](03_skill_router.md)、[07_example_plan.md](07_example_plan.md) | 原始设计的协议、路由与示例参考，实际校验及执行以本项目代码为准 |
+| [run.py](run.py)、[vela_original/](vela_original/README.md) | 历史骨架与原始提取资料；`run.py` 的模型调用仍是未实现占位，原始 JSON 可能截断，不作为运行入口 |
+
+打包范围见 [pyproject.toml](../pyproject.toml) 与 [Dockerfile](../Dockerfile)，二者用途不同，所带参考文件不完全相同。
+本次只整理说明，不改这些提示词、示例、脚本或加载路径。项目其他配置关系见 [文档与配置索引](../docs/README.md)。
+
+## 原始设计架构图
 
 ```
 用户输入原始诉求
@@ -34,7 +48,7 @@ CLI 支持 `python -m deep_research.cli "研究问题" --plan framework/10_resea
 └─────────────────────────────────────────┘
 ```
 
-## 文件说明
+## 原始设计中的文件分工
 
 | 文件 | 用途 | 你的接入点 |
 |------|------|-----------|
@@ -45,10 +59,11 @@ CLI 支持 `python -m deep_research.cli "研究问题" --plan framework/10_resea
 | `04_executor_prompt.md` | 每个 Step 执行时的 prompt 模板 | 替换你的 step 执行逻辑 |
 | `05_aggregator_prompt.md` | 最终汇总报告的 prompt 模板 | 最后一步的 system prompt |
 | `07_example_plan.md` | 完整示例 plan.json | 参考格式 |
-| `skills/` | 各领域技能指令 | 按 04_skill_router.md 注入到对应 step |
-| `08_example_plan.json` | 完整示例 plan.json | 参考格式 |
+| `skills/` | 各领域技能指令 | 原设计的路由表见 `03_skill_router.md`，当前加载器见上表 |
 
-## 执行流程
+旧表中曾列出的 `08_example_plan.json` 未收录；当前可用 JSON 示例是 [10_research_plan.json](10_research_plan.json)。
+
+## 原始设计执行流程
 
 1. **接收用户输入** → 原始诉求文本
 2. **调用 Planner** → 将用户诉求注入 `01_planner_system_prompt.md` 的插槽，发给 LLM API
@@ -59,7 +74,7 @@ CLI 支持 `python -m deep_research.cli "研究问题" --plan framework/10_resea
    c. 将 step prompt + skill 内容发给 LLM API
    d. 收集输出，写入磁盘产物
    e. 更新 plan.json 中该步的 status
-5. **最终汇总** → 将全部产物路径注入 `06_aggregator_prompt.md`，发给 LLM API
+5. **最终汇总** → 将全部产物路径注入 `05_aggregator_prompt.md`，发给 LLM API
 6. **返回结果** → 最终报告
 
 ## 与 Vela 的对应关系

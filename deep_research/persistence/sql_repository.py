@@ -1368,7 +1368,8 @@ class SqlRepository:
                 run.finished_at = datetime.now(UTC)
 
     async def update_completion(
-        self, run_id: str, completion: dict[str, Any], *, expected_version: str
+        self, run_id: str, completion: dict[str, Any], *, expected_version: str,
+        expected_input_version: str | None = None,
     ) -> bool:
         async with self._sm() as s, s.begin():
             # Same workflow -> root lock order as leased finalization/resume.
@@ -1392,7 +1393,10 @@ class SqlRepository:
             previous = scratch.get("_completion", {})
             if previous.get("content_version") != expected_version or previous.get(
                 "input_version"
-            ) != completion.get("input_version"):
+            ) != (
+                expected_input_version if expected_input_version is not None
+                else completion.get("input_version")
+            ):
                 return False
             if completion.get("status") not in {"done", "needs_review"}:
                 raise ValueError("invalid task completion status")

@@ -645,7 +645,8 @@ class InMemoryRepository:
             rec.status = completion["status"] if completion else "done"
 
     async def update_completion(
-        self, run_id: str, completion: dict[str, Any], *, expected_version: str
+        self, run_id: str, completion: dict[str, Any], *, expected_version: str,
+        expected_input_version: str | None = None,
     ) -> bool:
         rec = self._runs.get(run_id)
         if rec is None or rec.status not in {"done", "needs_review"} or rec.orchestration is None:
@@ -654,7 +655,10 @@ class InMemoryRepository:
         previous = scratch.get("_completion", {})
         if previous.get("content_version") != expected_version or previous.get(
             "input_version"
-        ) != completion.get("input_version"):
+        ) != (
+            expected_input_version if expected_input_version is not None
+            else completion.get("input_version")
+        ):
             return False
         if completion.get("status") not in {"done", "needs_review"}:
             raise ValueError("invalid task completion status")

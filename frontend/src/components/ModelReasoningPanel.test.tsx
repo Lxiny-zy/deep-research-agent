@@ -50,7 +50,7 @@ it('follows live thinking until the user scrolls up, and resumes at the bottom',
   expect(scroller).toHaveTextContent('first second third fourth')
 })
 
-it('groups supplied reasoning per call and leaves the panel collapsed', () => {
+it('groups supplied reasoning into a single DeepSeek-style stream and starts collapsed when not live', () => {
   const { container } = render(
     <ModelReasoningPanel
       events={[
@@ -60,12 +60,11 @@ it('groups supplied reasoning per call and leaves the panel collapsed', () => {
       ]}
     />,
   )
-  expect(screen.getByText('2 次模型调用')).toBeInTheDocument()
-  expect(container.querySelector('details')).not.toHaveAttribute('open')
+  expect(container.querySelector('.model-call-summary')).toBeNull()
+  expect(container.querySelector('details.deepseek-cot')).not.toHaveAttribute('open')
+  expect(screen.getByText('已深度思考')).toBeInTheDocument()
   expect(screen.queryByText('第一个片段，后续内容')).not.toBeInTheDocument()
-  fireEvent.click(screen.getByText('思考过程'))
-  fireEvent.click(screen.getByText('模型调用 1'))
-  fireEvent.click(screen.getByText('模型调用 2'))
+  fireEvent.click(screen.getByText('已深度思考'))
   expect(screen.getByText('第一个片段，后续内容')).toBeInTheDocument()
   expect(screen.getByText('另一次调用')).toBeInTheDocument()
 })
@@ -90,8 +89,7 @@ it('ends a model thinking indicator once that call reports usage, while the requ
     />,
   )
   await waitFor(() => expect(screen.queryByText('思考中')).not.toBeInTheDocument())
-  expect(screen.getByText('已结束')).toBeInTheDocument()
-  expect(screen.getByText('模型调用 1').closest('details')).not.toHaveAttribute('open')
+  expect(screen.getByText('已深度思考')).toBeInTheDocument()
 })
 
 it('does not let the previous call usage end a later active call', () => {
@@ -105,7 +103,62 @@ it('does not let the previous call usage end a later active call', () => {
       live
     />,
   )
-  expect(screen.getByText('模型调用 1').closest('details')).not.toHaveAttribute('open')
-  expect(screen.getByText('模型调用 2').closest('details')).toHaveAttribute('open')
-  expect(screen.getAllByText('思考中')).toHaveLength(1)
+  expect(screen.getByText('思考中')).toBeInTheDocument()
+  expect(screen.getByText('第一轮')).toBeInTheDocument()
+  expect(screen.getByText('第二轮')).toBeInTheDocument()
+})
+
+it('renders lightweight step markers, elapsed summary, and live preparation status without model-call ledger', () => {
+  const { container, rerender } = render(
+    <ModelReasoningPanel
+      events={[
+        event({
+          model_call: {
+            call_id: 'c0',
+            role: 'evidence_verifier',
+            schema: 'SupportDecisions',
+            model: 'm1',
+            status: 'started',
+          },
+        }),
+      ]}
+      live
+    />,
+  )
+  expect(container.querySelector('.model-call-summary')).toBeNull()
+  expect(screen.getByRole('status')).toHaveTextContent('思考准备中')
+
+  rerender(
+    <ModelReasoningPanel
+      events={[
+        event({
+          model_call: {
+            call_id: 'c1',
+            role: 'planner',
+            model: 'm1',
+            status: 'succeeded',
+            duration_ms: 1400,
+          },
+        }),
+        event({ call_id: 'c1', model: 'm1', reasoning_delta: '先拆解核心研究问题与时间范围' }),
+        event({
+          model_call: {
+            call_id: 'c2',
+            role: 'evidence_verifier',
+            schema: 'SupportDecisions',
+            model: 'm1',
+            status: 'succeeded',
+            duration_ms: 2600,
+          },
+        }),
+        event({ call_id: 'c2', model: 'm1', reasoning_delta: '逐句核对引文支撑力度' }),
+      ]}
+    />,
+  )
+  expect(screen.getByText('已深度思考')).toBeInTheDocument()
+  expect(screen.getByText('（用时 4 秒）')).toBeInTheDocument()
+  fireEvent.click(screen.getByText('已深度思考'))
+  expect(screen.getByText(/核对正文引用/)).toBeInTheDocument()
+  expect(screen.getByText('先拆解核心研究问题与时间范围')).toBeInTheDocument()
+  expect(screen.getByText('逐句核对引文支撑力度')).toBeInTheDocument()
 })

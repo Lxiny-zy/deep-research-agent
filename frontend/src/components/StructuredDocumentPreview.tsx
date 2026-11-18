@@ -70,75 +70,115 @@ function cellFor(row: TableBlock['rows'][number], key: string): TableCell {
   )
 }
 
-function DataTable({ table, ...content }: ContentProps & { table: TableBlock }) {
+const MAX_PRINT_DATA_COLUMNS = 5
+
+function splitPrintColumnGroups(
+  columns: TableBlock['columns'],
+  print: boolean,
+): TableBlock['columns'][] {
+  if (!print || columns.length <= MAX_PRINT_DATA_COLUMNS) return [columns]
+  const panelCount = Math.ceil(columns.length / MAX_PRINT_DATA_COLUMNS)
+  const perPanel = Math.ceil(columns.length / panelCount)
+  const groups: TableBlock['columns'][] = []
+  for (let i = 0; i < columns.length; i += perPanel) {
+    groups.push(columns.slice(i, i + perPanel))
+  }
+  return groups
+}
+
+function DataTable({
+  table,
+  print = false,
+  ...content
+}: ContentProps & { table: TableBlock; print?: boolean }) {
+  const columnGroups = splitPrintColumnGroups(table.columns, print)
   return (
     <>
       <p className="structured-scroll-hint muted small">
         横向滑动，或聚焦表格后按方向键，查看完整数据与引用。
       </p>
-      <div
-        className="structured-document-table-scroll"
-        tabIndex={0}
-        role="region"
-        aria-label={`${table.title || table.id} 数据表，可横向滚动`}
-      >
-        <table>
-          <caption className="sr-only">{table.title || table.id}：原始数值、单位与引用</caption>
-          <thead>
-            <tr>
-              <th scope="col">对象</th>
-              {table.columns.map((column) => (
-                <th
-                  scope="col"
-                  key={column.key}
-                  className={column.numeric || column.align === 'right' ? 'numeric' : undefined}
-                >
-                  <ScientificText text={column.label || column.key} {...content} />
-                  {column.unit && (
-                    <span className="muted small">
-                      {' '}
-                      (<ScientificText text={column.unit} {...content} />)
-                    </span>
-                  )}
-                  {column.note_ref != null && (
-                    <sup className="structured-document-note-ref">{column.note_ref}</sup>
-                  )}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {table.rows.map((row, index) => (
-              <tr key={index}>
-                <th scope="row">
-                  <ScientificText text={row.label || '未命名'} {...content} />
-                  {row.citation != null &&
-                    !Object.values(row.cells).some((cell) =>
-                      cell.citations.includes(row.citation!),
-                    ) && <Citations locations={[row.citation]} {...content} />}
-                </th>
-                {table.columns.map((column) => {
-                  const cell = cellFor(row, column.key)
-                  return (
-                    <td
+      {columnGroups.map((columns, groupIndex) => (
+        <div key={groupIndex} className="structured-table-segment">
+          {columnGroups.length > 1 && groupIndex > 0 && (
+            <p className="print-table-cont">
+              续表（第 {groupIndex + 1} / {columnGroups.length} 组指标）
+            </p>
+          )}
+          <div
+            className="structured-document-table-scroll"
+            tabIndex={0}
+            role="region"
+            aria-label={
+              columnGroups.length > 1
+                ? `${table.title || table.id} 数据表（第 ${groupIndex + 1} 组），可横向滚动`
+                : `${table.title || table.id} 数据表，可横向滚动`
+            }
+          >
+            <table>
+              <caption className="sr-only">
+                {table.title || table.id}：原始数值、单位与引用
+              </caption>
+              <thead>
+                <tr>
+                  <th scope="col" className="table-stub-col">
+                    对象
+                  </th>
+                  {columns.map((column) => (
+                    <th
+                      scope="col"
                       key={column.key}
                       className={column.numeric || column.align === 'right' ? 'numeric' : undefined}
-                      data-disputed={cell.disputed ? 'true' : undefined}
                     >
-                      <ScientificText text={cell.value.trim() || '未报告'} {...content} />
-                      {cell.disputed && <sup title="存在争议">†</sup>}
-                      {cell.note_ref != null && (
-                        <sup className="structured-document-note-ref">{cell.note_ref}</sup>
+                      <ScientificText text={column.label || column.key} {...content} />
+                      {column.unit && (
+                        <span className="muted small">
+                          {' '}
+                          (<ScientificText text={column.unit} {...content} />)
+                        </span>
                       )}
-                      <Citations locations={cell.citations} {...content} />
-                    </td>
-                  )
-                })}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+                      {column.note_ref != null && (
+                        <sup className="structured-document-note-ref">{column.note_ref}</sup>
+                      )}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {table.rows.map((row, index) => (
+                  <tr key={index}>
+                    <th scope="row" className="table-stub-col">
+                      <ScientificText text={row.label || '未命名'} {...content} />
+                      {groupIndex === 0 &&
+                        row.citation != null &&
+                        !Object.values(row.cells).some((cell) =>
+                          cell.citations.includes(row.citation!),
+                        ) && <Citations locations={[row.citation]} {...content} />}
+                    </th>
+                    {columns.map((column) => {
+                      const cell = cellFor(row, column.key)
+                      const empty = !cell.value.trim()
+                      return (
+                        <td
+                          key={column.key}
+                          className={`${column.numeric || column.align === 'right' ? 'numeric ' : ''}${empty ? 'is-unreported' : ''}`.trim() || undefined}
+                          data-disputed={cell.disputed ? 'true' : undefined}
+                        >
+                          <ScientificText text={cell.value.trim() || '未报告'} {...content} />
+                          {cell.disputed && <sup title="存在争议">†</sup>}
+                          {cell.note_ref != null && (
+                            <sup className="structured-document-note-ref">{cell.note_ref}</sup>
+                          )}
+                          <Citations locations={cell.citations} {...content} />
+                        </td>
+                      )
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ))}
       {table.notes.length > 0 && (
         <ol className="structured-document-notes">
           {table.notes.map((note, i) => (
@@ -157,7 +197,11 @@ const finite = (value: number | null | undefined): value is number =>
   typeof value === 'number' && Number.isFinite(value)
 
 /** Only typed numeric source values are drawn. Missing values never become zero or interpolated lines. */
-function Chart({ chart, ...content }: ContentProps & { chart: ChartBlock }) {
+function Chart({
+  chart,
+  print = false,
+  ...content
+}: ContentProps & { chart: ChartBlock; print?: boolean }) {
   const id = useId()
   const source = content.document.blocks.find(
     (block): block is TableBlock => block.kind === 'table' && block.id === chart.source_table,
@@ -353,7 +397,7 @@ function Chart({ chart, ...content }: ContentProps & { chart: ChartBlock }) {
       {source && (
         <details className="structured-chart-data" open>
           <summary>源数据表《{source.title || source.id}》：数值与证据</summary>
-          <DataTable table={source} {...content} />
+          <DataTable table={source} print={print} {...content} />
         </details>
       )}
     </section>
@@ -388,7 +432,7 @@ export default function StructuredDocumentPreview({
       )}
       {blocks.map((block) =>
         block.kind === 'chart' ? (
-          <Chart key={block.id} chart={block} {...content} />
+          <Chart key={block.id} chart={block} print={print} {...content} />
         ) : (
           <section
             key={block.id}
@@ -403,7 +447,7 @@ export default function StructuredDocumentPreview({
                 <ScientificText text={block.caption} {...content} />
               </p>
             )}
-            <DataTable table={block} {...content} />
+            <DataTable table={block} print={print} {...content} />
           </section>
         ),
       )}

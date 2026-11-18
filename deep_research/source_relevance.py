@@ -77,6 +77,10 @@ class SourceSelector:
         except LeaseLostError:
             raise
         except Exception as exc:
+            from .execution_policy import automatic_retry_blocked, resource_busy
+
+            if automatic_retry_blocked(exc) or resource_busy(exc) is not None:
+                raise
             fallback += f"（{type(exc).__name__}）"
         kept: list[Source] = []
         records: list[SourceSelection] = []

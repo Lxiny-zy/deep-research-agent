@@ -1,5 +1,4 @@
 import asyncio
-import hashlib
 import threading
 
 import httpx
@@ -102,10 +101,12 @@ async def test_injected_model_role_copies_use_current_run_budget(settings, tmp_p
     assert model.tracer is original_tracer and original_tracer.call_budget.used == 0
 
 
-async def test_task_entrypoint_wires_the_frozen_request_limit(settings):
+async def test_task_entrypoint_ignores_legacy_request_limit(settings):
     from tests.test_completion_auto_repair import run_fixture
 
-    _, run_id, _, agent = await run_fixture(settings, broken=False, model_call_limit=3)
-    budget = agent.tracer.call_budget
-    assert isinstance(budget, TaskCallBudget) and budget.limit == 3
-    assert budget.key == hashlib.sha256(f"run:{run_id}".encode()).hexdigest()
+    repo, run_id, model, agent = await run_fixture(
+        settings, broken=False, model_call_limit=1,
+    )
+    assert agent.tracer.call_budget is None
+    assert (await repo.get_run(run_id)).status == "done"
+    assert model.stream_calls == 1

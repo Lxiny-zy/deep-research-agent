@@ -851,56 +851,6 @@ class DeepResearchAgent:
                 )
             if self._skill_resolver is None:
                 self._skill_resolver = default_skill_resolver(Path.cwd())
-        from .workbench.contract import contract_from_scratch
-        from .workbench.quality import coerce_policy
-
-        contract = contract_from_scratch(bb.scratch)
-        task_quality = coerce_policy(
-            contract.quality if contract is not None else self.settings.quality
-        )
-        if task_quality.task_max_model_calls and self.tracer.call_budget is None:
-            from .task_call_budget import TASK_CALL_SCOPE_KEY, CallBudgetStateError, TaskCallBudget
-
-            saved_scope = bb.scratch.get(TASK_CALL_SCOPE_KEY)
-            if run_id is None and TASK_CALL_SCOPE_KEY in bb.scratch:
-                saved_scope = _validate_component(saved_scope, label="task model-call scope")
-            scope_id = _validate_component(
-                run_id or saved_scope or bb.scratch.get("_artifact_run_id")
-                or (existing_execution.id if existing_execution is not None else str(uuid4())),
-                label="task model-call scope",
-            )
-            # The allowance belongs to the task even when its caller supplies
-            # the store. A frozen execution ID also survives a failure before
-            # this run's first checkpoint has been saved.
-            bb.scratch[TASK_CALL_SCOPE_KEY] = scope_id
-            if self._artifact_store is None:
-                self._artifact_store = ArtifactStore(
-                    Path(self.settings.artifact_root) / "runs" / scope_id,
-                    max_bytes=self.settings.artifact_max_bytes,
-                    max_total_bytes=self.settings.artifact_total_bytes,
-                    quota_root=self.settings.artifact_root,
-                )
-                bb.scratch["_artifact_run_scoped"] = True
-                bb.scratch["_artifact_run_id"] = scope_id
-            call_budget = TaskCallBudget(
-                task_quality.task_max_model_calls, self._artifact_store, f"run:{scope_id}"
-            )
-            if self._resume_execution is not None and run_id is None:
-                frozen_scratch = self._resume_execution.checkpoint.get("scratch", {})
-                if not (
-                    frozen_scratch.get(TASK_CALL_SCOPE_KEY)
-                    or frozen_scratch.get("_artifact_run_id")
-                ):
-                    # Older caller-owned stores could contain reservations
-                    # under an unrecorded UUID. Never give such a run a fresh
-                    # allowance if its existing counter cannot be identified.
-                    try:
-                        await run_blocking(self._artifact_store.read_control_text, call_budget.path)
-                    except FileNotFoundError as exc:
-                        raise CallBudgetStateError(
-                            "原任务缺少可绑定的历史模型请求额度记录，未重新分配额度。"
-                        ) from exc
-            self.tracer.call_budget = call_budget
         artifact_slug = self._artifact_slug
         if planner_mode:
             # The planner branch always establishes a stable slug above; keep

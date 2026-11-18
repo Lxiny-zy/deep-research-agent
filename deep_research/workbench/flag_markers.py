@@ -177,8 +177,35 @@ def flagged_appendix(items: list[dict[str, str]]) -> str:
     ]
     for item in items:
         label = GATE_LABELS.get(item.get("gate", ""), "其他")
-        lines.append(f"- {label}：{short_reason(item.get('issue', ''), 120)}")
+        lines.append(f"- {label}：{_appendix_reason(item.get('issue', ''))}")
     return "\n".join(lines) + "\n"
+
+
+def _appendix_reason(message: str, limit: int = 120) -> str:
+    """Render quoted source formulas and never truncate inside their markup."""
+    from .delivery.math_residual import _renders, raw_tex_fragments
+
+    text = short_reason(message, max(len(message) + 1, limit))
+
+    def quoted(match: re.Match[str]) -> str:
+        source = match[1]
+        if not raw_tex_fragments(source) or "$" in source or "`" in source:
+            return match[0]
+        if source.count("{") == source.count("}") and _renders(source):
+            return f"「${source}$」"
+        # A reviewer may quote incomplete source syntax. Show that syntax as
+        # a deliberate code excerpt, rather than presenting a broken equation.
+        return f"「`{source}`」"
+
+    text = re.sub(r"「([^」]*)」", quoted, text)
+    if len(text) > limit:
+        end = limit - 1
+        for span in re.finditer(r"「[^」]*」|\$[^$]*\$|`[^`]*`", text):
+            if span.start() < end < span.end():
+                end = span.start()
+                break
+        text = text[:end].rstrip() + "…"
+    return text
 
 
 __all__ = [

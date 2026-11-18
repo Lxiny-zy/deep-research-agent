@@ -129,6 +129,46 @@ async def test_reasoning_only_disconnect_never_restarts_generation(make_llm, str
     )
 
 
+@pytest.mark.parametrize("workflow", [False, True])
+async def test_deadline_after_reasoning_does_not_replay_generation(make_llm, settings, workflow):
+    import asyncio
+
+    from deep_research.agents.base import Blackboard, RunContext
+    from deep_research.execution_policy import automatic_retry_blocked, transient_failure
+    from deep_research.workflow import Workflow, WorkflowEngine
+    from tests.fakes import FakeSearch
+
+    async def response():
+        yield SimpleNamespace(choices=[SimpleNamespace(
+            delta=SimpleNamespace(content=None, reasoning_content="started reasoning"),
+        )], usage=None)
+        await asyncio.Event().wait()
+
+    llm, completions, tracer, sleeps = make_llm(response())
+    with pytest.raises(TimeoutError) as failure:
+        if workflow:
+            class Writer:
+                def __init__(self, name):
+                    self.name = name
+
+                async def step(self, bb, ctx):
+                    await llm.complete("rules", "question")
+                    return bb
+
+            ctx = RunContext(llm=llm, search_tool=FakeSearch(), tracer=tracer, settings=settings)
+            await WorkflowEngine(ctx, resolver=Writer, recover_transient=True).run(
+                Workflow(name="deadline", steps=[{
+                    "agent": "writer", "timeout_seconds": 0.01, "max_attempts": 3,
+                    "fallback_agent": "fallback",
+                }]), Blackboard(query="Q"),
+            )
+        else:
+            async with asyncio.timeout(0.01):
+                await llm.complete("rules", "question")
+    assert automatic_retry_blocked(failure.value) and not transient_failure(failure.value)
+    assert len(completions.requests) == 1 and sleeps == []
+
+
 async def test_stream_cleanup_failure_does_not_repeat_successful_generation(make_llm):
     class ClosingFailure:
         def __aiter__(self):

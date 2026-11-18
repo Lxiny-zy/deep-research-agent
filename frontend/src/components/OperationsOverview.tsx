@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { getOperations } from '../api/operations'
 import { AppIcon } from './AppIcon'
+import { GATE_LABEL } from '../lib/gateLabels'
 
 const SCENARIOS: Record<string, string> = {
   autoResearch: '课题调研', litReview: '文献综述', peerReview: '同行评审', paperRead: '论文精读',
@@ -77,7 +78,7 @@ function OperationsContent({ allowWorkspace }: { allowWorkspace: boolean }) {
         </div>
         <p className="hint">模型请求耗时 P95：{seconds(data.model_calls.p95_seconds)}（{data.model_calls.duration_observations} 条）；已结束研究耗时 P95：{seconds(data.research_duration.p95_seconds)}（{data.research_duration.observations} 条）。</p>
         {Object.keys(data.needs_review_reasons).length > 0 && <ul className="operations-reasons" aria-label="待复核原因">
-          {Object.entries(data.needs_review_reasons).map(([reason, count]) => <li key={reason}>{REASONS[reason] ?? '其他检查'}：{count} 项</li>)}
+          {Object.entries(data.needs_review_reasons).map(([reason, count]) => <li key={reason}>{REASONS[reason] ?? GATE_LABEL[reason] ?? '其他检查'}：{count} 项</li>)}
         </ul>}
         {data.rendering && <p className="hint">渲染记录 {data.rendering.records} 项：排队 {data.rendering.statuses.pending ?? 0}、运行 {data.rendering.statuses.running ?? 0}、失败 {data.rendering.statuses.error ?? 0}；重试 {data.rendering.retried} 项，停滞记录 {data.rendering.stalled} 项。最久等待：{seconds(data.rendering.oldest_pending_seconds)}。</p>}
         {data.daily.length > 0 && <details>

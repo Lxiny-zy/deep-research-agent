@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any
 
 from .artifacts import ArtifactStore
@@ -21,9 +24,18 @@ def _digest(value: Any) -> str:
 
 
 class ResearchProgress:
-    def __init__(self, store: ArtifactStore, scope: dict[str, Any]) -> None:
+    def __init__(
+        self, store: ArtifactStore, scope: dict[str, Any], *, scratch: dict[str, Any] | None = None
+    ) -> None:
         self.store = store
         self.scope = _digest({"version": 1, **scope})
+        self.scratch = scratch
+
+    def mark_batch(self, key: str, digest: str) -> None:
+        from .execution_policy import COMMITTED_EXTRACTION_PROGRESS_KEY
+
+        if self.scratch is not None:
+            self.scratch.setdefault(COMMITTED_EXTRACTION_PROGRESS_KEY, {})[key] = digest
 
     def key(self, question: str, context: list[Finding] | None) -> str:
         return _digest(
@@ -69,3 +81,30 @@ class ResearchProgress:
             )
         except Exception as exc:
             raise ResearchProgressError("子问题进度保存失败，已停止继续消耗模型调用") from exc
+
+
+current_extraction_progress: ContextVar[tuple[ResearchProgress, str] | None] = ContextVar(
+    "extraction_progress", default=None
+)
+
+
+@contextmanager
+def extraction_progress_scope(progress: ResearchProgress | None, key: str) -> Iterator[None]:
+    token = current_extraction_progress.set((progress, key) if progress is not None else None)
+    try:
+        yield
+    finally:
+        current_extraction_progress.reset(token)
+
+
+@contextmanager
+def extraction_context_scope(
+    ctx: Any, role: str, question: str, scratch: dict[str, Any] | None = None
+) -> Iterator[None]:
+    """Apply batch recovery to attachment and named-paper readers too."""
+    progress = (
+        ResearchProgress(ctx.artifact_store, {"run_id": ctx.run_id, "role": role}, scratch=scratch)
+        if isinstance(ctx.artifact_store, ArtifactStore) and ctx.run_id else None
+    )
+    with extraction_progress_scope(progress, progress.key(question, None) if progress else ""):
+        yield

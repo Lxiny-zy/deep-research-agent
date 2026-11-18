@@ -1,38 +1,28 @@
-# 前端设计系统（学术期刊）
+# 前端设计系统（Celestial Stage V2 · 无界星轨剧场 × 聚光灯创作舱）
 
-整站按一本**学术期刊**编排：暖白纸面 / 夜读暖黑底、墨色正文、衬线标题；深海军蓝（`--primary`）只用于操作、
-链接与当前位置，期刊红（`--mark`）只用于节号、栏目眉题与刊头细线等编辑标记。语义色只表达证据状态：
-核验（绿）、缺口（琥珀）、冲突（朱红）。不用毛玻璃、霓虹渐变与满屏粒子。
-**界面与文案中不使用 emoji**，图标一律用 `AppIcon`（lucide）。
+整站采用 **Celestial Stage V2** 单层架构设计系统，彻底清退历史多代冲突覆盖层（`ui.css + pages/*.css + prism/*.css + journal/*.css`）以及传统后台管理系统的「L 型左侧边栏 + 通栏顶条 + 常驻双栏表单」骨架。视觉空间围绕 **无界生成式星轨画布 + 顶部悬浮灵动胶囊 Dock + 中央折射玻璃聚光灯创作舱** 构建，兼顾「凝脂画廊天穹」（Light）与「苍穹黑曜石」（Dark）双主题，所有前景与背景配对均满足 WCAG AA（≥ 4.5:1）。**界面与文案中严禁使用 emoji 或装饰性星芒图标**，统一使用 `OpticalMark`（精密星轨准直矢量标徽）、`CelestialCanvas`（60fps 生成式几何画布）与 `AppIcon`（lucide）。
 
-## 主题骨架
+实现以当前导入的样式与组件为准；线上发布记录见 [RELEASE.md](../../../docs/RELEASE.md)，已退役的旧前端方案见 [历史设计索引](../../../docs/archive/design/README.md)。
 
-| 位置 | 做法 |
-| --- | --- |
-| 色彩 | 令牌见 `tokens.css`（亮色「期刊」）/ `tokens-dark.css`（深色「夜读」）；正文与辅助字色对比度 ≥ 4.5:1 |
-| 目录与节号 | 每页是期刊的一节，节号、栏目名与一句说明集中在 `lib/pageMeta.ts`；侧栏即目录（带 `§` 节号），顶栏是页眉（`§ 节号 · 栏目` + 卷期号） |
-| 页头 | `PageHeader`：`§ 节号 · 栏目` 眉题 → 页名 → 题句（`lib/pageVoice.ts`，引原句时注出处）→ 白话说明，底边细双线 |
-| 欢迎页 | 扉页插图是一张文献引用网络：节点依次出现，实心为已核验来源、空心为待核线索，已核验节点汇向「进入」，离场时收拢（`IntroPlate` / `lib/introRender.ts`） |
-| 核验刻线 | 运行页与任务记录按子问题画刻线：实线已核验、断口缺证据、虚线检索中，亮暗只由真实数据驱动（`SpectrumStrip` / `prism/spectrum.css`） |
-| 动效 | 只保留有含义的过渡（内容进场、换页、网络显影、刻线生长），尊重 `prefers-reduced-motion` |
+## 空间与材质骨架
 
-## 文件
+| 层级 / 组件 | 令牌 / 实现 | 角色说明 |
+| --- | --- | --- |
+| `Z0` 无界天穹与星轨画布 | `--z0-desk` / `--z0-canvas` / `CelestialCanvas.tsx` | 凝脂瓷白（`#F3F6FC`）或深空午夜黑（`#05070E`）配柔和低对比度体积光漫射；全屏 `<canvas>` 采用超慢呼吸周期（~75–95s）随首页 7 种研究任务切换几何拓扑，并在工作台阅读态（`.is-ambient`）进一步雾化退让以避免视觉疲劳 |
+| `Z3` 悬浮灵动胶囊 Dock | `.celestial-dock.sidebar`（`shell.css`） | 取代传统左侧菜单墙与通栏顶条；桌面端居中悬浮于视口顶部，整合导航胶囊、最近任务弹出浮层、全局搜索、主题虹膜切换与身份铭牌；窄屏自动收纳为无溢出顶部胶囊抽屉 |
+| `Z2` 聚光灯一体式创作舱 | `.composer-monolith`（`views/composer.css`） | 取代散落的十余个表单框；将无边框沉浸书写区 `#query`、内联文献挂载胶囊、策略/规模/资料库微胶囊、按需弹出的 `高级调校` 抽屉（`.home-config-drawer`）与胶囊启动快门凝练为一体，首屏保留充足留白 |
+| 专著与轻量实时思维链 | `primitives.css` / `views/run-stage.css` / `views/dialogue.css` | `RunPage` 采用无框杂志封面大标题与无框轻盈边注，聚焦中央实体书稿 `.run-report-card`；历史任务与历史问答不挂载长篇思考文本，实时流采用无外框套娃的 DeepSeek 式单行开关 + 左侧竖向引线流（`.deepseek-cot`） |
+| 色彩语义 | `tokens.css` | 克莱因深海蓝 / 星芒蓝（`--primary`）用于主动作与当前位置；画廊朱砂（`--mark`）用于核心标记；香槟金（`--brass`）用于轨道辅线；循证四色严格对应核验通过（绿）、缺口（琥珀）、冲突（红）、溯源（蓝） |
 
-| 文件          | 内容                                                                                                                           |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `tokens.css`  | 颜色、字号、间距、圆角、阴影等设计令牌；深色主题在 `[data-theme='dark']`                                                       |
-| `base.css`    | 重置、基础排版、焦点环、滚动条、`visually-hidden`                                                                              |
-| `ui.css`      | 通用组件：`.btn`、`.input`、`.panel`、`.badge`、`.tabs`、`.segmented`、开关、弹窗、空状态、骨架屏、`InfoTip`、`.markdown-body` |
-| `shell.css`   | 应用外壳：侧边栏、顶栏、内容区、响应式抽屉                                                                                     |
-| `pages/*.css` | 每个页面 / 业务组件一个文件，经 `features.css` 汇总引入                                                                        |
-| `print.css`   | 打印版报告（独立令牌，不随主题变化）                                                                                           |
+## 唯一样式加载链（零覆盖层）
 
-## 约定
+[`index.css`](index.css) 是唯一主样式入口，禁止再追加 `override/fix/theme-v2` 覆盖目录：
 
-- 只用 `tokens.css` 里的变量，不写死颜色；需要新颜色先加令牌。
-- 页面标题区用 `.page-header`（h1 + p + `.page-header-actions`）。
-- 卡片用 `.panel`，卡片标题用 `.panel-header` + `.panel-title`。
-- 字号梯度：12 / 13 / 14 / 15 / 17 / 20 / 24 / 30，正文 14。
-- 间距用 4 的倍数（`--space-*`）。
-- 不使用 `!important`（`visually-hidden` 等工具类除外）。
-- 移动端断点：1100（侧栏收成图标）、760（侧栏变抽屉、单列）。
+1. `fonts.css`：自托管拉丁字体（`Source Serif 4 Variable` + `Inter Variable`）；中文衬线分片 `fonts-cjk.css` 由 [`main.tsx`](../main.tsx) 异步加载，不阻塞首屏。
+2. `tokens.css`：单一权威设计令牌（人文无衬线与典藏衬线字体栈、戏剧化字号梯度、空间圆角与明暗双主题折射玻璃变量）。
+3. `base.css`：盒模型重置、自然中文字距与 `font-synthesis-weight: none`、View Transitions 圆形虹膜主题切换、细滚动条与无障碍规则。
+4. `surfaces.css`：无界光场底台、`.celestial-canvas`、`.monolith-surface`、`.atelier-sheet`、`.run-report-card` 与 `.atelier-loupe`。
+5. `primitives.css`：无界画廊刊头 `.page-header`、胶囊按键 `.btn`、表单与分段器、光圈头像 `.qa-avatar`、学术三线表 `.markdown-body`、弹窗与新手引导 `.welcome-tour`。
+6. `shell.css`：悬浮灵动胶囊导航 Dock `.celestial-dock.sidebar`、最近任务浮层与启动校准屏。
+7. `views/{welcome,composer,run-stage,dialogue,archive,studio}.css`：按领域拆分的 6 个视图专章。
+8. `print.css`：标准单栏学术预印本版式（屏幕端 `.print-preview` 居中 A4 白纸页与 `@media print` 共享同一排版规则，完整隔离保护 `.katex` 公式树、上标 `[n]` 引文、标准学术三线表与悬挂缩进参考文献）。

@@ -1,0 +1,4468 @@
+{
+  "source": "Labelled synthetic acceptance data; frozen original report, computed ledger and model review.",
+  "query": "同一组 12 个场景上，比较基线方法与改进方法的 PSNR 是否存在显著差异；两列是同一场景上的配对测量（合成示例数据，仅用于流程测试）\nscene,baseline_psnr,proposed_psnr\ns01,34.12,35.01\ns02,33.87,34.62\ns03,35.40,36.11\ns04,32.95,33.80\ns05,34.60,35.22\ns06,33.10,34.05\ns07,35.85,36.40\ns08,34.02,34.97\ns09,33.66,34.18\ns10,34.90,35.83\ns11,32.70,33.41\ns12,35.15,35.90",
+  "markdown": "## 分析计划\n\n\n### 分析设计与记录范围\n\n- 设计：同一行、同一对象的两列配对测量。\n- 观测对象标识列：scene；未把整表行数认定为独立对象数。\n- 测量列：baseline_psnr、proposed_psnr；比较分组：无。\n- 仅说明背景：scene；本轮未分析的列：无。\n- 缺失处理：按每项统计所需字段选取完整记录，未补值；不同统计项的有效记录可能不同。\n- 极端值处理：保留原值并提示核对，未自动删除；原始输入记录保持不变。\n- 工作簿的“设计与纳入规则”“缺失记录”“统计记录索引”“正文结果定位”可用于逐项复核。\n- 配对差值方向：proposed_psnr − baseline_psnr；缺少任一测量的记录不进入该配对检验。\n\n本报告回答的问题是：在同一组 12 个场景上，`baseline_psnr` 与 `proposed_psnr` 两列测量之间是否存在系统性差异。两列按同一行（同一 `scene`）构成配对测量，因此采用配对设计下的分析方法，而不是独立两样本比较。\n\n采用的方法与记录范围如下：对 `baseline_psnr`、`proposed_psnr` 分别报告均值、标准差、中位数、最小值与最大值；以 `proposed_psnr − baseline_psnr` 为配对差值方向做配对 t 检验，报告完整配对数、排除的不完整配对、平均差、差值标准差、自由度、检验统计量、p 值以及均值差的 95% 置信区间；对配对差值做 Shapiro-Wilk 前提检查；另给出两列的 Pearson 相关，作为线性关联程度的补充描述，不用于替代配对差异检验。台账记录多重比较校正本次未执行，所报 p 值为未经校正的结果。极端值按台账规则保留原值并提示核对，未自动删除。`scene` 仅作观测对象标识与配对依据，未作为分组变量参与检验。\n\n## 数据概况\n\n数据来自粘贴的表格，共 12 行、3 列，列名为 `scene`、`baseline_psnr`、`proposed_psnr`。数值变量为 `baseline_psnr` 与 `proposed_psnr`，分类变量为无。台账记录缺失值为无。\n\n`scene` 仅作样本背景与配对标识，该列本身按取值计数为有效 n=12、缺失=0、不同取值数=12，构成中标识取值未展示、仅保留计数。此计数是标识列的计数，不等于删除测量缺失值后各统计项的分组有效样本量。\n\n有效样本量需按统计项分别陈述：`baseline_psnr` 描述统计的 n=12，`proposed_psnr` 描述统计的 n=12；`proposed_psnr − baseline_psnr` 同一行配对 t 检验的完整配对数=12、排除不完整配对=0、自由度=11；Pearson 相关的有效样本量 n=12，该样本量按两两成对删除缺失值后计算。上述数值相同但口径不同，不互相替代。\n\n### 表 4 scene 列背景构成（标识列，仅作配对标识，不参与检验）\n\n| 对象 | 样本量 | 缺失 | 不同取值数 |\n| --- | --- | --- | --- |\n| scene | 12 | 0 | 12 |\n\n*表注：数值取自本次统计台账（样本构成）；未报告表示台账中该项没有结果。*\n\n## 统计结果\n\n`baseline_psnr`：n=12，均值=34.1933，标准差=1.008，中位数=34.07，最小=32.7，最大=35.85。`proposed_psnr`：n=12，均值=34.9583，标准差=0.9727，中位数=34.99，最小=33.41，最大=36.4。两列均值与各自中位数接近，这一关系只描述本样本的位置参数，不能作为分布对称、无偏或检验前提成立的依据。\n\n### 表 1 baseline_psnr 与 proposed_psnr 的描述统计（各变量 n=12，单位同输入测量值，缺失=0）\n\n| 对象 | 样本量 | 均值 | 标准差 | 中位数 | 最小 | 最大 |\n| --- | --- | --- | --- | --- | --- | --- |\n| baseline_psnr | 12 | 34.1933 | 1.008 | 34.07 | 32.7 | 35.85 |\n| proposed_psnr | 12 | 34.9583 | 0.9727 | 34.99 | 33.41 | 36.4 |\n\n*表注：数值取自本次统计台账（描述统计）；未报告表示台账中该项没有结果。*\n\n以 `proposed_psnr − baseline_psnr` 为差值方向、按同一行配对做配对 t 检验，`proposed_psnr − baseline_psnr` 的统计量=17.4981，p=2.2300848e-09，完整配对数=12，排除不完整配对=0，平均差=0.765，差值标准差=0.1514，自由度=11，该平均差的 95% 置信区间=[0.6688, 0.8612]。在 α=0.05 下台账判定为显著；平均差为正，且 `proposed_psnr − baseline_psnr` 均值差的 95% 置信区间不包含 0。\n\n需要区分三个离散量：`baseline_psnr` 的标准差=1.008，`proposed_psnr` 的标准差=0.9727，`proposed_psnr − baseline_psnr` 配对差值的标准差=0.1514。前两者刻画各自变量在本样本内的测量离散程度，后者刻画同一场景内两方法之差的变化幅度，含义不同，不能相互替代，也不能统一解释为数据总体离散。平均差 0.765 小于两列各自的标准差（1.008 与 0.9727）；这一数值量级比较属于对结果的推断性解读，说明配对检验反映的是逐场景的稳定小幅偏移，而非两列整体分布的大幅分离，它本身不是检验结论。\n\n检验量写成区间形式：\n\n$$\n\\bar d_{\\text{proposed\\_psnr}-\\text{baseline\\_psnr}}=0.765,\\quad s_d=0.1514,\\quad \\text{自由度}=11,\\quad t=17.4981\n$$\n\n$$\n\\text{均值差 95\\% 置信区间（proposed\\_psnr} - \\text{baseline\\_psnr，同一行配对）}=[\\,0.6688,\\ 0.8612\\,]\n$$\n\n前提检查：对配对差值 `proposed_psnr − baseline_psnr` 做 Shapiro-Wilk 检验，统计量=0.9234，p=0.31516107，n=12；台账记录未拒绝该分布前提。未拒绝不等于证明前提成立。各配对对象之间的独立性由实验设计决定，不能由正态性检验确认。\n\n### 表 2 proposed_psnr − baseline_psnr 同一行配对 t 检验（完整配对数=12，排除不完整配对=0，差值单位同输入测量值，缺失=0）\n\n| 对象 | 分组依据 | 方法 | 完整配对数 | 排除不完整配对 | 统计量 | p 值 | 显著 | 自由度 | 平均差 | 差值标准差 | 置信区间下限 | 置信区间上限 |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n| proposed_psnr − baseline_psnr | 同一行配对 | 配对 t 检验 | 12 | 0 | 17.4981 | 2.2300848e-09 | 是 | 11 | 0.765 | 0.1514 | 0.6688 | 0.8612 |\n\n*表注：数值取自本次统计台账（显著性检验）；未报告表示台账中该项没有结果。*\n\n`baseline_psnr` 与 `proposed_psnr` 的 Pearson 相关为 r=0.9889，p=1.2801014e-09，有效样本量 n=12。该系数描述两列在同一场景上的线性关联强度与方向，属于线性关联的度量；它不提供配对差值是否为零的检验结论，也不度量两方法在场景间排序上的一致程度，后者需要排序一致性方法，本轮未执行。差异是否存在以配对 t 检验结果为准。两列的均值差、配对差值标准差与相关系数是不同统计量，不能相互换算。\n\n### 表 3 baseline_psnr 与 proposed_psnr 的 Pearson 相关（按两两成对删除缺失值，有效 n=12，r 无量纲，缺失=0）\n\n| 对象 | 方法 | 样本量 | 相关系数 r | p 值 | 多重比较校正 |\n| --- | --- | --- | --- | --- | --- |\n| baseline_psnr 与 proposed_psnr | Pearson | 12 | 0.9889 | 1.2801014e-09 | 未校正 |\n\n*表注：数值取自本次统计台账（相关性）；未报告表示台账中该项没有结果。*\n\n## 图表\n\n图 1 为测量分布与逐对连线图：箱线图使用 `baseline_psnr` 与 `proposed_psnr` 的全部完整配对，连线展示同一行配对关系，配对差值的完整配对数=12，差值方向为 `proposed_psnr − baseline_psnr`，对应配对 t 检验 p=2.2300848e-09。纵轴单位与输入测量值相同，显示的是两列各自的测量分布，不表示差值分布；差值层面的数值以表 2 为准。\n\n图 2 为数值变量相关矩阵：格内数值为 `baseline_psnr` 与 `proposed_psnr` 按两两成对删除缺失值后计算的 Pearson r，该计算的有效样本量 n=12（台账相关性条目）。色标与格内数值均无量纲，不是测量单位，也不表示 PSNR 的绝对差异。\n\n两张图的共同口径：`scene` 仅作配对标识，图中不把 12 个场景当作 12 个独立组别进行比较；图中呈现的是描述性信息，推断结论依据表 2 与表 3 所列检验结果。\n\n## 结论\n\n在同一组 12 个场景的配对测量上，`proposed_psnr − baseline_psnr` 的平均差=0.765，差值标准差=0.1514，自由度=11，配对 t 检验统计量=17.4981，p=2.2300848e-09，该平均差的 95% 置信区间=[0.6688, 0.8612]。统计结果表明，在本样本中 `proposed_psnr` 相对 `baseline_psnr` 存在正向的平均差异，在 α=0.05 下不支持“两方法均值无差异”的原假设；置信区间整体位于 0 以上，与检验结论方向一致。样本为 12 个场景的配对测量，差异幅度以平均差与置信区间表述，不外推到该 12 个场景之外。\n\n两列的 Pearson 相关为 r=0.9889（p=1.2801014e-09，有效 n=12），表明两列在本样本中存在较强的线性关联；该系数不能说明两方法在场景排序上的一致性，也不能替代配对差异检验。线性关联较强与存在系统性水平偏移可以同时成立，两者依据不同的统计量，需分别报告。\n\n局限与边界：本数据为合成示例数据，仅用于流程测试，上述数值不可外推到真实算法评测。配对对象仅覆盖这 12 个场景，结论适用范围限于该样本。配对差值的 Shapiro-Wilk 检验 p=0.31516107，未拒绝分布前提，但这不证明前提成立；配对对象间的独立性依赖实验设计，不能由统计检验确认。均值与中位数接近不能证明分布对称。台账记录多重比较校正本次未执行，所报 p 值为未校正结果；本轮仅有一个配对检验，若后续扩展为多指标或多数据集比较，需另行处理校正。排序一致性、分层分析等本轮均未执行。\n\n后续建议：在真实数据上按同一配对流程复核，报告时并列给出平均差、配对差值标准差与均值差 95% 置信区间，以便判断差异的实际幅度；若关注场景层面的差异来源或两方法在场景排序上的一致性，需另行设计分层分析与排序一致性检验，并补齐相应的统计记录后再作解释。\n",
+  "ledger": {
+    "version": 6,
+    "facts": "- 数据来源：粘贴的表格\n- 样本量：12 行，3 列\n- 全部列名：scene, baseline_psnr, proposed_psnr\n- 数值变量：baseline_psnr, proposed_psnr\n- 分类变量：无\n- 未纳入上述统计分组的列：scene\n- 缺失值：无\n- 本次统计仅覆盖所选测量与比较分组，其他列仍完整保留在输入数据中。\n- 仅作样本背景的列：scene\n\n### 分组与背景构成（每列分别计数，不代表每项测量的有效样本量）\n- scene: 有效 n=12，缺失=0，不同取值数=12；构成=标识取值未展示，仅保留计数\n- 多重比较校正：本次统计未执行，台账 p 值为未经校正的结果。\n\n### 分析设计与记录范围\n\n- 设计：同一行、同一对象的两列配对测量。\n- 观测对象标识列：scene；未把整表行数认定为独立对象数。\n- 测量列：baseline_psnr、proposed_psnr；比较分组：无。\n- 仅说明背景：scene；本轮未分析的列：无。\n- 缺失处理：按每项统计所需字段选取完整记录，未补值；不同统计项的有效记录可能不同。\n- 极端值处理：保留原值并提示核对，未自动删除；原始输入记录保持不变。\n- 工作簿的“设计与纳入规则”“缺失记录”“统计记录索引”“正文结果定位”可用于逐项复核。\n- 配对差值方向：proposed_psnr − baseline_psnr；缺少任一测量的记录不进入该配对检验。\n\n### 描述统计\n- baseline_psnr: n=12, 均值=34.1933, 标准差=1.008, 中位数=34.07, 最小=32.7, 最大=35.85\n- proposed_psnr: n=12, 均值=34.9583, 标准差=0.9727, 中位数=34.99, 最小=33.41, 最大=36.4\n\n### 显著性检验\n- proposed_psnr − baseline_psnr ~ 同一行配对（配对 t 检验）：统计量=17.4981, p=2.2300848e-09, 显著（α=0.05）\n  差值方向：proposed_psnr − baseline_psnr；完整配对数=12，排除不完整配对=0，平均差=0.765，差值标准差=0.1514，自由度=11，95% 均值差置信区间=[0.6688, 0.8612]\n  前提检查：proposed_psnr − baseline_psnr 按 同一行配对（Shapiro-Wilk）：统计量=0.9234，p=0.31516107，n=12；未拒绝该分布前提，不等于证明前提成立。\n  设计前提：各配对对象之间的独立性依赖实验设计，不能由正态性检验确认。\n\n### 相关性（Pearson）\n- baseline_psnr 与 proposed_psnr：r=0.9889, p=1.2801014e-09，有效样本量 n=12\n\n### 图表\n- 测量分布与逐对连线：同一行配对；n=12；差值方向 proposed_psnr − baseline_psnr；配对 t 检验 p=2.2300848e-09。箱线图用全部完整配对，连线展示 12 对；纵轴单位同输入测量值，不表示差值分布\n- 数值变量相关矩阵：两两成对删除缺失值后的 Pearson r；色标与格内数值均无量纲，不是测量单位",
+    "design": {
+      "version": 1,
+      "comparison": "paired",
+      "subject_columns": [
+        "scene"
+      ],
+      "measures": [
+        "baseline_psnr",
+        "proposed_psnr"
+      ],
+      "groups": [],
+      "background": [
+        "scene"
+      ],
+      "unused": [],
+      "pairing": {
+        "left": {
+          "column": "baseline_psnr",
+          "quantity": "PSNR",
+          "unit": "dB"
+        },
+        "right": {
+          "column": "proposed_psnr",
+          "quantity": "PSNR",
+          "unit": "dB"
+        }
+      },
+      "independence": "not_assessed",
+      "missing_policy": "per_statistic_complete_cases",
+      "imputation": "none",
+      "outlier_policy": "retain_and_flag",
+      "source_sha256": "3d24b7854271d044279b1cae6fc57ff17ff1fdbc6097f11d898286e39c9a2b23"
+    },
+    "lineage": {
+      "version": 1,
+      "rows": 12,
+      "source_sha256": "3d24b7854271d044279b1cae6fc57ff17ff1fdbc6097f11d898286e39c9a2b23",
+      "columns": [
+        {
+          "column": "scene",
+          "missing": 0,
+          "bitmap": "AAA="
+        },
+        {
+          "column": "baseline_psnr",
+          "missing": 0,
+          "bitmap": "AAA="
+        },
+        {
+          "column": "proposed_psnr",
+          "missing": 0,
+          "bitmap": "AAA="
+        }
+      ],
+      "rules": [
+        {
+          "id": "a95a1f7fe3ee7af1f01e",
+          "uses": [
+            "描述统计：baseline_psnr"
+          ],
+          "required_columns": [
+            "baseline_psnr"
+          ],
+          "where": {},
+          "population_rows": 12,
+          "included_rows": 12,
+          "excluded_missing_rows": 0,
+          "outside_scope_rows": 0
+        },
+        {
+          "id": "e9eeeebe401255c60559",
+          "uses": [
+            "描述统计：proposed_psnr"
+          ],
+          "required_columns": [
+            "proposed_psnr"
+          ],
+          "where": {},
+          "population_rows": 12,
+          "included_rows": 12,
+          "excluded_missing_rows": 0,
+          "outside_scope_rows": 0
+        },
+        {
+          "id": "2c9bf480cc49b7692bb7",
+          "uses": [
+            "配对差异：proposed_psnr − baseline_psnr",
+            "Pearson：baseline_psnr / proposed_psnr"
+          ],
+          "required_columns": [
+            "baseline_psnr",
+            "proposed_psnr"
+          ],
+          "where": {},
+          "population_rows": 12,
+          "included_rows": 12,
+          "excluded_missing_rows": 0,
+          "outside_scope_rows": 0
+        }
+      ],
+      "row_numbering": "解析后的输入记录，从1开始，不含表头；不是物理CSV行号"
+    },
+    "scope": {
+      "measures": [
+        "baseline_psnr",
+        "proposed_psnr"
+      ],
+      "groups": [],
+      "background": [
+        "scene"
+      ],
+      "comparison": "paired",
+      "pairing": {
+        "left": {
+          "column": "baseline_psnr",
+          "quantity": "PSNR",
+          "unit": "dB"
+        },
+        "right": {
+          "column": "proposed_psnr",
+          "quantity": "PSNR",
+          "unit": "dB"
+        }
+      },
+      "subject_columns": [
+        "scene"
+      ],
+      "reason": "12 个场景各自在同一 PSNR 指标上分别测得基线方法与该改进方法，scene 标识同一受试对象，构成逐行两列配对，差值方向为 proposed_psnr − baseline_psnr；无需分组列。"
+    },
+    "composition": [
+      {
+        "column": "scene",
+        "n": 12,
+        "missing": 0,
+        "distinct": 12,
+        "levels_status": "withheld_identifiers",
+        "levels": []
+      }
+    ],
+    "rows": 12,
+    "columns": [
+      "scene",
+      "baseline_psnr",
+      "proposed_psnr"
+    ],
+    "numeric": [
+      "baseline_psnr",
+      "proposed_psnr"
+    ],
+    "categorical": [],
+    "missing": {
+      "scene": 0,
+      "baseline_psnr": 0,
+      "proposed_psnr": 0
+    },
+    "describe": [
+      {
+        "variable": "baseline_psnr",
+        "n": 12,
+        "mean": 34.1933,
+        "std": 1.008,
+        "median": 34.07,
+        "min": 32.7,
+        "max": 35.85
+      },
+      {
+        "variable": "proposed_psnr",
+        "n": 12,
+        "mean": 34.9583,
+        "std": 0.9727,
+        "median": 34.99,
+        "min": 33.41,
+        "max": 36.4
+      }
+    ],
+    "tests": [
+      {
+        "paired": true,
+        "left": "baseline_psnr",
+        "right": "proposed_psnr",
+        "variable": "proposed_psnr − baseline_psnr",
+        "group": "同一行配对",
+        "method": "配对 t 检验",
+        "statistic": 17.4981,
+        "p_value": 2.2300848e-09,
+        "significant": true,
+        "n_pairs": 12,
+        "excluded_pairs": 0,
+        "groups": 2,
+        "mean_difference": 0.765,
+        "difference_std": 0.1514,
+        "df": 11,
+        "ci_low": 0.6688,
+        "ci_high": 0.8612,
+        "reason": "",
+        "assumptions": [
+          {
+            "kind": "normality",
+            "n": 12,
+            "variable": "proposed_psnr − baseline_psnr",
+            "group_column": "同一行配对",
+            "scope": "paired_difference",
+            "method": "Shapiro-Wilk",
+            "alpha": 0.05,
+            "statistic": 0.9234,
+            "p_value": 0.31516107,
+            "status": "not_rejected",
+            "reason": "未拒绝该分布前提，不等于证明前提成立",
+            "warnings": []
+          },
+          {
+            "kind": "independence",
+            "method": "design_requirement",
+            "status": "not_assessed",
+            "reason": "各配对对象之间的独立性依赖实验设计，不能由正态性检验确认"
+          }
+        ]
+      }
+    ],
+    "correlations": [
+      {
+        "a": "baseline_psnr",
+        "b": "proposed_psnr",
+        "r": 0.9889,
+        "p_value": 1.2801014e-09,
+        "n": 12,
+        "method": "Pearson",
+        "adjustment": "none"
+      }
+    ],
+    "synthetic": false,
+    "source": {
+      "filename": "",
+      "sheet": "",
+      "rows": 12,
+      "columns": [
+        {
+          "name": "scene",
+          "type": "文本"
+        },
+        {
+          "name": "baseline_psnr",
+          "type": "数值"
+        },
+        {
+          "name": "proposed_psnr",
+          "type": "数值"
+        }
+      ],
+      "input_sha256": "3d24b7854271d044279b1cae6fc57ff17ff1fdbc6097f11d898286e39c9a2b23"
+    },
+    "issues": [],
+    "input_sha256": "3d24b7854271d044279b1cae6fc57ff17ff1fdbc6097f11d898286e39c9a2b23",
+    "figure_policy": 2,
+    "figures": [
+      {
+        "name": "fig_01_paired.png",
+        "title": "测量分布与逐对连线",
+        "caption": "同一行配对；n=12；差值方向 proposed_psnr − baseline_psnr；配对 t 检验 p=2.2300848e-09。箱线图用全部完整配对，连线展示 12 对；纵轴单位同输入测量值，不表示差值分布"
+      },
+      {
+        "name": "fig_02_correlation.png",
+        "title": "数值变量相关矩阵",
+        "caption": "两两成对删除缺失值后的 Pearson r；色标与格内数值均无量纲，不是测量单位"
+      }
+    ]
+  },
+  "prose_review": {
+    "version": 3,
+    "input_hash": "cf1c66ee60c35d79762f73571d1e04eb567c9b8c1dfd7f975623ea30dc034dbb",
+    "status": "fail",
+    "scope": "model_assessed_final_prose_support",
+    "reviewer": {
+      "model": "deepseek-v4.1-flash",
+      "prompt_sha256": "a0acde7ab782aebf1778bea8c5963aae9c4c4abb72869022f7c76892a41a4747",
+      "schema_version": 1,
+      "method": "model_judgement_over_verified_evidence"
+    },
+    "units": [
+      {
+        "id": "p-3535e31331c260b4a073-0",
+        "start_line": 1,
+        "end_line": 1,
+        "section": "分析计划",
+        "kind": "summary",
+        "citations": [
+          0
+        ]
+      },
+      {
+        "id": "p-1152fc595cf95bc2f584-0",
+        "start_line": 4,
+        "end_line": 4,
+        "section": "分析计划 / 分析设计与记录范围",
+        "kind": "summary",
+        "citations": [
+          0
+        ]
+      },
+      {
+        "id": "p-c74ecf3aeaac013e5dcd-0",
+        "start_line": 6,
+        "end_line": 6,
+        "section": "分析计划 / 分析设计与记录范围",
+        "kind": "summary",
+        "citations": [
+          0
+        ]
+      },
+      {
+        "id": "p-b9404a7b1d5335ea422b-0",
+        "start_line": 7,
+        "end_line": 7,
+        "section": "分析计划 / 分析设计与记录范围",
+        "kind": "summary",
+        "citations": [
+          0
+        ]
+      },
+      {
+        "id": "p-ad607f855c39e81c8be2-0",
+        "start_line": 8,
+        "end_line": 8,
+        "section": "分析计划 / 分析设计与记录范围",
+        "kind": "summary",
+        "citations": [
+          0
+        ]
+      },
+      {
+        "id": "p-7ba5686e49b9a05e1a86-0",
+        "start_line": 9,
+        "end_line": 9,
+        "section": "分析计划 / 分析设计与记录范围",
+        "kind": "summary",
+        "citations": [
+          0
+        ]
+      },
+      {
+        "id": "p-98dd153c90a5e0fd8c24-0",
+        "start_line": 10,
+        "end_line": 10,
+        "section": "分析计划 / 分析设计与记录范围",
+        "kind": "summary",
+        "citations": [
+          0
+        ]
+      },
+      {
+        "id": "p-dbaf2d6a5f35c4f76e5e-0",
+        "start_line": 11,
+        "end_line": 11,
+        "section": "分析计划 / 分析设计与记录范围",
+        "kind": "summary",
+        "citations": [
+          0
+        ]
+      },
+      {
+        "id": "p-08d3bca78de56aa5fc8f-0",
+        "start_line": 12,
+        "end_line": 12,
+        "section": "分析计划 / 分析设计与记录范围",
+        "kind": "summary",
+        "citations": [
+          0
+        ]
+      },
+      {
+        "id": "p-36097b561bf588e4a13a-0",
+        "start_line": 13,
+        "end_line": 13,
+        "section": "分析计划 / 分析设计与记录范围",
+        "kind": "summary",
+        "citations": [
+          0
+        ]
+      },
+      {
+        "id": "p-6705c3ec2b36c2c20593-0",
+        "start_line": 15,
+        "end_line": 15,
+        "section": "分析计划 / 分析设计与记录范围",
+        "kind": "summary",
+        "citations": [
+          0
+        ]
+      },
+      {
+        "id": "p-e149b2ff1ae7852a0001-0",
+        "start_line": 17,
+        "end_line": 17,
+        "section": "分析计划 / 分析设计与记录范围",
+        "kind": "summary",
+        "citations": [
+          0
+        ]
+      },
+      {
+        "id": "p-77a46223b7f5b11d70f6-0",
+        "start_line": 19,
+        "end_line": 19,
+        "section": "数据概况",
+        "kind": "summary",
+        "citations": [
+          0
+        ]
+      },
+      {
+        "id": "p-d08591c40df5ad9a264d-0",
+        "start_line": 21,
+        "end_line": 21,
+        "section": "数据概况",
+        "kind": "summary",
+        "citations": [
+          0
+        ]
+      },
+      {
+        "id": "p-26fbada4170a360a7ff3-0",
+        "start_line": 23,
+        "end_line": 23,
+        "section": "数据概况",
+        "kind": "summary",
+        "citations": [
+          0
+        ]
+      },
+      {
+        "id": "p-29eb1e102fd10f56d6df-0",
+        "start_line": 25,
+        "end_line": 25,
+        "section": "数据概况",
+        "kind": "summary",
+        "citations": [
+          0
+        ]
+      },
+      {
+        "id": "p-499c03ca8ef78ae55f2b-0",
+        "start_line": 27,
+        "end_line": 27,
+        "section": "数据概况 / 表 4 scene 列背景构成（标识列，仅作配对标识，不参与检验）",
+        "kind": "summary",
+        "citations": [
+          0
+        ]
+      },
+      {
+        "id": "p-5138a6d292746b9b229e-0",
+        "start_line": 29,
+        "end_line": 29,
+        "section": "数据概况 / 表 4 scene 列背景构成（标识列，仅作配对标识，不参与检验）",
+        "kind": "summary",
+        "citations": [
+          0
+        ]
+      },
+      {
+        "id": "p-80f38a12bf58e9740c56-0",
+        "start_line": 31,
+        "end_line": 31,
+        "section": "数据概况 / 表 4 scene 列背景构成（标识列，仅作配对标识，不参与检验）",
+        "kind": "summary",
+        "citations": [
+          0
+        ]
+      },
+      {
+        "id": "p-63a7a6b2e5fdb0bf9a45-0",
+        "start_line": 33,
+        "end_line": 33,
+        "section": "数据概况 / 表 4 scene 列背景构成（标识列，仅作配对标识，不参与检验）",
+        "kind": "summary",
+        "citations": [
+          0
+        ]
+      },
+      {
+        "id": "p-30daba62528d5082665d-0",
+        "start_line": 35,
+        "end_line": 35,
+        "section": "统计结果",
+        "kind": "summary",
+        "citations": [
+          0
+        ]
+      },
+      {
+        "id": "p-7cb5865d9fa98bbb85da-0",
+        "start_line": 37,
+        "end_line": 37,
+        "section": "统计结果",
+        "kind": "summary",
+        "citations": [
+          0
+        ]
+      },
+      {
+        "id": "p-c2406da256f500e4bd71-0",
+        "start_line": 39,
+        "end_line": 39,
+        "section": "统计结果 / 表 1 baseline_psnr 与 proposed_psnr 的描述统计（各变量 n=12，单位同输入测量值，缺失=0）",
+        "kind": "summary",
+        "citations": [
+          0
+        ]
+      },
+      {
+        "id": "p-1749503da16d36ce87c0-0",
+        "start_line": 41,
+        "end_line": 41,
+        "section": "统计结果 / 表 1 baseline_psnr 与 proposed_psnr 的描述统计（各变量 n=12，单位同输入测量值，缺失=0）",
+        "kind": "summary",
+        "citations": [
+          0
+        ]
+      },
+      {
+        "id": "p-c89132db9160f153248e-0",
+        "start_line": 43,
+        "end_line": 43,
+        "section": "统计结果 / 表 1 baseline_psnr 与 proposed_psnr 的描述统计（各变量 n=12，单位同输入测量值，缺失=0）",
+        "kind": "summary",
+        "citations": [
+          0
+        ]
+      },
+      {
+        "id": "p-17d4a5d989e18037c82f-0",
+        "start_line": 44,
+        "end_line": 44,
+        "section": "统计结果 / 表 1 baseline_psnr 与 proposed_psnr 的描述统计（各变量 n=12，单位同输入测量值，缺失=0）",
+        "kind": "summary",
+        "citations": [
+          0
+        ]
+      },
+      {
+        "id": "p-6babeb988030e1c94840-0",
+        "start_line": 46,
+        "end_line": 46,
+        "section": "统计结果 / 表 1 baseline_psnr 与 proposed_psnr 的描述统计（各变量 n=12，单位同输入测量值，缺失=0）",
+        "kind": "summary",
+        "citations": [
+          0
+        ]
+      },
+      {
+        "id": "p-f84af48df3d31acd7132-0",
+        "start_line": 48,
+        "end_line": 48,
+        "section": "统计结果 / 表 1 baseline_psnr 与 proposed_psnr 的描述统计（各变量 n=12，单位同输入测量值，缺失=0）",
+        "kind": "summary",
+        "citations": [
+          0
+        ]
+      },
+      {
+        "id": "p-5e0882c62f7ced1d4895-0",
+        "start_line": 50,
+        "end_line": 50,
+        "section": "统计结果 / 表 1 baseline_psnr 与 proposed_psnr 的描述统计（各变量 n=12，单位同输入测量值，缺失=0）",
+        "kind": "summary",
+        "citations": [
+          0
+        ]
+      },
+      {
+        "id": "p-b4a184abe4ceec8e55ec-0",
+        "start_line": 52,
+        "end_line": 52,
+        "section": "统计结果 / 表 1 baseline_psnr 与 proposed_psnr 的描述统计（各变量 n=12，单位同输入测量值，缺失=0）",
+        "kind": "summary",
+        "citations": [
+          0
+        ]
+      },
+      {
+        "id": "p-70d42052be6df148b6b4-0",
+        "start_line": 54,
+        "end_line": 56,
+        "section": "统计结果 / 表 1 baseline_psnr 与 proposed_psnr 的描述统计（各变量 n=12，单位同输入测量值，缺失=0）",
+        "kind": "summary",
+        "citations": [
+          0
+        ]
+      },
+      {
+        "id": "p-74609c1b2729cb145fc6-0",
+        "start_line": 58,
+        "end_line": 60,
+        "section": "统计结果 / 表 1 baseline_psnr 与 proposed_psnr 的描述统计（各变量 n=12，单位同输入测量值，缺失=0）",
+        "kind": "summary",
+        "citations": [
+          0
+        ]
+      },
+      {
+        "id": "p-8303d8a7c86481bab65e-0",
+        "start_line": 62,
+        "end_line": 62,
+        "section": "统计结果 / 表 1 baseline_psnr 与 proposed_psnr 的描述统计（各变量 n=12，单位同输入测量值，缺失=0）",
+        "kind": "summary",
+        "citations": [
+          0
+        ]
+      },
+      {
+        "id": "p-841c9e3bd63e29078318-0",
+        "start_line": 64,
+        "end_line": 64,
+        "section": "统计结果 / 表 2 proposed_psnr − baseline_psnr 同一行配对 t 检验（完整配对数=12，排除不完整配对=0，差值单位同输入测量值，缺失=0）",
+        "kind": "summary",
+        "citations": [
+          0
+        ]
+      },
+      {
+        "id": "p-0ab208d3cd8940c04523-0",
+        "start_line": 66,
+        "end_line": 66,
+        "section": "统计结果 / 表 2 proposed_psnr − baseline_psnr 同一行配对 t 检验（完整配对数=12，排除不完整配对=0，差值单位同输入测量值，缺失=0）",
+        "kind": "summary",
+        "citations": [
+          0
+        ]
+      },
+      {
+        "id": "p-85e415112e87b1526623-0",
+        "start_line": 68,
+        "end_line": 68,
+        "section": "统计结果 / 表 2 proposed_psnr − baseline_psnr 同一行配对 t 检验（完整配对数=12，排除不完整配对=0，差值单位同输入测量值，缺失=0）",
+        "kind": "summary",
+        "citations": [
+          0
+        ]
+      },
+      {
+        "id": "p-bf5b826bdc9d683df178-0",
+        "start_line": 70,
+        "end_line": 70,
+        "section": "统计结果 / 表 2 proposed_psnr − baseline_psnr 同一行配对 t 检验（完整配对数=12，排除不完整配对=0，差值单位同输入测量值，缺失=0）",
+        "kind": "summary",
+        "citations": [
+          0
+        ]
+      },
+      {
+        "id": "p-703ef136cf837bdb2056-0",
+        "start_line": 72,
+        "end_line": 72,
+        "section": "统计结果 / 表 2 proposed_psnr − baseline_psnr 同一行配对 t 检验（完整配对数=12，排除不完整配对=0，差值单位同输入测量值，缺失=0）",
+        "kind": "summary",
+        "citations": [
+          0
+        ]
+      },
+      {
+        "id": "p-155076dc3cff281c7ccb-0",
+        "start_line": 74,
+        "end_line": 74,
+        "section": "统计结果 / 表 3 baseline_psnr 与 proposed_psnr 的 Pearson 相关（按两两成对删除缺失值，有效 n=12，r 无量纲，缺失=0）",
+        "kind": "summary",
+        "citations": [
+          0
+        ]
+      },
+      {
+        "id": "p-d7795acc2862335f4946-0",
+        "start_line": 76,
+        "end_line": 76,
+        "section": "统计结果 / 表 3 baseline_psnr 与 proposed_psnr 的 Pearson 相关（按两两成对删除缺失值，有效 n=12，r 无量纲，缺失=0）",
+        "kind": "summary",
+        "citations": [
+          0
+        ]
+      },
+      {
+        "id": "p-7d2c1411d0229331d851-0",
+        "start_line": 78,
+        "end_line": 78,
+        "section": "统计结果 / 表 3 baseline_psnr 与 proposed_psnr 的 Pearson 相关（按两两成对删除缺失值，有效 n=12，r 无量纲，缺失=0）",
+        "kind": "summary",
+        "citations": [
+          0
+        ]
+      },
+      {
+        "id": "p-3d202e1dda9275c791c5-0",
+        "start_line": 80,
+        "end_line": 80,
+        "section": "统计结果 / 表 3 baseline_psnr 与 proposed_psnr 的 Pearson 相关（按两两成对删除缺失值，有效 n=12，r 无量纲，缺失=0）",
+        "kind": "summary",
+        "citations": [
+          0
+        ]
+      },
+      {
+        "id": "p-abbaab39d11ebdb2f937-0",
+        "start_line": 82,
+        "end_line": 82,
+        "section": "图表",
+        "kind": "summary",
+        "citations": [
+          0
+        ]
+      },
+      {
+        "id": "p-756fc89791b2aec4a42b-0",
+        "start_line": 84,
+        "end_line": 84,
+        "section": "图表",
+        "kind": "summary",
+        "citations": [
+          0
+        ]
+      },
+      {
+        "id": "p-2a43ec217bebeddc96c1-0",
+        "start_line": 86,
+        "end_line": 86,
+        "section": "图表",
+        "kind": "summary",
+        "citations": [
+          0
+        ]
+      },
+      {
+        "id": "p-f63a4d196e906c9540c6-0",
+        "start_line": 88,
+        "end_line": 88,
+        "section": "图表",
+        "kind": "summary",
+        "citations": [
+          0
+        ]
+      },
+      {
+        "id": "p-ec75500887c6c5bb5dff-0",
+        "start_line": 90,
+        "end_line": 90,
+        "section": "结论",
+        "kind": "summary",
+        "citations": [
+          0
+        ]
+      },
+      {
+        "id": "p-2a3f54f09f9e0017922d-0",
+        "start_line": 92,
+        "end_line": 92,
+        "section": "结论",
+        "kind": "summary",
+        "citations": [
+          0
+        ]
+      },
+      {
+        "id": "p-7b86f4cb54aa8c63554e-0",
+        "start_line": 94,
+        "end_line": 94,
+        "section": "结论",
+        "kind": "summary",
+        "citations": [
+          0
+        ]
+      },
+      {
+        "id": "p-d9a7701bea1f7521b205-0",
+        "start_line": 96,
+        "end_line": 96,
+        "section": "结论",
+        "kind": "summary",
+        "citations": [
+          0
+        ]
+      },
+      {
+        "id": "p-8cc69bfa84a515ed000f-0",
+        "start_line": 98,
+        "end_line": 98,
+        "section": "结论",
+        "kind": "summary",
+        "citations": [
+          0
+        ]
+      }
+    ],
+    "decisions": [
+      {
+        "unit_id": "p-3535e31331c260b4a073-0",
+        "verdict": "non_factual",
+        "evidence_ids": [],
+        "reason": "章节标题，不含事实断言。",
+        "fulltext_review": null,
+        "formula_review": null,
+        "alignment_review": null
+      },
+      {
+        "unit_id": "p-1152fc595cf95bc2f584-0",
+        "verdict": "non_factual",
+        "evidence_ids": [],
+        "reason": "小节标题，不含事实断言。",
+        "fulltext_review": null,
+        "formula_review": null,
+        "alignment_review": null
+      },
+      {
+        "unit_id": "p-c74ecf3aeaac013e5dcd-0",
+        "verdict": "supported",
+        "evidence_ids": [
+          "487c8e8a6d43661b0f6d521745963398e5cded0610352f3473c31c4a64c5e6f8"
+        ],
+        "reason": "证据原文明确记载设计为同一行、同一对象的两列配对测量。",
+        "fulltext_review": null,
+        "formula_review": null,
+        "alignment_review": null
+      },
+      {
+        "unit_id": "p-b9404a7b1d5335ea422b-0",
+        "verdict": "supported",
+        "evidence_ids": [
+          "487c8e8a6d43661b0f6d521745963398e5cded0610352f3473c31c4a64c5e6f8"
+        ],
+        "reason": "证据原文明确记载观测对象标识列为scene，且未把整表行数认定为独立对象数。",
+        "fulltext_review": null,
+        "formula_review": null,
+        "alignment_review": null
+      },
+      {
+        "unit_id": "p-ad607f855c39e81c8be2-0",
+        "verdict": "supported",
+        "evidence_ids": [
+          "487c8e8a6d43661b0f6d521745963398e5cded0610352f3473c31c4a64c5e6f8"
+        ],
+        "reason": "证据原文明确记载测量列为baseline_psnr、proposed_psnr，比较分组为无。",
+        "fulltext_review": null,
+        "formula_review": null,
+        "alignment_review": null
+      },
+      {
+        "unit_id": "p-7ba5686e49b9a05e1a86-0",
+        "verdict": "supported",
+        "evidence_ids": [
+          "487c8e8a6d43661b0f6d521745963398e5cded0610352f3473c31c4a64c5e6f8"
+        ],
+        "reason": "证据原文明确记载scene仅说明背景，本轮未分析的列为无。",
+        "fulltext_review": null,
+        "formula_review": null,
+        "alignment_review": null
+      },
+      {
+        "unit_id": "p-98dd153c90a5e0fd8c24-0",
+        "verdict": "supported",
+        "evidence_ids": [
+          "487c8e8a6d43661b0f6d521745963398e5cded0610352f3473c31c4a64c5e6f8"
+        ],
+        "reason": "证据原文明确记载缺失处理方式，并说明不同统计项有效记录可能不同。",
+        "fulltext_review": null,
+        "formula_review": null,
+        "alignment_review": null
+      },
+      {
+        "unit_id": "p-dbaf2d6a5f35c4f76e5e-0",
+        "verdict": "supported",
+        "evidence_ids": [
+          "487c8e8a6d43661b0f6d521745963398e5cded0610352f3473c31c4a64c5e6f8"
+        ],
+        "reason": "证据原文明确记载极端值处理方式及原始输入记录保持不变。",
+        "fulltext_review": null,
+        "formula_review": null,
+        "alignment_review": null
+      },
+      {
+        "unit_id": "p-08d3bca78de56aa5fc8f-0",
+        "verdict": "supported",
+        "evidence_ids": [
+          "487c8e8a6d43661b0f6d521745963398e5cded0610352f3473c31c4a64c5e6f8"
+        ],
+        "reason": "证据原文明确列出可用于逐项复核的工作簿栏目。",
+        "fulltext_review": null,
+        "formula_review": null,
+        "alignment_review": null
+      },
+      {
+        "unit_id": "p-36097b561bf588e4a13a-0",
+        "verdict": "supported",
+        "evidence_ids": [
+          "487c8e8a6d43661b0f6d521745963398e5cded0610352f3473c31c4a64c5e6f8"
+        ],
+        "reason": "证据原文明确记载配对差值方向及缺少任一测量的记录不进入配对检验。",
+        "fulltext_review": null,
+        "formula_review": null,
+        "alignment_review": null
+      },
+      {
+        "unit_id": "p-6705c3ec2b36c2c20593-0",
+        "verdict": "supported",
+        "evidence_ids": [
+          "487c8e8a6d43661b0f6d521745963398e5cded0610352f3473c31c4a64c5e6f8"
+        ],
+        "reason": "台账明确两列为同一行/同一对象的配对测量，并采用配对t检验，支持配对设计而非独立两样本比较。",
+        "fulltext_review": null,
+        "formula_review": null,
+        "alignment_review": null
+      },
+      {
+        "unit_id": "p-e149b2ff1ae7852a0001-0",
+        "verdict": "supported",
+        "evidence_ids": [
+          "487c8e8a6d43661b0f6d521745963398e5cded0610352f3473c31c4a64c5e6f8"
+        ],
+        "reason": "所述描述统计、配对t检验、Shapiro-Wilk、Pearson相关、未做多重比较校正及极端值保留等均与台账记录一致。",
+        "fulltext_review": null,
+        "formula_review": null,
+        "alignment_review": null
+      },
+      {
+        "unit_id": "p-77a46223b7f5b11d70f6-0",
+        "verdict": "non_factual",
+        "evidence_ids": [],
+        "reason": "章节标题，不含事实断言。",
+        "fulltext_review": null,
+        "formula_review": null,
+        "alignment_review": null
+      },
+      {
+        "unit_id": "p-d08591c40df5ad9a264d-0",
+        "verdict": "supported",
+        "evidence_ids": [
+          "487c8e8a6d43661b0f6d521745963398e5cded0610352f3473c31c4a64c5e6f8"
+        ],
+        "reason": "12行3列、列名、数值变量、分类变量为无及缺失值为无均逐项对应台账。",
+        "fulltext_review": null,
+        "formula_review": null,
+        "alignment_review": null
+      },
+      {
+        "unit_id": "p-26fbada4170a360a7ff3-0",
+        "verdict": "supported",
+        "evidence_ids": [
+          "487c8e8a6d43661b0f6d521745963398e5cded0610352f3473c31c4a64c5e6f8"
+        ],
+        "reason": "scene的n=12、缺失=0、不同取值数=12以及仅作背景/配对标识的说明均取自台账。",
+        "fulltext_review": null,
+        "formula_review": null,
+        "alignment_review": null
+      },
+      {
+        "unit_id": "p-29eb1e102fd10f56d6df-0",
+        "verdict": "supported",
+        "evidence_ids": [
+          "487c8e8a6d43661b0f6d521745963398e5cded0610352f3473c31c4a64c5e6f8"
+        ],
+        "reason": "各统计项的样本量口径分别对应台账中的描述统计、配对t检验和Pearson相关记录，未混用。",
+        "fulltext_review": null,
+        "formula_review": null,
+        "alignment_review": null
+      },
+      {
+        "unit_id": "p-499c03ca8ef78ae55f2b-0",
+        "verdict": "supported",
+        "evidence_ids": [
+          "487c8e8a6d43661b0f6d521745963398e5cded0610352f3473c31c4a64c5e6f8"
+        ],
+        "reason": "表题中scene仅作配对标识、不参与检验的表述与台账一致。",
+        "fulltext_review": null,
+        "formula_review": null,
+        "alignment_review": null
+      },
+      {
+        "unit_id": "p-5138a6d292746b9b229e-0",
+        "verdict": "non_factual",
+        "evidence_ids": [],
+        "reason": "该行只是表头字段名，属于报告自身编排，不含来源事实断言。",
+        "fulltext_review": null,
+        "formula_review": null,
+        "alignment_review": null
+      },
+      {
+        "unit_id": "p-80f38a12bf58e9740c56-0",
+        "verdict": "supported",
+        "evidence_ids": [
+          "487c8e8a6d43661b0f6d521745963398e5cded0610352f3473c31c4a64c5e6f8"
+        ],
+        "reason": "数据行中scene的样本量12、缺失0、不同取值数12均与台账一致。",
+        "fulltext_review": null,
+        "formula_review": null,
+        "alignment_review": null
+      },
+      {
+        "unit_id": "p-63a7a6b2e5fdb0bf9a45-0",
+        "verdict": "non_factual",
+        "evidence_ids": [],
+        "reason": "表注说明数值来源与空栏表示方式，属报告编排说明，未提出需外部证据支持的事实结论。",
+        "fulltext_review": null,
+        "formula_review": null,
+        "alignment_review": null
+      },
+      {
+        "unit_id": "p-30daba62528d5082665d-0",
+        "verdict": "non_factual",
+        "evidence_ids": [],
+        "reason": "章节标题，不含事实断言。",
+        "fulltext_review": null,
+        "formula_review": null,
+        "alignment_review": null
+      },
+      {
+        "unit_id": "p-7cb5865d9fa98bbb85da-0",
+        "verdict": "supported",
+        "evidence_ids": [
+          "487c8e8a6d43661b0f6d521745963398e5cded0610352f3473c31c4a64c5e6f8"
+        ],
+        "reason": "两列的全部描述统计数值与台账一致，且对均值/中位数接近不作过度推断。",
+        "fulltext_review": null,
+        "formula_review": null,
+        "alignment_review": null
+      },
+      {
+        "unit_id": "p-c2406da256f500e4bd71-0",
+        "verdict": "supported",
+        "evidence_ids": [
+          "487c8e8a6d43661b0f6d521745963398e5cded0610352f3473c31c4a64c5e6f8"
+        ],
+        "reason": "表号属报告编排，其中各变量n=12、缺失=0及单位说明与台账一致。",
+        "fulltext_review": null,
+        "formula_review": null,
+        "alignment_review": null
+      },
+      {
+        "unit_id": "p-1749503da16d36ce87c0-0",
+        "verdict": "non_factual",
+        "evidence_ids": [],
+        "reason": "仅为报告表格字段排列，不含事实断言。",
+        "fulltext_review": null,
+        "formula_review": null,
+        "alignment_review": null
+      },
+      {
+        "unit_id": "p-c89132db9160f153248e-0",
+        "verdict": "supported",
+        "evidence_ids": [
+          "487c8e8a6d43661b0f6d521745963398e5cded0610352f3473c31c4a64c5e6f8"
+        ],
+        "reason": "baseline_psnr的样本量、均值、标准差、中位数、最小值、最大值均与台账一致。",
+        "fulltext_review": null,
+        "formula_review": null,
+        "alignment_review": null
+      },
+      {
+        "unit_id": "p-17d4a5d989e18037c82f-0",
+        "verdict": "supported",
+        "evidence_ids": [
+          "487c8e8a6d43661b0f6d521745963398e5cded0610352f3473c31c4a64c5e6f8"
+        ],
+        "reason": "proposed_psnr的样本量、均值、标准差、中位数、最小值、最大值均与台账一致。",
+        "fulltext_review": null,
+        "formula_review": null,
+        "alignment_review": null
+      },
+      {
+        "unit_id": "p-6babeb988030e1c94840-0",
+        "verdict": "non_factual",
+        "evidence_ids": [],
+        "reason": "表注说明数值出处及未报告项的表示方式，属报告编排说明。",
+        "fulltext_review": null,
+        "formula_review": null,
+        "alignment_review": null
+      },
+      {
+        "unit_id": "p-f84af48df3d31acd7132-0",
+        "verdict": "supported",
+        "evidence_ids": [
+          "487c8e8a6d43661b0f6d521745963398e5cded0610352f3473c31c4a64c5e6f8"
+        ],
+        "reason": "配对t检验的差值方向、统计量、p值、完整配对数、平均差、差值标准差、自由度及95%置信区间均逐项对应台账。",
+        "fulltext_review": null,
+        "formula_review": null,
+        "alignment_review": null
+      },
+      {
+        "unit_id": "p-5e0882c62f7ced1d4895-0",
+        "verdict": "supported",
+        "evidence_ids": [
+          "487c8e8a6d43661b0f6d521745963398e5cded0610352f3473c31c4a64c5e6f8"
+        ],
+        "reason": "三个标准差数值及其不同含义有台账依据，量级比较属于基于给定数值的谨慎解读，并已声明不是检验结论。",
+        "fulltext_review": null,
+        "formula_review": null,
+        "alignment_review": null
+      },
+      {
+        "unit_id": "p-b4a184abe4ceec8e55ec-0",
+        "verdict": "non_factual",
+        "evidence_ids": [],
+        "reason": "该句只是引出后续公式的编排性过渡语，不含需要证据核验的事实结论。",
+        "fulltext_review": null,
+        "formula_review": null,
+        "alignment_review": null
+      },
+      {
+        "unit_id": "p-70d42052be6df148b6b4-0",
+        "verdict": "supported",
+        "evidence_ids": [
+          "487c8e8a6d43661b0f6d521745963398e5cded0610352f3473c31c4a64c5e6f8"
+        ],
+        "reason": "公式中的平均差0.765、差值标准差0.1514、自由度11和t值17.4981均与台账一致。",
+        "fulltext_review": null,
+        "formula_review": null,
+        "alignment_review": null
+      },
+      {
+        "unit_id": "p-74609c1b2729cb145fc6-0",
+        "verdict": "supported",
+        "evidence_ids": [
+          "487c8e8a6d43661b0f6d521745963398e5cded0610352f3473c31c4a64c5e6f8"
+        ],
+        "reason": "置信区间[0.6688,0.8612]及其差值方向与台账一致。",
+        "fulltext_review": null,
+        "formula_review": null,
+        "alignment_review": null
+      },
+      {
+        "unit_id": "p-8303d8a7c86481bab65e-0",
+        "verdict": "supported",
+        "evidence_ids": [
+          "487c8e8a6d43661b0f6d521745963398e5cded0610352f3473c31c4a64c5e6f8"
+        ],
+        "reason": "Shapiro-Wilk统计量、p值、n=12、未拒绝前提以及独立性不能由正态性检验确认，均与台账一致。",
+        "fulltext_review": null,
+        "formula_review": null,
+        "alignment_review": null
+      },
+      {
+        "unit_id": "p-841c9e3bd63e29078318-0",
+        "verdict": "supported",
+        "evidence_ids": [
+          "487c8e8a6d43661b0f6d521745963398e5cded0610352f3473c31c4a64c5e6f8"
+        ],
+        "reason": "表题所列配对方向、配对 t 检验、完整配对数 12、排除 0 和缺失 0 均与统计台账一致。",
+        "fulltext_review": null,
+        "formula_review": null,
+        "alignment_review": null
+      },
+      {
+        "unit_id": "p-0ab208d3cd8940c04523-0",
+        "verdict": "non_factual",
+        "evidence_ids": [],
+        "reason": "该单元仅为表头字段，不含需要来源证据支持的事实断言。",
+        "fulltext_review": null,
+        "formula_review": null,
+        "alignment_review": null
+      },
+      {
+        "unit_id": "p-85e415112e87b1526623-0",
+        "verdict": "supported",
+        "evidence_ids": [
+          "487c8e8a6d43661b0f6d521745963398e5cded0610352f3473c31c4a64c5e6f8"
+        ],
+        "reason": "数据行中的配对方法、样本量、统计量、p 值、自由度、平均差、差值标准差及置信区间均逐项见于统计台账。",
+        "fulltext_review": null,
+        "formula_review": null,
+        "alignment_review": null
+      },
+      {
+        "unit_id": "p-bf5b826bdc9d683df178-0",
+        "verdict": "non_factual",
+        "evidence_ids": [],
+        "reason": "该表注说明数值来源及未报告项的表示方式，属于报告编排说明；引用的台账范围也属实。",
+        "fulltext_review": null,
+        "formula_review": null,
+        "alignment_review": null
+      },
+      {
+        "unit_id": "p-703ef136cf837bdb2056-0",
+        "verdict": "supported",
+        "evidence_ids": [
+          "487c8e8a6d43661b0f6d521745963398e5cded0610352f3473c31c4a64c5e6f8"
+        ],
+        "reason": "Pearson r、p 值、有效 n=12 及相关系数不替代配对差异检验等表述与台账和统计边界一致。",
+        "fulltext_review": null,
+        "formula_review": null,
+        "alignment_review": null
+      },
+      {
+        "unit_id": "p-155076dc3cff281c7ccb-0",
+        "verdict": "supported",
+        "evidence_ids": [
+          "487c8e8a6d43661b0f6d521745963398e5cded0610352f3473c31c4a64c5e6f8"
+        ],
+        "reason": "相关表题所述两两成对删除缺失值、有效 n=12、r 无量纲和缺失 0 均与台账相关性条目一致。",
+        "fulltext_review": null,
+        "formula_review": null,
+        "alignment_review": null
+      },
+      {
+        "unit_id": "p-d7795acc2862335f4946-0",
+        "verdict": "non_factual",
+        "evidence_ids": [],
+        "reason": "该单元仅为表头字段，不含需要来源证据支持的事实断言。",
+        "fulltext_review": null,
+        "formula_review": null,
+        "alignment_review": null
+      },
+      {
+        "unit_id": "p-7d2c1411d0229331d851-0",
+        "verdict": "supported",
+        "evidence_ids": [
+          "487c8e8a6d43661b0f6d521745963398e5cded0610352f3473c31c4a64c5e6f8"
+        ],
+        "reason": "Pearson 相关 r=0.9889、p=1.2801014e-09、样本量 12 及未校正均见台账。",
+        "fulltext_review": null,
+        "formula_review": null,
+        "alignment_review": null
+      },
+      {
+        "unit_id": "p-3d202e1dda9275c791c5-0",
+        "verdict": "non_factual",
+        "evidence_ids": [],
+        "reason": "该表注说明数值来源及未报告项的表示方式，属于报告编排说明；引用的台账范围也属实。",
+        "fulltext_review": null,
+        "formula_review": null,
+        "alignment_review": null
+      },
+      {
+        "unit_id": "p-abbaab39d11ebdb2f937-0",
+        "verdict": "non_factual",
+        "evidence_ids": [],
+        "reason": "仅为章节标题，不含事实断言。",
+        "fulltext_review": null,
+        "formula_review": null,
+        "alignment_review": null
+      },
+      {
+        "unit_id": "p-756fc89791b2aec4a42b-0",
+        "verdict": "supported",
+        "evidence_ids": [
+          "487c8e8a6d43661b0f6d521745963398e5cded0610352f3473c31c4a64c5e6f8"
+        ],
+        "reason": "图 1 的配对方式、完整配对数 12、差值方向、配对 t 检验 p 值及纵轴说明均与台账图表条目一致。",
+        "fulltext_review": null,
+        "formula_review": null,
+        "alignment_review": null
+      },
+      {
+        "unit_id": "p-2a43ec217bebeddc96c1-0",
+        "verdict": "supported",
+        "evidence_ids": [
+          "487c8e8a6d43661b0f6d521745963398e5cded0610352f3473c31c4a64c5e6f8"
+        ],
+        "reason": "图 2 的 Pearson r、两两成对删除缺失值、有效 n=12 及无量纲说明均见台账相关性条目。",
+        "fulltext_review": null,
+        "formula_review": null,
+        "alignment_review": null
+      },
+      {
+        "unit_id": "p-f63a4d196e906c9540c6-0",
+        "verdict": "supported",
+        "evidence_ids": [
+          "487c8e8a6d43661b0f6d521745963398e5cded0610352f3473c31c4a64c5e6f8"
+        ],
+        "reason": "scene 仅作配对标识、未将 12 个场景视为独立组别及推断依据表 2、表 3 的说法与台账设计和图表口径一致。",
+        "fulltext_review": null,
+        "formula_review": null,
+        "alignment_review": null
+      },
+      {
+        "unit_id": "p-ec75500887c6c5bb5dff-0",
+        "verdict": "non_factual",
+        "evidence_ids": [],
+        "reason": "仅为章节标题，不含事实断言。",
+        "fulltext_review": null,
+        "formula_review": null,
+        "alignment_review": null
+      },
+      {
+        "unit_id": "p-2a3f54f09f9e0017922d-0",
+        "verdict": "supported",
+        "evidence_ids": [
+          "487c8e8a6d43661b0f6d521745963398e5cded0610352f3473c31c4a64c5e6f8"
+        ],
+        "reason": "平均差、差值标准差、自由度、t 值、p 值及 95% 置信区间均与台账一致，且结论限定在本样本 12 个场景内。",
+        "fulltext_review": null,
+        "formula_review": null,
+        "alignment_review": null
+      },
+      {
+        "unit_id": "p-7b86f4cb54aa8c63554e-0",
+        "verdict": "supported",
+        "evidence_ids": [
+          "487c8e8a6d43661b0f6d521745963398e5cded0610352f3473c31c4a64c5e6f8"
+        ],
+        "reason": "相关系数、p 值、n=12 及线性关联与配对差异检验需分别报告等表述与台账和统计量含义一致。",
+        "fulltext_review": null,
+        "formula_review": null,
+        "alignment_review": null
+      },
+      {
+        "unit_id": "p-d9a7701bea1f7521b205-0",
+        "verdict": "supported",
+        "evidence_ids": [
+          "487c8e8a6d43661b0f6d521745963398e5cded0610352f3473c31c4a64c5e6f8"
+        ],
+        "reason": "合成示例数据声明、Shapiro-Wilk p 值、独立性不能由统计检验确认、多重比较未校正及未执行排序一致性/分层分析均与台账一致。",
+        "fulltext_review": null,
+        "formula_review": null,
+        "alignment_review": null
+      },
+      {
+        "unit_id": "p-8cc69bfa84a515ed000f-0",
+        "verdict": "non_factual",
+        "evidence_ids": [],
+        "reason": "该单元为后续复核与扩展分析的流程建议，不预设已验证结论，属于建议性表述。",
+        "fulltext_review": null,
+        "formula_review": null,
+        "alignment_review": null
+      }
+    ],
+    "issues": [
+      "第 48 行：mean_difference 的数值表述无法明确绑定，请写清变量、分组与统计量",
+      "第 48 行：ci 的数值表述无法明确绑定，请写清变量、分组与统计量",
+      "第 50 行：std 的数值表述无法明确绑定，请写清变量、分组与统计量",
+      "第 55 行：df 的数值表述无法明确绑定，请写清变量、分组与统计量",
+      "第 59 行：mean_difference=95 与所述变量/分组的台账不符（proposed_psnr − baseline_psnr/总体/mean_difference=0.765）",
+      "第 86 行：n=12 缺少对应范围的统计台账",
+      "第 92 行：ci 的数值表述无法明确绑定，请写清变量、分组与统计量",
+      "第 98 行：mean_difference=95 与所述变量/分组的台账不符（proposed_psnr − baseline_psnr/总体/mean_difference=0.765）"
+    ],
+    "can_revise": true,
+    "require_corroboration": false,
+    "uncited_sections": [],
+    "protocol_repairs": [],
+    "statistics_bindings": {
+      "claims": [
+        {
+          "line": 23,
+          "statistic": "n",
+          "value": "12",
+          "variables": [
+            "scene"
+          ],
+          "groups": [],
+          "fact_ids": [
+            "986ec031c7f09d930de59d1e"
+          ],
+          "scope": "composition",
+          "unit": ""
+        },
+        {
+          "line": 25,
+          "statistic": "n",
+          "value": "12",
+          "variables": [
+            "baseline_psnr"
+          ],
+          "groups": [],
+          "fact_ids": [
+            "03a410e8dce2073c34e09933"
+          ],
+          "scope": "variable",
+          "unit": ""
+        },
+        {
+          "line": 25,
+          "statistic": "n",
+          "value": "12",
+          "variables": [
+            "proposed_psnr"
+          ],
+          "groups": [],
+          "fact_ids": [
+            "d808becffb2569e771c6cd2d"
+          ],
+          "scope": "variable",
+          "unit": ""
+        },
+        {
+          "line": 25,
+          "statistic": "n_pairs",
+          "value": "12",
+          "variables": [
+            "proposed_psnr",
+            "baseline_psnr"
+          ],
+          "groups": [],
+          "fact_ids": [
+            "b93d1a2d416a9f8e1b2b66fc"
+          ],
+          "scope": "comparison",
+          "unit": ""
+        },
+        {
+          "line": 25,
+          "statistic": "excluded_pairs",
+          "value": "0",
+          "variables": [
+            "proposed_psnr",
+            "baseline_psnr"
+          ],
+          "groups": [],
+          "fact_ids": [
+            "9844867b80145e85db8c5732"
+          ],
+          "scope": "comparison",
+          "unit": ""
+        },
+        {
+          "line": 25,
+          "statistic": "df",
+          "value": "11",
+          "variables": [
+            "proposed_psnr",
+            "baseline_psnr"
+          ],
+          "groups": [],
+          "fact_ids": [
+            "537e5222687717e69ef99c59"
+          ],
+          "scope": "comparison",
+          "unit": ""
+        },
+        {
+          "line": 25,
+          "statistic": "n",
+          "value": "12",
+          "variables": [
+            "proposed_psnr",
+            "baseline_psnr"
+          ],
+          "groups": [],
+          "fact_ids": [
+            "afbff097057c4f9ee8c0af00"
+          ],
+          "scope": "correlation",
+          "unit": ""
+        },
+        {
+          "line": 37,
+          "statistic": "n",
+          "value": "12",
+          "variables": [
+            "baseline_psnr"
+          ],
+          "groups": [],
+          "fact_ids": [
+            "03a410e8dce2073c34e09933"
+          ],
+          "scope": "variable",
+          "unit": ""
+        },
+        {
+          "line": 37,
+          "statistic": "mean",
+          "value": "34.1933",
+          "variables": [
+            "baseline_psnr"
+          ],
+          "groups": [],
+          "fact_ids": [
+            "2379da7f375331ebd6e73a41"
+          ],
+          "scope": "variable",
+          "unit": ""
+        },
+        {
+          "line": 37,
+          "statistic": "std",
+          "value": "1.008",
+          "variables": [
+            "baseline_psnr"
+          ],
+          "groups": [],
+          "fact_ids": [
+            "3e9651bbfb6c597fcf99f65a"
+          ],
+          "scope": "variable",
+          "unit": ""
+        },
+        {
+          "line": 37,
+          "statistic": "median",
+          "value": "34.07",
+          "variables": [
+            "baseline_psnr"
+          ],
+          "groups": [],
+          "fact_ids": [
+            "cc00a596a1661c03dd389dcf"
+          ],
+          "scope": "variable",
+          "unit": ""
+        },
+        {
+          "line": 37,
+          "statistic": "min",
+          "value": "32.7",
+          "variables": [
+            "baseline_psnr"
+          ],
+          "groups": [],
+          "fact_ids": [
+            "331f07360e436f3f46645464"
+          ],
+          "scope": "variable",
+          "unit": ""
+        },
+        {
+          "line": 37,
+          "statistic": "max",
+          "value": "35.85",
+          "variables": [
+            "baseline_psnr"
+          ],
+          "groups": [],
+          "fact_ids": [
+            "9e5dbcb9867c083628cb8f76"
+          ],
+          "scope": "variable",
+          "unit": ""
+        },
+        {
+          "line": 37,
+          "statistic": "n",
+          "value": "12",
+          "variables": [
+            "proposed_psnr"
+          ],
+          "groups": [],
+          "fact_ids": [
+            "d808becffb2569e771c6cd2d"
+          ],
+          "scope": "variable",
+          "unit": ""
+        },
+        {
+          "line": 37,
+          "statistic": "mean",
+          "value": "34.9583",
+          "variables": [
+            "proposed_psnr"
+          ],
+          "groups": [],
+          "fact_ids": [
+            "b3d708547cc4af6c1641d2a9"
+          ],
+          "scope": "variable",
+          "unit": ""
+        },
+        {
+          "line": 37,
+          "statistic": "std",
+          "value": "0.9727",
+          "variables": [
+            "proposed_psnr"
+          ],
+          "groups": [],
+          "fact_ids": [
+            "cdc0863b9cbef37bbf91a1fa"
+          ],
+          "scope": "variable",
+          "unit": ""
+        },
+        {
+          "line": 37,
+          "statistic": "median",
+          "value": "34.99",
+          "variables": [
+            "proposed_psnr"
+          ],
+          "groups": [],
+          "fact_ids": [
+            "92ce51357c7dcfbb5aba9cca"
+          ],
+          "scope": "variable",
+          "unit": ""
+        },
+        {
+          "line": 37,
+          "statistic": "min",
+          "value": "33.41",
+          "variables": [
+            "proposed_psnr"
+          ],
+          "groups": [],
+          "fact_ids": [
+            "1baddd3e8dca9b554511a8c5"
+          ],
+          "scope": "variable",
+          "unit": ""
+        },
+        {
+          "line": 37,
+          "statistic": "max",
+          "value": "36.4",
+          "variables": [
+            "proposed_psnr"
+          ],
+          "groups": [],
+          "fact_ids": [
+            "88a52cec0f7e258d8e305684"
+          ],
+          "scope": "variable",
+          "unit": ""
+        },
+        {
+          "line": 48,
+          "statistic": "statistic",
+          "value": "17.4981",
+          "variables": [
+            "proposed_psnr",
+            "baseline_psnr"
+          ],
+          "groups": [],
+          "fact_ids": [
+            "b0999fa690aa9b5a2a0c2661"
+          ],
+          "scope": "comparison",
+          "unit": ""
+        },
+        {
+          "line": 48,
+          "statistic": "p_value",
+          "value": "2.2300848e-09",
+          "variables": [
+            "proposed_psnr",
+            "baseline_psnr"
+          ],
+          "groups": [],
+          "fact_ids": [
+            "e3b34063b8cafc345f8cbc99"
+          ],
+          "scope": "comparison",
+          "unit": ""
+        },
+        {
+          "line": 48,
+          "statistic": "n_pairs",
+          "value": "12",
+          "variables": [
+            "proposed_psnr",
+            "baseline_psnr"
+          ],
+          "groups": [],
+          "fact_ids": [
+            "b93d1a2d416a9f8e1b2b66fc"
+          ],
+          "scope": "comparison",
+          "unit": ""
+        },
+        {
+          "line": 48,
+          "statistic": "excluded_pairs",
+          "value": "0",
+          "variables": [
+            "proposed_psnr",
+            "baseline_psnr"
+          ],
+          "groups": [],
+          "fact_ids": [
+            "9844867b80145e85db8c5732"
+          ],
+          "scope": "comparison",
+          "unit": ""
+        },
+        {
+          "line": 48,
+          "statistic": "mean_difference",
+          "value": "0.765",
+          "variables": [
+            "proposed_psnr",
+            "baseline_psnr"
+          ],
+          "groups": [],
+          "fact_ids": [
+            "3089fc56798d06a9a5146a7f"
+          ],
+          "scope": "comparison",
+          "unit": ""
+        },
+        {
+          "line": 48,
+          "statistic": "difference_std",
+          "value": "0.1514",
+          "variables": [
+            "proposed_psnr",
+            "baseline_psnr"
+          ],
+          "groups": [],
+          "fact_ids": [
+            "c47b8b322b077887565f9a4e"
+          ],
+          "scope": "comparison",
+          "unit": ""
+        },
+        {
+          "line": 48,
+          "statistic": "df",
+          "value": "11",
+          "variables": [
+            "proposed_psnr",
+            "baseline_psnr"
+          ],
+          "groups": [],
+          "fact_ids": [
+            "537e5222687717e69ef99c59"
+          ],
+          "scope": "comparison",
+          "unit": ""
+        },
+        {
+          "line": 48,
+          "statistic": "ci_level",
+          "value": "95",
+          "variables": [
+            "baseline_psnr",
+            "proposed_psnr"
+          ],
+          "groups": [],
+          "fact_ids": [
+            "2ea449c1b235f5f014bbe284"
+          ],
+          "scope": "comparison",
+          "unit": ""
+        },
+        {
+          "line": 48,
+          "statistic": "ci_low",
+          "value": "0.6688",
+          "variables": [
+            "baseline_psnr",
+            "proposed_psnr"
+          ],
+          "groups": [],
+          "fact_ids": [
+            "56b1904d00bc01cdfac7b574"
+          ],
+          "scope": "comparison",
+          "unit": ""
+        },
+        {
+          "line": 48,
+          "statistic": "ci_high",
+          "value": "0.8612",
+          "variables": [
+            "baseline_psnr",
+            "proposed_psnr"
+          ],
+          "groups": [],
+          "fact_ids": [
+            "04b92accef9da159a9704d94"
+          ],
+          "scope": "comparison",
+          "unit": ""
+        },
+        {
+          "line": 50,
+          "statistic": "std",
+          "value": "1.008",
+          "variables": [
+            "baseline_psnr"
+          ],
+          "groups": [],
+          "fact_ids": [
+            "3e9651bbfb6c597fcf99f65a"
+          ],
+          "scope": "variable",
+          "unit": ""
+        },
+        {
+          "line": 50,
+          "statistic": "std",
+          "value": "0.9727",
+          "variables": [
+            "proposed_psnr"
+          ],
+          "groups": [],
+          "fact_ids": [
+            "cdc0863b9cbef37bbf91a1fa"
+          ],
+          "scope": "variable",
+          "unit": ""
+        },
+        {
+          "line": 50,
+          "statistic": "difference_std",
+          "value": "0.1514",
+          "variables": [
+            "proposed_psnr",
+            "baseline_psnr"
+          ],
+          "groups": [],
+          "fact_ids": [
+            "c47b8b322b077887565f9a4e"
+          ],
+          "scope": "comparison",
+          "unit": ""
+        },
+        {
+          "line": 50,
+          "statistic": "mean_difference",
+          "value": "0.765",
+          "variables": [
+            "proposed_psnr",
+            "baseline_psnr"
+          ],
+          "groups": [],
+          "fact_ids": [
+            "3089fc56798d06a9a5146a7f"
+          ],
+          "scope": "comparison",
+          "unit": ""
+        },
+        {
+          "line": 59,
+          "statistic": "mean_difference",
+          "value": "95",
+          "variables": [
+            "baseline_psnr",
+            "proposed_psnr"
+          ],
+          "groups": [],
+          "fact_ids": [
+            "3089fc56798d06a9a5146a7f"
+          ],
+          "scope": "comparison",
+          "unit": ""
+        },
+        {
+          "line": 62,
+          "statistic": "statistic",
+          "value": "0.9234",
+          "variables": [
+            "proposed_psnr",
+            "baseline_psnr"
+          ],
+          "groups": [],
+          "fact_ids": [
+            "9faa5cc3cb36195b7f1357f2"
+          ],
+          "scope": "comparison",
+          "unit": ""
+        },
+        {
+          "line": 62,
+          "statistic": "p_value",
+          "value": "0.31516107",
+          "variables": [
+            "proposed_psnr",
+            "baseline_psnr"
+          ],
+          "groups": [],
+          "fact_ids": [
+            "72cdfbc85b3457c9b7546648"
+          ],
+          "scope": "comparison",
+          "unit": ""
+        },
+        {
+          "line": 62,
+          "statistic": "n",
+          "value": "12",
+          "variables": [
+            "proposed_psnr",
+            "baseline_psnr"
+          ],
+          "groups": [],
+          "fact_ids": [
+            "d54ae555a51d1339ffaf253a"
+          ],
+          "scope": "comparison",
+          "unit": ""
+        },
+        {
+          "line": 72,
+          "statistic": "r",
+          "value": "0.9889",
+          "variables": [
+            "baseline_psnr",
+            "proposed_psnr"
+          ],
+          "groups": [],
+          "fact_ids": [
+            "b3eaebbaf7e7b156ed814689"
+          ],
+          "scope": "correlation",
+          "unit": ""
+        },
+        {
+          "line": 72,
+          "statistic": "p_value",
+          "value": "1.2801014e-09",
+          "variables": [
+            "baseline_psnr",
+            "proposed_psnr"
+          ],
+          "groups": [],
+          "fact_ids": [
+            "48a5ebf7d50c77daaac59e2f"
+          ],
+          "scope": "correlation",
+          "unit": ""
+        },
+        {
+          "line": 72,
+          "statistic": "n",
+          "value": "12",
+          "variables": [
+            "baseline_psnr",
+            "proposed_psnr"
+          ],
+          "groups": [],
+          "fact_ids": [
+            "afbff097057c4f9ee8c0af00"
+          ],
+          "scope": "correlation",
+          "unit": ""
+        },
+        {
+          "line": 84,
+          "statistic": "n_pairs",
+          "value": "12",
+          "variables": [
+            "baseline_psnr",
+            "proposed_psnr"
+          ],
+          "groups": [],
+          "fact_ids": [
+            "b93d1a2d416a9f8e1b2b66fc"
+          ],
+          "scope": "comparison",
+          "unit": ""
+        },
+        {
+          "line": 84,
+          "statistic": "p_value",
+          "value": "2.2300848e-09",
+          "variables": [
+            "baseline_psnr",
+            "proposed_psnr"
+          ],
+          "groups": [],
+          "fact_ids": [
+            "e3b34063b8cafc345f8cbc99"
+          ],
+          "scope": "comparison",
+          "unit": ""
+        },
+        {
+          "line": 86,
+          "statistic": "n",
+          "value": "12",
+          "variables": [],
+          "groups": [],
+          "fact_ids": [],
+          "scope": "variable",
+          "unit": ""
+        },
+        {
+          "line": 92,
+          "statistic": "mean_difference",
+          "value": "0.765",
+          "variables": [
+            "proposed_psnr",
+            "baseline_psnr"
+          ],
+          "groups": [],
+          "fact_ids": [
+            "3089fc56798d06a9a5146a7f"
+          ],
+          "scope": "comparison",
+          "unit": ""
+        },
+        {
+          "line": 92,
+          "statistic": "difference_std",
+          "value": "0.1514",
+          "variables": [
+            "proposed_psnr",
+            "baseline_psnr"
+          ],
+          "groups": [],
+          "fact_ids": [
+            "c47b8b322b077887565f9a4e"
+          ],
+          "scope": "comparison",
+          "unit": ""
+        },
+        {
+          "line": 92,
+          "statistic": "df",
+          "value": "11",
+          "variables": [
+            "proposed_psnr",
+            "baseline_psnr"
+          ],
+          "groups": [],
+          "fact_ids": [
+            "537e5222687717e69ef99c59"
+          ],
+          "scope": "comparison",
+          "unit": ""
+        },
+        {
+          "line": 92,
+          "statistic": "statistic",
+          "value": "17.4981",
+          "variables": [
+            "proposed_psnr",
+            "baseline_psnr"
+          ],
+          "groups": [],
+          "fact_ids": [
+            "b0999fa690aa9b5a2a0c2661"
+          ],
+          "scope": "comparison",
+          "unit": ""
+        },
+        {
+          "line": 92,
+          "statistic": "p_value",
+          "value": "2.2300848e-09",
+          "variables": [
+            "proposed_psnr",
+            "baseline_psnr"
+          ],
+          "groups": [],
+          "fact_ids": [
+            "e3b34063b8cafc345f8cbc99"
+          ],
+          "scope": "comparison",
+          "unit": ""
+        },
+        {
+          "line": 92,
+          "statistic": "ci_level",
+          "value": "95",
+          "variables": [
+            "baseline_psnr",
+            "proposed_psnr"
+          ],
+          "groups": [],
+          "fact_ids": [
+            "2ea449c1b235f5f014bbe284"
+          ],
+          "scope": "comparison",
+          "unit": ""
+        },
+        {
+          "line": 92,
+          "statistic": "ci_low",
+          "value": "0.6688",
+          "variables": [
+            "baseline_psnr",
+            "proposed_psnr"
+          ],
+          "groups": [],
+          "fact_ids": [
+            "56b1904d00bc01cdfac7b574"
+          ],
+          "scope": "comparison",
+          "unit": ""
+        },
+        {
+          "line": 92,
+          "statistic": "ci_high",
+          "value": "0.8612",
+          "variables": [
+            "baseline_psnr",
+            "proposed_psnr"
+          ],
+          "groups": [],
+          "fact_ids": [
+            "04b92accef9da159a9704d94"
+          ],
+          "scope": "comparison",
+          "unit": ""
+        },
+        {
+          "line": 94,
+          "statistic": "r",
+          "value": "0.9889",
+          "variables": [
+            "baseline_psnr",
+            "proposed_psnr"
+          ],
+          "groups": [],
+          "fact_ids": [
+            "b3eaebbaf7e7b156ed814689"
+          ],
+          "scope": "correlation",
+          "unit": ""
+        },
+        {
+          "line": 94,
+          "statistic": "p_value",
+          "value": "1.2801014e-09",
+          "variables": [
+            "baseline_psnr",
+            "proposed_psnr"
+          ],
+          "groups": [],
+          "fact_ids": [
+            "48a5ebf7d50c77daaac59e2f"
+          ],
+          "scope": "correlation",
+          "unit": ""
+        },
+        {
+          "line": 94,
+          "statistic": "n",
+          "value": "12",
+          "variables": [
+            "baseline_psnr",
+            "proposed_psnr"
+          ],
+          "groups": [],
+          "fact_ids": [
+            "afbff097057c4f9ee8c0af00"
+          ],
+          "scope": "correlation",
+          "unit": ""
+        },
+        {
+          "line": 96,
+          "statistic": "p_value",
+          "value": "0.31516107",
+          "variables": [
+            "baseline_psnr",
+            "proposed_psnr"
+          ],
+          "groups": [],
+          "fact_ids": [
+            "72cdfbc85b3457c9b7546648"
+          ],
+          "scope": "comparison",
+          "unit": ""
+        },
+        {
+          "line": 98,
+          "statistic": "mean_difference",
+          "value": "95",
+          "variables": [
+            "baseline_psnr",
+            "proposed_psnr"
+          ],
+          "groups": [],
+          "fact_ids": [
+            "3089fc56798d06a9a5146a7f"
+          ],
+          "scope": "comparison",
+          "unit": "%"
+        }
+      ],
+      "issues": [
+        "第 48 行：mean_difference 的数值表述无法明确绑定，请写清变量、分组与统计量",
+        "第 48 行：ci 的数值表述无法明确绑定，请写清变量、分组与统计量",
+        "第 50 行：std 的数值表述无法明确绑定，请写清变量、分组与统计量",
+        "第 55 行：df 的数值表述无法明确绑定，请写清变量、分组与统计量",
+        "第 59 行：mean_difference=95 与所述变量/分组的台账不符（proposed_psnr − baseline_psnr/总体/mean_difference=0.765）",
+        "第 86 行：n=12 缺少对应范围的统计台账",
+        "第 92 行：ci 的数值表述无法明确绑定，请写清变量、分组与统计量",
+        "第 98 行：mean_difference=95 与所述变量/分组的台账不符（proposed_psnr − baseline_psnr/总体/mean_difference=0.765）"
+      ]
+    },
+    "requirements_review": {
+      "version": 1,
+      "input_hash": "0dda71f34859ccb1e4f6492cfb4a30e317e6a83366c21b1f3f0de4d16e35fce6",
+      "decisions": [
+        {
+          "requirement_id": "r-776684c5e51a68d3",
+          "status": "covered",
+          "locations": [
+            {
+              "region_id": "p17",
+              "quote": "以 proposed_psnr − baseline_psnr 为差值方向、按同一行配对做配对 t 检验，proposed_psnr − baseline_psnr 的统计量=17.4981，p=2.2300848e-09，完整配对数=12，排除不完整配对=0，平均差=0.765，差值标准差=0.1514，自由度=11，该平均差的 95% 置信区间=[0.6688, 0.8612]。在 α=0.05 下台账判定为显著；平均差为正，且 proposed_psnr − baseline_psnr 均值差的 95% 置信区间不包含 0。",
+              "column": null,
+              "row": null
+            },
+            {
+              "region_id": "s34",
+              "quote": "统计结果表明，在本样本中 proposed_psnr 相对 baseline_psnr 存在正向的平均差异，在 α=0.05 下不支持“两方法均值无差异”的原假设；置信区间整体位于 0 以上，与检验结论方向一致。",
+              "column": null,
+              "row": null
+            }
+          ],
+          "basis_ids": [],
+          "reason": "报告对同一 12 个场景的 baseline_psnr 与 proposed_psnr 做配对 t 检验，给出统计量 17.4981、p=2.2300848e-09，并明确判定差异显著且平均差为正，覆盖了比较基线方法与改进方法 PSNR 是否存在显著差异的要求。"
+        },
+        {
+          "requirement_id": "r-8461711facdec94c",
+          "status": "covered",
+          "locations": [
+            {
+              "region_id": "p17",
+              "quote": "以 proposed_psnr − baseline_psnr 为差值方向、按同一行配对做配对 t 检验，proposed_psnr − baseline_psnr 的统计量=17.4981，p=2.2300848e-09，完整配对数=12，排除不完整配对=0，平均差=0.765，差值标准差=0.1514，自由度=11，该平均差的 95% 置信区间=[0.6688, 0.8612]。在 α=0.05 下台账判定为显著；平均差为正，且 proposed_psnr − baseline_psnr 均值差的 95% 置信区间不包含 0。",
+              "column": null,
+              "row": null
+            },
+            {
+              "region_id": "s34",
+              "quote": "在同一组 12 个场景的配对测量上，proposed_psnr − baseline_psnr 的平均差=0.765，差值标准差=0.1514，自由度=11，配对 t 检验统计量=17.4981，p=2.2300848e-09，该平均差的 95% 置信区间=[0.6688, 0.8612]。",
+              "column": null,
+              "row": null
+            }
+          ],
+          "basis_ids": [],
+          "reason": "报告针对 proposed_psnr 相对 baseline_psnr 的配对差异进行检验，p 值远小于 0.05，且置信区间不包含 0，明确回答了改进方法 PSNR 与基线方法相比存在显著正向差异。"
+        },
+        {
+          "requirement_id": "r-f9aec0dea60645c8",
+          "status": "covered",
+          "locations": [
+            {
+              "region_id": "p3",
+              "quote": "两列按同一行（同一 scene）构成配对测量，因此采用配对设计下的分析方法，而不是独立两样本比较。",
+              "column": null,
+              "row": null
+            },
+            {
+              "region_id": "s34",
+              "quote": "在同一组 12 个场景的配对测量上，proposed_psnr − baseline_psnr 的平均差=0.765，差值标准差=0.1514，自由度=11，配对 t 检验统计量=17.4981，p=2.2300848e-09，该平均差的 95% 置信区间=[0.6688, 0.8612]。",
+              "column": null,
+              "row": null
+            },
+            {
+              "region_id": "s34",
+              "quote": "本数据为合成示例数据，仅用于流程测试，上述数值不可外推到真实算法评测。",
+              "column": null,
+              "row": null
+            }
+          ],
+          "basis_ids": [],
+          "reason": "整体内容同时覆盖了原始指令的比较目标、12 个场景上的同场景配对测量设计、配对 t 检验的显著性结论，以及“合成示例数据仅用于流程测试”的约束和不外推说明。"
+        }
+      ],
+      "status": "pass",
+      "issues": [],
+      "can_revise": true
+    },
+    "mechanically_finalized": true,
+    "body_replaced": false
+  },
+  "contract": {
+    "template": "dataAnalysis",
+    "title": "数据分析：同一组 12 个场景上，比较基线方法与改进方法的 PSNR 是否存在显著差异；两列是同一场景上的配对测量（合成示例数据，",
+    "original_request": "同一组 12 个场景上，比较基线方法与改进方法的 PSNR 是否存在显著差异；两列是同一场景上的配对测量（合成示例数据，仅用于流程测试）\nscene,baseline_psnr,proposed_psnr\ns01,34.12,35.01\ns02,33.87,34.62\ns03,35.40,36.11\ns04,32.95,33.80\ns05,34.60,35.22\ns06,33.10,34.05\ns07,35.85,36.40\ns08,34.02,34.97\ns09,33.66,34.18\ns10,34.90,35.83\ns11,32.70,33.41\ns12,35.15,35.90",
+    "focus": "同一组 12 个场景上，比较基线方法与改进方法的 PSNR 是否存在显著差异；两列是同一场景上的配对测量（合成示例数据，仅用于流程测试）\nscene,baseline_psnr,proposed_psnr\ns01,34.12,35.01\ns02,33.87,34.62\ns03,35.40,36.11\ns04,32.95,33.80\ns05,34.60,35.22\ns06,33.10,34.05\ns07,35.85,36.40\ns08,34.02,34.97\ns09,33.66,34.18\ns10,34.90,35.83\ns11,32.70,33.41\ns12,35.15,35.90",
+    "papers": [],
+    "dataset_csv": "scene,baseline_psnr,proposed_psnr\ns01,34.12,35.01\ns02,33.87,34.62\ns03,35.40,36.11\ns04,32.95,33.80\ns05,34.60,35.22\ns06,33.10,34.05\ns07,35.85,36.40\ns08,34.02,34.97\ns09,33.66,34.18\ns10,34.90,35.83\ns11,32.70,33.41\ns12,35.15,35.90",
+    "dataset_source": {
+      "filename": "",
+      "sheet": "",
+      "rows": 12,
+      "columns": [
+        {
+          "name": "scene",
+          "type": "文本"
+        },
+        {
+          "name": "baseline_psnr",
+          "type": "数值"
+        },
+        {
+          "name": "proposed_psnr",
+          "type": "数值"
+        }
+      ],
+      "input_sha256": "3d24b7854271d044279b1cae6fc57ff17ff1fdbc6097f11d898286e39c9a2b23"
+    },
+    "dataset_tables": [],
+    "demo_data": false,
+    "required_sections": [
+      "分析计划",
+      "数据概况",
+      "统计结果",
+      "图表",
+      "结论"
+    ],
+    "deliverables": [
+      "md",
+      "docx",
+      "pdf",
+      "html",
+      "xlsx"
+    ],
+    "confirmed_choices": {},
+    "constraints": [
+      "只解释给定统计结果中的数字，不得自行编造或改写数值。"
+    ],
+    "evidence_rules": [],
+    "tier": "light",
+    "strategy": "none",
+    "min_citations": 0,
+    "quality": {
+      "survey_min_citations": 20,
+      "research_min_citations": 3,
+      "max_citation_cluster": 5,
+      "max_evidence_quote_chars": 600,
+      "forbid_abstract_citations": true,
+      "recency_check": true,
+      "register_check": true,
+      "max_sentence_chars": 300,
+      "require_limitations": true,
+      "max_revisions": 2,
+      "adaptive_review": true,
+      "qa_claim_max_revisions": 2,
+      "qa_max_revisions": 2,
+      "extraction_max_revisions": 1,
+      "review_evidence_rounds": 1,
+      "fail_on_quality": false,
+      "min_evidence_findings": 3
+    },
+    "language": "zh",
+    "requirements_version": 1,
+    "requested_items": [
+      {
+        "id": "r-776684c5e51a68d3",
+        "kind": "comparison",
+        "label": "基线方法",
+        "source_quote": "同一组 12 个场景上，比较基线方法与改进方法的 PSNR 是否存在显著差异",
+        "origin": "request",
+        "choice_key": "",
+        "group": "",
+        "table_hint": "",
+        "table_only": false,
+        "exact_name": false
+      },
+      {
+        "id": "r-8461711facdec94c",
+        "kind": "question",
+        "label": "改进方法的 PSNR 是否存在显著差异",
+        "source_quote": "同一组 12 个场景上，比较基线方法与改进方法的 PSNR 是否存在显著差异",
+        "origin": "request",
+        "choice_key": "",
+        "group": "",
+        "table_hint": "",
+        "table_only": false,
+        "exact_name": false
+      },
+      {
+        "id": "r-f9aec0dea60645c8",
+        "kind": "overall",
+        "label": "整体内容目标",
+        "source_quote": "同一组 12 个场景上，比较基线方法与改进方法的 PSNR 是否存在显著差异；两列是同一场景上的配对测量（合成示例数据，仅用于流程测试）\nscene,baseline_psnr,proposed_psnr\ns01,34.12,35.01\ns02,33.87,34.62\ns03,35.40,36.11\ns04,32.95,33.80\ns05,34.60,35.22\ns06,33.10,34.05\ns07,35.85,36.40\ns08,34.02,34.97\ns09,33.66,34.18\ns10,34.90,35.83\ns11,32.70,33.41\ns12,35.15,35.90",
+        "origin": "request",
+        "choice_key": "",
+        "group": "",
+        "table_hint": "",
+        "table_only": false,
+        "exact_name": false
+      }
+    ],
+    "requested_input_hash": "c96827ab44b6fafc280b4133e2e15091cb067107e8989dd28dca5abb1156c576",
+    "request_instructions": "同一组 12 个场景上，比较基线方法与改进方法的 PSNR 是否存在显著差异；两列是同一场景上的配对测量（合成示例数据，仅用于流程测试）\nscene,baseline_psnr,proposed_psnr\ns01,34.12,35.01\ns02,33.87,34.62\ns03,35.40,36.11\ns04,32.95,33.80\ns05,34.60,35.22\ns06,33.10,34.05\ns07,35.85,36.40\ns08,34.02,34.97\ns09,33.66,34.18\ns10,34.90,35.83\ns11,32.70,33.41\ns12,35.15,35.90"
+  },
+  "workbench": {
+    "template": "dataAnalysis",
+    "extras": {
+      "figures": 2,
+      "prose_review": {
+        "version": 3,
+        "input_hash": "cf1c66ee60c35d79762f73571d1e04eb567c9b8c1dfd7f975623ea30dc034dbb",
+        "status": "fail",
+        "scope": "model_assessed_final_prose_support",
+        "reviewer": {
+          "model": "deepseek-v4.1-flash",
+          "prompt_sha256": "a0acde7ab782aebf1778bea8c5963aae9c4c4abb72869022f7c76892a41a4747",
+          "schema_version": 1,
+          "method": "model_judgement_over_verified_evidence"
+        },
+        "units": [
+          {
+            "id": "p-3535e31331c260b4a073-0",
+            "start_line": 1,
+            "end_line": 1,
+            "section": "分析计划",
+            "kind": "summary",
+            "citations": [
+              0
+            ]
+          },
+          {
+            "id": "p-1152fc595cf95bc2f584-0",
+            "start_line": 4,
+            "end_line": 4,
+            "section": "分析计划 / 分析设计与记录范围",
+            "kind": "summary",
+            "citations": [
+              0
+            ]
+          },
+          {
+            "id": "p-c74ecf3aeaac013e5dcd-0",
+            "start_line": 6,
+            "end_line": 6,
+            "section": "分析计划 / 分析设计与记录范围",
+            "kind": "summary",
+            "citations": [
+              0
+            ]
+          },
+          {
+            "id": "p-b9404a7b1d5335ea422b-0",
+            "start_line": 7,
+            "end_line": 7,
+            "section": "分析计划 / 分析设计与记录范围",
+            "kind": "summary",
+            "citations": [
+              0
+            ]
+          },
+          {
+            "id": "p-ad607f855c39e81c8be2-0",
+            "start_line": 8,
+            "end_line": 8,
+            "section": "分析计划 / 分析设计与记录范围",
+            "kind": "summary",
+            "citations": [
+              0
+            ]
+          },
+          {
+            "id": "p-7ba5686e49b9a05e1a86-0",
+            "start_line": 9,
+            "end_line": 9,
+            "section": "分析计划 / 分析设计与记录范围",
+            "kind": "summary",
+            "citations": [
+              0
+            ]
+          },
+          {
+            "id": "p-98dd153c90a5e0fd8c24-0",
+            "start_line": 10,
+            "end_line": 10,
+            "section": "分析计划 / 分析设计与记录范围",
+            "kind": "summary",
+            "citations": [
+              0
+            ]
+          },
+          {
+            "id": "p-dbaf2d6a5f35c4f76e5e-0",
+            "start_line": 11,
+            "end_line": 11,
+            "section": "分析计划 / 分析设计与记录范围",
+            "kind": "summary",
+            "citations": [
+              0
+            ]
+          },
+          {
+            "id": "p-08d3bca78de56aa5fc8f-0",
+            "start_line": 12,
+            "end_line": 12,
+            "section": "分析计划 / 分析设计与记录范围",
+            "kind": "summary",
+            "citations": [
+              0
+            ]
+          },
+          {
+            "id": "p-36097b561bf588e4a13a-0",
+            "start_line": 13,
+            "end_line": 13,
+            "section": "分析计划 / 分析设计与记录范围",
+            "kind": "summary",
+            "citations": [
+              0
+            ]
+          },
+          {
+            "id": "p-6705c3ec2b36c2c20593-0",
+            "start_line": 15,
+            "end_line": 15,
+            "section": "分析计划 / 分析设计与记录范围",
+            "kind": "summary",
+            "citations": [
+              0
+            ]
+          },
+          {
+            "id": "p-e149b2ff1ae7852a0001-0",
+            "start_line": 17,
+            "end_line": 17,
+            "section": "分析计划 / 分析设计与记录范围",
+            "kind": "summary",
+            "citations": [
+              0
+            ]
+          },
+          {
+            "id": "p-77a46223b7f5b11d70f6-0",
+            "start_line": 19,
+            "end_line": 19,
+            "section": "数据概况",
+            "kind": "summary",
+            "citations": [
+              0
+            ]
+          },
+          {
+            "id": "p-d08591c40df5ad9a264d-0",
+            "start_line": 21,
+            "end_line": 21,
+            "section": "数据概况",
+            "kind": "summary",
+            "citations": [
+              0
+            ]
+          },
+          {
+            "id": "p-26fbada4170a360a7ff3-0",
+            "start_line": 23,
+            "end_line": 23,
+            "section": "数据概况",
+            "kind": "summary",
+            "citations": [
+              0
+            ]
+          },
+          {
+            "id": "p-29eb1e102fd10f56d6df-0",
+            "start_line": 25,
+            "end_line": 25,
+            "section": "数据概况",
+            "kind": "summary",
+            "citations": [
+              0
+            ]
+          },
+          {
+            "id": "p-499c03ca8ef78ae55f2b-0",
+            "start_line": 27,
+            "end_line": 27,
+            "section": "数据概况 / 表 4 scene 列背景构成（标识列，仅作配对标识，不参与检验）",
+            "kind": "summary",
+            "citations": [
+              0
+            ]
+          },
+          {
+            "id": "p-5138a6d292746b9b229e-0",
+            "start_line": 29,
+            "end_line": 29,
+            "section": "数据概况 / 表 4 scene 列背景构成（标识列，仅作配对标识，不参与检验）",
+            "kind": "summary",
+            "citations": [
+              0
+            ]
+          },
+          {
+            "id": "p-80f38a12bf58e9740c56-0",
+            "start_line": 31,
+            "end_line": 31,
+            "section": "数据概况 / 表 4 scene 列背景构成（标识列，仅作配对标识，不参与检验）",
+            "kind": "summary",
+            "citations": [
+              0
+            ]
+          },
+          {
+            "id": "p-63a7a6b2e5fdb0bf9a45-0",
+            "start_line": 33,
+            "end_line": 33,
+            "section": "数据概况 / 表 4 scene 列背景构成（标识列，仅作配对标识，不参与检验）",
+            "kind": "summary",
+            "citations": [
+              0
+            ]
+          },
+          {
+            "id": "p-30daba62528d5082665d-0",
+            "start_line": 35,
+            "end_line": 35,
+            "section": "统计结果",
+            "kind": "summary",
+            "citations": [
+              0
+            ]
+          },
+          {
+            "id": "p-7cb5865d9fa98bbb85da-0",
+            "start_line": 37,
+            "end_line": 37,
+            "section": "统计结果",
+            "kind": "summary",
+            "citations": [
+              0
+            ]
+          },
+          {
+            "id": "p-c2406da256f500e4bd71-0",
+            "start_line": 39,
+            "end_line": 39,
+            "section": "统计结果 / 表 1 baseline_psnr 与 proposed_psnr 的描述统计（各变量 n=12，单位同输入测量值，缺失=0）",
+            "kind": "summary",
+            "citations": [
+              0
+            ]
+          },
+          {
+            "id": "p-1749503da16d36ce87c0-0",
+            "start_line": 41,
+            "end_line": 41,
+            "section": "统计结果 / 表 1 baseline_psnr 与 proposed_psnr 的描述统计（各变量 n=12，单位同输入测量值，缺失=0）",
+            "kind": "summary",
+            "citations": [
+              0
+            ]
+          },
+          {
+            "id": "p-c89132db9160f153248e-0",
+            "start_line": 43,
+            "end_line": 43,
+            "section": "统计结果 / 表 1 baseline_psnr 与 proposed_psnr 的描述统计（各变量 n=12，单位同输入测量值，缺失=0）",
+            "kind": "summary",
+            "citations": [
+              0
+            ]
+          },
+          {
+            "id": "p-17d4a5d989e18037c82f-0",
+            "start_line": 44,
+            "end_line": 44,
+            "section": "统计结果 / 表 1 baseline_psnr 与 proposed_psnr 的描述统计（各变量 n=12，单位同输入测量值，缺失=0）",
+            "kind": "summary",
+            "citations": [
+              0
+            ]
+          },
+          {
+            "id": "p-6babeb988030e1c94840-0",
+            "start_line": 46,
+            "end_line": 46,
+            "section": "统计结果 / 表 1 baseline_psnr 与 proposed_psnr 的描述统计（各变量 n=12，单位同输入测量值，缺失=0）",
+            "kind": "summary",
+            "citations": [
+              0
+            ]
+          },
+          {
+            "id": "p-f84af48df3d31acd7132-0",
+            "start_line": 48,
+            "end_line": 48,
+            "section": "统计结果 / 表 1 baseline_psnr 与 proposed_psnr 的描述统计（各变量 n=12，单位同输入测量值，缺失=0）",
+            "kind": "summary",
+            "citations": [
+              0
+            ]
+          },
+          {
+            "id": "p-5e0882c62f7ced1d4895-0",
+            "start_line": 50,
+            "end_line": 50,
+            "section": "统计结果 / 表 1 baseline_psnr 与 proposed_psnr 的描述统计（各变量 n=12，单位同输入测量值，缺失=0）",
+            "kind": "summary",
+            "citations": [
+              0
+            ]
+          },
+          {
+            "id": "p-b4a184abe4ceec8e55ec-0",
+            "start_line": 52,
+            "end_line": 52,
+            "section": "统计结果 / 表 1 baseline_psnr 与 proposed_psnr 的描述统计（各变量 n=12，单位同输入测量值，缺失=0）",
+            "kind": "summary",
+            "citations": [
+              0
+            ]
+          },
+          {
+            "id": "p-70d42052be6df148b6b4-0",
+            "start_line": 54,
+            "end_line": 56,
+            "section": "统计结果 / 表 1 baseline_psnr 与 proposed_psnr 的描述统计（各变量 n=12，单位同输入测量值，缺失=0）",
+            "kind": "summary",
+            "citations": [
+              0
+            ]
+          },
+          {
+            "id": "p-74609c1b2729cb145fc6-0",
+            "start_line": 58,
+            "end_line": 60,
+            "section": "统计结果 / 表 1 baseline_psnr 与 proposed_psnr 的描述统计（各变量 n=12，单位同输入测量值，缺失=0）",
+            "kind": "summary",
+            "citations": [
+              0
+            ]
+          },
+          {
+            "id": "p-8303d8a7c86481bab65e-0",
+            "start_line": 62,
+            "end_line": 62,
+            "section": "统计结果 / 表 1 baseline_psnr 与 proposed_psnr 的描述统计（各变量 n=12，单位同输入测量值，缺失=0）",
+            "kind": "summary",
+            "citations": [
+              0
+            ]
+          },
+          {
+            "id": "p-841c9e3bd63e29078318-0",
+            "start_line": 64,
+            "end_line": 64,
+            "section": "统计结果 / 表 2 proposed_psnr − baseline_psnr 同一行配对 t 检验（完整配对数=12，排除不完整配对=0，差值单位同输入测量值，缺失=0）",
+            "kind": "summary",
+            "citations": [
+              0
+            ]
+          },
+          {
+            "id": "p-0ab208d3cd8940c04523-0",
+            "start_line": 66,
+            "end_line": 66,
+            "section": "统计结果 / 表 2 proposed_psnr − baseline_psnr 同一行配对 t 检验（完整配对数=12，排除不完整配对=0，差值单位同输入测量值，缺失=0）",
+            "kind": "summary",
+            "citations": [
+              0
+            ]
+          },
+          {
+            "id": "p-85e415112e87b1526623-0",
+            "start_line": 68,
+            "end_line": 68,
+            "section": "统计结果 / 表 2 proposed_psnr − baseline_psnr 同一行配对 t 检验（完整配对数=12，排除不完整配对=0，差值单位同输入测量值，缺失=0）",
+            "kind": "summary",
+            "citations": [
+              0
+            ]
+          },
+          {
+            "id": "p-bf5b826bdc9d683df178-0",
+            "start_line": 70,
+            "end_line": 70,
+            "section": "统计结果 / 表 2 proposed_psnr − baseline_psnr 同一行配对 t 检验（完整配对数=12，排除不完整配对=0，差值单位同输入测量值，缺失=0）",
+            "kind": "summary",
+            "citations": [
+              0
+            ]
+          },
+          {
+            "id": "p-703ef136cf837bdb2056-0",
+            "start_line": 72,
+            "end_line": 72,
+            "section": "统计结果 / 表 2 proposed_psnr − baseline_psnr 同一行配对 t 检验（完整配对数=12，排除不完整配对=0，差值单位同输入测量值，缺失=0）",
+            "kind": "summary",
+            "citations": [
+              0
+            ]
+          },
+          {
+            "id": "p-155076dc3cff281c7ccb-0",
+            "start_line": 74,
+            "end_line": 74,
+            "section": "统计结果 / 表 3 baseline_psnr 与 proposed_psnr 的 Pearson 相关（按两两成对删除缺失值，有效 n=12，r 无量纲，缺失=0）",
+            "kind": "summary",
+            "citations": [
+              0
+            ]
+          },
+          {
+            "id": "p-d7795acc2862335f4946-0",
+            "start_line": 76,
+            "end_line": 76,
+            "section": "统计结果 / 表 3 baseline_psnr 与 proposed_psnr 的 Pearson 相关（按两两成对删除缺失值，有效 n=12，r 无量纲，缺失=0）",
+            "kind": "summary",
+            "citations": [
+              0
+            ]
+          },
+          {
+            "id": "p-7d2c1411d0229331d851-0",
+            "start_line": 78,
+            "end_line": 78,
+            "section": "统计结果 / 表 3 baseline_psnr 与 proposed_psnr 的 Pearson 相关（按两两成对删除缺失值，有效 n=12，r 无量纲，缺失=0）",
+            "kind": "summary",
+            "citations": [
+              0
+            ]
+          },
+          {
+            "id": "p-3d202e1dda9275c791c5-0",
+            "start_line": 80,
+            "end_line": 80,
+            "section": "统计结果 / 表 3 baseline_psnr 与 proposed_psnr 的 Pearson 相关（按两两成对删除缺失值，有效 n=12，r 无量纲，缺失=0）",
+            "kind": "summary",
+            "citations": [
+              0
+            ]
+          },
+          {
+            "id": "p-abbaab39d11ebdb2f937-0",
+            "start_line": 82,
+            "end_line": 82,
+            "section": "图表",
+            "kind": "summary",
+            "citations": [
+              0
+            ]
+          },
+          {
+            "id": "p-756fc89791b2aec4a42b-0",
+            "start_line": 84,
+            "end_line": 84,
+            "section": "图表",
+            "kind": "summary",
+            "citations": [
+              0
+            ]
+          },
+          {
+            "id": "p-2a43ec217bebeddc96c1-0",
+            "start_line": 86,
+            "end_line": 86,
+            "section": "图表",
+            "kind": "summary",
+            "citations": [
+              0
+            ]
+          },
+          {
+            "id": "p-f63a4d196e906c9540c6-0",
+            "start_line": 88,
+            "end_line": 88,
+            "section": "图表",
+            "kind": "summary",
+            "citations": [
+              0
+            ]
+          },
+          {
+            "id": "p-ec75500887c6c5bb5dff-0",
+            "start_line": 90,
+            "end_line": 90,
+            "section": "结论",
+            "kind": "summary",
+            "citations": [
+              0
+            ]
+          },
+          {
+            "id": "p-2a3f54f09f9e0017922d-0",
+            "start_line": 92,
+            "end_line": 92,
+            "section": "结论",
+            "kind": "summary",
+            "citations": [
+              0
+            ]
+          },
+          {
+            "id": "p-7b86f4cb54aa8c63554e-0",
+            "start_line": 94,
+            "end_line": 94,
+            "section": "结论",
+            "kind": "summary",
+            "citations": [
+              0
+            ]
+          },
+          {
+            "id": "p-d9a7701bea1f7521b205-0",
+            "start_line": 96,
+            "end_line": 96,
+            "section": "结论",
+            "kind": "summary",
+            "citations": [
+              0
+            ]
+          },
+          {
+            "id": "p-8cc69bfa84a515ed000f-0",
+            "start_line": 98,
+            "end_line": 98,
+            "section": "结论",
+            "kind": "summary",
+            "citations": [
+              0
+            ]
+          }
+        ],
+        "decisions": [
+          {
+            "unit_id": "p-3535e31331c260b4a073-0",
+            "verdict": "non_factual",
+            "evidence_ids": [],
+            "reason": "章节标题，不含事实断言。",
+            "fulltext_review": null,
+            "formula_review": null,
+            "alignment_review": null
+          },
+          {
+            "unit_id": "p-1152fc595cf95bc2f584-0",
+            "verdict": "non_factual",
+            "evidence_ids": [],
+            "reason": "小节标题，不含事实断言。",
+            "fulltext_review": null,
+            "formula_review": null,
+            "alignment_review": null
+          },
+          {
+            "unit_id": "p-c74ecf3aeaac013e5dcd-0",
+            "verdict": "supported",
+            "evidence_ids": [
+              "487c8e8a6d43661b0f6d521745963398e5cded0610352f3473c31c4a64c5e6f8"
+            ],
+            "reason": "证据原文明确记载设计为同一行、同一对象的两列配对测量。",
+            "fulltext_review": null,
+            "formula_review": null,
+            "alignment_review": null
+          },
+          {
+            "unit_id": "p-b9404a7b1d5335ea422b-0",
+            "verdict": "supported",
+            "evidence_ids": [
+              "487c8e8a6d43661b0f6d521745963398e5cded0610352f3473c31c4a64c5e6f8"
+            ],
+            "reason": "证据原文明确记载观测对象标识列为scene，且未把整表行数认定为独立对象数。",
+            "fulltext_review": null,
+            "formula_review": null,
+            "alignment_review": null
+          },
+          {
+            "unit_id": "p-ad607f855c39e81c8be2-0",
+            "verdict": "supported",
+            "evidence_ids": [
+              "487c8e8a6d43661b0f6d521745963398e5cded0610352f3473c31c4a64c5e6f8"
+            ],
+            "reason": "证据原文明确记载测量列为baseline_psnr、proposed_psnr，比较分组为无。",
+            "fulltext_review": null,
+            "formula_review": null,
+            "alignment_review": null
+          },
+          {
+            "unit_id": "p-7ba5686e49b9a05e1a86-0",
+            "verdict": "supported",
+            "evidence_ids": [
+              "487c8e8a6d43661b0f6d521745963398e5cded0610352f3473c31c4a64c5e6f8"
+            ],
+            "reason": "证据原文明确记载scene仅说明背景，本轮未分析的列为无。",
+            "fulltext_review": null,
+            "formula_review": null,
+            "alignment_review": null
+          },
+          {
+            "unit_id": "p-98dd153c90a5e0fd8c24-0",
+            "verdict": "supported",
+            "evidence_ids": [
+              "487c8e8a6d43661b0f6d521745963398e5cded0610352f3473c31c4a64c5e6f8"
+            ],
+            "reason": "证据原文明确记载缺失处理方式，并说明不同统计项有效记录可能不同。",
+            "fulltext_review": null,
+            "formula_review": null,
+            "alignment_review": null
+          },
+          {
+            "unit_id": "p-dbaf2d6a5f35c4f76e5e-0",
+            "verdict": "supported",
+            "evidence_ids": [
+              "487c8e8a6d43661b0f6d521745963398e5cded0610352f3473c31c4a64c5e6f8"
+            ],
+            "reason": "证据原文明确记载极端值处理方式及原始输入记录保持不变。",
+            "fulltext_review": null,
+            "formula_review": null,
+            "alignment_review": null
+          },
+          {
+            "unit_id": "p-08d3bca78de56aa5fc8f-0",
+            "verdict": "supported",
+            "evidence_ids": [
+              "487c8e8a6d43661b0f6d521745963398e5cded0610352f3473c31c4a64c5e6f8"
+            ],
+            "reason": "证据原文明确列出可用于逐项复核的工作簿栏目。",
+            "fulltext_review": null,
+            "formula_review": null,
+            "alignment_review": null
+          },
+          {
+            "unit_id": "p-36097b561bf588e4a13a-0",
+            "verdict": "supported",
+            "evidence_ids": [
+              "487c8e8a6d43661b0f6d521745963398e5cded0610352f3473c31c4a64c5e6f8"
+            ],
+            "reason": "证据原文明确记载配对差值方向及缺少任一测量的记录不进入配对检验。",
+            "fulltext_review": null,
+            "formula_review": null,
+            "alignment_review": null
+          },
+          {
+            "unit_id": "p-6705c3ec2b36c2c20593-0",
+            "verdict": "supported",
+            "evidence_ids": [
+              "487c8e8a6d43661b0f6d521745963398e5cded0610352f3473c31c4a64c5e6f8"
+            ],
+            "reason": "台账明确两列为同一行/同一对象的配对测量，并采用配对t检验，支持配对设计而非独立两样本比较。",
+            "fulltext_review": null,
+            "formula_review": null,
+            "alignment_review": null
+          },
+          {
+            "unit_id": "p-e149b2ff1ae7852a0001-0",
+            "verdict": "supported",
+            "evidence_ids": [
+              "487c8e8a6d43661b0f6d521745963398e5cded0610352f3473c31c4a64c5e6f8"
+            ],
+            "reason": "所述描述统计、配对t检验、Shapiro-Wilk、Pearson相关、未做多重比较校正及极端值保留等均与台账记录一致。",
+            "fulltext_review": null,
+            "formula_review": null,
+            "alignment_review": null
+          },
+          {
+            "unit_id": "p-77a46223b7f5b11d70f6-0",
+            "verdict": "non_factual",
+            "evidence_ids": [],
+            "reason": "章节标题，不含事实断言。",
+            "fulltext_review": null,
+            "formula_review": null,
+            "alignment_review": null
+          },
+          {
+            "unit_id": "p-d08591c40df5ad9a264d-0",
+            "verdict": "supported",
+            "evidence_ids": [
+              "487c8e8a6d43661b0f6d521745963398e5cded0610352f3473c31c4a64c5e6f8"
+            ],
+            "reason": "12行3列、列名、数值变量、分类变量为无及缺失值为无均逐项对应台账。",
+            "fulltext_review": null,
+            "formula_review": null,
+            "alignment_review": null
+          },
+          {
+            "unit_id": "p-26fbada4170a360a7ff3-0",
+            "verdict": "supported",
+            "evidence_ids": [
+              "487c8e8a6d43661b0f6d521745963398e5cded0610352f3473c31c4a64c5e6f8"
+            ],
+            "reason": "scene的n=12、缺失=0、不同取值数=12以及仅作背景/配对标识的说明均取自台账。",
+            "fulltext_review": null,
+            "formula_review": null,
+            "alignment_review": null
+          },
+          {
+            "unit_id": "p-29eb1e102fd10f56d6df-0",
+            "verdict": "supported",
+            "evidence_ids": [
+              "487c8e8a6d43661b0f6d521745963398e5cded0610352f3473c31c4a64c5e6f8"
+            ],
+            "reason": "各统计项的样本量口径分别对应台账中的描述统计、配对t检验和Pearson相关记录，未混用。",
+            "fulltext_review": null,
+            "formula_review": null,
+            "alignment_review": null
+          },
+          {
+            "unit_id": "p-499c03ca8ef78ae55f2b-0",
+            "verdict": "supported",
+            "evidence_ids": [
+              "487c8e8a6d43661b0f6d521745963398e5cded0610352f3473c31c4a64c5e6f8"
+            ],
+            "reason": "表题中scene仅作配对标识、不参与检验的表述与台账一致。",
+            "fulltext_review": null,
+            "formula_review": null,
+            "alignment_review": null
+          },
+          {
+            "unit_id": "p-5138a6d292746b9b229e-0",
+            "verdict": "non_factual",
+            "evidence_ids": [],
+            "reason": "该行只是表头字段名，属于报告自身编排，不含来源事实断言。",
+            "fulltext_review": null,
+            "formula_review": null,
+            "alignment_review": null
+          },
+          {
+            "unit_id": "p-80f38a12bf58e9740c56-0",
+            "verdict": "supported",
+            "evidence_ids": [
+              "487c8e8a6d43661b0f6d521745963398e5cded0610352f3473c31c4a64c5e6f8"
+            ],
+            "reason": "数据行中scene的样本量12、缺失0、不同取值数12均与台账一致。",
+            "fulltext_review": null,
+            "formula_review": null,
+            "alignment_review": null
+          },
+          {
+            "unit_id": "p-63a7a6b2e5fdb0bf9a45-0",
+            "verdict": "non_factual",
+            "evidence_ids": [],
+            "reason": "表注说明数值来源与空栏表示方式，属报告编排说明，未提出需外部证据支持的事实结论。",
+            "fulltext_review": null,
+            "formula_review": null,
+            "alignment_review": null
+          },
+          {
+            "unit_id": "p-30daba62528d5082665d-0",
+            "verdict": "non_factual",
+            "evidence_ids": [],
+            "reason": "章节标题，不含事实断言。",
+            "fulltext_review": null,
+            "formula_review": null,
+            "alignment_review": null
+          },
+          {
+            "unit_id": "p-7cb5865d9fa98bbb85da-0",
+            "verdict": "supported",
+            "evidence_ids": [
+              "487c8e8a6d43661b0f6d521745963398e5cded0610352f3473c31c4a64c5e6f8"
+            ],
+            "reason": "两列的全部描述统计数值与台账一致，且对均值/中位数接近不作过度推断。",
+            "fulltext_review": null,
+            "formula_review": null,
+            "alignment_review": null
+          },
+          {
+            "unit_id": "p-c2406da256f500e4bd71-0",
+            "verdict": "supported",
+            "evidence_ids": [
+              "487c8e8a6d43661b0f6d521745963398e5cded0610352f3473c31c4a64c5e6f8"
+            ],
+            "reason": "表号属报告编排，其中各变量n=12、缺失=0及单位说明与台账一致。",
+            "fulltext_review": null,
+            "formula_review": null,
+            "alignment_review": null
+          },
+          {
+            "unit_id": "p-1749503da16d36ce87c0-0",
+            "verdict": "non_factual",
+            "evidence_ids": [],
+            "reason": "仅为报告表格字段排列，不含事实断言。",
+            "fulltext_review": null,
+            "formula_review": null,
+            "alignment_review": null
+          },
+          {
+            "unit_id": "p-c89132db9160f153248e-0",
+            "verdict": "supported",
+            "evidence_ids": [
+              "487c8e8a6d43661b0f6d521745963398e5cded0610352f3473c31c4a64c5e6f8"
+            ],
+            "reason": "baseline_psnr的样本量、均值、标准差、中位数、最小值、最大值均与台账一致。",
+            "fulltext_review": null,
+            "formula_review": null,
+            "alignment_review": null
+          },
+          {
+            "unit_id": "p-17d4a5d989e18037c82f-0",
+            "verdict": "supported",
+            "evidence_ids": [
+              "487c8e8a6d43661b0f6d521745963398e5cded0610352f3473c31c4a64c5e6f8"
+            ],
+            "reason": "proposed_psnr的样本量、均值、标准差、中位数、最小值、最大值均与台账一致。",
+            "fulltext_review": null,
+            "formula_review": null,
+            "alignment_review": null
+          },
+          {
+            "unit_id": "p-6babeb988030e1c94840-0",
+            "verdict": "non_factual",
+            "evidence_ids": [],
+            "reason": "表注说明数值出处及未报告项的表示方式，属报告编排说明。",
+            "fulltext_review": null,
+            "formula_review": null,
+            "alignment_review": null
+          },
+          {
+            "unit_id": "p-f84af48df3d31acd7132-0",
+            "verdict": "supported",
+            "evidence_ids": [
+              "487c8e8a6d43661b0f6d521745963398e5cded0610352f3473c31c4a64c5e6f8"
+            ],
+            "reason": "配对t检验的差值方向、统计量、p值、完整配对数、平均差、差值标准差、自由度及95%置信区间均逐项对应台账。",
+            "fulltext_review": null,
+            "formula_review": null,
+            "alignment_review": null
+          },
+          {
+            "unit_id": "p-5e0882c62f7ced1d4895-0",
+            "verdict": "supported",
+            "evidence_ids": [
+              "487c8e8a6d43661b0f6d521745963398e5cded0610352f3473c31c4a64c5e6f8"
+            ],
+            "reason": "三个标准差数值及其不同含义有台账依据，量级比较属于基于给定数值的谨慎解读，并已声明不是检验结论。",
+            "fulltext_review": null,
+            "formula_review": null,
+            "alignment_review": null
+          },
+          {
+            "unit_id": "p-b4a184abe4ceec8e55ec-0",
+            "verdict": "non_factual",
+            "evidence_ids": [],
+            "reason": "该句只是引出后续公式的编排性过渡语，不含需要证据核验的事实结论。",
+            "fulltext_review": null,
+            "formula_review": null,
+            "alignment_review": null
+          },
+          {
+            "unit_id": "p-70d42052be6df148b6b4-0",
+            "verdict": "supported",
+            "evidence_ids": [
+              "487c8e8a6d43661b0f6d521745963398e5cded0610352f3473c31c4a64c5e6f8"
+            ],
+            "reason": "公式中的平均差0.765、差值标准差0.1514、自由度11和t值17.4981均与台账一致。",
+            "fulltext_review": null,
+            "formula_review": null,
+            "alignment_review": null
+          },
+          {
+            "unit_id": "p-74609c1b2729cb145fc6-0",
+            "verdict": "supported",
+            "evidence_ids": [
+              "487c8e8a6d43661b0f6d521745963398e5cded0610352f3473c31c4a64c5e6f8"
+            ],
+            "reason": "置信区间[0.6688,0.8612]及其差值方向与台账一致。",
+            "fulltext_review": null,
+            "formula_review": null,
+            "alignment_review": null
+          },
+          {
+            "unit_id": "p-8303d8a7c86481bab65e-0",
+            "verdict": "supported",
+            "evidence_ids": [
+              "487c8e8a6d43661b0f6d521745963398e5cded0610352f3473c31c4a64c5e6f8"
+            ],
+            "reason": "Shapiro-Wilk统计量、p值、n=12、未拒绝前提以及独立性不能由正态性检验确认，均与台账一致。",
+            "fulltext_review": null,
+            "formula_review": null,
+            "alignment_review": null
+          },
+          {
+            "unit_id": "p-841c9e3bd63e29078318-0",
+            "verdict": "supported",
+            "evidence_ids": [
+              "487c8e8a6d43661b0f6d521745963398e5cded0610352f3473c31c4a64c5e6f8"
+            ],
+            "reason": "表题所列配对方向、配对 t 检验、完整配对数 12、排除 0 和缺失 0 均与统计台账一致。",
+            "fulltext_review": null,
+            "formula_review": null,
+            "alignment_review": null
+          },
+          {
+            "unit_id": "p-0ab208d3cd8940c04523-0",
+            "verdict": "non_factual",
+            "evidence_ids": [],
+            "reason": "该单元仅为表头字段，不含需要来源证据支持的事实断言。",
+            "fulltext_review": null,
+            "formula_review": null,
+            "alignment_review": null
+          },
+          {
+            "unit_id": "p-85e415112e87b1526623-0",
+            "verdict": "supported",
+            "evidence_ids": [
+              "487c8e8a6d43661b0f6d521745963398e5cded0610352f3473c31c4a64c5e6f8"
+            ],
+            "reason": "数据行中的配对方法、样本量、统计量、p 值、自由度、平均差、差值标准差及置信区间均逐项见于统计台账。",
+            "fulltext_review": null,
+            "formula_review": null,
+            "alignment_review": null
+          },
+          {
+            "unit_id": "p-bf5b826bdc9d683df178-0",
+            "verdict": "non_factual",
+            "evidence_ids": [],
+            "reason": "该表注说明数值来源及未报告项的表示方式，属于报告编排说明；引用的台账范围也属实。",
+            "fulltext_review": null,
+            "formula_review": null,
+            "alignment_review": null
+          },
+          {
+            "unit_id": "p-703ef136cf837bdb2056-0",
+            "verdict": "supported",
+            "evidence_ids": [
+              "487c8e8a6d43661b0f6d521745963398e5cded0610352f3473c31c4a64c5e6f8"
+            ],
+            "reason": "Pearson r、p 值、有效 n=12 及相关系数不替代配对差异检验等表述与台账和统计边界一致。",
+            "fulltext_review": null,
+            "formula_review": null,
+            "alignment_review": null
+          },
+          {
+            "unit_id": "p-155076dc3cff281c7ccb-0",
+            "verdict": "supported",
+            "evidence_ids": [
+              "487c8e8a6d43661b0f6d521745963398e5cded0610352f3473c31c4a64c5e6f8"
+            ],
+            "reason": "相关表题所述两两成对删除缺失值、有效 n=12、r 无量纲和缺失 0 均与台账相关性条目一致。",
+            "fulltext_review": null,
+            "formula_review": null,
+            "alignment_review": null
+          },
+          {
+            "unit_id": "p-d7795acc2862335f4946-0",
+            "verdict": "non_factual",
+            "evidence_ids": [],
+            "reason": "该单元仅为表头字段，不含需要来源证据支持的事实断言。",
+            "fulltext_review": null,
+            "formula_review": null,
+            "alignment_review": null
+          },
+          {
+            "unit_id": "p-7d2c1411d0229331d851-0",
+            "verdict": "supported",
+            "evidence_ids": [
+              "487c8e8a6d43661b0f6d521745963398e5cded0610352f3473c31c4a64c5e6f8"
+            ],
+            "reason": "Pearson 相关 r=0.9889、p=1.2801014e-09、样本量 12 及未校正均见台账。",
+            "fulltext_review": null,
+            "formula_review": null,
+            "alignment_review": null
+          },
+          {
+            "unit_id": "p-3d202e1dda9275c791c5-0",
+            "verdict": "non_factual",
+            "evidence_ids": [],
+            "reason": "该表注说明数值来源及未报告项的表示方式，属于报告编排说明；引用的台账范围也属实。",
+            "fulltext_review": null,
+            "formula_review": null,
+            "alignment_review": null
+          },
+          {
+            "unit_id": "p-abbaab39d11ebdb2f937-0",
+            "verdict": "non_factual",
+            "evidence_ids": [],
+            "reason": "仅为章节标题，不含事实断言。",
+            "fulltext_review": null,
+            "formula_review": null,
+            "alignment_review": null
+          },
+          {
+            "unit_id": "p-756fc89791b2aec4a42b-0",
+            "verdict": "supported",
+            "evidence_ids": [
+              "487c8e8a6d43661b0f6d521745963398e5cded0610352f3473c31c4a64c5e6f8"
+            ],
+            "reason": "图 1 的配对方式、完整配对数 12、差值方向、配对 t 检验 p 值及纵轴说明均与台账图表条目一致。",
+            "fulltext_review": null,
+            "formula_review": null,
+            "alignment_review": null
+          },
+          {
+            "unit_id": "p-2a43ec217bebeddc96c1-0",
+            "verdict": "supported",
+            "evidence_ids": [
+              "487c8e8a6d43661b0f6d521745963398e5cded0610352f3473c31c4a64c5e6f8"
+            ],
+            "reason": "图 2 的 Pearson r、两两成对删除缺失值、有效 n=12 及无量纲说明均见台账相关性条目。",
+            "fulltext_review": null,
+            "formula_review": null,
+            "alignment_review": null
+          },
+          {
+            "unit_id": "p-f63a4d196e906c9540c6-0",
+            "verdict": "supported",
+            "evidence_ids": [
+              "487c8e8a6d43661b0f6d521745963398e5cded0610352f3473c31c4a64c5e6f8"
+            ],
+            "reason": "scene 仅作配对标识、未将 12 个场景视为独立组别及推断依据表 2、表 3 的说法与台账设计和图表口径一致。",
+            "fulltext_review": null,
+            "formula_review": null,
+            "alignment_review": null
+          },
+          {
+            "unit_id": "p-ec75500887c6c5bb5dff-0",
+            "verdict": "non_factual",
+            "evidence_ids": [],
+            "reason": "仅为章节标题，不含事实断言。",
+            "fulltext_review": null,
+            "formula_review": null,
+            "alignment_review": null
+          },
+          {
+            "unit_id": "p-2a3f54f09f9e0017922d-0",
+            "verdict": "supported",
+            "evidence_ids": [
+              "487c8e8a6d43661b0f6d521745963398e5cded0610352f3473c31c4a64c5e6f8"
+            ],
+            "reason": "平均差、差值标准差、自由度、t 值、p 值及 95% 置信区间均与台账一致，且结论限定在本样本 12 个场景内。",
+            "fulltext_review": null,
+            "formula_review": null,
+            "alignment_review": null
+          },
+          {
+            "unit_id": "p-7b86f4cb54aa8c63554e-0",
+            "verdict": "supported",
+            "evidence_ids": [
+              "487c8e8a6d43661b0f6d521745963398e5cded0610352f3473c31c4a64c5e6f8"
+            ],
+            "reason": "相关系数、p 值、n=12 及线性关联与配对差异检验需分别报告等表述与台账和统计量含义一致。",
+            "fulltext_review": null,
+            "formula_review": null,
+            "alignment_review": null
+          },
+          {
+            "unit_id": "p-d9a7701bea1f7521b205-0",
+            "verdict": "supported",
+            "evidence_ids": [
+              "487c8e8a6d43661b0f6d521745963398e5cded0610352f3473c31c4a64c5e6f8"
+            ],
+            "reason": "合成示例数据声明、Shapiro-Wilk p 值、独立性不能由统计检验确认、多重比较未校正及未执行排序一致性/分层分析均与台账一致。",
+            "fulltext_review": null,
+            "formula_review": null,
+            "alignment_review": null
+          },
+          {
+            "unit_id": "p-8cc69bfa84a515ed000f-0",
+            "verdict": "non_factual",
+            "evidence_ids": [],
+            "reason": "该单元为后续复核与扩展分析的流程建议，不预设已验证结论，属于建议性表述。",
+            "fulltext_review": null,
+            "formula_review": null,
+            "alignment_review": null
+          }
+        ],
+        "issues": [
+          "第 48 行：mean_difference 的数值表述无法明确绑定，请写清变量、分组与统计量",
+          "第 48 行：ci 的数值表述无法明确绑定，请写清变量、分组与统计量",
+          "第 50 行：std 的数值表述无法明确绑定，请写清变量、分组与统计量",
+          "第 55 行：df 的数值表述无法明确绑定，请写清变量、分组与统计量",
+          "第 59 行：mean_difference=95 与所述变量/分组的台账不符（proposed_psnr − baseline_psnr/总体/mean_difference=0.765）",
+          "第 86 行：n=12 缺少对应范围的统计台账",
+          "第 92 行：ci 的数值表述无法明确绑定，请写清变量、分组与统计量",
+          "第 98 行：mean_difference=95 与所述变量/分组的台账不符（proposed_psnr − baseline_psnr/总体/mean_difference=0.765）"
+        ],
+        "can_revise": true,
+        "require_corroboration": false,
+        "uncited_sections": [],
+        "protocol_repairs": [],
+        "statistics_bindings": {
+          "claims": [
+            {
+              "line": 23,
+              "statistic": "n",
+              "value": "12",
+              "variables": [
+                "scene"
+              ],
+              "groups": [],
+              "fact_ids": [
+                "986ec031c7f09d930de59d1e"
+              ],
+              "scope": "composition",
+              "unit": ""
+            },
+            {
+              "line": 25,
+              "statistic": "n",
+              "value": "12",
+              "variables": [
+                "baseline_psnr"
+              ],
+              "groups": [],
+              "fact_ids": [
+                "03a410e8dce2073c34e09933"
+              ],
+              "scope": "variable",
+              "unit": ""
+            },
+            {
+              "line": 25,
+              "statistic": "n",
+              "value": "12",
+              "variables": [
+                "proposed_psnr"
+              ],
+              "groups": [],
+              "fact_ids": [
+                "d808becffb2569e771c6cd2d"
+              ],
+              "scope": "variable",
+              "unit": ""
+            },
+            {
+              "line": 25,
+              "statistic": "n_pairs",
+              "value": "12",
+              "variables": [
+                "proposed_psnr",
+                "baseline_psnr"
+              ],
+              "groups": [],
+              "fact_ids": [
+                "b93d1a2d416a9f8e1b2b66fc"
+              ],
+              "scope": "comparison",
+              "unit": ""
+            },
+            {
+              "line": 25,
+              "statistic": "excluded_pairs",
+              "value": "0",
+              "variables": [
+                "proposed_psnr",
+                "baseline_psnr"
+              ],
+              "groups": [],
+              "fact_ids": [
+                "9844867b80145e85db8c5732"
+              ],
+              "scope": "comparison",
+              "unit": ""
+            },
+            {
+              "line": 25,
+              "statistic": "df",
+              "value": "11",
+              "variables": [
+                "proposed_psnr",
+                "baseline_psnr"
+              ],
+              "groups": [],
+              "fact_ids": [
+                "537e5222687717e69ef99c59"
+              ],
+              "scope": "comparison",
+              "unit": ""
+            },
+            {
+              "line": 25,
+              "statistic": "n",
+              "value": "12",
+              "variables": [
+                "proposed_psnr",
+                "baseline_psnr"
+              ],
+              "groups": [],
+              "fact_ids": [
+                "afbff097057c4f9ee8c0af00"
+              ],
+              "scope": "correlation",
+              "unit": ""
+            },
+            {
+              "line": 37,
+              "statistic": "n",
+              "value": "12",
+              "variables": [
+                "baseline_psnr"
+              ],
+              "groups": [],
+              "fact_ids": [
+                "03a410e8dce2073c34e09933"
+              ],
+              "scope": "variable",
+              "unit": ""
+            },
+            {
+              "line": 37,
+              "statistic": "mean",
+              "value": "34.1933",
+              "variables": [
+                "baseline_psnr"
+              ],
+              "groups": [],
+              "fact_ids": [
+                "2379da7f375331ebd6e73a41"
+              ],
+              "scope": "variable",
+              "unit": ""
+            },
+            {
+              "line": 37,
+              "statistic": "std",
+              "value": "1.008",
+              "variables": [
+                "baseline_psnr"
+              ],
+              "groups": [],
+              "fact_ids": [
+                "3e9651bbfb6c597fcf99f65a"
+              ],
+              "scope": "variable",
+              "unit": ""
+            },
+            {
+              "line": 37,
+              "statistic": "median",
+              "value": "34.07",
+              "variables": [
+                "baseline_psnr"
+              ],
+              "groups": [],
+              "fact_ids": [
+                "cc00a596a1661c03dd389dcf"
+              ],
+              "scope": "variable",
+              "unit": ""
+            },
+            {
+              "line": 37,
+              "statistic": "min",
+              "value": "32.7",
+              "variables": [
+                "baseline_psnr"
+              ],
+              "groups": [],
+              "fact_ids": [
+                "331f07360e436f3f46645464"
+              ],
+              "scope": "variable",
+              "unit": ""
+            },
+            {
+              "line": 37,
+              "statistic": "max",
+              "value": "35.85",
+              "variables": [
+                "baseline_psnr"
+              ],
+              "groups": [],
+              "fact_ids": [
+                "9e5dbcb9867c083628cb8f76"
+              ],
+              "scope": "variable",
+              "unit": ""
+            },
+            {
+              "line": 37,
+              "statistic": "n",
+              "value": "12",
+              "variables": [
+                "proposed_psnr"
+              ],
+              "groups": [],
+              "fact_ids": [
+                "d808becffb2569e771c6cd2d"
+              ],
+              "scope": "variable",
+              "unit": ""
+            },
+            {
+              "line": 37,
+              "statistic": "mean",
+              "value": "34.9583",
+              "variables": [
+                "proposed_psnr"
+              ],
+              "groups": [],
+              "fact_ids": [
+                "b3d708547cc4af6c1641d2a9"
+              ],
+              "scope": "variable",
+              "unit": ""
+            },
+            {
+              "line": 37,
+              "statistic": "std",
+              "value": "0.9727",
+              "variables": [
+                "proposed_psnr"
+              ],
+              "groups": [],
+              "fact_ids": [
+                "cdc0863b9cbef37bbf91a1fa"
+              ],
+              "scope": "variable",
+              "unit": ""
+            },
+            {
+              "line": 37,
+              "statistic": "median",
+              "value": "34.99",
+              "variables": [
+                "proposed_psnr"
+              ],
+              "groups": [],
+              "fact_ids": [
+                "92ce51357c7dcfbb5aba9cca"
+              ],
+              "scope": "variable",
+              "unit": ""
+            },
+            {
+              "line": 37,
+              "statistic": "min",
+              "value": "33.41",
+              "variables": [
+                "proposed_psnr"
+              ],
+              "groups": [],
+              "fact_ids": [
+                "1baddd3e8dca9b554511a8c5"
+              ],
+              "scope": "variable",
+              "unit": ""
+            },
+            {
+              "line": 37,
+              "statistic": "max",
+              "value": "36.4",
+              "variables": [
+                "proposed_psnr"
+              ],
+              "groups": [],
+              "fact_ids": [
+                "88a52cec0f7e258d8e305684"
+              ],
+              "scope": "variable",
+              "unit": ""
+            },
+            {
+              "line": 48,
+              "statistic": "statistic",
+              "value": "17.4981",
+              "variables": [
+                "proposed_psnr",
+                "baseline_psnr"
+              ],
+              "groups": [],
+              "fact_ids": [
+                "b0999fa690aa9b5a2a0c2661"
+              ],
+              "scope": "comparison",
+              "unit": ""
+            },
+            {
+              "line": 48,
+              "statistic": "p_value",
+              "value": "2.2300848e-09",
+              "variables": [
+                "proposed_psnr",
+                "baseline_psnr"
+              ],
+              "groups": [],
+              "fact_ids": [
+                "e3b34063b8cafc345f8cbc99"
+              ],
+              "scope": "comparison",
+              "unit": ""
+            },
+            {
+              "line": 48,
+              "statistic": "n_pairs",
+              "value": "12",
+              "variables": [
+                "proposed_psnr",
+                "baseline_psnr"
+              ],
+              "groups": [],
+              "fact_ids": [
+                "b93d1a2d416a9f8e1b2b66fc"
+              ],
+              "scope": "comparison",
+              "unit": ""
+            },
+            {
+              "line": 48,
+              "statistic": "excluded_pairs",
+              "value": "0",
+              "variables": [
+                "proposed_psnr",
+                "baseline_psnr"
+              ],
+              "groups": [],
+              "fact_ids": [
+                "9844867b80145e85db8c5732"
+              ],
+              "scope": "comparison",
+              "unit": ""
+            },
+            {
+              "line": 48,
+              "statistic": "mean_difference",
+              "value": "0.765",
+              "variables": [
+                "proposed_psnr",
+                "baseline_psnr"
+              ],
+              "groups": [],
+              "fact_ids": [
+                "3089fc56798d06a9a5146a7f"
+              ],
+              "scope": "comparison",
+              "unit": ""
+            },
+            {
+              "line": 48,
+              "statistic": "difference_std",
+              "value": "0.1514",
+              "variables": [
+                "proposed_psnr",
+                "baseline_psnr"
+              ],
+              "groups": [],
+              "fact_ids": [
+                "c47b8b322b077887565f9a4e"
+              ],
+              "scope": "comparison",
+              "unit": ""
+            },
+            {
+              "line": 48,
+              "statistic": "df",
+              "value": "11",
+              "variables": [
+                "proposed_psnr",
+                "baseline_psnr"
+              ],
+              "groups": [],
+              "fact_ids": [
+                "537e5222687717e69ef99c59"
+              ],
+              "scope": "comparison",
+              "unit": ""
+            },
+            {
+              "line": 48,
+              "statistic": "ci_level",
+              "value": "95",
+              "variables": [
+                "baseline_psnr",
+                "proposed_psnr"
+              ],
+              "groups": [],
+              "fact_ids": [
+                "2ea449c1b235f5f014bbe284"
+              ],
+              "scope": "comparison",
+              "unit": ""
+            },
+            {
+              "line": 48,
+              "statistic": "ci_low",
+              "value": "0.6688",
+              "variables": [
+                "baseline_psnr",
+                "proposed_psnr"
+              ],
+              "groups": [],
+              "fact_ids": [
+                "56b1904d00bc01cdfac7b574"
+              ],
+              "scope": "comparison",
+              "unit": ""
+            },
+            {
+              "line": 48,
+              "statistic": "ci_high",
+              "value": "0.8612",
+              "variables": [
+                "baseline_psnr",
+                "proposed_psnr"
+              ],
+              "groups": [],
+              "fact_ids": [
+                "04b92accef9da159a9704d94"
+              ],
+              "scope": "comparison",
+              "unit": ""
+            },
+            {
+              "line": 50,
+              "statistic": "std",
+              "value": "1.008",
+              "variables": [
+                "baseline_psnr"
+              ],
+              "groups": [],
+              "fact_ids": [
+                "3e9651bbfb6c597fcf99f65a"
+              ],
+              "scope": "variable",
+              "unit": ""
+            },
+            {
+              "line": 50,
+              "statistic": "std",
+              "value": "0.9727",
+              "variables": [
+                "proposed_psnr"
+              ],
+              "groups": [],
+              "fact_ids": [
+                "cdc0863b9cbef37bbf91a1fa"
+              ],
+              "scope": "variable",
+              "unit": ""
+            },
+            {
+              "line": 50,
+              "statistic": "difference_std",
+              "value": "0.1514",
+              "variables": [
+                "proposed_psnr",
+                "baseline_psnr"
+              ],
+              "groups": [],
+              "fact_ids": [
+                "c47b8b322b077887565f9a4e"
+              ],
+              "scope": "comparison",
+              "unit": ""
+            },
+            {
+              "line": 50,
+              "statistic": "mean_difference",
+              "value": "0.765",
+              "variables": [
+                "proposed_psnr",
+                "baseline_psnr"
+              ],
+              "groups": [],
+              "fact_ids": [
+                "3089fc56798d06a9a5146a7f"
+              ],
+              "scope": "comparison",
+              "unit": ""
+            },
+            {
+              "line": 59,
+              "statistic": "mean_difference",
+              "value": "95",
+              "variables": [
+                "baseline_psnr",
+                "proposed_psnr"
+              ],
+              "groups": [],
+              "fact_ids": [
+                "3089fc56798d06a9a5146a7f"
+              ],
+              "scope": "comparison",
+              "unit": ""
+            },
+            {
+              "line": 62,
+              "statistic": "statistic",
+              "value": "0.9234",
+              "variables": [
+                "proposed_psnr",
+                "baseline_psnr"
+              ],
+              "groups": [],
+              "fact_ids": [
+                "9faa5cc3cb36195b7f1357f2"
+              ],
+              "scope": "comparison",
+              "unit": ""
+            },
+            {
+              "line": 62,
+              "statistic": "p_value",
+              "value": "0.31516107",
+              "variables": [
+                "proposed_psnr",
+                "baseline_psnr"
+              ],
+              "groups": [],
+              "fact_ids": [
+                "72cdfbc85b3457c9b7546648"
+              ],
+              "scope": "comparison",
+              "unit": ""
+            },
+            {
+              "line": 62,
+              "statistic": "n",
+              "value": "12",
+              "variables": [
+                "proposed_psnr",
+                "baseline_psnr"
+              ],
+              "groups": [],
+              "fact_ids": [
+                "d54ae555a51d1339ffaf253a"
+              ],
+              "scope": "comparison",
+              "unit": ""
+            },
+            {
+              "line": 72,
+              "statistic": "r",
+              "value": "0.9889",
+              "variables": [
+                "baseline_psnr",
+                "proposed_psnr"
+              ],
+              "groups": [],
+              "fact_ids": [
+                "b3eaebbaf7e7b156ed814689"
+              ],
+              "scope": "correlation",
+              "unit": ""
+            },
+            {
+              "line": 72,
+              "statistic": "p_value",
+              "value": "1.2801014e-09",
+              "variables": [
+                "baseline_psnr",
+                "proposed_psnr"
+              ],
+              "groups": [],
+              "fact_ids": [
+                "48a5ebf7d50c77daaac59e2f"
+              ],
+              "scope": "correlation",
+              "unit": ""
+            },
+            {
+              "line": 72,
+              "statistic": "n",
+              "value": "12",
+              "variables": [
+                "baseline_psnr",
+                "proposed_psnr"
+              ],
+              "groups": [],
+              "fact_ids": [
+                "afbff097057c4f9ee8c0af00"
+              ],
+              "scope": "correlation",
+              "unit": ""
+            },
+            {
+              "line": 84,
+              "statistic": "n_pairs",
+              "value": "12",
+              "variables": [
+                "baseline_psnr",
+                "proposed_psnr"
+              ],
+              "groups": [],
+              "fact_ids": [
+                "b93d1a2d416a9f8e1b2b66fc"
+              ],
+              "scope": "comparison",
+              "unit": ""
+            },
+            {
+              "line": 84,
+              "statistic": "p_value",
+              "value": "2.2300848e-09",
+              "variables": [
+                "baseline_psnr",
+                "proposed_psnr"
+              ],
+              "groups": [],
+              "fact_ids": [
+                "e3b34063b8cafc345f8cbc99"
+              ],
+              "scope": "comparison",
+              "unit": ""
+            },
+            {
+              "line": 86,
+              "statistic": "n",
+              "value": "12",
+              "variables": [],
+              "groups": [],
+              "fact_ids": [],
+              "scope": "variable",
+              "unit": ""
+            },
+            {
+              "line": 92,
+              "statistic": "mean_difference",
+              "value": "0.765",
+              "variables": [
+                "proposed_psnr",
+                "baseline_psnr"
+              ],
+              "groups": [],
+              "fact_ids": [
+                "3089fc56798d06a9a5146a7f"
+              ],
+              "scope": "comparison",
+              "unit": ""
+            },
+            {
+              "line": 92,
+              "statistic": "difference_std",
+              "value": "0.1514",
+              "variables": [
+                "proposed_psnr",
+                "baseline_psnr"
+              ],
+              "groups": [],
+              "fact_ids": [
+                "c47b8b322b077887565f9a4e"
+              ],
+              "scope": "comparison",
+              "unit": ""
+            },
+            {
+              "line": 92,
+              "statistic": "df",
+              "value": "11",
+              "variables": [
+                "proposed_psnr",
+                "baseline_psnr"
+              ],
+              "groups": [],
+              "fact_ids": [
+                "537e5222687717e69ef99c59"
+              ],
+              "scope": "comparison",
+              "unit": ""
+            },
+            {
+              "line": 92,
+              "statistic": "statistic",
+              "value": "17.4981",
+              "variables": [
+                "proposed_psnr",
+                "baseline_psnr"
+              ],
+              "groups": [],
+              "fact_ids": [
+                "b0999fa690aa9b5a2a0c2661"
+              ],
+              "scope": "comparison",
+              "unit": ""
+            },
+            {
+              "line": 92,
+              "statistic": "p_value",
+              "value": "2.2300848e-09",
+              "variables": [
+                "proposed_psnr",
+                "baseline_psnr"
+              ],
+              "groups": [],
+              "fact_ids": [
+                "e3b34063b8cafc345f8cbc99"
+              ],
+              "scope": "comparison",
+              "unit": ""
+            },
+            {
+              "line": 92,
+              "statistic": "ci_level",
+              "value": "95",
+              "variables": [
+                "baseline_psnr",
+                "proposed_psnr"
+              ],
+              "groups": [],
+              "fact_ids": [
+                "2ea449c1b235f5f014bbe284"
+              ],
+              "scope": "comparison",
+              "unit": ""
+            },
+            {
+              "line": 92,
+              "statistic": "ci_low",
+              "value": "0.6688",
+              "variables": [
+                "baseline_psnr",
+                "proposed_psnr"
+              ],
+              "groups": [],
+              "fact_ids": [
+                "56b1904d00bc01cdfac7b574"
+              ],
+              "scope": "comparison",
+              "unit": ""
+            },
+            {
+              "line": 92,
+              "statistic": "ci_high",
+              "value": "0.8612",
+              "variables": [
+                "baseline_psnr",
+                "proposed_psnr"
+              ],
+              "groups": [],
+              "fact_ids": [
+                "04b92accef9da159a9704d94"
+              ],
+              "scope": "comparison",
+              "unit": ""
+            },
+            {
+              "line": 94,
+              "statistic": "r",
+              "value": "0.9889",
+              "variables": [
+                "baseline_psnr",
+                "proposed_psnr"
+              ],
+              "groups": [],
+              "fact_ids": [
+                "b3eaebbaf7e7b156ed814689"
+              ],
+              "scope": "correlation",
+              "unit": ""
+            },
+            {
+              "line": 94,
+              "statistic": "p_value",
+              "value": "1.2801014e-09",
+              "variables": [
+                "baseline_psnr",
+                "proposed_psnr"
+              ],
+              "groups": [],
+              "fact_ids": [
+                "48a5ebf7d50c77daaac59e2f"
+              ],
+              "scope": "correlation",
+              "unit": ""
+            },
+            {
+              "line": 94,
+              "statistic": "n",
+              "value": "12",
+              "variables": [
+                "baseline_psnr",
+                "proposed_psnr"
+              ],
+              "groups": [],
+              "fact_ids": [
+                "afbff097057c4f9ee8c0af00"
+              ],
+              "scope": "correlation",
+              "unit": ""
+            },
+            {
+              "line": 96,
+              "statistic": "p_value",
+              "value": "0.31516107",
+              "variables": [
+                "baseline_psnr",
+                "proposed_psnr"
+              ],
+              "groups": [],
+              "fact_ids": [
+                "72cdfbc85b3457c9b7546648"
+              ],
+              "scope": "comparison",
+              "unit": ""
+            },
+            {
+              "line": 98,
+              "statistic": "mean_difference",
+              "value": "95",
+              "variables": [
+                "baseline_psnr",
+                "proposed_psnr"
+              ],
+              "groups": [],
+              "fact_ids": [
+                "3089fc56798d06a9a5146a7f"
+              ],
+              "scope": "comparison",
+              "unit": "%"
+            }
+          ],
+          "issues": [
+            "第 48 行：mean_difference 的数值表述无法明确绑定，请写清变量、分组与统计量",
+            "第 48 行：ci 的数值表述无法明确绑定，请写清变量、分组与统计量",
+            "第 50 行：std 的数值表述无法明确绑定，请写清变量、分组与统计量",
+            "第 55 行：df 的数值表述无法明确绑定，请写清变量、分组与统计量",
+            "第 59 行：mean_difference=95 与所述变量/分组的台账不符（proposed_psnr − baseline_psnr/总体/mean_difference=0.765）",
+            "第 86 行：n=12 缺少对应范围的统计台账",
+            "第 92 行：ci 的数值表述无法明确绑定，请写清变量、分组与统计量",
+            "第 98 行：mean_difference=95 与所述变量/分组的台账不符（proposed_psnr − baseline_psnr/总体/mean_difference=0.765）"
+          ]
+        },
+        "requirements_review": {
+          "version": 1,
+          "input_hash": "0dda71f34859ccb1e4f6492cfb4a30e317e6a83366c21b1f3f0de4d16e35fce6",
+          "decisions": [
+            {
+              "requirement_id": "r-776684c5e51a68d3",
+              "status": "covered",
+              "locations": [
+                {
+                  "region_id": "p17",
+                  "quote": "以 proposed_psnr − baseline_psnr 为差值方向、按同一行配对做配对 t 检验，proposed_psnr − baseline_psnr 的统计量=17.4981，p=2.2300848e-09，完整配对数=12，排除不完整配对=0，平均差=0.765，差值标准差=0.1514，自由度=11，该平均差的 95% 置信区间=[0.6688, 0.8612]。在 α=0.05 下台账判定为显著；平均差为正，且 proposed_psnr − baseline_psnr 均值差的 95% 置信区间不包含 0。",
+                  "column": null,
+                  "row": null
+                },
+                {
+                  "region_id": "s34",
+                  "quote": "统计结果表明，在本样本中 proposed_psnr 相对 baseline_psnr 存在正向的平均差异，在 α=0.05 下不支持“两方法均值无差异”的原假设；置信区间整体位于 0 以上，与检验结论方向一致。",
+                  "column": null,
+                  "row": null
+                }
+              ],
+              "basis_ids": [],
+              "reason": "报告对同一 12 个场景的 baseline_psnr 与 proposed_psnr 做配对 t 检验，给出统计量 17.4981、p=2.2300848e-09，并明确判定差异显著且平均差为正，覆盖了比较基线方法与改进方法 PSNR 是否存在显著差异的要求。"
+            },
+            {
+              "requirement_id": "r-8461711facdec94c",
+              "status": "covered",
+              "locations": [
+                {
+                  "region_id": "p17",
+                  "quote": "以 proposed_psnr − baseline_psnr 为差值方向、按同一行配对做配对 t 检验，proposed_psnr − baseline_psnr 的统计量=17.4981，p=2.2300848e-09，完整配对数=12，排除不完整配对=0，平均差=0.765，差值标准差=0.1514，自由度=11，该平均差的 95% 置信区间=[0.6688, 0.8612]。在 α=0.05 下台账判定为显著；平均差为正，且 proposed_psnr − baseline_psnr 均值差的 95% 置信区间不包含 0。",
+                  "column": null,
+                  "row": null
+                },
+                {
+                  "region_id": "s34",
+                  "quote": "在同一组 12 个场景的配对测量上，proposed_psnr − baseline_psnr 的平均差=0.765，差值标准差=0.1514，自由度=11，配对 t 检验统计量=17.4981，p=2.2300848e-09，该平均差的 95% 置信区间=[0.6688, 0.8612]。",
+                  "column": null,
+                  "row": null
+                }
+              ],
+              "basis_ids": [],
+              "reason": "报告针对 proposed_psnr 相对 baseline_psnr 的配对差异进行检验，p 值远小于 0.05，且置信区间不包含 0，明确回答了改进方法 PSNR 与基线方法相比存在显著正向差异。"
+            },
+            {
+              "requirement_id": "r-f9aec0dea60645c8",
+              "status": "covered",
+              "locations": [
+                {
+                  "region_id": "p3",
+                  "quote": "两列按同一行（同一 scene）构成配对测量，因此采用配对设计下的分析方法，而不是独立两样本比较。",
+                  "column": null,
+                  "row": null
+                },
+                {
+                  "region_id": "s34",
+                  "quote": "在同一组 12 个场景的配对测量上，proposed_psnr − baseline_psnr 的平均差=0.765，差值标准差=0.1514，自由度=11，配对 t 检验统计量=17.4981，p=2.2300848e-09，该平均差的 95% 置信区间=[0.6688, 0.8612]。",
+                  "column": null,
+                  "row": null
+                },
+                {
+                  "region_id": "s34",
+                  "quote": "本数据为合成示例数据，仅用于流程测试，上述数值不可外推到真实算法评测。",
+                  "column": null,
+                  "row": null
+                }
+              ],
+              "basis_ids": [],
+              "reason": "整体内容同时覆盖了原始指令的比较目标、12 个场景上的同场景配对测量设计、配对 t 检验的显著性结论，以及“合成示例数据仅用于流程测试”的约束和不外推说明。"
+            }
+          ],
+          "status": "pass",
+          "issues": [],
+          "can_revise": true
+        },
+        "mechanically_finalized": true,
+        "body_replaced": false
+      },
+      "revision": {
+        "attempts": 2,
+        "history": [
+          {
+            "attempt": 1,
+            "hard": 11
+          },
+          {
+            "attempt": 2,
+            "hard": 8
+          }
+        ],
+        "remaining": [
+          "第 48 行：mean_difference 的数值表述无法明确绑定，请写清变量、分组与统计量",
+          "第 48 行：ci 的数值表述无法明确绑定，请写清变量、分组与统计量",
+          "第 50 行：std 的数值表述无法明确绑定，请写清变量、分组与统计量",
+          "第 55 行：df 的数值表述无法明确绑定，请写清变量、分组与统计量",
+          "第 59 行：mean_difference=95 与所述变量/分组的台账不符（proposed_psnr − baseline_psnr/总体/mean_difference=0.765）",
+          "第 86 行：n=12 缺少对应范围的统计台账",
+          "第 92 行：ci 的数值表述无法明确绑定，请写清变量、分组与统计量",
+          "第 98 行：mean_difference=95 与所述变量/分组的台账不符（proposed_psnr − baseline_psnr/总体/mean_difference=0.765）"
+        ],
+        "advisories": [],
+        "chosen": 2,
+        "revisions_used": 1,
+        "budget_limit": 1,
+        "stop_reason": "revision_limit"
+      }
+    }
+  },
+  "table_record": {
+    "version": 1,
+    "specs": [
+      {
+        "id": "t4",
+        "title": "表 4 scene 列背景构成（标识列，仅作配对标识，不参与检验）",
+        "columns": [],
+        "rows": [],
+        "source_finding_id": "",
+        "source_table_index": 0,
+        "ledger_path": [
+          "composition"
+        ]
+      },
+      {
+        "id": "t1",
+        "title": "表 1 baseline_psnr 与 proposed_psnr 的描述统计（各变量 n=12，单位同输入测量值，缺失=0）",
+        "columns": [],
+        "rows": [],
+        "source_finding_id": "",
+        "source_table_index": 0,
+        "ledger_path": [
+          "describe"
+        ]
+      },
+      {
+        "id": "t2",
+        "title": "表 2 proposed_psnr − baseline_psnr 同一行配对 t 检验（完整配对数=12，排除不完整配对=0，差值单位同输入测量值，缺失=0）",
+        "columns": [],
+        "rows": [],
+        "source_finding_id": "",
+        "source_table_index": 0,
+        "ledger_path": [
+          "tests",
+          0
+        ]
+      },
+      {
+        "id": "t3",
+        "title": "表 3 baseline_psnr 与 proposed_psnr 的 Pearson 相关（按两两成对删除缺失值，有效 n=12，r 无量纲，缺失=0）",
+        "columns": [],
+        "rows": [],
+        "source_finding_id": "",
+        "source_table_index": 0,
+        "ledger_path": [
+          "correlations"
+        ]
+      }
+    ],
+    "errors": [],
+    "unit_reviews": [],
+    "ledger_columns_version": 1,
+    "review_hash": "e3baa5260e16e7d5750521e8aa072a19dbc4580182930e869d29819e18a64f1d",
+    "decisions": [],
+    "review_stats": {
+      "units": 0,
+      "reused": 0,
+      "requests": 0
+    }
+  },
+  "analysis_scope": {
+    "signature": "86a7d46cce7f867ec6d0d5df07953a6de98ba286912a1cb5de8c767099368e3e",
+    "scope": {
+      "measures": [
+        "baseline_psnr",
+        "proposed_psnr"
+      ],
+      "groups": [],
+      "background": [
+        "scene"
+      ],
+      "comparison": "paired",
+      "pairing": {
+        "left": {
+          "column": "baseline_psnr",
+          "quantity": "PSNR",
+          "unit": "dB"
+        },
+        "right": {
+          "column": "proposed_psnr",
+          "quantity": "PSNR",
+          "unit": "dB"
+        }
+      },
+      "subject_columns": [
+        "scene"
+      ],
+      "reason": "12 个场景各自在同一 PSNR 指标上分别测得基线方法与该改进方法，scene 标识同一受试对象，构成逐行两列配对，差值方向为 proposed_psnr − baseline_psnr；无需分组列。"
+    }
+  }
+}

@@ -1,91 +1,393 @@
 /* ============================================================================
-   颜色令牌 · 亮色「期刊」
-   暖白纸面 + 墨色正文；深海军蓝是操作与链接，期刊红（--mark）只用于栏目眉题、
-   节号、刊头细线等编辑标记。语义色表达证据状态：核验（绿）、缺口（琥珀）、冲突（朱红）。
-   所有正文与辅助字色在对应背景上对比度均 ≥ 4.5:1（WCAG AA）。
+   CELESTIAL STAGE V2 · 无界星轨剧场 × 聚光灯创作舱（单一权威令牌源）
+   凝脂画廊天穹（Porcelain Daylight） × 苍穹黑曜石（Celestial Obsidian）
+   摒弃沉闷灰卡其色与套娃框，转向高纯净度光影玻璃、超大尺度反差与无界留白。
+   所有前景与背景配对均满足 WCAG AA（≥ 4.5:1）对比度约束。
    ========================================================================== */
 
 :root {
   color-scheme: light;
 
-  --bg: #f6f4ef;
-  --bg-subtle: #efece5;
-  --surface: #fffefb;
-  --surface-2: #f9f7f2;
-  --surface-solid: #fffefb;
-  --surface-2-solid: #f9f7f2;
-  --surface-3: #ebe7de;
-  --surface-hover: #f3f0e9;
-  --border: #e3ded3;
-  --border-strong: #cbc4b5;
-  --glass: rgba(255, 254, 251, 0.94);
+  /* ---- 人文与高张力字体栈 ---- */
+  --font-sans:
+    'Inter Variable', 'Inter', 'PingFang SC', 'HarmonyOS Sans SC', 'Source Han Sans SC',
+    'Noto Sans SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, -apple-system, 'Segoe UI',
+    sans-serif;
+  --font-serif:
+    'Source Serif 4 Variable', 'Noto Serif SC', 'Source Han Serif SC', 'STSong', 'Songti SC',
+    Georgia, 'Times New Roman', serif;
+  --font-display:
+    'Source Serif 4 Variable', 'Noto Serif SC', 'Source Han Serif SC', 'STSong', 'Songti SC',
+    Georgia, 'Times New Roman', serif;
+  --font-editorial: var(--font-serif);
+  --font-mono:
+    'JetBrains Mono', 'SFMono-Regular', ui-monospace, 'Cascadia Code', Consolas, 'PingFang SC',
+    'HarmonyOS Sans SC', 'Noto Sans SC', 'Microsoft YaHei', monospace;
 
-  --text: #1c1a17;
-  --text-2: #3d3a34;
-  --text-3: #5a554c;
-  --text-muted: #5f5a51;
+  /* ---- 戏剧化字号张力梯度（11.5px 微刻标注 ↔ 64px 巨幅舞台标题） ---- */
+  --text-2xs: 11.5px;
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-base: 14px;
+  --text-md: 15.5px;
+  --text-lg: 18px;
+  --text-xl: 22px;
+  --text-2xl: 28px;
+  --text-3xl: 38px;
+  --text-display: clamp(34px, 3.8vw, 52px);
+  --text-hero: clamp(42px, 5.2vw, 68px);
+
+  /* ---- 雕塑感几何圆角 ---- */
+  --radius-xs: 6px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 18px;
+  --radius-xl: 24px;
+  --radius-2xl: 30px;
+  --radius-full: 999px;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-7: 28px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 52px;
+
+  /* ---- 无界舞台与悬浮灵动胶囊尺寸 ---- */
+  --dock-height: 50px;
+  --dock-offset: 16px;
+  --sidebar-width: 0px;
+  --sidebar-collapsed: 0px;
+  --sidebar-gap: 0px;
+  --topbar-height: 74px;
+  --content-max: 1320px;
+  --monolith-max: 920px;
+  --manuscript-measure: 72ch;
+
+  /* ---- 阻尼弹簧曲线 ---- */
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-damped: cubic-bezier(0.22, 1, 0.36, 1);
+  --duration: 200ms;
+  --duration-slow: 420ms;
+
+  /* ---- Light · 凝脂画廊天穹（Porcelain Daylight Observatory · 静谧雾化漫射） ---- */
+  --z0-desk: #f3f6fc;
+  --z0-canvas:
+    radial-gradient(ellipse 64% 48% at 14% 8%, rgba(37, 87, 214, 0.105), transparent 68%),
+    radial-gradient(ellipse 58% 46% at 88% 14%, rgba(124, 92, 252, 0.082), transparent 66%),
+    radial-gradient(ellipse 52% 44% at 84% 88%, rgba(217, 148, 46, 0.088), transparent 68%),
+    radial-gradient(ellipse 48% 40% at 16% 86%, rgba(208, 56, 67, 0.058), transparent 66%),
+    radial-gradient(circle 520px at 50% 34%, rgba(255, 255, 255, 0.92), transparent 72%),
+    linear-gradient(165deg, #f9fbff 0%, #f0f4fc 52%, #ebeef8 100%);
+  --z0-grid-major: rgba(29, 59, 139, 0.035);
+  --z0-grid-dot: rgba(29, 59, 139, 0.075);
+  --z0-lamp: rgba(255, 255, 255, 0.72);
+
+  /* Z1: 轻盈半透内凹胶囊轨 */
+  --z1-well: rgba(15, 23, 42, 0.044);
+  --z1-well-deep: #e6ebf5;
+  --z1-shadow-inset:
+    inset 0 1px 2px rgba(15, 23, 42, 0.055),
+    inset 0 0 0 1px rgba(15, 23, 42, 0.05);
+
+  /* Z2: 高透折射瓷白创作舱与手稿面 */
+  --z2-sheet: rgba(255, 255, 255, 0.86);
+  --z2-sheet-2: rgba(248, 250, 254, 0.92);
+  --z2-sheet-deckle: #eef2fa;
+  --z2-shadow:
+    inset 0 1px 0 #ffffff,
+    0 1px 2px rgba(15, 23, 42, 0.04),
+    0 24px 60px -18px rgba(15, 23, 42, 0.1),
+    0 4px 16px -4px rgba(29, 59, 139, 0.045);
+
+  /* Z3: 悬浮灵动胶囊与弹出镜面 */
+  --z3-loupe: rgba(255, 255, 255, 0.82);
+  --z3-shadow:
+    inset 0 1px 0 #ffffff,
+    0 24px 56px -14px rgba(15, 23, 42, 0.15),
+    0 4px 14px rgba(15, 23, 42, 0.05);
+
+  /* 创作舱聚光灯背光光晕 */
+  --monolith-glow:
+    0 32px 80px -20px rgba(29, 59, 139, 0.14),
+    0 12px 32px -10px rgba(15, 23, 42, 0.07),
+    inset 0 1px 0 #ffffff;
+
+  /* 通用表面映射 */
+  --bg: var(--z0-desk);
+  --bg-subtle: #eef2fa;
+  --surface: #ffffff;
+  --surface-2: #f7f9fd;
+  --surface-solid: #ffffff;
+  --surface-2-solid: #f6f8fc;
+  --surface-3: #eaeff8;
+  --surface-hover: #f1f5fc;
+  --glass: var(--z3-loupe);
+
+  --border: rgba(15, 23, 42, 0.09);
+  --border-strong: rgba(15, 23, 42, 0.17);
+  --hairline: rgba(15, 23, 42, 0.07);
+
+  /* ---- 画廊级高锐度墨色 ---- */
+  --text: #0b0f19;
+  --text-2: #2c3549;
+  --text-3: #515d76;
+  --text-muted: #63708a;
   --text-inverse: #ffffff;
-  --thinking-bg: #f3f1eb;
-  --thinking-surface: #f9f8f4;
-  --thinking-border: #ddd7cb;
-  --thinking-text: #2e2b26;
-  --thinking-muted: #5a554c;
-  --thinking-accent: #1f3f66;
-
-  /* 主色：深海军蓝，只用于主操作、焦点、链接与当前位置 */
-  --primary: #1f3f66;
-  --primary-hover: #193457;
-  --primary-active: #132a47;
-  --primary-soft: #ebeff5;
-  --primary-soft-2: #d6dfeb;
-  --primary-text: #1f3f66;
-  --focus-ring: 0 0 0 3px rgba(31, 63, 102, 0.22);
-
-  /* 期刊红：栏目眉题、节号、刊头细线等编辑标记 */
-  --mark: #8c1d18;
-  --mark-text: #8c1d18;
-  --mark-soft: #f6ebe7;
-
-  /* 墨色：高权重块（如引导卡片、印刷预览）；主按钮改用主色 */
-  --ink: #1c1a17;
-  --ink-2: #33302b;
-  --ink-text: #fffefb;
-  --ink-muted: #8f897d;
-
-  /* 进度条、细线：主色实色（保留变量名以兼容旧选择器） */
-  --spectrum: linear-gradient(90deg, #1f3f66 0%, #1f3f66 100%);
-  --iris-stops: #1f3f66, #4d6a92, #8c1d18, #b4574c, #1f3f66;
-
-  --success: #13795b;
-  --success-soft: #e5f4ee;
-  --success-text: #0f5f47;
-  --warning: #a65f0c;
-  --warning-soft: #fbf1e3;
-  --warning-text: #7d4606;
-  --danger: #b0342b;
-  --danger-soft: #fbeceb;
-  --danger-text: #8f231c;
-  --info: #1f5c99;
-  --info-soft: #eaf1f8;
-  --info-text: #1a4f85;
-
-  --sidebar-bg: #f1eee7;
-  --sidebar-border: #e0dacd;
-  --sidebar-text: #3d3a34;
-  --sidebar-text-strong: #1c1a17;
-  --sidebar-hover: rgba(28, 26, 23, 0.045);
-  --sidebar-active: #e7e2d7;
-  --sidebar-accent: #8c1d18;
-  --sidebar-muted: #6b655b;
-  --brand-gradient: linear-gradient(135deg, #1f3f66, #8c1d18);
   --on-primary: #ffffff;
+
+  /* ---- 主色：克莱因深海蓝宝石（Celestial Ultramarine · 对比度 9.6:1） ---- */
+  --primary: #1d3b8b;
+  --primary-hover: #162e6e;
+  --primary-active: #0f2152;
+  --primary-soft: rgba(29, 59, 139, 0.08);
+  --primary-soft-2: rgba(29, 59, 139, 0.14);
+  --primary-text: #193580;
+  --focus-ring: 0 0 0 3px rgba(29, 59, 139, 0.2);
+
+  /* ---- 点睛色：高纯度朱砂漆红（Gallery Vermilion） ---- */
+  --mark: #c82829;
+  --mark-text: #b21e20;
+  --mark-soft: rgba(200, 40, 41, 0.08);
+
+  /* ---- 星芒香槟金（Astral Champagne） ---- */
+  --brass: #9a6b16;
+  --brass-soft: rgba(154, 107, 22, 0.09);
+  --brass-border: rgba(154, 107, 22, 0.26);
+
+  --ink: #0b0f19;
+  --ink-2: #1e2638;
+  --ink-text: #ffffff;
+  --ink-muted: #7c879e;
+
+  /* ---- 循证语义四色 ---- */
+  --success: #0d7a56;
+  --success-soft: #e3f6ef;
+  --success-text: #095c40;
+
+  --warning: #a85d0a;
+  --warning-soft: #fef1df;
+  --warning-text: #7c4305;
+
+  --danger: #bf2626;
+  --danger-soft: #fdeaea;
+  --danger-text: #961b1b;
+
+  --info: #1d4ed8;
+  --info-soft: #e8effe;
+  --info-text: #183fae;
+
+  --thinking-bg: rgba(255, 255, 255, 0.82);
+  --thinking-surface: rgba(244, 247, 253, 0.92);
+  --thinking-card: rgba(255, 255, 255, 0.9);
+  --thinking-border: rgba(15, 23, 42, 0.1);
+  --thinking-text: #1b2436;
+  --thinking-muted: #54617b;
+  --thinking-accent: #1d3b8b;
+
+  /* ---- 悬浮灵动胶囊令牌 ---- */
+  --sidebar-bg: rgba(255, 255, 255, 0.78);
+  --sidebar-border: rgba(15, 23, 42, 0.1);
+  --sidebar-text: #333d54;
+  --sidebar-text-strong: #0b0f19;
+  --sidebar-hover: rgba(15, 23, 42, 0.05);
+  --sidebar-active: #ffffff;
+  --sidebar-accent: #1d3b8b;
+  --sidebar-muted: #63708a;
+
+  /* ---- Canvas 星轨颜色令牌（供 CelestialCanvas 读取） ---- */
+  --orbit-primary: 29, 59, 139;
+  --orbit-violet: 109, 74, 232;
+  --orbit-secondary: 176, 118, 22;
+  --orbit-accent: 200, 40, 41;
+
+  --spectrum: linear-gradient(90deg, #1d3b8b 0%, #3b66d4 45%, #9a6b16 78%, #c82829 100%);
+  --brand-gradient: conic-gradient(
+    from 135deg,
+    #1d3b8b 0deg,
+    #3b66d4 110deg,
+    #c82829 220deg,
+    #9a6b16 300deg,
+    #1d3b8b 360deg
+  );
   --knob: #ffffff;
 
-  --tooltip-bg: #1c1a17;
-  --tooltip-text: #f6f4ef;
+  --tooltip-bg: #0f1524;
+  --tooltip-text: #f8fafc;
 
-  --shadow-xs: 0 1px 2px rgba(28, 26, 23, 0.05);
-  --shadow-sm: 0 1px 2px rgba(28, 26, 23, 0.05), 0 1px 3px rgba(28, 26, 23, 0.04);
-  --shadow-md: 0 4px 12px -2px rgba(28, 26, 23, 0.08), 0 2px 4px rgba(28, 26, 23, 0.04);
-  --shadow-lg: 0 16px 32px -8px rgba(28, 26, 23, 0.14), 0 4px 8px rgba(28, 26, 23, 0.05);
+  --flow-edge: #55617a;
+  --flow-edge-cond: #a85d0a;
+  --flow-edge-hot: #1d3b8b;
+
+  --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --shadow-sm:
+    inset 0 1px 0 #ffffff,
+    0 2px 6px rgba(15, 23, 42, 0.05);
+  --shadow-md: var(--z2-shadow);
+  --shadow-lg: var(--z3-shadow);
+
+  --text-primary: var(--text);
+  --text-secondary: var(--text-2);
+  --text-tertiary: var(--text-3);
+  --surface-1: var(--surface);
+  --border-primary: var(--border);
+  --border-secondary: var(--border);
+  --border-accent: var(--primary);
+  --accent-primary: var(--primary);
+  --error: var(--danger);
+}
+
+/* ============================================================================
+   Dark · 苍穹黑曜石剧场（Deep Celestial Obsidian）
+   深空午夜黑底 + 体积星云漫射 + 镜面高光折射玻璃创作舱
+   ========================================================================== */
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+
+  --z0-desk: #05070e;
+  --z0-canvas:
+    radial-gradient(ellipse 66% 50% at 18% 6%, rgba(68, 124, 255, 0.145), transparent 68%),
+    radial-gradient(ellipse 58% 46% at 86% 14%, rgba(147, 94, 255, 0.11), transparent 66%),
+    radial-gradient(ellipse 54% 46% at 84% 90%, rgba(229, 185, 110, 0.082), transparent 68%),
+    radial-gradient(ellipse 48% 42% at 14% 88%, rgba(255, 104, 92, 0.065), transparent 66%),
+    linear-gradient(168deg, #080c17 0%, #050811 54%, #03050a 100%);
+  --z0-grid-major: rgba(122, 162, 255, 0.036);
+  --z0-grid-dot: rgba(196, 212, 255, 0.072);
+  --z0-lamp: rgba(110, 155, 255, 0.09);
+
+  --z1-well: rgba(255, 255, 255, 0.045);
+  --z1-well-deep: #0b0e18;
+  --z1-shadow-inset:
+    inset 0 1px 3px rgba(0, 0, 0, 0.65),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+
+  --z2-sheet: rgba(15, 19, 30, 0.78);
+  --z2-sheet-2: rgba(20, 25, 38, 0.84);
+  --z2-sheet-deckle: #0b0e17;
+  --z2-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.11),
+    0 24px 64px -16px rgba(0, 0, 0, 0.78),
+    0 4px 16px rgba(0, 0, 0, 0.48);
+
+  --z3-loupe: rgba(17, 22, 34, 0.82);
+  --z3-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 28px 68px -14px rgba(0, 0, 0, 0.86),
+    0 4px 18px rgba(0, 0, 0, 0.6);
+
+  --monolith-glow:
+    0 36px 96px -20px rgba(0, 0, 0, 0.88),
+    0 0 72px -18px rgba(100, 148, 255, 0.2),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+
+  --bg: var(--z0-desk);
+  --bg-subtle: #0a0d16;
+  --surface: #0f131e;
+  --surface-2: #151a28;
+  --surface-solid: #0f131e;
+  --surface-2-solid: #151a28;
+  --surface-3: #1d2436;
+  --surface-hover: #192030;
+  --glass: var(--z3-loupe);
+
+  --border: rgba(226, 234, 255, 0.1);
+  --border-strong: rgba(226, 234, 255, 0.18);
+  --hairline: rgba(226, 234, 255, 0.075);
+
+  --text: #f3f6fc;
+  --text-2: #c0c8dc;
+  --text-3: #8c96b0;
+  --text-muted: #78839e;
+  --text-inverse: #06080f;
+  --on-primary: #050914;
+
+  --primary: #7aa2ff;
+  --primary-hover: #96b6ff;
+  --primary-active: #5d8af7;
+  --primary-soft: rgba(122, 162, 255, 0.14);
+  --primary-soft-2: rgba(122, 162, 255, 0.22);
+  --primary-text: #95b5ff;
+  --focus-ring: 0 0 0 3px rgba(122, 162, 255, 0.32);
+
+  --mark: #ff7062;
+  --mark-text: #ff8e83;
+  --mark-soft: rgba(255, 112, 98, 0.15);
+
+  --brass: #e5b96e;
+  --brass-soft: rgba(229, 185, 110, 0.14);
+  --brass-border: rgba(229, 185, 110, 0.34);
+
+  --ink: #f3f6fc;
+  --ink-2: #d5dcf0;
+  --ink-text: #06080f;
+  --ink-muted: #667089;
+
+  --success: #3dd69c;
+  --success-soft: rgba(61, 214, 156, 0.13);
+  --success-text: #7ce8bc;
+
+  --warning: #f0ad4e;
+  --warning-soft: rgba(240, 173, 78, 0.14);
+  --warning-text: #f7ca83;
+
+  --danger: #f87171;
+  --danger-soft: rgba(248, 113, 113, 0.15);
+  --danger-text: #fca5a5;
+
+  --info: #60a5fa;
+  --info-soft: rgba(96, 165, 250, 0.14);
+  --info-text: #93c5fd;
+
+  --thinking-bg: rgba(14, 19, 31, 0.78);
+  --thinking-surface: rgba(9, 13, 22, 0.86);
+  --thinking-card: rgba(19, 25, 40, 0.74);
+  --thinking-border: rgba(226, 234, 255, 0.11);
+  --thinking-text: #dce4f5;
+  --thinking-muted: #8c97b2;
+  --thinking-accent: #95b5ff;
+
+  --sidebar-bg: rgba(14, 18, 29, 0.78);
+  --sidebar-border: rgba(226, 234, 255, 0.12);
+  --sidebar-text: #b8c1d8;
+  --sidebar-text-strong: #f5f8ff;
+  --sidebar-hover: rgba(255, 255, 255, 0.06);
+  --sidebar-active: rgba(122, 162, 255, 0.16);
+  --sidebar-accent: #7aa2ff;
+  --sidebar-muted: #8590ab;
+
+  --orbit-primary: 122, 162, 255;
+  --orbit-violet: 167, 139, 250;
+  --orbit-secondary: 229, 185, 110;
+  --orbit-accent: 255, 112, 98;
+
+  --spectrum: linear-gradient(90deg, #7aa2ff 0%, #a78bfa 45%, #e5b96e 78%, #ff7062 100%);
+  --brand-gradient: conic-gradient(
+    from 135deg,
+    #7aa2ff 0deg,
+    #a78bfa 110deg,
+    #ff7062 220deg,
+    #e5b96e 300deg,
+    #7aa2ff 360deg
+  );
+  --knob: #f5f8ff;
+
+  --tooltip-bg: #1e2638;
+  --tooltip-text: #f5f8ff;
+
+  --flow-edge: #8c96b0;
+  --flow-edge-cond: #f0ad4e;
+  --flow-edge-hot: #7aa2ff;
+
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.5);
+  --shadow-sm:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 2px 8px rgba(0, 0, 0, 0.5);
+  --shadow-md: var(--z2-shadow);
+  --shadow-lg: var(--z3-shadow);
 }

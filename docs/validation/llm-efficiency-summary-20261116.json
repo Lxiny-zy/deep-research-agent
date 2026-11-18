@@ -1,0 +1,67 @@
+{
+  "date": "2026-11-16",
+  "base_commit": "0b5034becfac99e88bb0591ef53b241c3f7ec79d",
+  "deployment": "local changes only; production model cost and delivery acceptance not measured",
+  "validation_runs": [
+    {
+      "file": "docs/validation/llm-efficiency-20261116.xml",
+      "name": "pytest",
+      "errors": "0",
+      "failures": "0",
+      "skipped": "0",
+      "tests": "491",
+      "time": "420.045",
+      "timestamp": "2026-11-16T09:56:37.454718+08:00",
+      "hostname": "WIN-CHHRJ02R9UV",
+      "test_modules": 35
+    },
+    {
+      "file": "docs/validation/llm-efficiency-targeted-20261116.xml",
+      "name": "pytest",
+      "errors": "0",
+      "failures": "0",
+      "skipped": "0",
+      "tests": "112",
+      "time": "29.808",
+      "timestamp": "2026-11-16T10:07:30.640473+08:00",
+      "hostname": "WIN-CHHRJ02R9UV",
+      "test_modules": 7
+    }
+  ],
+  "validation_note": "The broader 491-case run preceded the final extraction progress-accounting refinement; the final 112-case run covers that refinement and affected recovery/graph/readers. These counts overlap and must not be added.",
+  "checks": {
+    "ruff": "passed",
+    "mypy": "passed",
+    "git_diff_check": "passed"
+  },
+  "source_sha256": {
+    "deep_research/llm.py": "94172384094cae4d95a31ec88dec88b5115ab40d929c2b065bd05fea3b3d5efd",
+    "deep_research/execution_policy.py": "945ef28e890613b0d6578a4203d2676d430e9b599d2ebb95f4351f69f32a29bd",
+    "deep_research/workflow.py": "64b3a7b95cc1ac681404112a5dc813e26884ec2d0b255bf90f5f81a4c13abcf9",
+    "deep_research/scheduler.py": "faa759087b12bad706f0a806cda597b657d41b290d52eeb3da21c40dee2c7e37",
+    "deep_research/guardrails.py": "6dd5ce16ef7ab7125d803f8fb7ab2fcc45ae78c5972d416aa945001d1792e0da",
+    "deep_research/research_progress.py": "cdec74a89fd8aeec452bd0f4543532600cddf67f20746ee6e857b6e399c46185",
+    "deep_research/agents/researcher.py": "31f13e7754037367197de4d1566b595b3f975ce7f1162225b365136f0794e87a",
+    "deep_research/source_relevance.py": "7816ad11ea10a4c078ac2cca28a664d0452f24a022ee65f9729a8dd47495a631",
+    "deep_research/workbench/extraction.py": "ebb923240ad565ce929aedd4d0fc93a9a98506609cacc9c45ff8a1c19d85a3b5",
+    "deep_research/workbench/extraction_progress.py": "c9ec43c50316420a1f33c31670c56e15e11466a43621549878fd646f83197c88",
+    "deep_research/workbench/support.py": "b7a810db941417ed37638a818547b0a0215d959cb144be6bdccec658a1e73fa4",
+    "deep_research/workbench/formula_review.py": "a3045752accc19ac55cabf1e6659edff9cdc19071c03f962de5ffcbd946c8bb7",
+    "deep_research/workbench/fulltext_review.py": "08ea88bead96abda53f9fb7aad5bf307b69eb921922b063b7f391b16fbea3a32",
+    "deep_research/workbench/attachment_reader.py": "873c9c939c323cca931652629880a65e30bb5f11ea5292bbd6eec35e0b374603",
+    "deep_research/workbench/intake.py": "e40b1acb7834f160a9bdc2bb6bf03d6ed3e8a56396dbfb5a7013c78d8993c20d",
+    "deep_research/workbench/peer_coverage.py": "28153e1b8914bd2e62c3a6d89e8c6a47457fa140ab9af6d83819568ac2b2401e",
+    "tests/test_model_no_replay.py": "84846289e95d9f8775aef096ce18ee4240538f4e0bdd1ccc4c205afe989af72f",
+    "tests/test_extraction_batch_progress.py": "be480cfabd10b7cf5e635aee0c883e3bdf37005ee930520d2d9cee577c3e970f",
+    "tests/test_llm_retries.py": "8da5c104494480c5ec46efd9c73edeaec0d3319bc85acc2ac615e225363e458a"
+  },
+  "inherited_changes": {
+    "deep_research/llm.py": "Pre-existing structured JSON backslash repair retained.",
+    "deep_research/workbench/support.py": "Pre-existing support-batch concurrency retained."
+  },
+  "remaining_validation": [
+    "Aliyun deployed revision and real-model timing/call counts",
+    "Seven scenarios on the same deployed revision",
+    "Sub-batch checkpoints inside unfinished candidate repairs and semantic verification"
+  ]
+}

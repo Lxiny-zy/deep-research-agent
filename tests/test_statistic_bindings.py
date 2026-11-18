@@ -126,6 +126,51 @@ PAIRED = {
 }
 
 
+@pytest.mark.parametrize("body", [
+    "配对平均差=0.765，该平均差的 95% 置信区间=[0.6688, 0.8612]。",
+    r"$$\text{均值差 95\% 置信区间（proposed\_psnr - baseline\_psnr，同一行配对）}"
+    r"=[\,0.6688,\ 0.8612\,]$$",
+    r"$$\bar d_{\text{proposed\_psnr}-\text{baseline\_psnr}}=0.765,"
+    r"\quad s_d=0.1514,\quad \text{自由度}=11$$",
+    "proposed_psnr − baseline_psnr 的均值差 95% 置信区间不包含 0。",
+    "配对均值差的 95% 置信区间整体位于 0 以上。",
+    "配对平均差 0.765 小于两列各自的标准差（1.008 与 0.9727）。",
+    "baseline_psnr 与 proposed_psnr 的 Pearson r，该计算的有效样本量 n=12。",
+    "后续应报告配对平均差、标准差与均值差 95% 置信区间。",
+])
+def test_scoped_interval_math_and_reference_wording_are_not_numeric_errors(body):
+    from deep_research.workbench.analysis_review import statistic_scope_issues
+
+    assert statistic_scope_issues(body, PAIRED) == []
+
+
+@pytest.mark.parametrize("body", [
+    "配对均值差 90% 置信区间=[0.6688, 0.8612]。",
+    r"$$\text{均值差 95\% 置信区间（proposed\_psnr - baseline\_psnr，同一行配对）}"
+    r"=[\,0.565,\ 0.8612\,]$$",
+    r"$$\text{自由度}=10$$",
+    "配对均值差的 95% 置信区间包含 0。",
+    "配对均值差的 95% 置信区间整体位于 0 以下。",
+    "配对平均差 0.765 小于两列各自的标准差（1.008 与 0.1514）。",
+    "proposed_psnr − baseline_psnr 的配对结果中，两列各自标准差（0.9727 与 0.9727）。",
+    "baseline_psnr 与 proposed_psnr 的 Pearson r，另一项计算的有效样本量 n=12。",
+])
+def test_interval_and_list_parsing_still_rejects_wrong_values_and_scope(body):
+    from deep_research.workbench.analysis_review import statistic_scope_issues
+
+    assert statistic_scope_issues(body, PAIRED)
+
+
+def test_calculation_reference_uses_correlation_sample_size_not_paired_sample_size():
+    from deep_research.workbench.analysis_review import statistic_scope_issues
+
+    ledger = copy.deepcopy(PAIRED)
+    ledger["correlations"][0]["n"] = 10
+    prefix = "baseline_psnr 与 proposed_psnr 的 Pearson r，该计算的有效样本量 n="
+    assert not statistic_scope_issues(prefix + "10。", ledger)
+    assert statistic_scope_issues(prefix + "12。", ledger)
+
+
 @pytest.mark.parametrize(
     "body",
     [

@@ -6,6 +6,10 @@
 docs/archive/
 apevon-full-package/
 apevon-full-package.zip
+apevon-update-2026-10/
+apevon-update-2026-10.zip
+apevon-core-skills.zip
+apevon-constraints.zip
 *.md
 
 # Runtime skill contracts are consumed by SkillResolver inside the image.
@@ -45,6 +49,7 @@ frontend/node_modules/
 frontend/.vite/
 frontend/dist/
 node_modules/
+*.tsbuildinfo
 
 # Local virtual environments and build artefacts
 .venv-desktop/
@@ -68,6 +73,8 @@ runtime_config.json
 
 # Local assets and temporary audit output
 artifacts/
+design-review/
+.coverage-*
 .reasonix/
 .artifact-quota*
 .framework/

@@ -101,29 +101,22 @@ test('controlled real HTTP stream renders a partial answer before completion', a
   await page.locator('.qa-composer textarea').press('Enter')
   await expect(page.getByText('受控流式片段，尚未完成。', { exact: true })).toBeVisible()
   expect(api.streams.size).toBe(1)
-  const liveCalls = page.locator('.model-call-summary')
-  await expect(liveCalls).toContainText('2 次请求 · 1 次重试')
-  await liveCalls.locator('summary').click()
-  await expect(liveCalls.locator('li')).toHaveCount(2)
-  await expect(liveCalls).toContainText('请求失败')
-  await expect(liveCalls).toContainText('已结束')
-  await expect(liveCalls).toContainText('用量未返回')
-  await expect(liveCalls).not.toContainText('0 token')
+  await expect(page.locator('.model-call-summary')).toHaveCount(0)
   const requestId = [...api.streams.keys()][0]
   api.finishStream(requestId, '完成回答：适用条件需要结合具体实验设置。')
   await expect(page.getByRole('article', { name: '第 2 轮问答' })).toContainText(
     '完成回答：适用条件',
   )
+  await expect(
+    page.getByRole('article', { name: '第 2 轮问答' }).locator('.model-reasoning-panel'),
+  ).toHaveCount(0)
   await page.reload()
   await expect(page.getByRole('article', { name: '第 2 轮问答' })).toContainText(
     '完成回答：适用条件',
   )
-  const savedCalls = page
-    .getByRole('article', { name: '第 2 轮问答' })
-    .locator('.model-call-summary')
-  await expect(savedCalls).toContainText('2 次请求 · 1 次重试')
-  await savedCalls.locator('summary').click()
-  await expect(savedCalls.locator('li')).toHaveCount(2)
-  await expect(savedCalls).toContainText('用量未返回')
-  await expect(savedCalls).not.toContainText('0 token')
+  await expect(page.locator('.model-call-summary')).toHaveCount(0)
+  await expect(
+    page.getByRole('article', { name: '第 2 轮问答' }).locator('.model-reasoning-panel'),
+  ).toHaveCount(0)
+  await assertNoPageOverflow(page)
 })

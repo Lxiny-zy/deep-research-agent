@@ -99,7 +99,15 @@ async def test_six_pure_suggestions_use_two_calls_then_reuse_the_same_records():
 
 async def test_invalid_target_batch_does_not_fan_out_or_exempt_assertions():
     class Broken(FullTextJudge):
+        target_batches = None
+
         async def parse(self, system, user, schema, **kwargs):
+            if schema is FullTextTargets:
+                if self.target_batches is None:
+                    self.target_batches = []
+                self.target_batches.append([
+                    item["unit"]["id"] for item in json.loads(user)["units"]
+                ])
             response = await super().parse(system, user, schema, **kwargs)
             if schema is FullTextTargets:
                 response.targets[1].unit_id = response.targets[0].unit_id
@@ -112,13 +120,22 @@ async def test_invalid_target_batch_does_not_fan_out_or_exempt_assertions():
         SupportUnit("a", "全文未报告优化设置。", context="不足"),
         SupportUnit("b", "全文未报告实验条件。", context="不足"),
     ])
-    assert model.calls == 1 and not model.parts
+    assert model.calls == 2 and not model.parts
+    assert model.target_batches == [["a", "b"], ["a", "b"]]
     assert all(item.verdict == "uncertain" for item in decisions)
 
 
 async def test_bad_target_rows_do_not_discard_valid_independent_batch_items():
     class Partial(FullTextJudge):
+        target_batches = None
+
         async def parse(self, system, user, schema, **kwargs):
+            if schema is FullTextTargets:
+                if self.target_batches is None:
+                    self.target_batches = []
+                self.target_batches.append([
+                    item["unit"]["id"] for item in json.loads(user)["units"]
+                ])
             response = await super().parse(system, user, schema, **kwargs)
             if schema is FullTextTargets:
                 response.targets[-1].unit_id = response.targets[-2].unit_id
@@ -134,7 +151,8 @@ async def test_bad_target_rows_do_not_discard_valid_independent_batch_items():
     decisions = await checker.review(units)
     assert decisions[0].verdict == "non_factual"
     assert all(item.verdict == "uncertain" for item in decisions[1:])
-    assert model.calls == 2 and not model.parts
+    assert model.calls == 3 and not model.parts
+    assert model.target_batches == [["0", "1", "2"], ["1", "2"]]
 
 
 async def test_batched_targets_cannot_borrow_another_units_document():

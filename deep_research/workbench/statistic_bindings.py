@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
 import re
 import unicodedata
 from decimal import Decimal, InvalidOperation
 from typing import Any
+
+STATISTIC_BINDINGS_VERSION = 2
 
 _METRICS = {
     "mean": r"均值|平均值|平均数|平均|(?<![A-Za-z0-9_])means?(?![A-Za-z0-9_])",
@@ -68,7 +71,7 @@ _METRIC_PATTERN = re.compile(
 _NUMBER = r"[-+−]?(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+)?"
 _VALUE = re.compile(
     # 「标准差（`baseline_psnr` 为 1.008，…）」：行在绑定前已 NFKC 归一化并去掉反引号
-    r"\s*(?:\(\s*[A-Za-z_][\w.]*(?=\s*(?:为|是|=|:))|\([^)]*\))?\s*"
+    r"\s*\}?\s*(?:\(\s*[A-Za-z_][\w.]*(?=\s*(?:为|是|=|:))|\([^)]*\))?\s*"
     r"(?:分别|均|都|约|大约|为|是|is|was|are|were|of|approximately|about)*"
     r"\s*(?P<op>[=:：<>≤≥]?=?|小于等于|大于等于|不超过|不高于|不低于|不小于|小于|低于|大于|高于)"
     r"\s*(?P<value>" + _NUMBER + r")(?![0-9_.])",
@@ -79,11 +82,18 @@ _DIFFERENCE = re.compile(
     r"\s*`?(?P<right>[A-Za-z_][\w.]*)`?\s*[−-]\s*`?(?P<left>[A-Za-z_][\w.]*)`?\s*(?:的\s*)?"
 )
 _INTERVAL = re.compile(
-    r"\s*\}?\s*(?:为|是|=|:)?\s*\[\s*(?P<low>" + _NUMBER + r")\s*[,，]\s*(?:\\[ ,;:!]\s*)?"
+    r"\s*(?:\((?P<label>[^)]*)\))?\s*\}?\s*(?:为|是|=|:)?\s*\[\s*(?P<low>"
+    + _NUMBER + r")\s*[,，]\s*(?:\\[ ,;:!]\s*)?"
     r"(?P<high>" + _NUMBER + r")\s*\]"
 )
 _CONFIDENCE_LEVEL = re.compile(
     r"\s*%\s*(?:的\s*)?(?:均值差|平均差|差值|均值)?\s*(?:置信|CI\b|confidence)", re.I
+)
+_CI_ZERO = re.compile(r"\s*(?P<neg>不|未|没有)?(?:包含|包括|涵盖)\s*0(?![\d.])")
+_CI_SIDE = re.compile(r"\s*(?:整体|完全|全部)?\s*(?:位于|在)\s*0\s*(?P<side>以上|以下)")
+_PAREN_VALUES = re.compile(
+    r"\s*\(\s*(?P<values>" + _NUMBER
+    + r"(?:\s*(?:与|和|、)\s*" + _NUMBER + r")+)\s*\)"
 )
 # 「全部 p 值均小于 0.05」是与阈值比较，不是写出某个 p 值
 _OPERATOR_WORDS = {
@@ -191,6 +201,20 @@ def statistic_facts(ledger: dict[str, Any]) -> list[dict[str, Any]]:
                 method=test.get("method", ""),
                 robust=False,
             )
+            try:
+                low, high = Decimal(str(test["ci_low"])), Decimal(str(test["ci_high"]))
+                if low.is_finite() and high.is_finite() and low <= high:
+                    add(
+                        "comparison", {
+                            "ci_contains_zero": int(low <= 0 <= high),
+                            "ci_above_zero": int(low > 0),
+                            "ci_below_zero": int(high < 0),
+                        },
+                        ["ci_contains_zero", "ci_above_zero", "ci_below_zero"], **dimensions,
+                        method=test.get("method", ""), robust=False,
+                    )
+            except InvalidOperation:
+                pass
         if "n_total" in test or "n_pairs" in test:
             add(
                 "comparison",
@@ -344,6 +368,7 @@ def _can_inherit_variable(
             flags=re.I,
         )
     remainder = _METRIC_PATTERN.sub(" ", remainder)
+    remainder = _PAIR_REFERENCE.sub(" ", remainder)
     remainder = re.sub(
         r"分组|各组|每组|组|总体|整体|全部|所有|两两|比较|有效|样本效应量|稳健性复核|差值方向|方差分析|"
         r"配对差值|配对差异|配对检验|配对|相关性|相关|显著性|检验|的|在|与|和|"
@@ -351,6 +376,7 @@ def _can_inherit_variable(
         # 「口径为两两成对删除缺失值后的有效样本量 n=12」：口径说明不点名别的变量
         # 「配对检验的有效样本量以完整配对数 12 为准」同理
         r"口径|成对删除|删除|缺失值|缺失|之后|后|以|为准|为|是|"
+        r"该计算|上述计算|该|此|上述|各自|小于|大于|低于|高于|"
         r"\b(?:for|in|the|of|group|each|all|overall|total|pooled|combined)\b",
         " ",
         remainder,
@@ -403,8 +429,16 @@ def _matches(
 
 def _clauses(line: str) -> list[str]:
     start = depth = 0
+    interval_label_depth = 0
     result = []
     for index, character in enumerate(line):
+        if character == "(" and (
+            interval_label_depth
+            or re.search(r"(?:" + _METRICS["ci"] + r")\s*$", line[:index], re.I)
+        ):
+            interval_label_depth += 1
+        elif character == ")" and interval_label_depth:
+            interval_label_depth -= 1
         if character == "[":
             depth += 1
         elif character == "]":
@@ -412,7 +446,7 @@ def _clauses(line: str) -> list[str]:
         separator = character in "。；;，" or (
             character == "," and not re.match(r"\d{3}(?:\D|$)", line[index + 1 :])
         )
-        if separator and depth == 0:
+        if separator and depth == 0 and interval_label_depth == 0:
             result.append(line[start:index])
             start = index + 1
     return [*result, line[start:]]
@@ -492,6 +526,10 @@ def bind_statistics(markdown: str, ledger: dict[str, Any]) -> dict[str, Any]:
     headings: list[tuple[int, dict[str, Any]]] = []
     for line_number, raw in enumerate(markdown.splitlines(), 1):
         line = unicodedata.normalize("NFKC", raw).replace("**", "").replace("`", "")
+        # TeX literal escapes and spacing have the same visible text. Keep
+        # variable names and numbers available to the normal scope checks.
+        line = line.replace(r"\_", "_").replace(r"\%", "%")
+        line = re.sub(r"\\[,;:! ]", " ", line)
         if raw.lstrip().startswith(("```", "~~~")):
             fenced = not fenced
             continue
@@ -594,12 +632,20 @@ def bind_statistics(markdown: str, ledger: dict[str, Any]) -> dict[str, Any]:
                 current_groups = []
             each = bool(_EACH.search(clause)) and not total
             matches = []
+            paired_value_lists: dict[int, list[str]] = {}
             unresolved = []
             metric_matches = list(_METRIC_PATTERN.finditer(clause))
             for position, match in enumerate(metric_matches):
                 if match.lastgroup == "ci":
                     interval = _INTERVAL.match(clause, match.end())
-                    if interval:
+                    zero = _CI_ZERO.match(clause, match.end())
+                    side = _CI_SIDE.match(clause, match.end())
+                    if interval or zero or side:
+                        if interval and interval["label"] and not _can_inherit_variable(
+                            interval["label"], labels, [*group_columns, *variables], methods,
+                        ):
+                            issues.append(f"第 {line_number} 行：置信区间的变量或分组无法对应台账")
+                            continue
                         confidence_match = re.search(
                             r"(" + _NUMBER + r")\s*%\s*$", clause[: match.start()]
                         )
@@ -607,13 +653,47 @@ def bind_statistics(markdown: str, ledger: dict[str, Any]) -> dict[str, Any]:
                             level_value = _VALUE.match(confidence_match[1])
                             if level_value:
                                 matches.append(("ci_level", match.start(), level_value))
-                        for metric, group in (("ci_low", "low"), ("ci_high", "high")):
-                            value_match = _VALUE.match(interval[group])
-                            if value_match:
-                                matches.append((metric, match.start(), value_match))
+                        if interval and interval["label"]:
+                            for confidence in re.finditer(
+                                r"(" + _NUMBER + r")\s*%", interval["label"],
+                            ):
+                                level_value = _VALUE.match(confidence[1])
+                                if level_value:
+                                    matches.append(("ci_level", match.start(), level_value))
+                        if interval:
+                            for metric, group in (("ci_low", "low"), ("ci_high", "high")):
+                                value_match = _VALUE.match(interval[group])
+                                if value_match:
+                                    matches.append((metric, match.start(), value_match))
+                        elif zero:
+                            value_match = _VALUE.match("0" if zero["neg"] else "1")
+                            assert value_match is not None
+                            matches.append(("ci_contains_zero", match.start(), value_match))
+                        elif side:
+                            metric = "ci_above_zero" if side["side"] == "以上" else "ci_below_zero"
+                            value_match = _VALUE.match("1")
+                            assert value_match is not None
+                            matches.append((metric, match.start(), value_match))
+                        continue
+                listed = _PAREN_VALUES.match(clause, match.end())
+                if (
+                    listed and match.lastgroup == "std"
+                    and _PAIR_REFERENCE.search(clause[:match.start()])
+                    and "分别" not in clause[:match.start()]
+                ):
+                    value_match = _VALUE.match(clause, listed.start("values"))
+                    if value_match:
+                        paired_value_lists[match.start()] = re.findall(_NUMBER, listed["values"])
+                        matches.append(("std", match.start(), value_match))
                         continue
                 value_match = _VALUE.match(clause, match.end())
                 if value_match:
+                    if match.lastgroup == "mean_difference" and _CONFIDENCE_LEVEL.match(
+                        clause, value_match.end(),
+                    ):
+                        # The level belongs to the following interval assertion,
+                        # rather than being an additional mean-difference value.
+                        continue
                     matches.append((match.lastgroup or "", match.start(), value_match))
                     continue
                 difference = _DIFFERENCE.match(clause, match.end())
@@ -723,6 +803,9 @@ def bind_statistics(markdown: str, ledger: dict[str, Any]) -> dict[str, Any]:
                     "ci_low",
                     "ci_high",
                     "ci_level",
+                    "ci_contains_zero",
+                    "ci_above_zero",
+                    "ci_below_zero",
                 }:
                     scope = "comparison"
                 paired = "配对" in current_method
@@ -839,6 +922,9 @@ def bind_statistics(markdown: str, ledger: dict[str, Any]) -> dict[str, Any]:
                             "ci_low",
                             "ci_high",
                             "ci_level",
+                            "ci_contains_zero",
+                            "ci_above_zero",
+                            "ci_below_zero",
                         }
                     ):
                         candidates = [
@@ -870,6 +956,26 @@ def bind_statistics(markdown: str, ledger: dict[str, Any]) -> dict[str, Any]:
                             if not row.get("robust") and not row.get("diagnostic")
                         ]
                 values = [match["value"]]
+                listed_rows = None
+                invalid_list = False
+                if offset in paired_value_lists:
+                    values = paired_value_lists[offset]
+                    if len(values) == len(candidates) == len(selected_variables) == 2:
+                        listed_rows = next(
+                            (
+                                rows for rows in itertools.permutations(candidates)
+                                if all(
+                                    _matches(value, row["value"], match["op"], metric)
+                                    for value, row in zip(values, rows, strict=True)
+                                )
+                            ),
+                            None,
+                        )
+                    if listed_rows is None:
+                        invalid_list = True
+                        issues.append(
+                            f"第 {line_number} 行：两列标准差列表未能与相应变量的台账逐项对上"
+                        )
                 percent = (
                     bool(re.match(r"\s*%", clause[match.end() :]))
                     if not metric.startswith("ci_")
@@ -890,7 +996,9 @@ def bind_statistics(markdown: str, ledger: dict[str, Any]) -> dict[str, Any]:
                         values.extend(re.findall(_NUMBER, tail[0]))
                 for index, value in enumerate(values):
                     chosen = candidates
-                    if len(values) > 1 and each_group and index < len(current_groups):
+                    if listed_rows is not None:
+                        chosen = [listed_rows[index]]
+                    elif len(values) > 1 and each_group and index < len(current_groups):
                         chosen = [
                             row for row in chosen if row.get("group") == current_groups[index]
                         ]
@@ -909,6 +1017,8 @@ def bind_statistics(markdown: str, ledger: dict[str, Any]) -> dict[str, Any]:
                         "unit": "%" if percent else "",
                     }
                     claims.append(claim)
+                    if invalid_list:
+                        continue
                     if expression:
                         issues.append(
                             f"第 {line_number} 行：统计值包含未绑定的运算，请明确写出对应台账值"
@@ -931,13 +1041,16 @@ def bind_statistics(markdown: str, ledger: dict[str, Any]) -> dict[str, Any]:
                             f"（{target}）"
                         )
             for start, end, metric in unresolved:
-                rest = clause[end:]
+                following_metric = next(
+                    (item.start() for item in metric_matches if item.start() >= end), len(clause),
+                )
+                rest = clause[end:following_metric]
                 # 方法说明里「95% 均值差置信区间」的 95 是置信水平，不是这个统计量的取值
                 number = next(
                     (
                         item
                         for item in re.finditer(_NUMBER, rest)
-                        if not _CONFIDENCE_LEVEL.match(rest, item.end())
+                        if not _CONFIDENCE_LEVEL.match(clause, end + item.end())
                         and not _NUMBERED_LABEL.search(rest[: item.start()])
                         and not (
                             metric not in _COUNT_METRICS and _COUNT_NOUN.match(rest, item.end())
@@ -952,4 +1065,8 @@ def bind_statistics(markdown: str, ledger: dict[str, Any]) -> dict[str, Any]:
                         f"第 {line_number} 行：{metric} 的数值表述无法明确绑定，"
                         "请写清变量、分组与统计量"
                     )
-    return {"claims": claims, "issues": list(dict.fromkeys(issues))}
+    return {
+        "version": STATISTIC_BINDINGS_VERSION,
+        "claims": claims,
+        "issues": list(dict.fromkeys(issues)),
+    }

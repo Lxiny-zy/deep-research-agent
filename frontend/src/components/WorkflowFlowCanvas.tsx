@@ -364,7 +364,7 @@ export default function WorkflowFlowCanvas(props: Props) {
               width: 17,
               height: 17,
               markerUnits: 'userSpaceOnUse',
-              // 取主题令牌（prism/workflow.css），暗色下箭头才不会隐形
+              // 取主题令牌（tokens.css / views/studio.css），暗色下箭头才不会隐形
               color: edge.condition ? 'var(--flow-edge-cond)' : 'var(--flow-edge)',
             },
             data: { onDelete: props.onDisconnect },

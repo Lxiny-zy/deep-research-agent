@@ -363,8 +363,16 @@ class Settings:
         if self.quality:
             from .workbench.quality import QualityPolicy
 
+            # Removed quotas are retained solely as legacy fingerprint metadata,
+            # so disabling them does not discard saved work during recovery.
+            legacy = {
+                key: self.quality[key]
+                for key in ("task_max_model_calls", "qa_max_model_calls")
+                if key in self.quality
+            }
             # 校验并规整：未知键丢弃、越界值直接报错（前端表单同样按 schema 限制）
             self.quality = QualityPolicy.model_validate(self.quality).model_dump()
+            self.quality.update(legacy)
         if self.max_active_runs < 1:
             raise ValueError("max_active_runs must be >= 1")
         if self.max_queued_runs < 0:

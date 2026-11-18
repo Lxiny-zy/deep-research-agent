@@ -16,15 +16,18 @@ from .orchestration import WorkflowRun
 from .provider_limits import ProviderBusyError
 
 COMMITTED_RESEARCH_PROGRESS_KEY = "_committed_research_progress"
+COMMITTED_EXTRACTION_PROGRESS_KEY = "_committed_extraction_progress"
 
 
 class TaskYield(RuntimeError):
     """A durable stage boundary voluntarily releases the execution slot."""
 
 
-def committed_research_progress(scratch: dict[str, Any]) -> dict[str, str]:
-    """Read fingerprints written only after durable subquestion results are verified."""
-    raw = scratch.get(COMMITTED_RESEARCH_PROGRESS_KEY)
+def committed_research_progress(
+    scratch: dict[str, Any], key: str = COMMITTED_RESEARCH_PROGRESS_KEY
+) -> dict[str, str]:
+    """Read durable progress fingerprints, never counters of attempted work."""
+    raw = scratch.get(key)
     if not isinstance(raw, dict):
         return {}
 
@@ -140,12 +143,36 @@ def progress_fingerprint(execution: WorkflowRun) -> str:
         "report": checkpoint.get("report"),
         "steps": [s.id for s in execution.steps if str(s.status) == "succeeded"],
         "research": committed_research_progress(checkpoint.get("scratch", {})),
+        "extraction": committed_research_progress(
+            checkpoint.get("scratch", {}), COMMITTED_EXTRACTION_PROGRESS_KEY
+        ),
     }
     return hashlib.sha256(json.dumps(payload, sort_keys=True, default=str).encode()).hexdigest()
 
 
+def automatic_retry_blocked(error: BaseException) -> bool:
+    """An interrupted generation cannot be replayed through an exception wrapper."""
+    pending = [error]
+    seen: set[int] = set()
+    while pending:
+        current = pending.pop()
+        if id(current) in seen:
+            continue
+        seen.add(id(current))
+        if getattr(current, "retry_safe", True) is False:
+            return True
+        if isinstance(current, BaseExceptionGroup):
+            pending.extend(current.exceptions)
+        pending.extend(
+            cause for cause in (current.__cause__, current.__context__) if cause is not None
+        )
+    return False
+
+
 def transient_failure(error: BaseException) -> bool:
     """Known transport failures and backpressure; quality/auth errors stay terminal."""
+    if automatic_retry_blocked(error):
+        return False
     seen: set[int] = set()
     current: BaseException | None = error
     while current is not None and id(current) not in seen:
@@ -165,6 +192,8 @@ def transient_failure(error: BaseException) -> bool:
 
 def resource_busy(error: BaseException) -> ProviderBusyError | None:
     """Find local admission backpressure even when a role wraps the exception."""
+    if automatic_retry_blocked(error):
+        return None
     seen: set[int] = set()
     current: BaseException | None = error
     while current is not None and id(current) not in seen:

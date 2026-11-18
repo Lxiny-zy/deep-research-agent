@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="2" skipped="0" tests="2" time="1.701" timestamp="2026-11-16T20:54:41.590028+08:00" hostname="WIN-CHHRJ02R9UV"><testcase classname="tests.test_verification_cache" name="test_reuse_after_schema_retry_identifies_the_successful_actual_attempt" time="0.767"><failure message="AssertionError: assert '5bc855887b71...43a570b7daf0a' == '718cf05527a9...b3a9d89be794d'&#10;  &#10;  - 718cf05527a96e4da7ae3d026c453e0ed4171bfea2f58003559b3a9d89be794d&#10;  + 5bc855887b71f22914eae34d462da6f541a8c05b83e0c3ae35a43a570b7daf0a">model = (&lt;deep_research.llm.LLM object at 0x000000000A255010&gt;, [{'extra_headers': {'x-session-affinity': 'dr-e210d0e1bc41bb728.../errors.pydantic.dev/2.13/v/missing；请只输出合法 JSON）', 'role': 'user'}], 'model': 'gpt-4o-mini', 'stream': True, ...}], [])
+
+    async def test_reuse_after_schema_retry_identifies_the_successful_actual_attempt(model):
+        class Answer(BaseModel):
+            value: int
+    
+        llm, requests, replies = model
+        replies.extend([{}, {"value": 4}])
+        first = await llm.parse_verification("system", "private source", Answer)
+        second = await llm.parse_verification("system", "private source", Answer)
+        assert first == second and len(requests) == 2
+        attempts = [event.data["model_call"] for event in llm.tracer.events
+                    if (event.data or {}).get("model_call", {}).get("status") == "succeeded"]
+        reuse = next(event.data["verification_reuse"] for event in llm.tracer.events
+                     if (event.data or {}).get("verification_reuse"))
+        # The parseable value came from the corrected prompt, not the first reply.
+&gt;       assert reuse["input_fingerprint"] == attempts[-1]["input_fingerprint"]
+E       AssertionError: assert '5bc855887b71...43a570b7daf0a' == '718cf05527a9...b3a9d89be794d'
+E         
+E         - 718cf05527a96e4da7ae3d026c453e0ed4171bfea2f58003559b3a9d89be794d
+E         + 5bc855887b71f22914eae34d462da6f541a8c05b83e0c3ae35a43a570b7daf0a
+
+tests\test_verification_cache.py:157: AssertionError</failure></testcase><testcase classname="tests.test_verification_cache" name="test_concurrent_reuse_keeps_each_origins_attempts_separate" time="0.318"><failure message="KeyError: 'source_call_id'">model = (&lt;deep_research.llm.LLM object at 0x000000000AD28050&gt;, [{'extra_headers': {'x-session-affinity': 'dr-e210d0e1bc41bb728...bject"}', 'role': 'system'}, {'content': 'second', 'role': 'user'}], 'model': 'gpt-4o-mini', 'stream': True, ...}], [])
+
+    async def test_concurrent_reuse_keeps_each_origins_attempts_separate(model):
+        llm, requests, replies = model
+        gate = asyncio.Event()
+        replies.extend([gate, {}])
+        first = asyncio.create_task(llm.parse_verification("s", "first", ClaimConsistencyReport))
+        try:
+            while not requests:
+                await asyncio.sleep(0)
+            await llm.parse_verification("s", "second", ClaimConsistencyReport)
+            gate.set()
+            await asyncio.wait_for(first, 2)
+            for text in ("first", "second"):
+                await llm.parse_verification("s", text, ClaimConsistencyReport)
+            calls = [event.data["model_call"] for event in llm.tracer.events
+                     if (event.data or {}).get("model_call", {}).get("status") == "succeeded"]
+            hits = [event.data["verification_reuse"] for event in llm.tracer.events
+                    if (event.data or {}).get("verification_reuse")]
+            by_id = {call["call_id"]: call for call in calls}
+            assert len(requests) == len(calls) == len(hits) == 2
+&gt;           assert {hit["source_call_id"] for hit in hits} == set(by_id)
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_verification_cache.py:185: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+.0 = &lt;list_iterator object at 0x000000000AEAFCA0&gt;
+
+&gt;   assert {hit["source_call_id"] for hit in hits} == set(by_id)
+            ^^^^^^^^^^^^^^^^^^^^^
+E   KeyError: 'source_call_id'
+
+tests\test_verification_cache.py:185: KeyError</failure></testcase></testsuite></testsuites>

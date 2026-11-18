@@ -273,3 +273,63 @@ async def test_writer_uses_local_edits_for_combined_style_and_support_issues(set
         min_citations=1,
     )
     assert global_issue.hard and global_issue.local_problems is None
+
+
+TWO = "## 结果\n\n已核验的固定段落 [1]。\n\n已经证明因果 [1]。\n\n另一处也证明因果 [1]。\n"
+
+
+class TwoEdits(Judge):
+    """两段都被拒绝；第二段的替换由 ``second`` 决定是否合格。"""
+
+    second = "这里也只有相关关系 [1]。"
+    omit_second = False
+
+    async def parse(self, system, user, schema, **kwargs):
+        if schema is not ProseEdits:
+            return await super().parse(system, user, schema, **kwargs)
+        units = json.loads(user.split("【只修订以下段落】\n", 1)[1])["paragraphs"]
+        assert [u["text"] for u in units] == ["已经证明因果 [1]。", "另一处也证明因果 [1]。"]
+        edits = [{"unit_id": units[0]["unit_id"], "replacement": "只有相关关系 [1]。"}]
+        if not self.omit_second:
+            edits.append({"unit_id": units[1]["unit_id"], "replacement": self.second})
+        return ProseEdits(edits=edits)
+
+
+@pytest.mark.parametrize(
+    "second",
+    ["另一处也证明因果 [1]。", "## 新章节", "相关关系见另一来源 [7]。", None],
+    ids=["unchanged", "structure", "foreign-citation", "omitted"],
+)
+async def test_one_unusable_edit_keeps_its_paragraph_and_applies_the_rest(second):
+    llm = TwoEdits()
+    check = reviewer(llm)
+    record = await check.review(TWO)
+    assert record["status"] == "fail"
+    llm.second, llm.omit_second = second or "", second is None
+
+    patched = await repair_paragraphs(llm, check, TWO, record)
+
+    # 合格的一段生效；不合格的一段原文逐字保留，其余正文不动。
+    assert patched == TWO.replace("已经证明因果 [1]。", "只有相关关系 [1]。")
+    again = await check.review(patched)
+    # 下一轮核验只剩没修好的那一段，可以继续修订它。
+    assert again["status"] == "fail" and len(again["issues"]) == 1
+    assert "另一处也证明因果" in again["issues"][0]
+
+
+async def test_all_edits_unusable_still_stops_without_touching_the_draft():
+    llm = TwoEdits()
+    check = reviewer(llm)
+    record = await check.review(TWO)
+
+    class Both(TwoEdits):
+        async def parse(self, system, user, schema, **kwargs):
+            if schema is not ProseEdits:
+                return await super().parse(system, user, schema, **kwargs)
+            units = json.loads(user.split("【只修订以下段落】\n", 1)[1])["paragraphs"]
+            return ProseEdits(
+                edits=[{"unit_id": u["unit_id"], "replacement": u["text"]} for u in units]
+            )
+
+    with pytest.raises(ValueError, match="未修改"):
+        await repair_paragraphs(Both(), check, TWO, record)

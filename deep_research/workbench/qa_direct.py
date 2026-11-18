@@ -10,7 +10,6 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..blocking import run_blocking
-from ..call_budget import ModelCallBudget, ModelCallLimitExceeded
 from ..context_budget import ContextBudget
 from ..guardrails import SourcePolicy
 from ..llm import InputCapacityError
@@ -20,24 +19,6 @@ from ..prompting import SCIENTIFIC_MARKDOWN, PrefixPrompt, leaf_system_prompt
 from ..tools.base import SearchTool
 from .conversation_memory import History, history_turns, valid_memory
 from .qa_context import dialogue_context
-
-DIRECT_MODEL_CALL_LIMIT = 2  # One answer; at most one pre-generation transport/protocol retry.
-DIRECT_SEARCH_CALL_LIMIT = 3  # Model-backed retrieval and answer share this ceiling.
-
-
-class _SearchCallBudget(ModelCallBudget):
-    """Reserve the final request for answering, even with several search models."""
-
-    def __init__(self, parent: ModelCallBudget) -> None:
-        super().__init__(parent.limit)
-        self.parent = parent
-
-    def reserve(self) -> None:
-        if self.parent.used >= self.parent.limit - 1:
-            self.rejected = True
-            raise ModelCallLimitExceeded("已为回答保留模型请求名额，停止追加检索请求。")
-        self.parent.reserve()
-        self.used = self.parent.used
 
 _SYSTEM = (
     "你是论文阅读与学术问答助手。依据本轮提供的原文直接回答当前问题，用中文。"
@@ -189,10 +170,6 @@ async def answer_direct_question(
         search = (
             backends[0] if len(backends) == 1 else MultiBackendSearch(backends, tracer=ctx.tracer)
         )
-        parent_budget = getattr(ctx.tracer, "call_budget", None)
-        search_budget = _SearchCallBudget(parent_budget) if parent_budget is not None else None
-        if search_budget is not None:
-            ctx.tracer.call_budget = search_budget
         try:
             found = await search.search(search_query, max_results=ctx.settings.results_per_search)
         except LeaseLostError:
@@ -200,11 +177,6 @@ async def answer_direct_question(
         except Exception:
             found = []
             retrieval_incomplete = True
-        finally:
-            ctx.tracer.call_budget = parent_budget
-        retrieval_incomplete = retrieval_incomplete or bool(
-            search_budget and search_budget.rejected
-        )
         for source in found:
             if source.url in origins:
                 continue

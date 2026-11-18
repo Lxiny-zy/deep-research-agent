@@ -293,7 +293,7 @@ describe('ReaderPage', () => {
     expect(pdf.scrollTop).toBe(500)
   })
 
-  it('streams a draft while reading and replaces it with the saved answer', async () => {
+  it('streams a draft while reading and prunes historical CoT once the saved answer settles', async () => {
     const final = {
       ...answered.messages[0],
       answer: '已核验的精读结论',
@@ -303,6 +303,17 @@ describe('ReaderPage', () => {
           input: 'test-model',
           observation: '接口返回的思考片段',
           call_id: 'call-1',
+        },
+        {
+          tool: 'model_usage',
+          input: 'test-model',
+          observation: '',
+          call_id: 'call-1',
+          llm_usage: {
+            call_id: 'call-1',
+            duration_ms: 27900,
+            total_tokens: 3076,
+          },
         },
       ],
     }
@@ -330,7 +341,8 @@ describe('ReaderPage', () => {
     const pendingTurn = screen.getByTestId('qa-streaming-answer').closest('.qa-turn')
     expect(pendingTurn?.querySelectorAll('.qa-avatar')).toHaveLength(1)
     expect(pendingTurn?.querySelector('.brand-ring')).toHaveClass('is-active')
-    expect(await screen.findByText('接口返回的思考片段')).toBeVisible()
+    expect(await screen.findByText('思考中')).toBeVisible()
+    expect(screen.getByText('接口返回的思考片段')).toBeVisible()
     expect(screen.queryByText('已核验的精读结论')).not.toBeInTheDocument()
     mocks.getConversation.mockResolvedValue({ ...answered, messages: [final] })
     finish(final)
@@ -339,11 +351,9 @@ describe('ReaderPage', () => {
     expect(savedTurn?.querySelectorAll('.qa-avatar')).toHaveLength(1)
     expect(savedTurn?.querySelector('.brand-ring')).not.toHaveClass('is-active')
     await waitFor(() => expect(screen.queryByTestId('qa-streaming-answer')).not.toBeInTheDocument())
-    expect(screen.getByText('思考过程').closest('details')).not.toHaveAttribute('open')
+    expect(savedTurn?.querySelector('.model-reasoning-panel')).toBeNull()
     expect(screen.queryByText('接口返回的思考片段')).not.toBeInTheDocument()
-    fireEvent.click(screen.getByText('思考过程'))
-    fireEvent.click(screen.getByText('模型调用 1'))
-    expect(screen.getByText('接口返回的思考片段')).toBeVisible()
+    expect(savedTurn?.querySelector('.qa-colophon')).toHaveTextContent('27.9s · 3,076 tok')
   })
 
   it('does not allow questions until the paper intake run is done', async () => {

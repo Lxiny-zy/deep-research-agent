@@ -1,0 +1,6 @@
+/* 自托管拉丁字体：Source Serif 4（标题与阅读正文的拉丁字母、数字）与 Inter（界面）。
+   中文衬线（思源宋体）的分片索引较大，放在 fonts-cjk.css，由 main.tsx 在首屏之后加载，
+   不阻塞首次渲染；加载完成前中文先用系统字体显示。 */
+@import '@fontsource-variable/source-serif-4/wght.css';
+@import '@fontsource-variable/source-serif-4/wght-italic.css';
+@import '@fontsource-variable/inter/wght.css';

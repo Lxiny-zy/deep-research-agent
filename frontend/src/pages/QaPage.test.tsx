@@ -456,4 +456,42 @@ describe('QaPage', () => {
     expect(mocks.createConversation).toHaveBeenCalledTimes(1)
     expect(mocks.askQuestion).toHaveBeenCalledTimes(2)
   })
+
+  it('prunes historical CoT from settled Q&A turns while keeping a 1-line colophon telemetry summary', async () => {
+    mocks.getConversation.mockResolvedValue({
+      ...conversation,
+      messages: [
+        {
+          ...conversation.messages[0],
+          thoughts: [
+            ...conversation.messages[0].thoughts,
+            {
+              tool: 'model_reasoning',
+              input: 'm1',
+              observation: '这段历史长思考链不应在完成态渲染',
+              call_id: 'c1',
+            },
+            {
+              tool: 'model_call',
+              input: 'm1',
+              observation: '',
+              call_id: 'c1',
+              model_call: {
+                call_id: 'c1',
+                model: 'm1',
+                status: 'succeeded',
+                duration_ms: 27900,
+                usage: { total_tokens: 3076 },
+              },
+            },
+          ],
+        },
+      ],
+    })
+    renderAt('/qa/c1')
+    const turn = await screen.findByRole('article', { name: '第 1 轮问答' })
+    expect(turn.querySelector('.model-reasoning-panel')).toBeNull()
+    expect(screen.queryByText('这段历史长思考链不应在完成态渲染')).not.toBeInTheDocument()
+    expect(turn.querySelector('.qa-colophon')).toHaveTextContent('27.9s · 3,076 tok')
+  })
 })

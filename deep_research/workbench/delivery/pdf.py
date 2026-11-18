@@ -502,10 +502,10 @@ def verify_pdf(
         with _fitz().open(stream=data, filetype="pdf") as document:
             for page_number, header, top, bottom in table_fragments:
                 page = document[page_number]
-                page_text = re.sub(r"\s+", "", unicodedata.normalize("NFC", page.get_text()))
+                page_text = _header_text(page.get_text())
                 for cell in re.findall(r"<th[^>]*>(.*?)</th>", header, re.S):
                     if (
-                        re.sub(r"\s+", "", unicodedata.normalize("NFC", plain_html(cell)))
+                        _header_text(plain_html(cell))
                         not in page_text
                     ):
                         raise PdfRenderError("PDF 表格续页缺少完整表头")
@@ -535,6 +535,12 @@ def verify_pdf(
                     raise PdfRenderError("PDF 图像被意外缩小，无法按预期尺寸阅读")
                 if not page.rect.contains(rect):
                     raise PdfRenderError("PDF 图像超出页面范围")
+
+
+def _header_text(text: str) -> str:
+    # Story may replace a literal hyphen with a nonbreaking hyphen under the
+    # Linux fonts. This is a wrapping choice, not a missing table heading.
+    return re.sub(r"\s+", "", unicodedata.normalize("NFC", text).replace("\u2011", "-"))
 
 
 _HAN = re.compile(r"[㐀-䶿一-鿿豈-﫿]")
@@ -585,7 +591,13 @@ def _collisions(words: list[Any], page_number: int, limit: int = 5) -> list[str]
     """不同文字行的词框相交达较小框面积的三成；同字同位的重复绘制（模拟加粗）不算。"""
     found: list[str] = []
     ordered = sorted(
-        (word for word in words if _WORDLIKE.search(str(word[4]))), key=lambda word: word[1]
+        (
+            word for word in words
+            # Vector formulas have 0.1 pt invisible ActualText anchors. Their
+            # extracted TeX can have a long word box even though it paints no
+            # text; that box is not evidence of a visible glyph collision.
+            if word[3] - word[1] > 0.5 and _WORDLIKE.search(str(word[4]))
+        ), key=lambda word: word[1]
     )
     for index, first in enumerate(ordered):
         for second in ordered[index + 1 :]:

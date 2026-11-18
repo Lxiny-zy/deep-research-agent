@@ -54,4 +54,17 @@ describe('SettingsPanel 严格双源门禁覆盖', () => {
     expect(screen.getByText('沿用全局设置')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '沿用全局' })).not.toBeInTheDocument()
   })
+
+  it('在 autoExpand 从 false 切换为 true 时自动展开参数面板', () => {
+    const { rerender } = render(
+      <SettingsPanel value={{}} onChange={() => {}} autoExpand={false} />,
+    )
+
+    expect(screen.queryByLabelText('子问题数上限')).not.toBeInTheDocument()
+
+    rerender(<SettingsPanel value={{}} onChange={() => {}} autoExpand />)
+
+    expect(screen.getByLabelText('子问题数上限')).toBeInTheDocument()
+    expect(screen.getByRole('switch', { name: '本次研究启用严格双源门禁' })).toBeInTheDocument()
+  })
 })

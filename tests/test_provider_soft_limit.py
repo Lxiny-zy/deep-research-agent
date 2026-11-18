@@ -27,16 +27,22 @@ async def test_more_callers_than_slots_all_finish_without_busy_errors(sessions):
     coordinator = ProviderCoordinator(sessions, concurrency=2, wait_seconds=10)
     key = fingerprint("https://provider.example", "soft-queue")
     active = peak = 0
+    first_pair_ready = asyncio.Event()
 
     async def call() -> None:
         nonlocal active, peak
         async with coordinator.slot(key):
             active += 1
             peak = max(peak, active)
-            await asyncio.sleep(0.05)
+            assert active <= 2
+            if active == 2:
+                first_pair_ready.set()
+            # Hold the first slot until its peer is admitted. A short sleep
+            # could finish before slow SQLite I/O admits that peer on Windows.
+            await first_pair_ready.wait()
             active -= 1
 
-    await asyncio.gather(*(call() for _ in range(6)))
+    await asyncio.wait_for(asyncio.gather(*(call() for _ in range(6))), 10)
     assert peak == 2
 
 

@@ -172,7 +172,8 @@ it('refreshes persisted run status after a format retry and removes old review d
   try {
     const retry = await screen.findByRole('button', { name: '重新生成 PDF' })
     expect(view.container.querySelector('.run-head .badge')).toHaveTextContent('待复核')
-    expect(screen.getByRole('list', { name: '待复核问题' })).toHaveTextContent('原始 PDF 生成失败')
+    fireEvent.click(screen.getByRole('button', { name: /^待处理/ }))
+    expect(screen.getByRole('list', { name: '待处理：1 项' })).toHaveTextContent('原始 PDF 生成失败')
     const readsBeforeRetry = api.getRun.mock.calls.length
     await screen.findByRole('heading', { name: '交付修复前的待复核叙事' })
 
@@ -193,8 +194,8 @@ it('refreshes persisted run status after a format retry and removes old review d
     )
     expect(api.getRun.mock.calls.length).toBeGreaterThan(readsBeforeRetry)
     expect(client.getQueryData<RunDetail>(['run', 'review-run'])?.status).toBe('done')
-    expect(screen.queryByRole('list', { name: '待复核问题' })).not.toBeInTheDocument()
-    expect(screen.queryByText(/报告或交付尚未通过验收/)).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: /未通过验收/ })).not.toBeInTheDocument()
+    expect(view.container.querySelector('.run-next')).toBeNull()
     expect(screen.queryByRole('button', { name: '重新生成 PDF' })).not.toBeInTheDocument()
     expect(screen.getByText('自动检查通过')).toBeInTheDocument()
     expect(await screen.findByRole('heading', { name: '交付修复后的最终叙事' })).toBeInTheDocument()

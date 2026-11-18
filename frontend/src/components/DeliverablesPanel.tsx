@@ -12,33 +12,7 @@ import type {
   GateStatus,
 } from '../types'
 import { useRenderOperation } from '../hooks/useRenderOperation'
-
-const GATE_LABEL: Record<string, string> = {
-  citation: '引用核查',
-  scholarly: '学术质量',
-  revision: '写作返工',
-  markdown: 'Markdown 卫生',
-  structure: '章节结构',
-  length: '篇幅',
-  consistency: '跨格式一致性',
-  slides: '幻灯片版面',
-  review: '评审评分',
-  pdf: 'PDF 生成',
-  render: '格式生成',
-  territory: '地名规范',
-  analysis: '统计分析',
-  structured_content: '定稿一致性',
-  node_evidence: '节点证据与关系',
-  prose_evidence: '终稿结论依据',
-  evidence_quote_length: '证据引文长度',
-  user_requirements: '用户点名内容',
-  table_scope: '表格范围完整性',
-  table_evidence: '表格逐格依据',
-  provided_corpus: '指定文献覆盖',
-  review_coverage: '关键证据覆盖',
-  task_content: '任务正文完整性',
-  figure_evidence: '图示关系核对',
-}
+import { GATE_LABEL } from '../lib/gateLabels'
 
 const GATE_HELP: Record<string, string> = {
   provided_corpus: '逐份检查指定文献是否有可用证据，以及正文是否实际引用了每份材料。',
@@ -68,6 +42,12 @@ const GATE_HELP: Record<string, string> = {
   render: '每种承诺的交付格式都成功生成；个别格式失败时其余格式照常交付。',
   analysis: '统计结果沿用本次任务的计算记录；无法检验、配对不明确或输入已变更时明确标注。',
   structured_content: '幻灯片内容与审核后的正文一致，避免修订后仍导出旧稿。',
+  research_sufficiency: '已核验的来源数量是否达到本任务要求；不足时可继续检索补充。',
+  research_progress: '检索与反思是否完整走完；中途未完成时保留已有证据，并提示继续研究。',
+  source_processing: '来源读取或抽取调用失败时如实记录；调用失败不等于该文献没有相关内容。',
+  uncited_paragraphs: '含事实陈述却没有引用角标的段落，需补上依据或改写。',
+  file_readability: '逐个打开生成的文件，确认格式完好、内容可读取。',
+  mindmap_composition: '节点类型比例、标签长度与跨分支关系的构成提示，仅作改进建议。',
 }
 
 const STATUS_META: Record<GateStatus, { label: string; icon: AppIconName }> = {
@@ -235,27 +215,6 @@ export default function DeliverablesPanel({
     await operation.start({ kind: 'bundle' })
   }
 
-  async function revise() {
-    if (!registry?.content_revision?.available || busy !== null) return
-    setBusy('content-revision')
-    setActionError(null)
-    try {
-      const next = await reviseRunContent(runId, registry.content_revision.source_version)
-      onRevisionCreated?.(next.run_id)
-    } catch (cause) {
-      setActionError(cause instanceof Error ? cause.message : '继续修订失败')
-      if (cause instanceof Error && 'status' in cause && cause.status === 409) {
-        try {
-          onUpdated?.(await getDeliverables(runId))
-        } catch {
-          /* Keep the original error. */
-        }
-      }
-    } finally {
-      setBusy(null)
-    }
-  }
-
   async function derive(target: DerivedTemplate) {
     if (!registry?.derivation?.available || busy !== null) return
     setBusy(`derive-${target}`)
@@ -272,20 +231,6 @@ export default function DeliverablesPanel({
           /* Keep the original error. */
         }
       }
-    } finally {
-      setBusy(null)
-    }
-  }
-
-  async function continueResearch() {
-    if (!registry?.research_continuation?.available || busy !== null) return
-    setBusy('research-continuation')
-    setActionError(null)
-    try {
-      const next = await reviseRunContent(runId, registry.research_continuation.source_version, 'research')
-      onRevisionCreated?.(next.run_id)
-    } catch (cause) {
-      setActionError(cause instanceof Error ? cause.message : '继续研究失败')
     } finally {
       setBusy(null)
     }
@@ -389,33 +334,7 @@ export default function DeliverablesPanel({
       {operation.busy && (
         <p role="status">正在恢复或执行交付操作… {operation.receipt?.request_id}</p>
       )}
-      {registry.content_revision?.available &&
-        registry.can_retry !== false &&
-        onRevisionCreated && (
-          <div className="run-validation-note">
-            <div>
-              <p>复用已有资料继续修订，保留当前任务和文件。</p>
-              <button
-                type="button"
-                className="btn btn-primary"
-                disabled={actionBusy}
-                onClick={revise}
-              >
-                {busy === 'content-revision' ? '正在创建修订任务…' : '继续修订内容'}
-              </button>
-            </div>
-          </div>
-        )}
-      {registry.research_continuation?.available && registry.can_retry !== false && onRevisionCreated && (
-        <div className="run-validation-note">
-          <div>
-            <p>当前证据仍有缺口，可继续补充检索或补读原文。</p>
-            <button type="button" className="btn btn-secondary" disabled={actionBusy} onClick={continueResearch}>
-              {busy === 'research-continuation' ? '正在继续研究…' : '继续补充研究'}
-            </button>
-          </div>
-        </div>
-      )}
+      {/* 继续修订、补充研究统一在任务页顶部的「下一步」里，这里只管文件。 */}
       {registry.derivation?.available && registry.can_retry !== false && onRevisionCreated && (
         <div className="run-validation-note">
           <div>
@@ -438,11 +357,6 @@ export default function DeliverablesPanel({
           </div>
         </div>
       )}
-      {registry.status === 'fail' &&
-        registry.content_revision &&
-        !registry.content_revision.available && (
-          <p className="hint">{registry.content_revision.reason}</p>
-        )}
       {Boolean(registry.failures?.length) && (
         <ul className="run-file-list" aria-label="未完成的交付格式">
           {registry.failures?.map((failure) => (

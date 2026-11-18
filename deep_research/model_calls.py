@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -32,6 +34,24 @@ class ModelOperation:
 
 
 _operation: ContextVar[ModelOperation | None] = ContextVar("model_operation", default=None)
+_call_captures: ContextVar[tuple[list[dict[str, Any]], ...]] = ContextVar(
+    "model_call_captures", default=(),
+)
+
+
+@contextmanager
+def capture_model_calls() -> Iterator[list[dict[str, Any]]]:
+    """Capture safe terminal attempt records for the current computation.
+
+    Task-local capture binds provenance even when retries change the prompt.
+    It does not scan the tracer's shared event history or retain prompt text.
+    """
+    calls: list[dict[str, Any]] = []
+    token = _call_captures.set((*_call_captures.get(), calls))
+    try:
+        yield calls
+    finally:
+        _call_captures.reset(token)
 
 
 @contextmanager
@@ -55,12 +75,42 @@ def current_operation() -> ModelOperation:
     return _operation.get() or ModelOperation(kind="generation")
 
 
+def input_metrics(messages: list[dict[str, str]]) -> dict[str, Any]:
+    """Describe exact message content and boundaries without retaining that text."""
+    encoded = json.dumps(messages, ensure_ascii=False, sort_keys=True).encode("utf-8")
+    return {
+        "input_fingerprint": hashlib.sha256(encoded).hexdigest(),
+        "input_chars": sum(len(message.get("content", "")) for message in messages),
+        "input_message_count": len(messages),
+        "input_metric_scope": "message_content_v1_not_provider_tokens",
+    }
+
+
+def request_metrics(request: dict[str, Any]) -> dict[str, Any]:
+    """Whitelist generation fields; exclude headers, affinities and credentials.
+
+    Fingerprints identify comparison candidates within a run. They neither
+    establish redundant work nor imply that different endpoints behave alike.
+    """
+    safe = {key: request[key] for key in (
+        "model", "messages", "temperature", "reasoning_effort", "max_tokens",
+        "max_completion_tokens", "stream", "stream_options",
+    ) if key in request}
+    return {
+        **input_metrics(safe.get("messages", [])),
+        "request_fingerprint": hashlib.sha256(
+            json.dumps(safe, ensure_ascii=False, sort_keys=True).encode("utf-8"),
+        ).hexdigest(),
+        "request_metric_scope": "messages_and_generation_v1_no_endpoint_or_credentials",
+    }
+
+
 class ModelCall:
     """One actual SDK/HTTP invocation. Terminal recording is idempotent."""
 
     def __init__(
         self, tracer: Tracer | None, model: str, *, operation: ModelOperation | None = None,
-        retry_reason: str | None = None,
+        retry_reason: str | None = None, request: dict[str, Any] | None = None,
     ) -> None:
         self.tracer = tracer
         self.operation = operation or current_operation()
@@ -87,16 +137,21 @@ class ModelCall:
             "conversation_id": getattr(tracer, "conversation_id", None),
             "call_budget_limit": getattr(getattr(tracer, "call_budget", None), "limit", None),
             "call_budget_used": getattr(getattr(tracer, "call_budget", None), "used", None),
+            **(request_metrics(request) if request is not None else {}),
         }
         self.operation.provider_wait_ms = 0
         self._emit("started", "模型请求开始", usage_state="pending")
         metrics.inc("dr_model_http_attempts_total", {"operation": self.operation.kind})
 
     def _emit(self, status: str, message: str, **details: Any) -> None:
+        record = {**self.data, "status": status, **details}
+        if status != "started":
+            for capture in _call_captures.get():
+                capture.append(record)
         if self.tracer is not None:
             self.tracer.emit(
                 "LLM", "info", message,
-                data={"model_call": {**self.data, "status": status, **details}},
+                data={"model_call": record},
             )
 
     def finish(

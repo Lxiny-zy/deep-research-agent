@@ -27,7 +27,7 @@ import {
 } from '../lib/workflowTemplates'
 import type { ConversationTurn, WorkflowInfo } from '../types'
 import { PAGE_VOICE } from '../lib/pageVoice'
-import { PAGE_META } from '../lib/pageMeta'
+import { useRunningHead } from '../lib/runningHead'
 
 const DEFAULT_QUERY = '快照式高光谱成像中，深度展开网络相比端到端网络的优势与局限是什么？'
 const SAMPLES = [
@@ -68,15 +68,22 @@ function ResearchComposer() {
   const [templateKey, setTemplateKey] = useState(
     () => searchParams.get('template') || 'autoResearch',
   )
+
+  // 实时驱动全屏 CelestialCanvas 几何拓扑形变
+  useEffect(() => {
+    document.documentElement.dataset.researchMode = templateKey
+    return () => {
+      delete document.documentElement.dataset.researchMode
+    }
+  }, [templateKey])
+
   const activeTemplate = templates.data?.find((item) => item.key === templateKey)
   const isDataTask = activeTemplate?.input_kind === 'dataset'
   const templateSupportsLibrary = activeTemplate
     ? activeTemplate.supports_library !== false
     : !['peerReview', 'paperRead', 'dataAnalysis'].includes(templateKey)
-  // 课题调研允许在「高级」里改用自定义流程；其它任务由「任务 + 检索策略」决定流程。
   const templateOwnsWorkflow = Boolean(activeTemplate && activeTemplate.key !== 'autoResearch')
   const strategies = activeTemplate?.strategies ?? []
-  // 检索策略按任务记忆：切换任务时回到该任务的默认策略。
   const [strategyChoice, setStrategyChoice] = useState<{
     template: string
     key: StrategyKey
@@ -88,8 +95,6 @@ function ResearchComposer() {
   const supportsLibrary = templateSupportsLibrary && strategy !== 'none'
   const effectiveProjectId = supportsLibrary ? projectId : ''
   const contract = useContractPreview(templateKey, query, templateOwnsWorkflow, strategy)
-  // 课题调研选了「快速检索 / 深度检索」时由策略决定流程；只有用户在高级里
-  // 选了自定义流程（非内置 deep/quick）才以它为准。
   const customWorkflow =
     !templateOwnsWorkflow && workflow && workflow !== 'deep' && workflow !== 'quick'
       ? workflow
@@ -97,15 +102,17 @@ function ResearchComposer() {
   const strategyWorkflow = strategies.find((item) => item.key === strategy)?.workflow
   const tiers = useTiers()
   const usage = useUsage()
-  // 档位默认跟随任务模板（精读/评审偏标准，综述偏深度）；用户手动选过后不再被模板覆盖。
   const [tierChoice, setTierChoice] = useState<TierKey | null>(null)
-  const tier: TierKey = tierChoice ?? (strategy === 'deep' ? 'deep' : strategy === 'quick' ? 'light' : activeTemplate?.tier_default ?? 'standard')
-  // 数据分析的数据表：文件交给服务端解析，多工作表由用户选择；没有数据时只有
-  // 用户主动勾选才用示例数据演示。
+  const tier: TierKey =
+    tierChoice ??
+    (strategy === 'deep'
+      ? 'deep'
+      : strategy === 'quick'
+        ? 'light'
+        : (activeTemplate?.tier_default ?? 'standard'))
   const [dataset, setDataset] = useState<DatasetChoice | null>(null)
   const [demoData, setDemoData] = useState(false)
   const datasetSheet = chosenSheet(dataset)
-  // 任务附件：选择即上传解析，模型会在检索前先阅读这些文件
   const attachments = useAttachments()
   const draftRef = useRef(draft)
   draftRef.current = draft
@@ -113,19 +120,47 @@ function ResearchComposer() {
   const [submitting, setSubmitting] = useState(false)
   const [phase, setPhase] = useState('')
   const [error, setError] = useState<string | null>(null)
+  const [drawerOpen, setDrawerOpen] = useState(false)
+  const [monolithDrag, setMonolithDrag] = useState(false)
+  const drawerRef = useRef<HTMLDetailsElement>(null)
   const errorRef = useRef<HTMLDivElement>(null)
+  const heroRef = useRef<HTMLElement>(null)
+  useRunningHead(heroRef)
+
+  useEffect(() => {
+    if (customWorkflow) setDrawerOpen(true)
+  }, [customWorkflow])
+
+  useEffect(() => {
+    if (!drawerOpen) return
+    const onPointerDown = (event: PointerEvent) => {
+      if (drawerRef.current && !drawerRef.current.contains(event.target as Node)) {
+        setDrawerOpen(false)
+      }
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setDrawerOpen(false)
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown)
+      document.removeEventListener('keydown', onKeyDown)
+    }
+  }, [drawerOpen])
+
   useEffect(() => {
     if (error) {
       errorRef.current?.focus({ preventScroll: true })
       errorRef.current?.scrollIntoView?.({ block: 'nearest' })
     }
   }, [error])
+
   useEffect(() => {
-    // A delayed contract preview can move a newly displayed submission error.
-    // Preserve its visibility only until the user focuses another control.
     if (document.activeElement === errorRef.current)
       errorRef.current?.scrollIntoView?.({ block: 'nearest' })
   }, [contract.data])
+
   const [clarify, setClarify] = useState<ClarifyState | null>(null)
   const busy = submitting || clarify !== null
   const requestRef = useRef<AbortController | null>(null)
@@ -226,7 +261,6 @@ function ResearchComposer() {
 
   async function step(state: ClarifyState, allowFallback = false) {
     setPhase('正在确认研究范围')
-    // Only assessment failures fall back; failed creation must not trigger another request.
     const verdict = await assessIntent(
       {
         query: state.query,
@@ -283,8 +317,6 @@ function ResearchComposer() {
     setError(null)
     try {
       if (templateOwnsWorkflow) {
-        // 专项任务（评审 / 精读 / 数据分析 / PPT / 导图）的输入是论文链接或数据表，
-        // 意图澄清的问句（「你关心哪些方面？」）对它们没有意义，直接按模板契约创建。
         await launch(value, true)
         return
       }
@@ -342,7 +374,7 @@ function ResearchComposer() {
     idle: '',
     restored: '已恢复上次草稿',
     saving: '正在保存草稿…',
-    saved: '草稿已保存到此浏览器',
+    saved: '草稿已保存',
     unavailable: '草稿未能保存，请保持当前页面',
     cleared: '草稿已清除',
   }[draft.status]
@@ -353,99 +385,35 @@ function ResearchComposer() {
     : templateOwnsWorkflow && activeTemplate
       ? `开始${activeTemplate.title}`
       : '开始研究'
-  const statusText = submitting
-    ? phase
-    : clarify
-      ? '等待补充研究范围'
-      : attachments.uploading
-        ? '正在解析附件…'
-        : query.trim()
-          ? `将以「${activeTemplate?.title ?? '课题调研'}」方式执行` +
-            (attachments.payloads.length ? `，附 ${attachments.payloads.length} 个文件` : '')
-          : '输入内容后即可开始'
+
+  const attachHint = isDataTask
+    ? '用于补充背景说明；统计数据表请从上方数据入口上传或直接粘贴。'
+    : templateKey === 'litReview' && strategy === 'none'
+      ? '作为本次综述的指定文献，会逐份核对并引用。'
+      : strategy === 'none' && ['slides', 'mindmap'].includes(templateKey)
+        ? '仅使用这些文件与输入框中的指定链接，逐份读取，不补充外部资料。'
+        : '支持拖拽 PDF、Word、CSV 等参考资料，与检索来源同权参与原文核验'
+
+  const examples = templateOwnsWorkflow && activeTemplate ? activeTemplate.examples : SAMPLES
 
   return (
     <div className="home-page">
-      <header className="page-header home-hero">
-        <div className="home-hero-copy">
-          <p className="home-hero-kicker page-section" aria-hidden="true">
-            § {PAGE_META.home.section} · {PAGE_META.home.stage} · 科研工作台
-          </p>
-          <h1 className="home-hero-title">
-            <span className="visually-hidden">Science Research 实证研究工作台：</span>
-            <span className="home-hero-verse">{PAGE_VOICE.home.verse}</span>
-          </h1>
-          <p className="home-hero-sub">
-            围绕研究命题、学术论文或实验数据，自动规划子问题检索、逐字比对原文依据、补齐证据缺口，生成经质量门验收的多格式交付物。
-          </p>
-        </div>
-        {draft.status !== 'idle' && (
-          <div className={'home-draft is-' + draft.status}>
-            <span role="status">
-              <AppIcon
-                name={draft.status === 'unavailable' ? 'alert' : 'save'}
-                size={14}
-                aria-hidden="true"
-              />
-              {draftLabel}
-            </span>
-            {draft.canUndo && (
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                disabled={busy}
-                onClick={draft.restore}
-              >
-                <AppIcon name="undo" size={14} aria-hidden="true" />
-                撤销清除
-              </button>
-            )}
-            {query.trim() && (
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm icon-button"
-                disabled={busy}
-                title="清除草稿"
-                aria-label="清除草稿"
-                onClick={draft.clear}
-              >
-                <AppIcon name="trash" size={14} aria-hidden="true" />
-              </button>
-            )}
-            {draft.status === 'unavailable' && (
-              <button type="button" className="btn btn-ghost btn-sm" onClick={draft.retry}>
-                重试保存
-              </button>
-            )}
-          </div>
-        )}
+      <header className="home-hero" ref={heroRef}>
+        <p className="home-hero-eyebrow" aria-hidden="true">
+          <span className="home-hero-dot" />
+          <span>SCIENCE RESEARCH · 循证探索引擎</span>
+        </p>
+        <h1 className="home-hero-title">
+          <span className="visually-hidden">Science Research 实证研究工作台：</span>
+          <span className="home-hero-verse">{PAGE_VOICE.home.verse}</span>
+        </h1>
+        <p className="home-hero-sub">
+          子问题并行检索 · 原文逐字对勘 · 缺口反思补证 · 多格式出版交付
+        </p>
       </header>
 
-      <fieldset className="home-layout" disabled={busy}>
-        <div className="research-composer-body home-main">
-          {thread.length > 0 && (
-            <section className="home-card home-thread" data-testid="thread-context">
-              <div className="home-card-head">
-                <span className="home-card-title">
-                  <AppIcon name="history" size={15} aria-hidden="true" />
-                  追问上下文（{thread.length} 轮）
-                </span>
-                <button type="button" className="btn btn-ghost btn-sm" onClick={dropThread}>
-                  开始新话题
-                </button>
-              </div>
-              <ol className="home-thread-list">
-                {thread.map((turn, index) => (
-                  <li key={index}>
-                    <span className="home-thread-index">{index + 1}</span>
-                    <span>{turn.query}</span>
-                  </li>
-                ))}
-              </ol>
-              <p className="hint">本次提问会带上以上轮次。</p>
-            </section>
-          )}
-
+      <fieldset className="composer-stage" disabled={busy}>
+        <div className="research-composer-body">
           {templates.data && templates.data.length > 1 && thread.length === 0 && (
             <TaskTemplatePicker
               templates={templates.data}
@@ -453,54 +421,120 @@ function ResearchComposer() {
               disabled={busy}
               onChange={(key) => {
                 setTemplateKey(key)
-                // 默认示例问题只适合课题调研；切到专项任务时换成空输入，显示该任务的输入提示
                 if (query === DEFAULT_QUERY && key !== 'autoResearch')
                   draft.update({ query: '' }, false)
               }}
             />
           )}
 
-          <section className="home-card home-input">
-            <div className="home-section-head">
-              <label className="home-input-label" htmlFor="query">
+          <div
+            className={`composer-monolith${monolithDrag ? ' is-dragging' : ''}`}
+            onDragOver={(event) => {
+              if (busy || attachments.full) return
+              if (event.dataTransfer.types.includes('Files')) {
+                event.preventDefault()
+                setMonolithDrag(true)
+              }
+            }}
+            onDragLeave={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                setMonolithDrag(false)
+              }
+            }}
+            onDrop={(event) => {
+              if (!event.dataTransfer.files.length) return
+              event.preventDefault()
+              setMonolithDrag(false)
+              if (!busy && !attachments.full) attachments.add(event.dataTransfer.files)
+            }}
+          >
+            {thread.length > 0 && (
+              <section className="monolith-thread" data-testid="thread-context">
+                <div className="monolith-thread-head">
+                  <span className="monolith-thread-title">
+                    <AppIcon name="history" size={14} aria-hidden="true" />
+                    追问上下文（{thread.length} 轮）
+                  </span>
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={dropThread}>
+                    开始新话题
+                  </button>
+                </div>
+                <ol className="home-thread-list">
+                  {thread.map((turn, index) => (
+                    <li key={index}>
+                      <span className="home-thread-index">{index + 1}</span>
+                      <span>{turn.query}</span>
+                    </li>
+                  ))}
+                </ol>
+              </section>
+            )}
+
+            <div className="monolith-head">
+              <label className="composer-query-label" htmlFor="query">
                 {activeTemplate?.input_label ?? '研究问题'}
               </label>
+
+              {draft.status !== 'idle' && (
+                <div className={'home-draft is-' + draft.status}>
+                  <span role="status">{draftLabel}</span>
+                  {draft.canUndo && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      disabled={busy}
+                      onClick={draft.restore}
+                    >
+                      <AppIcon name="undo" size={13} aria-hidden="true" />
+                      撤销清除
+                    </button>
+                  )}
+                  {query.trim() && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm icon-button"
+                      disabled={busy}
+                      title="清除草稿"
+                      aria-label="清除草稿"
+                      onClick={draft.clear}
+                    >
+                      <AppIcon name="trash" size={13} aria-hidden="true" />
+                    </button>
+                  )}
+                  {draft.status === 'unavailable' && (
+                    <button type="button" className="btn btn-ghost btn-sm" onClick={draft.retry}>
+                      重试保存
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
+
             <textarea
               id="query"
-              className="input textarea home-query"
-              rows={activeTemplate?.input_kind === 'dataset' ? 9 : 5}
+              className={`composer-query${isDataTask ? ' is-dataset' : ''}`}
+              rows={isDataTask ? 5 : 3}
               value={query}
               onChange={(event) => draft.update({ query: event.target.value })}
-              spellCheck={activeTemplate?.input_kind !== 'dataset'}
+              spellCheck={!isDataTask}
               placeholder={
                 thread.length
                   ? '接着上文追问，例如「那第二个呢」…'
-                  : (activeTemplate?.input_placeholder ?? '输入具体研究命题、对比维度、时间范围或实验条件……')
+                  : (activeTemplate?.input_placeholder ??
+                    '输入具体研究命题、对比维度、时间范围或实验条件……')
               }
             />
-            {isDataTask && (
-              <DatasetPicker
-                value={dataset}
-                onChange={setDataset}
-                demo={demoData}
-                onDemoChange={setDemoData}
-                disabled={busy}
-              />
-            )}
-            <div className="home-attach">
-              <span className="home-attach-title">
-                参考附件
-                <span className="hint">
-                  {activeTemplate?.input_kind === 'dataset'
-                    ? '用于补充说明；统计数据请通过上方表格入口上传或粘贴。'
-                    : templateKey === 'litReview' && strategy === 'none'
-                      ? '作为本次综述的指定文献，会逐份核对并引用。'
-                      : strategy === 'none' && ['slides', 'mindmap'].includes(templateKey)
-                        ? '仅使用这些文件与输入框中的指定链接，逐份读取，不补充外部资料。'
-                          : '可上传 PDF、Word、PPT、Excel、Markdown 或 CSV，与检索来源同权参与原文核验。'}
-                </span>
-              </span>
+
+            <div className="monolith-tray">
+              {isDataTask && (
+                <DatasetPicker
+                  value={dataset}
+                  onChange={setDataset}
+                  demo={demoData}
+                  onDemoChange={setDemoData}
+                  disabled={busy}
+                />
+              )}
               <AttachmentDropzone
                 items={attachments.items}
                 onAdd={attachments.add}
@@ -508,33 +542,181 @@ function ResearchComposer() {
                 disabled={busy}
                 full={attachments.full}
                 error={attachments.selectionError}
+                hint={attachHint}
                 onImageRegionsChange={
                   templateKey === 'slides' ? attachments.setImageRegions : undefined
                 }
               />
             </div>
-            {(() => {
-              const examples =
-                templateOwnsWorkflow && activeTemplate ? activeTemplate.examples : SAMPLES
-              if (!examples.length || thread.length > 0) return null
-              return (
-                <div className="home-examples" aria-label="示例输入">
-                  <span className="home-examples-title">示例问题</span>
-                  {examples.map((example) => (
-                    <button
-                      type="button"
-                      key={example}
-                      className="home-example"
-                      onClick={() => draft.update({ query: example })}
+
+            {clarify && (
+              <div className="home-clarify">
+                <ClarifyDialog
+                  question={clarify.question}
+                  options={clarify.options}
+                  round={clarify.round}
+                  busy={submitting}
+                  onAnswer={answerClarification}
+                  onSkip={skipClarification}
+                />
+                <button
+                  className="btn btn-ghost btn-sm"
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => {
+                    setClarify(null)
+                    setError(null)
+                    requestAnimationFrame(() => document.getElementById('query')?.focus())
+                  }}
+                >
+                  <AppIcon name="edit" size={14} aria-hidden="true" />
+                  修改问题
+                </button>
+              </div>
+            )}
+
+            <div className="monolith-footer">
+              <div className="monolith-controls">
+                {strategies.length > 0 && !customWorkflow && (
+                  <StrategySelector
+                    strategies={strategies}
+                    value={strategy ?? strategies[0].key}
+                    onChange={(key) => {
+                      setStrategyChoice({ template: templateKey, key })
+                      setTierChoice(null)
+                    }}
+                    disabled={busy}
+                  />
+                )}
+
+                {tiers.data && tiers.data.length > 0 && (
+                  <TierSelector
+                    tiers={tiers.data}
+                    value={tier}
+                    onChange={setTierChoice}
+                    usage={usage.data}
+                    disabled={busy}
+                  />
+                )}
+
+                {supportsLibrary && projects.data && (projects.data.length > 0 || projectId) && (
+                  <label className="monolith-select-pill" htmlFor="research-project">
+                    <span className="visually-hidden">资料库项目</span>
+                    <AppIcon name="library" size={14} aria-hidden="true" />
+                    <select
+                      id="research-project"
+                      value={projectId}
+                      onChange={(event) => draft.update({ project_id: event.target.value })}
                     >
-                      {example.length > 56 ? example.slice(0, 56) + '…' : example}
-                      <AppIcon name="chevron-right" size={13} aria-hidden="true" />
-                    </button>
-                  ))}
+                      <option value="">不使用项目资料库</option>
+                      {projectId && !projects.data.some((project) => project.id === projectId) && (
+                        <option value={projectId}>原资料库项目暂不可用，请重新选择</option>
+                      )}
+                      {projects.data.map((project) => (
+                        <option key={project.id} value={project.id}>
+                          {project.name}（{project.included_source_count} 个来源）
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+
+                <details
+                  ref={drawerRef}
+                  className="home-config-drawer"
+                  open={drawerOpen}
+                  onToggle={(event) => setDrawerOpen(event.currentTarget.open)}
+                >
+                  <summary className="home-config-trigger">
+                    <AppIcon name="sliders" size={14} aria-hidden="true" />
+                    <span>高级调校</span>
+                  </summary>
+                  <div className="home-config" aria-label="研究配置">
+                    {isResearch && workflows.length > 0 && (
+                      <div className="home-disclosure">
+                        <label className="field-label" htmlFor="workflow">
+                          研究策略
+                          <span className="select-with-icon">
+                            <AppIcon name="workflow" size={15} aria-hidden="true" />
+                            <select
+                              id="workflow"
+                              className="input"
+                              value={workflow}
+                              onChange={(event) => draft.update({ workflow: event.target.value })}
+                            >
+                              {workflows.map((item) => (
+                                <option key={item.name} value={item.name}>
+                                  {BUILTIN_TEMPLATE_META[item.name]?.title || item.name}
+                                  {isDefaultWorkflow(item) ? '（默认）' : ''}
+                                </option>
+                              ))}
+                            </select>
+                          </span>
+                          {activeWorkflow && (
+                            <span className="hint">
+                              {BUILTIN_TEMPLATE_META[activeWorkflow.name]?.description ??
+                                activeWorkflow.description}
+                            </span>
+                          )}
+                        </label>
+                      </div>
+                    )}
+                    <SettingsPanel
+                      value={params}
+                      onChange={(next) => draft.update({ params: next })}
+                      globalRequireCorroboration={config?.require_corroboration ?? false}
+                      autoExpand={drawerOpen}
+                    />
+                    <ResourcePreflightPanel
+                      key={customWorkflow ?? strategyWorkflow ?? workflow}
+                      workflow={customWorkflow ?? strategyWorkflow ?? workflow}
+                    />
+                  </div>
+                </details>
+              </div>
+
+              <div className="home-actionbar">
+                {(submitting || attachments.uploading) && (
+                  <span className="home-actionbar-phase" role="status">
+                    <AppIcon name="loader" size={14} className="spin" aria-hidden="true" />
+                    <span>{submitting ? phase : '正在解析附件…'}</span>
+                  </span>
+                )}
+                <button
+                  className="btn btn-primary btn-lg monolith-submit"
+                  onClick={start}
+                  disabled={busy || !query.trim()}
+                  type="button"
+                >
+                  {submitLabel}
+                  {!submitting && <AppIcon name="arrow-right" size={16} aria-hidden="true" />}
+                </button>
+              </div>
+
+              {error && (
+                <div className="home-actionbar-error" role="alert" ref={errorRef} tabIndex={-1}>
+                  <AppIcon name="circle-x" size={15} aria-hidden="true" />
+                  <span>{error}。输入已保留，可重新提交。</span>
                 </div>
-              )
-            })()}
-          </section>
+              )}
+            </div>
+          </div>
+
+          {examples.length > 0 && thread.length === 0 && (
+            <div className="home-examples" aria-label="示例输入">
+              {examples.map((example) => (
+                <button
+                  type="button"
+                  key={example}
+                  className="home-example"
+                  onClick={() => draft.update({ query: example })}
+                >
+                  <AppIcon name="arrow-up-right" size={13} aria-hidden="true" />
+                  <span>{example.length > 44 ? example.slice(0, 44) + '…' : example}</span>
+                </button>
+              ))}
+            </div>
+          )}
 
           {templateOwnsWorkflow && activeTemplate && (
             <ContractPreview
@@ -556,157 +738,8 @@ function ResearchComposer() {
               attachmentCount={attachments.payloads.length}
             />
           )}
-
-          {clarify && (
-            <div className="home-clarify">
-              <ClarifyDialog
-                question={clarify.question}
-                options={clarify.options}
-                round={clarify.round}
-                busy={submitting}
-                onAnswer={answerClarification}
-                onSkip={skipClarification}
-              />
-              <button
-                className="btn btn-ghost btn-sm"
-                type="button"
-                disabled={submitting}
-                onClick={() => {
-                  setClarify(null)
-                  setError(null)
-                  requestAnimationFrame(() => document.getElementById('query')?.focus())
-                }}
-              >
-                <AppIcon name="edit" size={14} aria-hidden="true" />
-                修改问题
-              </button>
-            </div>
-          )}
         </div>
-
-        <aside className="home-config" aria-label="研究配置">
-          <div className="home-config-head">任务配置</div>
-          {strategies.length > 0 && !customWorkflow && (
-            <StrategySelector
-              strategies={strategies}
-              value={strategy ?? strategies[0].key}
-              onChange={(key) => {
-                setStrategyChoice({ template: templateKey, key })
-                // 规模默认跟随策略（深度检索配深度、快速检索配轻量）；换策略时回到对应默认，
-                // 避免留下「深度检索 + 轻量规模」这种互相矛盾的组合。
-                setTierChoice(null)
-              }}
-              disabled={busy}
-            />
-          )}
-          {tiers.data && tiers.data.length > 0 && (
-            <TierSelector
-              tiers={tiers.data}
-              value={tier}
-              onChange={setTierChoice}
-              usage={usage.data}
-              disabled={busy}
-            />
-          )}
-          {supportsLibrary && projects.data && (projects.data.length > 0 || projectId) && (
-            <label className="field-label" htmlFor="research-project">
-              资料库项目
-              <span className="select-with-icon">
-                <AppIcon name="library" size={15} aria-hidden="true" />
-                <select
-                  id="research-project"
-                  className="input"
-                  value={projectId}
-                  onChange={(event) => draft.update({ project_id: event.target.value })}
-                >
-                  <option value="">不使用项目资料库</option>
-                  {projectId && !projects.data.some((project) => project.id === projectId) && (
-                    <option value={projectId}>原资料库项目暂不可用，请重新选择</option>
-                  )}
-                  {projects.data.map((project) => (
-                    <option key={project.id} value={project.id}>
-                      {project.name}（{project.included_source_count} 个来源）
-                    </option>
-                  ))}
-                </select>
-              </span>
-              <span className="hint">已纳入的资料片段会与公网检索结果一起参与证据核验。</span>
-            </label>
-          )}
-          {isResearch && workflows.length > 0 && (
-            <details className="home-disclosure" open={Boolean(customWorkflow)}>
-              <summary>
-                <AppIcon name="chevron-right" size={14} aria-hidden="true" />
-              高级研究策略
-              </summary>
-              <label className="field-label" htmlFor="workflow">
-                研究策略
-                <span className="select-with-icon">
-                  <AppIcon name="workflow" size={15} aria-hidden="true" />
-                  <select
-                    id="workflow"
-                    className="input"
-                    value={workflow}
-                    onChange={(event) => draft.update({ workflow: event.target.value })}
-                  >
-                    {workflows.map((item) => (
-                      <option key={item.name} value={item.name}>
-                        {BUILTIN_TEMPLATE_META[item.name]?.title || item.name}
-                        {isDefaultWorkflow(item) ? '（默认）' : ''}
-                      </option>
-                    ))}
-                  </select>
-                </span>
-                {activeWorkflow && (
-                  <span className="hint">
-                    {BUILTIN_TEMPLATE_META[activeWorkflow.name]?.description ??
-                      activeWorkflow.description}
-                  </span>
-                )}
-              </label>
-            </details>
-          )}
-          <SettingsPanel
-            value={params}
-            onChange={(next) => draft.update({ params: next })}
-            globalRequireCorroboration={config?.require_corroboration ?? false}
-          />
-          <ResourcePreflightPanel
-            key={customWorkflow ?? strategyWorkflow ?? workflow}
-            workflow={customWorkflow ?? strategyWorkflow ?? workflow}
-          />
-        </aside>
       </fieldset>
-
-      <div className="home-actionbar">
-        <div className="home-actionbar-status" role="status">
-          <AppIcon
-            name={submitting ? 'loader' : clarify ? 'help' : 'circle-dot-dashed'}
-            size={16}
-            className={submitting ? 'spin' : ''}
-            aria-hidden="true"
-          />
-          <span>{statusText}</span>
-        </div>
-        {error && (
-          <div className="home-actionbar-error" role="alert" ref={errorRef} tabIndex={-1}>
-            <AppIcon name="circle-x" size={15} aria-hidden="true" />
-            {error}。输入已保留，可重新提交。
-          </div>
-        )}
-        <div className="home-actionbar-go">
-          <button
-            className="btn btn-primary btn-lg"
-            onClick={start}
-            disabled={busy || !query.trim()}
-            type="button"
-          >
-            {submitLabel}
-            {!submitting && <AppIcon name="arrow-right" size={16} aria-hidden="true" />}
-          </button>
-          <span aria-hidden="true">原文核验 · 出处可溯</span>
-        </div>
-      </div>
     </div>
   )
 }

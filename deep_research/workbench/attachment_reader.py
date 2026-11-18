@@ -17,6 +17,7 @@ from ..models import ExtractedFindingList, Source
 from ..persistence.repository import LeaseLostError
 from ..prompting import structured_system_prompt
 from ..registry import register
+from ..research_progress import ResearchProgressError, extraction_context_scope
 from .attachments import attachments_from_scratch
 from .contract import contract_from_scratch
 from .intake import _FixedSources
@@ -94,10 +95,15 @@ class AttachmentReader:
             for index, batch in enumerate(batches, 1):
                 researcher.search = _FixedSources(batch)
                 try:
-                    result = await researcher.run(question)
-                except LeaseLostError:
+                    with extraction_context_scope(ctx, self.name, question, bb.scratch):
+                        result = await researcher.run(question)
+                except (LeaseLostError, ResearchProgressError):
                     raise  # 租约被接管：不能当作单批失败继续读下一批
                 except Exception as exc:  # 单批失败隔离：其余片段照常阅读
+                    from ..execution_policy import automatic_retry_blocked, resource_busy
+
+                    if automatic_retry_blocked(exc) or resource_busy(exc) is not None:
+                        raise
                     ctx.tracer.emit(
                         "RESEARCHER",
                         "error",

@@ -8,6 +8,7 @@ from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
+from pydantic import BaseModel
 
 from deep_research.guardrails import (
     ClaimConsistencyReport,
@@ -124,6 +125,80 @@ async def test_concurrent_checks_share_one_call_and_keep_result_copies_independe
         await asyncio.gather(first, second, return_exceptions=True)
 
 
+async def test_verification_reuse_is_bound_to_the_recorded_actual_input(model):
+    llm, requests, replies = model
+    replies.append({})
+    await llm.parse_verification("system", "source data", ClaimConsistencyReport)
+    await llm.parse_verification("system", "source data", ClaimConsistencyReport)
+    assert len(requests) == 1
+    actual = next(event.data["model_call"] for event in llm.tracer.events
+                  if (event.data or {}).get("model_call", {}).get("status") == "started")
+    reuse = next(event.data["verification_reuse"] for event in llm.tracer.events
+                 if (event.data or {}).get("verification_reuse"))
+    assert reuse["input_fingerprint"] == actual["input_fingerprint"]
+    assert reuse["input_chars"] == actual["input_chars"]
+    assert "source data" not in json.dumps(reuse)
+
+
+async def test_reuse_after_schema_retry_identifies_the_successful_actual_attempt(model):
+    class Answer(BaseModel):
+        value: int
+
+    llm, requests, replies = model
+    replies.extend([{}, {"value": 4}])
+    first = await llm.parse_verification("system", "private source", Answer)
+    second = await llm.parse_verification("system", "private source", Answer)
+    assert first == second and len(requests) == 2
+    attempts = [event.data["model_call"] for event in llm.tracer.events
+                if (event.data or {}).get("model_call", {}).get("status") == "succeeded"]
+    reuse = next(event.data["verification_reuse"] for event in llm.tracer.events
+                 if (event.data or {}).get("verification_reuse"))
+    # The parseable value came from the corrected prompt, not the first reply.
+    assert reuse["input_fingerprint"] == attempts[-1]["input_fingerprint"]
+    assert reuse["source_call_id"] == attempts[-1]["call_id"]
+    assert reuse["source_operation_id"] == attempts[-1]["operation_id"]
+    assert reuse["source_attempt_call_ids"] == [call["call_id"] for call in attempts]
+    assert reuse["request_fingerprint"] == attempts[-1]["request_fingerprint"]
+    assert reuse["requested_input_fingerprint"] == attempts[0]["input_fingerprint"]
+    assert "private source" not in json.dumps(reuse)
+
+
+async def test_concurrent_reuse_keeps_each_origins_attempts_separate(model):
+    llm, requests, replies = model
+    gate = asyncio.Event()
+    entered = asyncio.Event()
+    create = llm.client.chat.completions.create
+
+    async def tracked_create(**request):
+        entered.set()
+        return await create(**request)
+
+    llm.client.chat.completions.create = tracked_create
+    replies.extend([gate, {}])
+    first = asyncio.create_task(llm.parse_verification("s", "first", ClaimConsistencyReport))
+    try:
+        await asyncio.wait_for(entered.wait(), 2)
+        await llm.parse_verification("s", "second", ClaimConsistencyReport)
+        gate.set()
+        await asyncio.wait_for(first, 2)
+        for text in ("first", "second"):
+            await llm.parse_verification("s", text, ClaimConsistencyReport)
+        calls = [event.data["model_call"] for event in llm.tracer.events
+                 if (event.data or {}).get("model_call", {}).get("status") == "succeeded"]
+        hits = [event.data["verification_reuse"] for event in llm.tracer.events
+                if (event.data or {}).get("verification_reuse")]
+        by_id = {call["call_id"]: call for call in calls}
+        assert len(requests) == len(calls) == len(hits) == 2
+        assert {hit["source_call_id"] for hit in hits} == set(by_id)
+        for hit in hits:
+            source = by_id[hit["source_call_id"]]
+            assert hit["source_attempt_call_ids"] == [source["call_id"]]
+            assert hit["input_fingerprint"] == source["input_fingerprint"]
+    finally:
+        first.cancel()
+        await asyncio.gather(first, return_exceptions=True)
+
+
 async def test_incomplete_semantic_decisions_are_not_cached(model):
     llm, calls, replies = model
     replies.extend(
@@ -216,5 +291,5 @@ async def test_cache_is_bounded():
         return ClaimConsistencyReport()
 
     for index in range(10):
-        await cache.get_or_compute(str(index), compute, lambda: None)
+        await cache.get_or_compute(str(index), compute, lambda metadata: None)
     assert list(cache.entries) == ["8", "9"]

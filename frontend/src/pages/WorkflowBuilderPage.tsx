@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import BuiltinTemplateGallery from '../components/BuiltinTemplateGallery'
+import OpticalMark from '../components/OpticalMark'
 import PageHeader from '../components/PageHeader'
 import Skeleton from '../components/Skeleton'
 import EmptyState from '../components/EmptyState'
@@ -185,12 +186,15 @@ export default function WorkflowBuilderPage() {
         面向不同研究深度与时效要求编排执行链路：问题拆解、并发检索、反思补证、逐字核验与成文复核。日常科研直接选用预设策略即可，底层流程画布供管理员定制与扩展。
       </PageHeader>
 
-      <details className="panel workflow-templates" ref={templatesRef} open>
+      <details className="panel workflow-templates has-crop-marks" ref={templatesRef} open>
         <summary>
-          <span className="workflow-template-icon">
-            <AppIcon name="stack" size={18} aria-hidden="true" />
+          <span className="workflow-template-icon" aria-hidden="true">
+            <OpticalMark size={20} variant="glyph" />
           </span>
           <span className="workflow-template-copy">
+            <span className="atelier-kicker" aria-hidden="true">
+              § 预设编排规程
+            </span>
             <strong>可复用研究策略</strong>
             <span>从深度研究、快速查询或领域审查开始，策略会自动选择合适的证据链。</span>
           </span>
@@ -220,11 +224,18 @@ export default function WorkflowBuilderPage() {
         </div>
       </details>
 
-        <section className="panel workflow-custom-rail" aria-label="自定义研究策略">
+      <section className="panel workflow-custom-rail has-crop-marks" aria-label="自定义研究策略">
         <div className="panel-header">
           <div>
-            <h2 className="panel-title">我的研究策略</h2>
-            <p className="hint">保存后的策略可以在新建研究时复用；只有需要改变底层 Agent 链路时才进入编辑。</p>
+            <span className="atelier-kicker" aria-hidden="true">
+              § 自定义编排策略
+            </span>
+            <h2 className="panel-title">
+              我的研究策略 <small>{workflows.data?.length ?? 0}</small>
+            </h2>
+            <p className="hint">
+              保存后的策略可以在新建研究时复用；只有需要改变底层 Agent 链路时才进入编辑。
+            </p>
           </div>
         </div>
         {workflows.isLoading && <Skeleton rows={3} />}
@@ -261,73 +272,80 @@ export default function WorkflowBuilderPage() {
           </EmptyState>
         )}
 
-        <div className="card-grid workflow-custom-grid">
-          {workflows.data?.map((wf, index) => (
-            <div
-              key={wf.id}
-              className={`role-card catalog-card workflow-custom-card${wf.enabled ? '' : ' disabled'}`}
-              data-card-size="fixed"
-              data-card-index={`W-${String(index + 1).padStart(2, '0')}`}
-              title={wf.display_name || wf.name}
-            >
-              <span className="catalog-card-accent" aria-hidden="true" />
-              <div className="catalog-card-top">
-                <span className="catalog-card-index">W-{String(index + 1).padStart(2, '0')}</span>
-                <span className="badge">{wf.steps.length} 步</span>
-              </div>
-              <div className="catalog-card-title">
-                <span className="catalog-card-glyph" aria-hidden="true">
-                  <AppIcon name="workflow" size={18} />
-                </span>
-                <div className="catalog-card-name">
-                  <strong>{wf.display_name || wf.name}</strong>
-                  <code className="catalog-card-code">{wf.name}</code>
-                </div>
-              </div>
-              <p className="catalog-card-desc">
-                {wf.description?.trim() || '按步骤串联角色，形成可复用的研究流程。'}
-              </p>
-              <div className="catalog-card-chain" aria-label="工作流步骤">
-                {wf.steps.map((step, stepIndex) => (
-                  <span className="catalog-card-chain-piece" key={`${step.kind}-${stepIndex}`}>
-                    {stepIndex > 0 && (
-                      <AppIcon
-                        name="chevron-right"
-                        size={11}
-                        aria-hidden="true"
-                        className="catalog-card-chain-arrow"
-                      />
-                    )}
-                    <span
-                      className={`catalog-card-chain-node${step.kind === 'reflect_loop' ? ' loop' : ''}`}
-                    >
-                      <AppIcon name={stepIcon(step)} size={11} aria-hidden="true" />
-                      {stepLabel(step)}
+        {workflows.data && workflows.data.length > 0 && (
+          <div className="card-grid workflow-custom-grid">
+            {workflows.data.map((wf, index) => {
+              const cardNo = String(index + 1).padStart(2, '0')
+              return (
+                <div
+                  key={wf.id}
+                  className={`role-card catalog-card workflow-custom-card${wf.enabled ? '' : ' disabled'}`}
+                  data-card-size="fixed"
+                  data-card-index={`W-${cardNo}`}
+                  title={wf.display_name || wf.name}
+                >
+                  <span className="catalog-card-accent" aria-hidden="true" />
+                  <div className="catalog-card-top">
+                    <span className="catalog-card-index">
+                      § {cardNo} · 第 {wf.version} 版
                     </span>
-                  </span>
-                ))}
-              </div>
-              <div className="role-card-foot catalog-card-foot">
-                <button
-                  className="btn btn-ghost btn-sm"
-                  onClick={() => navigate(`/?workflow=${encodeURIComponent(wf.name)}`)}
-                >
-                  <AppIcon name="play" size={13} aria-hidden="true" /> 去研究
-                </button>
-                <button className="btn btn-ghost btn-sm" onClick={() => openEditor(wf)}>
-                  <AppIcon name="edit" size={13} aria-hidden="true" /> 编辑
-                </button>
-                <button
-                  className="btn btn-ghost btn-sm danger"
-                  aria-label={`删除 ${wf.display_name || wf.name}`}
-                  onClick={() => remove(wf)}
-                >
-                  <AppIcon name="trash" size={13} aria-hidden="true" /> 删除
-                </button>
-              </div>
-            </div>
-          ))}
-        </div>
+                    <span className="badge">{wf.steps.length} 步</span>
+                  </div>
+                  <div className="catalog-card-title">
+                    <span className="catalog-card-glyph" aria-hidden="true">
+                      <AppIcon name="workflow" size={18} />
+                    </span>
+                    <div className="catalog-card-name">
+                      <strong>{wf.display_name || wf.name}</strong>
+                      <code className="catalog-card-code">{wf.name}</code>
+                    </div>
+                  </div>
+                  <p className="catalog-card-desc">
+                    {wf.description?.trim() || '按步骤串联角色，形成可复用的研究流程。'}
+                  </p>
+                  <div className="catalog-card-chain" aria-label="工作流步骤">
+                    {wf.steps.map((step, stepIndex) => (
+                      <span className="catalog-card-chain-piece" key={`${step.kind}-${stepIndex}`}>
+                        {stepIndex > 0 && (
+                          <AppIcon
+                            name="chevron-right"
+                            size={11}
+                            aria-hidden="true"
+                            className="catalog-card-chain-arrow"
+                          />
+                        )}
+                        <span
+                          className={`catalog-card-chain-node${step.kind === 'reflect_loop' ? ' loop' : ''}`}
+                        >
+                          <AppIcon name={stepIcon(step)} size={11} aria-hidden="true" />
+                          {stepLabel(step)}
+                        </span>
+                      </span>
+                    ))}
+                  </div>
+                  <div className="role-card-foot catalog-card-foot">
+                    <button
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => navigate(`/?workflow=${encodeURIComponent(wf.name)}`)}
+                    >
+                      <AppIcon name="play" size={13} aria-hidden="true" /> 去研究
+                    </button>
+                    <button className="btn btn-ghost btn-sm" onClick={() => openEditor(wf)}>
+                      <AppIcon name="edit" size={13} aria-hidden="true" /> 编辑
+                    </button>
+                    <button
+                      className="btn btn-ghost btn-sm danger"
+                      aria-label={`删除 ${wf.display_name || wf.name}`}
+                      onClick={() => remove(wf)}
+                    >
+                      <AppIcon name="trash" size={13} aria-hidden="true" /> 删除
+                    </button>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        )}
       </section>
 
       {editSession !== undefined && (

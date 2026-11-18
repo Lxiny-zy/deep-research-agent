@@ -195,11 +195,12 @@ async def test_absence_requires_every_original_part_and_explicit_fulltext_wordin
 
 
 @pytest.mark.asyncio
-async def test_an_evidence_scoped_absence_is_accepted_once_the_full_text_confirms_it():
+@pytest.mark.parametrize("material", ["证据", "素材"])
+async def test_an_evidence_scoped_absence_is_accepted_once_the_full_text_confirms_it(material):
     # 第五轮线上精读（5d5dc4c7）：「现有证据未给出…」被要求逐字改写为「全文文本中未见」
     _, corpus = make_corpus(complete=True)
     reviewer = SupportReviewer(FullTextJudge(), [], 20000, fulltext_corpus=corpus)
-    scoped = SupportUnit("s", "现有证据未给出 dropout 设置的多次运行方差。", kind="prose")
+    scoped = SupportUnit("s", f"现有{material}未给出 dropout 设置的多次运行方差。", kind="prose")
     assert (await reviewer.review([scoped]))[0].verdict == "supported"
     vague = SupportUnit("v", "作者没有给出 dropout 设置。", kind="prose")
     assert (await reviewer.review([vague]))[0].verdict == "unsupported"

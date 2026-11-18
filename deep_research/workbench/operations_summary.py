@@ -10,10 +10,18 @@ from typing import Any
 SCENARIOS = {
     "autoResearch", "litReview", "peerReview", "paperRead", "dataAnalysis", "slides", "mindmap",
 }
+# 统计只输出白名单内的门名，其余归为 other，避免把任意字符串带进统计。
+# 白名单须覆盖后端实际产出的全部验收门（tests/test_role_labels.py 核对），否则
+# 引用核查、用户点名内容等真实原因都会被并进「其他检查」，看不出任务卡在哪一道门。
 GATE_NAMES = {
     "markdown", "structure", "length", "consistency", "file_readability", "node_evidence",
     "prose_evidence", "analysis", "review", "requested_content", "requested_content_evidence",
     "slides", "figures", "math", "citations", "sources", "abstract", "bibliography",
+    "citation", "scholarly", "revision", "render", "territory", "structured_content",
+    "evidence_quote_length", "user_requirements", "table_scope", "table_evidence",
+    "provided_corpus", "review_coverage", "task_content", "figure_evidence",
+    "research_sufficiency", "research_progress", "source_processing", "uncited_paragraphs",
+    "mindmap_composition",
 }
 
 

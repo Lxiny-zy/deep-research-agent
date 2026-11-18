@@ -99,9 +99,9 @@ async def research_dag(
                 except (LeaseLostError, ResearchProgressError):
                     raise
                 except Exception as exc:
-                    from .execution_policy import resource_busy
+                    from .execution_policy import automatic_retry_blocked, resource_busy
 
-                    if resource_busy(exc) is not None:
+                    if automatic_retry_blocked(exc) or resource_busy(exc) is not None:
                         raise
                     tracer.emit("RESEARCHER", "error", f"子问题执行出现未预期异常：{exc}")
                     continue

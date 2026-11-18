@@ -519,7 +519,7 @@ class SemanticEvidenceVerifier:
         except LeaseLostError:
             raise
         except Exception as exc:
-            from .execution_policy import resource_busy
+            from .execution_policy import automatic_retry_blocked, resource_busy
 
             if isinstance(exc, ModelOutputTruncated) and len(group) > 1 and splits > 0:
                 # 一批核验的思考与输出超过渠道上限：对半拆开重试，而不是整批判为不确定
@@ -532,7 +532,7 @@ class SemanticEvidenceVerifier:
                         group[half:], llm, system, raise_errors=raise_errors, splits=splits - 1
                     ),
                 ]
-            if raise_errors or resource_busy(exc) is not None:
+            if raise_errors or automatic_retry_blocked(exc) or resource_busy(exc) is not None:
                 raise
             reason = f"semantic_verifier_failed:{type(exc).__name__}"
             return [
@@ -670,9 +670,9 @@ class ClaimConsistencyVerifier:
         except LeaseLostError:
             raise
         except Exception as exc:
-            from .execution_policy import resource_busy
+            from .execution_policy import automatic_retry_blocked, resource_busy
 
-            if resource_busy(exc) is not None:
+            if automatic_retry_blocked(exc) or resource_busy(exc) is not None:
                 raise
             reason = f"consistency_verifier_failed:{type(exc).__name__}"
             failed_findings: list[Finding] = []

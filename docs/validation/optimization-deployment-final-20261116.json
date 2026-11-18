@@ -1,0 +1,46 @@
+{
+  "recorded_at": "2026-11-16T14:03:17.328757+00:00",
+  "deployment": "complete",
+  "snapshot_id": "52c7b5f040ac451875f62ffd815c46e2d1b8c83a0c7cebdf245a6b500a56d5a1",
+  "image": "deep-research-agent:snapshot-52c7b5f040ac",
+  "image_id": "sha256:105e6421174e6c070ed2a9e640eda1db210899054e87a1d6c24e0e2accc57c72",
+  "staging": "/www/wwwroot/deep-research-agent-deploy/no-task-quota-system-dataflow-final-20261116-52c7b5f040ac",
+  "readyz": 200,
+  "health": "healthy",
+  "migration": "0045",
+  "runtime_files_verified": 594,
+  "initial_full_regression": {
+    "tests": 4332,
+    "failures": 2,
+    "errors": 0,
+    "skipped": 2
+  },
+  "corrected_related_regression": {
+    "tests": 62,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "test_correction": "Only two inherited call-count expectations changed; additional unit-ID assertions protect scoped one-time repair. Runtime identical to initially validated candidate. Initial failures preserved.",
+  "ruff": "passed",
+  "mypy": "291 core files passed",
+  "homepage_matches_local_build": true,
+  "existing_task_reports_status_tokens_unchanged": 5,
+  "remaining_needs_review": [
+    "litReviewRevision",
+    "autoResearch"
+  ],
+  "server_checks": [
+    "image=sha256:105e6421174e6c070ed2a9e640eda1db210899054e87a1d6c24e0e2accc57c72 health=healthy snapshot=52c7b5f040ac451875f62ffd815c46e2d1b8c83a0c7cebdf245a6b500a56d5a1",
+    "migration=0045",
+    "research_active=0",
+    "qa_active=0",
+    "database_snapshot_bytes=327602900",
+    "8d18e5707c304bcb21b6711f515b9b294aec92a7d319fed8fa897bd076f5e9c1  database-before.sql.gz",
+    "previous_image=sha256:11e0f8ff13cc5acfcdc148b07b00b52514145aa41a10b215b5ed7e16ebe592f9",
+    "rollback_image=sha256:11e0f8ff13cc5acfcdc148b07b00b52514145aa41a10b215b5ed7e16ebe592f9"
+  ],
+  "first_candidate_never_activated": "19cd94f43e5d",
+  "inherited_uncommitted_work": "preserved",
+  "scope": "General formula-source input sharing and verification provenance; no report repair, schema migration, volume replacement or paid model task submission."
+}

@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
-import { ApiError } from '../api/client'
+import { ApiError, getDeliverables, reviseRunContent } from '../api/client'
 import DagView from '../components/DagView'
 import EventTimeline from '../components/EventTimeline'
 import IntentPanel from '../components/IntentPanel'
@@ -21,6 +21,10 @@ import RunNarrative from '../components/RunNarrative'
 import StepRail from '../components/StepRail'
 import RunTaskSummary from '../components/RunTaskSummary'
 import ResearchSpectrum from '../components/ResearchSpectrum'
+import ObservationDeck from '../components/ObservationDeck'
+import RunSectionNav from '../components/RunSectionNav'
+import RunNextStep, { type ReviseMode } from '../components/RunNextStep'
+import { revealIssue } from '../lib/locateIssue'
 import WorkflowStatePanel from '../components/WorkflowStatePanel'
 import { useDeliverables, useNarrative, useRunTemplate, useWorkspace } from '../hooks/useWorkbench'
 import { AppIcon } from '../components/AppIcon'
@@ -32,7 +36,6 @@ import { deriveResearchProgress } from '../lib/runProgress'
 import { isTerminalRunStatus } from '../lib/runStatus'
 import { deriveThoughtLines } from '../lib/thoughtLines'
 import { finalProseReview } from '../lib/workbench'
-import { reviseRunContent } from '../api/client'
 import type { ReportDocument, RunDetail, RunStatus } from '../types'
 
 /**
@@ -89,25 +92,43 @@ function resumePending(
   return true
 }
 
+const PROCESS_STATUS: Record<string, string> = {
+  pending: '排队中',
+  running: '运行中',
+  cancelling: '取消中',
+  done: '已完成',
+  needs_review: '待复核',
+  error: '出错',
+  cancelled: '已取消',
+}
+
+const INTENT_TIER_LABEL: Record<string, string> = {
+  rule: '规则直达',
+  model: '本地判别',
+  llm: '深度研判',
+  fallback: '标准路由',
+}
+
 export default function RunPage() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
   // 打印预览：在屏幕上按 A4 版心呈现打印布局，替换掉交互视图。
   const [printPreview, setPrintPreview] = useState(false)
-  const [workflowActionBusy, setWorkflowActionBusy] = useState(false)
+  const workbenchRef = useRef<HTMLDivElement | null>(null)
+  const [reviseBusy, setReviseBusy] = useState<ReviseMode | null>(null)
+  const [reviseError, setReviseError] = useState<string | null>(null)
   const [streamRestartToken, setStreamRestartToken] = useState(0)
   // 恢复发起时的 attempt 基线；null＝当前没有在等恢复生效。
   // 存基线而不是存布尔，是因为"恢复是否已生效"只能靠 attempt 变化判定：
   // 一次立刻再失败的恢复会让 status 停在 error，与恢复前无从区分。
   const [resumeBaseline, setResumeBaseline] = useState<number | null>(null)
-  const stream = useResearchStream(id ?? null, streamRestartToken)
+  const shouldSyncDetailRef = useRef(false)
   const cancel = useCancelRun(id)
   const resume = useResumeRun(id)
   // 详情（query / 已落库报告）：流式中轮询；流断开但未到终态时继续轮询兜底，
   // 直到 DB 状态本身到达终态才停止
   // Keep syncing until the persisted run reaches a terminal state. The stream can
   // report an error before the orchestrator has written that state to the database.
-  const shouldSyncDetail = stream.status !== 'idle'
   const detail = useRunDetail(id, {
     refetchInterval: (q) => {
       const s = q.state.data?.status
@@ -115,7 +136,7 @@ export default function RunPage() {
       // 等恢复生效期间要继续轮询，哪怕 DB 状态本身已是终态——那个终态正是
       // 我们在等着被新一次尝试覆盖的旧值。
       const waiting = resumePending(resumeBaseline, s, q.state.data?.orchestration?.attempt)
-      return shouldSyncDetail && (!finished || waiting) ? 4000 : false
+      return shouldSyncDetailRef.current && (!finished || waiting) ? 4000 : false
     },
   })
 
@@ -127,6 +148,8 @@ export default function RunPage() {
   // new attempt, otherwise the page would keep showing a terminal error and
   // disable the live stream that was just restarted.
   const dbFinished = persistedTerminal && !resuming
+  const stream = useResearchStream(id ?? null, streamRestartToken, { skipReasoning: dbFinished })
+  shouldSyncDetailRef.current = stream.status !== 'idle'
   const refetchDetail = detail.refetch
   const persistedIntent = detail.data?.intent
   const executionPolicy = persistedIntent?.execution_policy
@@ -240,17 +263,56 @@ export default function RunPage() {
     navigate(`/qa?${new URLSearchParams({ run: runDetail.id }).toString()}`)
   }
 
-  async function runWorkflowAction(action: import('../types').WorkflowAction) {
-    const research = action === 'retrieve' || action === 'read'
-    const offer = research ? deliverables.data?.research_continuation : deliverables.data?.content_revision
-    if ((!research && action !== 'rewrite') || !id || !offer?.available || deliverables.data?.can_retry === false) return
-    setWorkflowActionBusy(true)
+  // 修订与补充研究都另建任务、不改动当前任务；版本冲突时刷新交付登记，按钮随新版本可用。
+  async function reviseRun(mode: ReviseMode) {
+    const registry = deliverables.data
+    const offer = mode === 'research' ? registry?.research_continuation : registry?.content_revision
+    if (!id || !offer?.available || registry?.can_retry === false || reviseBusy) return
+    setReviseBusy(mode)
+    setReviseError(null)
     try {
-      const next = await reviseRunContent(id, offer.source_version, research ? 'research' : 'rewrite')
+      const next = await reviseRunContent(id, offer.source_version, mode)
       navigate(`/runs/${encodeURIComponent(next.run_id)}`)
+    } catch (cause) {
+      setReviseError(
+        cause instanceof Error
+          ? cause.message
+          : mode === 'research'
+            ? '继续研究失败'
+            : '继续修订失败',
+      )
+      if (cause instanceof ApiError && cause.status === 409) {
+        try {
+          deliverables.setRegistry(await getDeliverables(id))
+        } catch {
+          /* 保留原错误。 */
+        }
+      }
     } finally {
-      setWorkflowActionBusy(false)
+      setReviseBusy(null)
     }
+  }
+
+  function locateIssue(excerpt: string) {
+    return revealIssue(workbenchRef.current?.querySelector('.run-report-card') ?? null, excerpt)
+  }
+
+  function showDeliverables() {
+    const panel = workbenchRef.current?.querySelector<HTMLElement>('.run-deliverables')
+    if (!panel) return
+    panel.scrollIntoView({ block: 'start' })
+    if (!panel.hasAttribute('tabindex')) panel.setAttribute('tabindex', '-1')
+    panel.focus({ preventScroll: true })
+  }
+
+  function readReport() {
+    const report = workbenchRef.current?.querySelector<HTMLElement>('.run-report-card')
+    if (!report) return
+    const nav = workbenchRef.current?.querySelector<HTMLElement>('.run-section-nav')
+    const offset = nav ? nav.getBoundingClientRect().height + (parseFloat(getComputedStyle(nav).top) || 0) : 100
+    window.scrollTo({ top: window.scrollY + report.getBoundingClientRect().top - offset - 16, behavior: 'auto' })
+    if (!report.hasAttribute('tabindex')) report.setAttribute('tabindex', '-1')
+    report.focus({ preventScroll: true })
   }
 
   function resumeRun() {
@@ -290,7 +352,10 @@ export default function RunPage() {
   const flaggedItems = useMemo(() => {
     const streamedCompletion = [...stream.events]
       .reverse()
-      .find((event) => event.stage === 'ORCHESTRATOR' && event.type === 'done')
+      .find(
+        (event) =>
+          event.stage === 'ORCHESTRATOR' && (event.type === 'done' || event.type === 'needs_review'),
+      )
       ?.data?.completion
     const completion = (dbFinished ? detail.data?.completion : null) ?? streamedCompletion
     if (!completion || typeof completion !== 'object' || !('flagged' in completion)) return []
@@ -309,6 +374,12 @@ export default function RunPage() {
   const thoughtLines = useMemo(
     () => deriveThoughtLines(stream.events, detail.data, runFinished),
     [detail.data, runFinished, stream.events],
+  )
+  const conflictedCount = useMemo(
+    () =>
+      evidenceFindings.filter((item) => item.verification?.consistency_status === 'conflicted')
+        .length,
+    [evidenceFindings],
   )
 
   if (detail.isError) {
@@ -332,15 +403,25 @@ export default function RunPage() {
   }
 
   return (
-    <div className={`run-workbench${liveActive ? ' is-live' : ''}`}>
+    <div className={`run-page run-workbench${liveActive ? ' is-live' : ''}`} ref={workbenchRef}>
       <header className={`run-head${canFollowUp ? ' has-followup' : ''}`}>
         <div className="run-head-main">
           <div className="run-head-meta">
             <StatusBadge status={status} />
+            {id && (
+              <span className="run-serial-stamp" aria-hidden="true">
+                #{id.slice(0, 8)}
+              </span>
+            )}
             {runTemplate.data?.template && (
               <span className="run-head-type">
                 <AppIcon name="file" size={13} aria-hidden="true" />
                 {runTemplate.data.template.title}
+              </span>
+            )}
+            {persistedIntent?.tier && (
+              <span className="run-head-tier" aria-hidden="true">
+                {INTENT_TIER_LABEL[persistedIntent.tier] ?? '标准路由'}
               </span>
             )}
             {createdAt && (
@@ -410,6 +491,8 @@ export default function RunPage() {
         </div>
       </header>
 
+      {!printPreview && <RunSectionNav scope={workbenchRef} />}
+
       {status === 'cancelling' && detail.data?.status_notice && (
         <div className="run-validation-note is-warning" role="status">
           <AppIcon name="alert" size={16} aria-hidden="true" />
@@ -417,75 +500,58 @@ export default function RunPage() {
         </div>
       )}
 
-      {status === 'needs_review' && (
-        <div className="run-validation-note is-warning" role="status">
-          <AppIcon name="alert" size={16} aria-hidden="true" />
-          <div>
-            <p>报告或交付尚未通过验收。请查看交付物中的问题，继续修订内容或重新生成失败的格式。</p>
-            {reviewIssues.length > 0 && (
-              <>
-                <ul aria-label="待复核问题">
-                  {reviewIssues.slice(0, 3).map((issue) => (
-                    <li key={issue}>{issue}</li>
-                  ))}
-                </ul>
-                {reviewIssues.length > 3 && (
-                  <details>
-                    <summary>展开其余 {reviewIssues.length - 3} 项问题</summary>
-                    <ul aria-label="其余待复核问题">
-                      {reviewIssues.slice(3).map((issue) => <li key={issue}>{issue}</li>)}
-                    </ul>
-                  </details>
-                )}
-              </>
-            )}
-          </div>
+      <RunNextStep
+        status={status}
+        workflow={detail.data?.workflow ?? detail.data?.completion?.workflow}
+        issues={reviewIssues}
+        flagged={flaggedItems}
+        registry={deliverables.data}
+        busy={reviseBusy}
+        error={reviseError}
+        onRevise={(mode) => void reviseRun(mode)}
+        onLocate={printPreview ? undefined : locateIssue}
+        onShowDeliverables={printPreview ? undefined : showDeliverables}
+        onReadReport={printPreview || !markdown ? undefined : readReport}
+      />
+
+      {!printPreview && (
+        <div className="run-telemetry-bay">
+          <StatsBar
+            stats={stream.stats}
+            detail={detail.data ?? null}
+            progress={progress}
+            live={{ elapsed: stream.elapsed, tokens: stream.tokens, findings: stream.findings }}
+            liveActive={liveActive}
+            connectionStatus={connectionStatus}
+            tokensEstimated={stream.tokensEstimated}
+            quality={quality}
+          />
+          {id && (
+            <ObservationDeck
+              key={id}
+              events={stream.events}
+              live={liveActive}
+              statusText={PROCESS_STATUS[status] ?? status}
+              loading={!liveActive && (stream.status === 'idle' || stream.status === 'streaming')}
+              incomplete={!liveActive && stream.status === 'disconnected'}
+            />
+          )}
+          <ResearchSpectrum
+            lines={thoughtLines}
+            live={liveActive}
+            conflictedCount={conflictedCount}
+          />
         </div>
       )}
 
-      {status === 'done' && flaggedItems.length > 0 && (
-        <div className="run-validation-note is-warning" role="status">
-          <AppIcon name="alert" size={16} aria-hidden="true" />
-          <div>
-            <p>完成（附 {flaggedItems.length} 项待核）。正式文件已生成，相关段落在正文中以〔待核〕标出，结论请对照原始来源确认。</p>
-            <ul aria-label="待核事项">
-              {flaggedItems.slice(0, 3).map((issue) => (
-                <li key={issue}>{issue}</li>
-              ))}
-            </ul>
-            {flaggedItems.length > 3 && (
-              <details>
-                <summary>展开其余 {flaggedItems.length - 3} 项待核</summary>
-                <ul aria-label="其余待核事项">
-                  {flaggedItems.slice(3).map((issue) => <li key={issue}>{issue}</li>)}
-                </ul>
-              </details>
-            )}
-          </div>
+      {!printPreview && (
+        <div className="run-dossier">
+          <RunTaskSummary info={runTemplate.data} />
+          <WorkflowStatePanel state={detail.data?.workflow ?? detail.data?.completion?.workflow} />
+          {liveActive && <RoleBindingSummary key={`roles-${id}`} events={stream.events} />}
+          {liveActive && <ModelReasoningPanel events={stream.events} live />}
         </div>
       )}
-
-      <ResearchSpectrum lines={thoughtLines} live={liveActive} />
-
-      <StatsBar
-        stats={stream.stats}
-        detail={detail.data ?? null}
-        progress={progress}
-        live={{ elapsed: stream.elapsed, tokens: stream.tokens, findings: stream.findings }}
-        liveActive={liveActive}
-        connectionStatus={connectionStatus}
-        tokensEstimated={stream.tokensEstimated}
-        quality={quality}
-      />
-
-      <RunTaskSummary info={runTemplate.data} />
-      <WorkflowStatePanel
-        state={detail.data?.workflow ?? detail.data?.completion?.workflow}
-        onAction={deliverables.data?.content_version ? (action) => void runWorkflowAction(action) : undefined}
-        busy={workflowActionBusy}
-      />
-      <RoleBindingSummary key={`roles-${id}`} events={stream.events} />
-      <ModelReasoningPanel events={stream.events} live={liveActive} />
 
       {/* 打印预览独占阅读区域，屏幕中的运行活动由打印样式隐藏。 */}
       <div className={`run-columns run-workbench-grid${printPreview ? ' is-print-preview' : ''}`}>
@@ -504,7 +570,11 @@ export default function RunPage() {
         <div
           className={`report-panel run-report-column${liveActive ? ' is-streaming' : ''}${printPreview ? ' is-print-preview' : ''}`}
         >
-          <section className="panel run-report-card" aria-labelledby="run-report-title">
+          <section
+            className="panel manuscript-folio has-crop-marks run-report-card"
+            tabIndex={-1}
+            aria-labelledby="run-report-title"
+          >
             <div className="run-report-toolbar">
               <h2 className="panel-title" id="run-report-title">
                 <AppIcon name="book" size={16} aria-hidden="true" />
@@ -666,46 +736,50 @@ export default function RunPage() {
           )}
         </div>
         {/* 右栏：产物文件树 + 机器事件时间线（排查细节用） */}
-        <aside className="run-right-pane" aria-label="产物与活动">
-          {id && <FileTree runId={id} workspace={workspace.data} />}
-          <details className="panel run-timeline-panel" open={liveActive}>
-            <summary className="run-collapsible-head">
-              <span className="panel-title">
-                <AppIcon name="activity" size={15} aria-hidden="true" />
-                实时活动
-              </span>
-              <AppIcon name="chevron-down" size={15} aria-hidden="true" />
-            </summary>
-            <EventTimeline events={stream.events} streaming={streaming} />
-          </details>
-          {stream.dag && (
-            <section className="panel run-dag-panel">
-              <h3 className="panel-title">子问题依赖</h3>
-              <DagView dag={stream.dag} />
-            </section>
-          )}
-        </aside>
+        {!printPreview && (
+          <aside className="run-right-pane" aria-label="产物与活动">
+            {id && <FileTree runId={id} workspace={workspace.data} />}
+            <details className="panel run-timeline-panel" open={liveActive}>
+              <summary className="run-collapsible-head">
+                <span className="panel-title">
+                  <AppIcon name="activity" size={15} aria-hidden="true" />
+                  实时活动
+                </span>
+                <AppIcon name="chevron-down" size={15} aria-hidden="true" />
+              </summary>
+              <EventTimeline events={stream.events} streaming={streaming} />
+            </details>
+            {stream.dag && (
+              <section className="panel run-dag-panel">
+                <h3 className="panel-title">子问题依赖</h3>
+                <DagView dag={stream.dag} />
+              </section>
+            )}
+          </aside>
+        )}
       </div>
 
       {/* 意图判定与编排流水线属于诊断信息：默认折叠，放在页面底部 */}
-      <details className="panel run-diagnostics">
-        <summary className="run-collapsible-head">
-          <span className="panel-title">
-            <AppIcon name="gauge" size={15} aria-hidden="true" />
-            诊断详情
-          </span>
-          <span className="hint">诊断信息，用于排查路由与编排</span>
-          <AppIcon name="chevron-down" size={15} aria-hidden="true" />
-        </summary>
-        <div className="run-diagnostics-body">
-          <IntentPanel intent={detail.data?.intent ?? null} />
-          <OrchestrationPipeline
-            execution={detail.data?.orchestration}
-            events={stream.events}
-            runStatus={status}
-          />
-        </div>
-      </details>
+      {!printPreview && (
+        <details className="panel run-diagnostics">
+          <summary className="run-collapsible-head">
+            <span className="panel-title">
+              <AppIcon name="gauge" size={15} aria-hidden="true" />
+              诊断详情
+            </span>
+            <span className="hint">诊断信息，用于排查路由与编排</span>
+            <AppIcon name="chevron-down" size={15} aria-hidden="true" />
+          </summary>
+          <div className="run-diagnostics-body">
+            <IntentPanel intent={detail.data?.intent ?? null} />
+            <OrchestrationPipeline
+              execution={detail.data?.orchestration}
+              events={stream.events}
+              runStatus={status}
+            />
+          </div>
+        </details>
+      )}
     </div>
   )
 }

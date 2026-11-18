@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="2" skipped="0" tests="14" time="9.981" timestamp="2026-11-16T21:45:49.632528+08:00" hostname="WIN-CHHRJ02R9UV"><testcase classname="tests.test_scenario_efficiency" name="test_unchanged_issues_stop_revisions_and_remain_stopped_after_recovery" time="0.029" /><testcase classname="tests.test_scenario_efficiency" name="test_failed_revision_uses_a_slot_without_discarding_the_saved_draft" time="0.020" /><testcase classname="tests.test_scenario_efficiency" name="test_zero_automatic_revisions_also_disables_completion_repair" time="4.423" /><testcase classname="tests.test_scenario_efficiency" name="test_six_pure_suggestions_use_two_calls_then_reuse_the_same_records" time="0.025" /><testcase classname="tests.test_scenario_efficiency" name="test_invalid_target_batch_does_not_fan_out_or_exempt_assertions" time="0.006"><failure message="assert (2 == 1)&#10; +  where 2 = &lt;tests.test_scenario_efficiency.test_invalid_target_batch_does_not_fan_out_or_exempt_assertions.&lt;locals&gt;.Broken object at 0x000000000A41A690&gt;.calls">async def test_invalid_target_batch_does_not_fan_out_or_exempt_assertions():
+        class Broken(FullTextJudge):
+            async def parse(self, system, user, schema, **kwargs):
+                response = await super().parse(system, user, schema, **kwargs)
+                if schema is FullTextTargets:
+                    response.targets[1].unit_id = response.targets[0].unit_id
+                return response
+    
+        _, corpus = make_corpus(complete=True)
+        model = Broken(kind="absence")
+        checker = SupportReviewer(model, [], 20000, fulltext_corpus=corpus)
+        decisions = await checker.review([
+            SupportUnit("a", "全文未报告优化设置。", context="不足"),
+            SupportUnit("b", "全文未报告实验条件。", context="不足"),
+        ])
+&gt;       assert model.calls == 1 and not model.parts
+E       assert (2 == 1)
+E        +  where 2 = &lt;tests.test_scenario_efficiency.test_invalid_target_batch_does_not_fan_out_or_exempt_assertions.&lt;locals&gt;.Broken object at 0x000000000A41A690&gt;.calls
+
+tests\test_scenario_efficiency.py:115: AssertionError</failure></testcase><testcase classname="tests.test_scenario_efficiency" name="test_bad_target_rows_do_not_discard_valid_independent_batch_items" time="0.007"><failure message="assert (3 == 2)&#10; +  where 3 = &lt;tests.test_scenario_efficiency.test_bad_target_rows_do_not_discard_valid_independent_batch_items.&lt;locals&gt;.Partial object at 0x000000000A6E1310&gt;.calls">async def test_bad_target_rows_do_not_discard_valid_independent_batch_items():
+        class Partial(FullTextJudge):
+            async def parse(self, system, user, schema, **kwargs):
+                response = await super().parse(system, user, schema, **kwargs)
+                if schema is FullTextTargets:
+                    response.targets[-1].unit_id = response.targets[-2].unit_id
+                return response
+    
+        _, corpus = make_corpus(complete=True)
+        model = Partial(kind="not_applicable")
+        checker = SupportReviewer(model, [], 20000, fulltext_corpus=corpus)
+        units = [
+            SupportUnit(str(i), "建议增加跨域实验。", context="不足", kind="prose")
+            for i in range(3)
+        ]
+        decisions = await checker.review(units)
+        assert decisions[0].verdict == "non_factual"
+        assert all(item.verdict == "uncertain" for item in decisions[1:])
+&gt;       assert model.calls == 2 and not model.parts
+E       assert (3 == 2)
+E        +  where 3 = &lt;tests.test_scenario_efficiency.test_bad_target_rows_do_not_discard_valid_independent_batch_items.&lt;locals&gt;.Partial object at 0x000000000A6E1310&gt;.calls
+
+tests\test_scenario_efficiency.py:137: AssertionError</failure></testcase><testcase classname="tests.test_scenario_efficiency" name="test_batched_targets_cannot_borrow_another_units_document" time="0.005" /><testcase classname="tests.test_scenario_efficiency" name="test_isolated_bad_citation_preserves_valid_report_sections" time="0.020" /><testcase classname="tests.test_scenario_efficiency" name="test_unlocalizable_citation_failure_still_uses_verified_material_only" time="0.005" /><testcase classname="tests.test_scenario_efficiency" name="test_slide_edit_is_confined_to_the_failed_page[1]" time="0.011" /><testcase classname="tests.test_scenario_efficiency" name="test_slide_edit_is_confined_to_the_failed_page[2]" time="0.011" /><testcase classname="tests.test_scenario_efficiency" name="test_light_tasks_adjust_revision_allowance_without_changing_old_checkpoints" time="0.001" /><testcase classname="tests.test_scenario_efficiency" name="test_new_quality_defaults_do_not_replay_frozen_writing_progress" time="0.014" /><testcase classname="tests.test_scenario_efficiency" name="test_partial_report_remains_marked_for_review_through_task_delivery" time="4.827" /></testsuite></testsuites>

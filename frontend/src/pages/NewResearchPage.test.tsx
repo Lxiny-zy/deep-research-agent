@@ -98,7 +98,7 @@ describe('NewResearchPage workflow list race', () => {
   it('keeps the composer body free of nested panel shells', async () => {
     mocks.listWorkflows.mockResolvedValue(WORKFLOWS)
 
-    const { container } = render(
+    const { container, unmount } = render(
       <MemoryRouter initialEntries={['/']}>
         <NewResearchPage />
       </MemoryRouter>,
@@ -106,7 +106,11 @@ describe('NewResearchPage workflow list race', () => {
 
     await screen.findByRole('combobox')
     expect(container.querySelector('.research-composer-body')).not.toBeNull()
+    expect(container.querySelector('.composer-monolith')).not.toBeNull()
     expect(container.querySelector('.research-composer-body .panel')).toBeNull()
+    expect(document.documentElement.dataset.researchMode).toBe('autoResearch')
+    unmount()
+    expect(document.documentElement.dataset.researchMode).toBeUndefined()
   })
 
   it('ignores a late response from a superseded listWorkflows request', async () => {

@@ -23,6 +23,7 @@ from ..models import (
 )
 from ..persistence.repository import LeaseLostError
 from ..prompting import PrefixPrompt, structured_system_prompt
+from ..research_progress import ResearchProgressError
 from .quality import policy_from
 from .quote_repair import quote_options, resolve_quote
 
@@ -231,6 +232,7 @@ async def extract_with_context_budget(
 ) -> ResearchResult:
     from ..generation_policy import generation_options
     from ..llm import ModelOutputTruncated
+    from .extraction_progress import BatchState, checkpointable, for_batch
 
     results: list[ResearchResult] = []
     records: list[dict[str, Any]] = []
@@ -266,6 +268,9 @@ async def extract_with_context_budget(
         index = splits = 0
         while index < len(contexts):
             context = contexts[index]
+            batch_sources = context.sources or sources
+            progress = for_batch(researcher, system, context.prompt, batch_sources)
+            saved = await progress.load()
             if partitioned:
                 researcher.tracer.emit(
                     "RESEARCHER",
@@ -274,13 +279,27 @@ async def extract_with_context_budget(
                     data={"category": "extraction_context", **records[index]},
                 )
             try:
-                extracted = await researcher.llm.parse(
-                    system,
-                    context.prompt,
-                    ExtractedFindingList,
-                    **generation_options(researcher.llm, "extraction"),
-                )
+                if saved.truncated:
+                    raise ModelOutputTruncated(researcher.settings.llm_max_output_tokens)
+                extracted = saved.raw
+                if extracted is None:
+                    extracted = await researcher.llm.parse(
+                        system,
+                        context.prompt,
+                        ExtractedFindingList,
+                        **generation_options(researcher.llm, "extraction"),
+                    )
+                    saved = BatchState(raw=extracted)
+                    await progress.save(saved)
+                else:
+                    researcher.tracer.emit(
+                        "RESEARCHER", "info", "复用已保存的抽取批次",
+                        data={"category": "extraction_batch_progress", "reused": True,
+                              "checked": saved.checked is not None},
+                    )
             except ModelOutputTruncated:
+                if not saved.truncated:
+                    await progress.save(BatchState(truncated=True))
                 parts = _halves(context) if allow_partition and splits < _OUTPUT_SPLITS else None
                 if parts is None:
                     if context.capped:
@@ -321,14 +340,19 @@ async def extract_with_context_budget(
                     data={"category": "extraction_context", "splits": splits},
                 )
                 continue
-            result = await check_extraction(
-                researcher,
-                extracted,
-                context.sources or sources,
-                question,
-                system,
-                context.prompt,
-            )
+            result = saved.checked
+            if result is None:
+                result = await check_extraction(
+                    researcher, extracted, batch_sources, question, system, context.prompt,
+                )
+                if checkpointable(result):
+                    await progress.save(BatchState(raw=extracted, checked=result))
+            else:
+                if result.sub_question != question or result.extraction_audit is None:
+                    raise ResearchProgressError("抽取批次问题与审计不一致，未继续调用模型")
+                result.extraction_audit.sources = [
+                    source.model_copy(deep=True) for source in batch_sources
+                ]
             results.append(result)
             if partitioned:
                 records[index]["status"] = "checked"
@@ -342,12 +366,12 @@ async def extract_with_context_budget(
             index += 1
         if not partitioned and results:
             return results[0]
-    except LeaseLostError:
+    except (LeaseLostError, ResearchProgressError):
         raise
     except Exception as exc:
-        from ..execution_policy import resource_busy
+        from ..execution_policy import automatic_retry_blocked, resource_busy
 
-        if resource_busy(exc) is not None:
+        if automatic_retry_blocked(exc) or resource_busy(exc) is not None:
             raise
         researcher.tracer.emit(
             "RESEARCHER",
@@ -447,9 +471,9 @@ async def _semantic(checks: list[CandidateCheck], researcher: Any) -> None:
     except LeaseLostError:
         raise
     except Exception as exc:
-        from ..execution_policy import resource_busy
+        from ..execution_policy import automatic_retry_blocked, resource_busy
 
-        if resource_busy(exc) is not None:
+        if automatic_retry_blocked(exc) or resource_busy(exc) is not None:
             raise
         for check in pending:
             check.problems.append(f"semantic_verifier_failed:{type(exc).__name__}")
@@ -645,9 +669,9 @@ async def check_extraction(
                 except LeaseLostError:
                     raise
                 except Exception as exc:
-                    from ..execution_policy import resource_busy
+                    from ..execution_policy import automatic_retry_blocked, resource_busy
 
-                    if resource_busy(exc) is not None:
+                    if automatic_retry_blocked(exc) or resource_busy(exc) is not None:
                         raise
                     for item in group:
                         item.attempts.append(

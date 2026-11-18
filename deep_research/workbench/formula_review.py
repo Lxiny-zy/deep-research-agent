@@ -283,6 +283,33 @@ def _conditional_equivalence(unit: Any, row: FormulaDecision) -> bool:
     )
 
 
+def _split_equation_matches(reported: str, reference: str, quote: str) -> bool:
+    """Prove a source equation whose equality sign sits between inline spans."""
+    for match in re.finditer(r"\$([^$\n]+)\$\s*=\s*\$([^$\n]+)\$", quote):
+        if (
+            compare_formulas(match[2], reference)[0] == "equal"
+            and compare_formulas(reported, f"{match[1]} = {match[2]}")[0] == "equal"
+        ):
+            return True
+    return False
+
+
+def _literal_source_quote(context: str, quote: str) -> str | None:
+    """Recover source whitespace and a sentence-final full stop, preserving case."""
+    if not quote or len(quote) > 600:
+        return None
+    if quote in context:
+        return quote
+    variants = [quote.strip()]
+    if variants[0].endswith((".", "。")):
+        variants.append(variants[0][:-1] + ("." if variants[0][-1] == "。" else "。"))
+    for variant in variants:
+        pattern = r"\s+".join(re.escape(part) for part in variant.split())
+        if pattern and (match := re.search(pattern, context)) and len(match[0]) <= 600:
+            return match[0]
+    return None
+
+
 def validate_formula_record(
     unit: Any, record: Any, evidence: list[dict[str, Any]], corpus: FullTextCorpus
 ) -> str | None:
@@ -313,7 +340,8 @@ def validate_formula_record(
                 return "公式核验原文超出该公式的引用范围"
             if len(row.source_quote) > 600:
                 return "公式核验定位引文超过 600 字，需要选择必要区间"
-            if source is None or not row.source_quote or row.source_quote not in source["context"]:
+            quote = _literal_source_quote(source["context"], row.source_quote) if source else None
+            if source is None or quote is None:
                 return "公式核验原文不属于本单元引用范围"
             values = set(row.checks.model_dump().values())
             if not values <= {"same", "not_applicable"} or "same" not in values:
@@ -346,7 +374,12 @@ def validate_formula_record(
                     and not row.equivalence_explanation.strip()
                     and not (
                         row.relation == "same"
-                        and symbols_within(formula["tex"], chosen_reference["tex"])
+                        and (
+                            symbols_within(formula["tex"], chosen_reference["tex"])
+                            or _split_equation_matches(
+                                formula["tex"], chosen_reference["tex"], quote,
+                            )
+                        )
                     )
                 ):
                     return "公式写法不同，缺少等价关系与适用条件说明"
@@ -419,17 +452,64 @@ def _payload(
             else min(capacity, overhead + budget)
         )
         if overhead + len(payload) <= limit:
+            if width is not None:
+                combined = _deduplicated(_overlapping_windows(packets, width))
+                candidate = {
+                    **body,
+                    "sources": combined,
+                    "source_sharing": (
+                        "同一原文的重叠窗口合为一个连续原文片段；带 context_same_as 的来源"
+                        "使用所指来源的 context。每条来源仍保留自己的引用编号、摘录与来源信息，"
+                        "不能借用其他来源的引用范围。"
+                    ),
+                }
+                compact = json.dumps(candidate, ensure_ascii=False)
+                # Keep the already selected width and all reference IDs. Sharing
+                # must not select a wider input or add to the request's size.
+                if len(compact) < len(payload):
+                    return compact, width
             return payload, width
     return None, None
 
 
-def _windowed(packet: dict[str, Any], width: int) -> dict[str, Any]:
+def _window_span(packet: dict[str, Any], width: int) -> tuple[int, int]:
     context = packet["context"]
     span = _normalized_span(context, packet["quote"]) if packet["quote"] else None
     if span is None or len(context) <= span[1] - span[0] + 2 * width:
-        return packet
-    start, end = max(0, span[0] - width), min(len(context), span[1] + width)
+        return 0, len(context)
+    return max(0, span[0] - width), min(len(context), span[1] + width)
+
+
+def _windowed(packet: dict[str, Any], width: int) -> dict[str, Any]:
+    context = packet["context"]
+    start, end = _window_span(packet, width)
     return {**packet, "context": context[start:end]}
+
+
+def _overlapping_windows(packets: list[dict[str, Any]], width: int) -> list[dict[str, Any]]:
+    """Share continuous overlapping spans only within byte-identical originals.
+
+    Every original window remains present. Disjoint windows keep their gaps
+    excluded; source identities, citations, excerpts and formula references
+    remain separate even when the underlying text is shared.
+    """
+    groups: dict[str, list[tuple[int, int, int]]] = {}
+    for index, packet in enumerate(packets):
+        start, end = _window_span(packet, width)
+        groups.setdefault(packet["context"], []).append((start, end, index))
+    result = list(packets)
+    for context, spans in groups.items():
+        components: list[tuple[int, int, list[int]]] = []
+        for start, end, index in sorted(spans):
+            if components and start <= components[-1][1]:
+                left, right, indices = components[-1]
+                components[-1] = (left, max(right, end), [*indices, index])
+            else:
+                components.append((start, end, [index]))
+        for start, end, indices in components:
+            for index in indices:
+                result[index] = {**packets[index], "context": context[start:end]}
+    return result
 
 
 class FormulaReviewer:
@@ -513,13 +593,21 @@ class FormulaReviewer:
                 ids = [row.formula_id for row in response.decisions]
                 if len(ids) != len(pending) or set(ids) != {item["id"] for item in pending}:
                     raise ValueError("公式核验节点遗漏、重复或越界")
-                complete.update({row.formula_id: row for row in response.decisions})
+                for row in response.decisions:
+                    packet = next((p for p in packets if p["id"] == row.source_id), None)
+                    original = (
+                        _literal_source_quote(packet["context"], row.source_quote)
+                        if packet else None
+                    )
+                    complete[row.formula_id] = (
+                        row.model_copy(update={"source_quote": original}) if original else row
+                    )
             except LeaseLostError:
                 raise
             except Exception as exc:
-                from ..execution_policy import resource_busy
+                from ..execution_policy import automatic_retry_blocked, resource_busy
 
-                if resource_busy(exc) is not None:
+                if automatic_retry_blocked(exc) or resource_busy(exc) is not None:
                     raise
                 for formula in pending:
                     complete[formula["id"]] = FormulaDecision(

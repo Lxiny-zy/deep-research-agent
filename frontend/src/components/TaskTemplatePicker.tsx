@@ -11,21 +11,21 @@ interface Props {
 }
 
 /**
- * 任务类型选择器：一行带英文副标题的标签页（radiogroup），下方只展开当前任务的说明与交付格式。
- * 紧凑排列让输入框留在首屏；用原生 radio，键盘方向键切换与读屏语义都由浏览器提供。
+ * 悬浮星轨模式胶囊栏（Floating Mode Orbit Capsule Rail）：
+ * 居中半透玻璃胶囊轨承载 7 种科研任务形态，选中态升起为高光瓷白/蓝宝石胶囊键帽；
+ * 窄屏支持无损横向滑动并自动将键盘选中项滚入视口。
  */
 export default function TaskTemplatePicker({ templates, value, disabled, onChange }: Props) {
   const active = templates.find((template) => template.key === value) ?? templates[0]
   const gridRef = useRef<HTMLDivElement>(null)
   const hintId = useId()
   const [overflowing, setOverflowing] = useState(false)
+
   useEffect(() => {
     const grid = gridRef.current
     if (!grid) return
     let disposed = false
     const measure = () => {
-      // 只差几个像素时最后一个标签仍完整可见，不算「还有更多任务」；
-      // 被遮住的部分超过半个标签宽度才提示横向滑动。
       if (!disposed) setOverflowing(grid.scrollWidth - grid.clientWidth > 48)
     }
     measure()
@@ -39,6 +39,7 @@ export default function TaskTemplatePicker({ templates, value, disabled, onChang
       window.removeEventListener('resize', measure)
     }
   }, [templates])
+
   useEffect(() => {
     const grid = gridRef.current
     const selected = grid?.querySelector<HTMLElement>('.is-selected')
@@ -47,15 +48,16 @@ export default function TaskTemplatePicker({ templates, value, disabled, onChang
     const item = selected.getBoundingClientRect()
     const left =
       item.left < parent.left
-        ? item.left - parent.left
+        ? item.left - parent.left - 6
         : item.right > parent.right
-          ? item.right - parent.right
+          ? item.right - parent.right + 6
           : 0
     if (left) grid.scrollBy({ left, behavior: 'auto' })
   }, [value, templates])
+
   return (
     <fieldset className="task-picker" disabled={disabled}>
-      <legend className="task-picker-legend">科研任务</legend>
+      <legend className="visually-hidden">科研任务</legend>
       <div
         ref={gridRef}
         className="task-grid"
@@ -81,7 +83,7 @@ export default function TaskTemplatePicker({ templates, value, disabled, onChang
                 className="visually-hidden"
               />
               <span className="task-card-icon" aria-hidden="true">
-                <AppIcon name={templateIcon(template.icon)} size={20} strokeWidth={1.5} />
+                <AppIcon name={templateIcon(template.icon)} size={15} strokeWidth={1.7} />
               </span>
               <span className="task-card-text">
                 <strong className="task-card-title">{template.title}</strong>

@@ -346,9 +346,10 @@ class ResearchRepository(Protocol):
     ) -> None: ...
 
     async def update_completion(
-        self, run_id: str, completion: dict[str, Any], *, expected_version: str
+        self, run_id: str, completion: dict[str, Any], *, expected_version: str,
+        expected_input_version: str | None = None,
     ) -> bool:
-        """CAS a terminal task's delivery assessment after a format-only retry."""
+        """CAS a terminal assessment against its previous file and input versions."""
         ...
 
     async def delete_run(self, run_id: str) -> bool: ...

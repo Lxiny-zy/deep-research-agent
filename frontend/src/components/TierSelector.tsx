@@ -15,18 +15,25 @@ function quotaText(usage: UsageQuota): string | null {
 }
 
 /**
- * 研究规模：轻量 / 标准 / 深度（分段单选），附今日额度。
- * 与「检索策略」分工：策略决定证据从哪里来，规模决定问题拆成几条思路、补几轮暗线。
+ * 创作舱底栏内联研究规模微胶囊（Inline Tier Micro-Pills）：
+ * 轻量 / 标准 / 深度三档紧凑切换，附内联今日额度微徽章。
  */
 export default function TierSelector({ tiers, value, onChange, usage, disabled }: Props) {
-  const active = tiers.find((tier) => tier.key === value)
   const quota = usage ? quotaText(usage) : null
   return (
-    <fieldset className="home-option" disabled={disabled}>
-      <legend className="home-option-label">研究规模</legend>
-      <div className="segmented home-segmented" role="radiogroup" aria-label="研究规模">
+    <fieldset className="monolith-pill-group" disabled={disabled}>
+      <legend className="visually-hidden">研究规模</legend>
+      <div
+        className="segmented monolith-segmented monolith-tier-segmented"
+        role="radiogroup"
+        aria-label="研究规模"
+      >
         {tiers.map((tier) => (
-          <label key={tier.key} className={tier.key === value ? 'is-selected' : ''}>
+          <label
+            key={tier.key}
+            className={tier.key === value ? 'is-selected' : ''}
+            title={`${tier.description} · 最多拆解 ${tier.max_sub_questions} 个子问题，补充检索 ${tier.max_rounds} 轮`}
+          >
             <input
               type="radio"
               name="research-tier"
@@ -35,16 +42,10 @@ export default function TierSelector({ tiers, value, onChange, usage, disabled }
               onChange={() => onChange(tier.key)}
               className="visually-hidden"
             />
-            {tier.title}
+            <span>{tier.title}</span>
           </label>
         ))}
       </div>
-      {active && (
-        <span className="hint">
-          {active.description} · 最多拆解 {active.max_sub_questions} 个子问题，补充检索{' '}
-          {active.max_rounds} 轮
-        </span>
-      )}
       {quota && (
         <span className={'home-quota' + (usage?.exhausted ? ' is-exhausted' : '')} role="status">
           {usage?.exhausted ? '今日额度已用完 · ' : ''}

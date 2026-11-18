@@ -31,6 +31,7 @@ function renderApp() {
 describe('App authentication bootstrap', () => {
   afterEach(() => {
     clearApiKey()
+    sessionStorage.clear()
     vi.restoreAllMocks()
   })
 
@@ -39,12 +40,14 @@ describe('App authentication bootstrap', () => {
       .spyOn(globalThis, 'fetch')
       .mockResolvedValue(new Response('{}', { status: 200 }))
 
-    renderApp()
+    const { container } = renderApp()
 
     expect(await screen.findByTestId('console')).toBeInTheDocument()
     expect(fetchMock.mock.calls[0][0]).toBe('/api/config')
     expect(new Headers(fetchMock.mock.calls[0][1]?.headers).has('Authorization')).toBe(false)
     expect(screen.queryByTestId('login-gate')).not.toBeInTheDocument()
+    expect(container.querySelector('header.celestial-dock.sidebar')).toBeInTheDocument()
+    expect(container.querySelector('canvas.celestial-canvas')).toBeInTheDocument()
   })
 
   it('clears a stored key and opens login only for a 401 response', async () => {
@@ -97,7 +100,7 @@ describe('App authentication bootstrap', () => {
     fireEvent.click(screen.getByRole('button', { name: '重试' }))
 
     expect(await screen.findByTestId('console')).toBeInTheDocument()
-    // 配置检查恰好发生两次（失败一次 + 重试一次）；侧边栏的最近任务列表是另一个请求
+    // 配置检查恰好发生两次（失败一次 + 重试一次）；胶囊栏的最近任务列表是另一个请求
     const configCalls = fetchMock.mock.calls.filter(([input]) =>
       String(input).includes('/api/config'),
     )

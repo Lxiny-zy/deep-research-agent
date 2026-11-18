@@ -281,15 +281,25 @@ async def repair_paragraphs(
         ids = {part["unit_id"] for part in group}
         requests.append((system, PrefixPrompt(fixed, dynamic), ids))
         allowed_edits.update({uid: group_needed for uid in ids})
+    # 一次请求改多段时，逐段检查、逐段采用：一段的替换不合格（改了结构、没改内容、
+    # 用了未提供的来源）只丢弃这一段，原文保留，下一轮核验仍会指出它；其余合格的替换
+    # 照常生效。此前任一段不合格就整批作废，并以「修订失败」结束全部自动修订。
+    # 一段都没有采用时仍按原样抛出，调用方据此停止，不重复提交同样的修订。
     proposals = []
+    rejected: list[ValueError] = []
     for system, prompt, ids in requests:
         response = await llm.parse(system, prompt, ProseEdits, temperature=0.2)
-        if len(response.edits) != len(ids) or {edit.unit_id for edit in response.edits} != ids:
-            raise ValueError("局部修订缺少段落或包含未知段落，未替换原文")
-        proposals.extend(response.edits)
+        returned: set[str] = set()
+        for edit in response.edits:
+            if edit.unit_id in ids and edit.unit_id not in returned:
+                returned.add(edit.unit_id)
+                proposals.append(edit)
+        if returned != ids:
+            rejected.append(ValueError("局部修订缺少段落或包含未知段落，未替换原文"))
     edits = []
     by_unit = {unit.id: unit for unit in targets}
-    for edit in proposals:
+
+    def checked(edit: ProseEdit) -> tuple[int, int, str]:
         replacement = edit.replacement.strip()
         start, end, original = spans[edit.unit_id]
         if not replacement or _shape(by_unit[edit.unit_id], replacement) != shapes[edit.unit_id]:
@@ -313,7 +323,15 @@ async def repair_paragraphs(
             else ""
         )
         trailing = original[len(original.rstrip()) :]
-        edits.append((start, end, indent + replacement + trailing))
+        return start, end, indent + replacement + trailing
+
+    for edit in proposals:
+        try:
+            edits.append(checked(edit))
+        except ValueError as exc:
+            rejected.append(exc)
+    if not edits:
+        raise rejected[0] if rejected else ValueError("局部修订没有返回可用的段落，未替换原文")
     for start, end, replacement in sorted(edits, reverse=True):
         lines[start:end] = [replacement]
     return "".join(lines)

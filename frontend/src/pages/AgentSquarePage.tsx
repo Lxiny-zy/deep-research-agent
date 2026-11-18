@@ -44,10 +44,17 @@ type EditSession<T> = {
   preset?: RolePreset
 }
 
-const TABS: { key: Tab; label: string; icon: AppIconName }[] = [
-  { key: 'agents', label: '角色', icon: 'users' },
-  { key: 'models', label: '模型档案', icon: 'server' },
-  { key: 'keys', label: '检索资源', icon: 'key' },
+const TABS: { key: Tab; code: string; label: string; icon: AppIconName }[] = [
+  { key: 'agents', code: '§ 01', label: '角色', icon: 'users' },
+  { key: 'models', code: '§ 02', label: '模型档案', icon: 'server' },
+  { key: 'keys', code: '§ 03', label: '检索资源', icon: 'key' },
+]
+
+const OPTICAL_STAGE_AXIS = [
+  { code: '01', en: '规划拆解', zh: '子问题立项' },
+  { code: '02', en: '多源取证', zh: '并发检索' },
+  { code: '03', en: '逐字核验', zh: '原文比对' },
+  { code: '04', en: '专著成文', zh: '学术复核' },
 ]
 
 export default function AgentSquarePage() {
@@ -77,7 +84,7 @@ export default function AgentSquarePage() {
     )
   }
   const sessionSequence = useRef(0)
-  const [agentSession, setAgentSession] = useState<EditSession<AgentCard> | undefined>(undefined) // undefined=关闭
+  const [agentSession, setAgentSession] = useState<EditSession<AgentCard> | undefined>(undefined)
   const [modelSession, setModelSession] = useState<EditSession<ModelProfile> | undefined>(undefined)
   const [savingSessionKey, setSavingSessionKey] = useState<number | null>(null)
   const [saveErrors, setSaveErrors] = useState<Record<number, string>>({})
@@ -159,6 +166,22 @@ export default function AgentSquarePage() {
         统一配置智能体角色指令、模型连接档案与多渠道检索凭据，为规划、检索、复核与写作环节分配合适能力。
       </PageHeader>
 
+      <div className="atelier-loupe catalog-optical-axis" aria-hidden="true">
+        <span className="catalog-axis-kicker">§ 四阶循证链路</span>
+        <div className="catalog-axis-track">
+          {OPTICAL_STAGE_AXIS.map((stage, idx) => (
+            <span key={stage.code} className="catalog-axis-piece">
+              {idx > 0 && <i className="catalog-axis-beam" />}
+              <span className="catalog-axis-lens">
+                <b>{stage.code}</b>
+                <span>{stage.en}</span>
+                <small>{stage.zh}</small>
+              </span>
+            </span>
+          ))}
+        </div>
+      </div>
+
       <div className="tabs agent-tabs" role="tablist" aria-label="角色广场分类">
         {TABS.map((t) => (
           <button
@@ -189,6 +212,9 @@ export default function AgentSquarePage() {
               document.getElementById(`${tabsId}-${TABS[next].key}`)?.focus()
             }}
           >
+            <span className="agent-tab-code" aria-hidden="true">
+              {t.code}
+            </span>
             <AppIcon name={t.icon} size={15} aria-hidden="true" />
             {t.label}
           </button>
@@ -198,7 +224,7 @@ export default function AgentSquarePage() {
       {/* ── 角色 ── */}
       {tab === 'agents' && (
         <section
-          className="panel catalog-panel"
+          className="panel catalog-panel has-crop-marks"
           role="tabpanel"
           id={`${tabsId}-agents-panel`}
           aria-labelledby={`${tabsId}-agents`}
@@ -206,6 +232,9 @@ export default function AgentSquarePage() {
         >
           <div className="panel-header">
             <div>
+              <span className="atelier-kicker" aria-hidden="true">
+                § 01 · 研究角色目录
+              </span>
               <h2 className="panel-title">研究角色</h2>
               <p className="hint">内置角色始终可用；自定义角色可以绑定专属提示词与模型。</p>
             </div>
@@ -221,13 +250,23 @@ export default function AgentSquarePage() {
                 内置角色加载失败：{errMsg(roles.error)}
               </p>
             )}
-            <BuiltinRoleGallery roles={roles.data ?? []} onConfigure={(role) => {
-              const existing = agents.data?.find((card) => card.name === role.name)
-              if (existing) openAgentEditor(existing)
-              else setAgentSession({ key: ++sessionSequence.current, item: null, preset: {
-                name: role.name, display_name: role.label, behavior: BUILTIN_BEHAVIORS[role.name],
-              } })
-            }} />
+            <BuiltinRoleGallery
+              roles={roles.data ?? []}
+              onConfigure={(role) => {
+                const existing = agents.data?.find((card) => card.name === role.name)
+                if (existing) openAgentEditor(existing)
+                else
+                  setAgentSession({
+                    key: ++sessionSequence.current,
+                    item: null,
+                    preset: {
+                      name: role.name,
+                      display_name: role.label,
+                      behavior: BUILTIN_BEHAVIORS[role.name],
+                    },
+                  })
+              }}
+            />
 
             <div className="catalog-section-head custom-follow">
               <h3 className="builtin-rail-title">自定义角色</h3>
@@ -260,83 +299,92 @@ export default function AgentSquarePage() {
               </EmptyState>
             )}
 
-            <div className="card-grid custom-role-grid">
-              {agents.data?.map((a, index) => (
-                <div
-                  key={a.id}
-                  className={`role-card catalog-card custom-role-card${a.enabled ? '' : ' disabled'}`}
-                  data-card-size="fixed"
-                  data-card-index={`R-${String(index + 1).padStart(2, '0')}`}
-                  data-behavior={a.behavior}
-                  title={a.display_name || a.name}
-                >
-                  <span className="catalog-card-accent" aria-hidden="true" />
-                  <div className="catalog-card-top">
-                    <span className="catalog-card-index">
-                      R-{String(index + 1).padStart(2, '0')}
-                    </span>
-                    <span className="badge">{behaviorLabel(a.behavior)}</span>
-                  </div>
-                  <div className="catalog-card-title">
-                    <span className="catalog-card-glyph" aria-hidden="true">
-                      <AgentGlyph icon={a.icon} behavior={a.behavior} size={20} />
-                    </span>
-                    <div className="catalog-card-name">
-                      <strong>{a.display_name || a.name}</strong>
-                      <code className="catalog-card-code">{a.name}</code>
+            {agents.data && agents.data.length > 0 && (
+              <div className="card-grid custom-role-grid">
+                {agents.data.map((a, index) => {
+                  const roleNo = String(index + 1).padStart(2, '0')
+                  return (
+                    <div
+                      key={a.id}
+                      className={`role-card catalog-card custom-role-card${a.enabled ? '' : ' disabled'}`}
+                      data-card-size="fixed"
+                      data-card-index={`R-${roleNo}`}
+                      data-behavior={a.behavior}
+                      title={a.display_name || a.name}
+                    >
+                      <span className="catalog-card-accent" aria-hidden="true" />
+                      <div className="catalog-card-top">
+                        <span className="catalog-card-index">§ {roleNo}</span>
+                        <span className="badge">{behaviorLabel(a.behavior)}</span>
+                      </div>
+                      <div className="catalog-card-title">
+                        <span className="catalog-card-glyph" aria-hidden="true">
+                          <AgentGlyph icon={a.icon} behavior={a.behavior} size={20} />
+                        </span>
+                        <div className="catalog-card-name">
+                          <strong>{a.display_name || a.name}</strong>
+                          <code className="catalog-card-code">{a.name}</code>
+                        </div>
+                      </div>
+                      <p className="catalog-card-desc">
+                        {a.description?.trim() || '自定义角色，可在工作流中复用。'}
+                      </p>
+                      <p className="hint catalog-card-scope">
+                        {BUILTIN_BEHAVIORS[a.name]
+                          ? a.enabled
+                            ? '已绑定同名内置角色，新任务自动使用'
+                            : '已停用，任务使用内置配置'
+                          : '需在工作流中按此标识引用'}
+                      </p>
+                      <div
+                        className="catalog-card-detail"
+                        title={`模型：${a.model_profile_name ?? '默认档案'}`}
+                      >
+                        <AppIcon name="server" size={13} aria-hidden="true" />
+                        <span>模型：{a.model_profile_name ?? '默认档案'}</span>
+                      </div>
+                      {a.behavior === 'research' && (
+                        <p className="hint catalog-card-search">
+                          检索：
+                          {a.search_profile_ids
+                            ? searchSelectionNames(a.search_profile_ids, searchProfiles.data ?? [])
+                            : '继承全局默认检索档案'}
+                        </p>
+                      )}
+                      <div className="role-card-foot catalog-card-foot">
+                        <button
+                          className="btn btn-ghost btn-sm"
+                          onClick={() =>
+                            agentM.update.mutate({ id: a.id, body: { enabled: !a.enabled } })
+                          }
+                        >
+                          <AppIcon
+                            name={a.enabled ? 'eye-off' : 'eye'}
+                            size={13}
+                            aria-hidden="true"
+                          />
+                          {a.enabled ? '停用' : '启用'}
+                        </button>
+                        <button className="btn btn-ghost btn-sm" onClick={() => openAgentEditor(a)}>
+                          <AppIcon name="edit" size={13} aria-hidden="true" /> 编辑
+                        </button>
+                        <button
+                          className="btn btn-ghost btn-sm danger"
+                          aria-label={`删除 ${a.display_name || a.name}`}
+                          onClick={() => {
+                            if (confirm(`删除角色「${a.display_name || a.name}」？`)) {
+                              agentM.remove.mutate(a.id)
+                            }
+                          }}
+                        >
+                          <AppIcon name="trash" size={13} aria-hidden="true" /> 删除
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                  <p className="catalog-card-desc">
-                    {a.description?.trim() || '自定义角色，可在工作流中复用。'}
-                  </p>
-                  <p className="hint">
-                    {BUILTIN_BEHAVIORS[a.name]
-                      ? (a.enabled ? '已绑定同名内置角色，新任务自动使用' : '已停用，任务使用内置配置')
-                      : '需在工作流中按此标识引用'}
-                  </p>
-                  <div
-                    className="catalog-card-detail"
-                    title={`模型：${a.model_profile_name ?? '默认档案'}`}
-                  >
-                    <AppIcon name="server" size={13} aria-hidden="true" />
-                    <span>模型：{a.model_profile_name ?? '默认档案'}</span>
-                  </div>
-                  {a.behavior === 'research' && (
-                    <p className="hint">
-                      检索：
-                      {a.search_profile_ids
-                        ? searchSelectionNames(a.search_profile_ids, searchProfiles.data ?? [])
-                        : '继承全局默认检索档案'}
-                    </p>
-                  )}
-                  <div className="role-card-foot catalog-card-foot">
-                    <button
-                      className="btn btn-ghost btn-sm"
-                      onClick={() =>
-                        agentM.update.mutate({ id: a.id, body: { enabled: !a.enabled } })
-                      }
-                    >
-                      <AppIcon name={a.enabled ? 'eye-off' : 'eye'} size={13} aria-hidden="true" />
-                      {a.enabled ? '停用' : '启用'}
-                    </button>
-                    <button className="btn btn-ghost btn-sm" onClick={() => openAgentEditor(a)}>
-                      <AppIcon name="edit" size={13} aria-hidden="true" /> 编辑
-                    </button>
-                    <button
-                      className="btn btn-ghost btn-sm danger"
-                      aria-label={`删除 ${a.display_name || a.name}`}
-                      onClick={() => {
-                        if (confirm(`删除角色「${a.display_name || a.name}」？`)) {
-                          agentM.remove.mutate(a.id)
-                        }
-                      }}
-                    >
-                      <AppIcon name="trash" size={13} aria-hidden="true" /> 删除
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
+                  )
+                })}
+              </div>
+            )}
           </div>
         </section>
       )}
@@ -344,7 +392,7 @@ export default function AgentSquarePage() {
       {/* ── 模型档案 ── */}
       {tab === 'models' && (
         <section
-          className="panel catalog-panel"
+          className="panel catalog-panel has-crop-marks"
           role="tabpanel"
           id={`${tabsId}-models-panel`}
           aria-labelledby={`${tabsId}-models`}
@@ -352,6 +400,9 @@ export default function AgentSquarePage() {
         >
           <div className="panel-header">
             <div>
+              <span className="atelier-kicker" aria-hidden="true">
+                § 02 · 模型连接档案
+              </span>
               <h2 className="panel-title">模型档案</h2>
               <p className="hint">
                 每个档案是一套独立的端点、密钥与模型；标为「全局默认」的档案在角色未绑定时生效。
@@ -385,20 +436,22 @@ export default function AgentSquarePage() {
                 </button>
               </EmptyState>
             )}
-            <div className="card-grid">
-              {models.data?.map((p) => (
-                <ModelProfileCard
-                  key={p.id}
-                  profile={p}
-                  onEdit={() => openModelEditor(p)}
-                  onDelete={() => {
-                    if (confirm(`删除模型档案「${p.name}」？绑定它的角色将回退默认档案。`)) {
-                      modelM.remove.mutate(p.id)
-                    }
-                  }}
-                />
-              ))}
-            </div>
+            {models.data && models.data.length > 0 && (
+              <div className="card-grid">
+                {models.data.map((p) => (
+                  <ModelProfileCard
+                    key={p.id}
+                    profile={p}
+                    onEdit={() => openModelEditor(p)}
+                    onDelete={() => {
+                      if (confirm(`删除模型档案「${p.name}」？绑定它的角色将回退默认档案。`)) {
+                        modelM.remove.mutate(p.id)
+                      }
+                    }}
+                  />
+                ))}
+              </div>
+            )}
           </div>
         </section>
       )}
@@ -406,7 +459,7 @@ export default function AgentSquarePage() {
       {/* ── 搜索 key 池 ── */}
       {tab === 'keys' && (
         <section
-          className="panel catalog-panel"
+          className="panel catalog-panel has-crop-marks"
           role="tabpanel"
           id={`${tabsId}-keys-panel`}
           aria-labelledby={`${tabsId}-keys`}
@@ -414,6 +467,9 @@ export default function AgentSquarePage() {
         >
           <div className="panel-header">
             <div>
+              <span className="atelier-kicker" aria-hidden="true">
+                § 03 · 检索服务与密钥池
+              </span>
               <h2 className="panel-title">检索服务与 Key 池</h2>
               <p className="hint">
                 按来源分别管理 API Key；同一来源按优先级主备切换，多来源并发检索后合并去重。
@@ -426,7 +482,7 @@ export default function AgentSquarePage() {
               keys={keys.data ?? []}
               references={resourceImpact.data?.profiles}
             />
-            <div className="catalog-section-head">
+            <div className="catalog-section-head custom-follow">
               <h3 className="builtin-rail-title">API Key 池</h3>
             </div>
             <p className="hint">
@@ -450,18 +506,20 @@ export default function AgentSquarePage() {
                 Key。
               </p>
             )}
-            <div className="card-grid">
-              {keys.data?.map((k) => (
-                <SearchKeyCard
-                  key={k.id}
-                  k={k}
-                  references={resourceImpact.data?.keys[k.id]}
-                  onToggle={() => keyM.update.mutate({ id: k.id, body: { enabled: !k.enabled } })}
-                  onDelete={() => keyM.remove.mutate(k.id)}
-                  onUpdate={(body) => keyM.update.mutateAsync({ id: k.id, body })}
-                />
-              ))}
-            </div>
+            {keys.data && keys.data.length > 0 && (
+              <div className="card-grid">
+                {keys.data.map((k) => (
+                  <SearchKeyCard
+                    key={k.id}
+                    k={k}
+                    references={resourceImpact.data?.keys[k.id]}
+                    onToggle={() => keyM.update.mutate({ id: k.id, body: { enabled: !k.enabled } })}
+                    onDelete={() => keyM.remove.mutate(k.id)}
+                    onUpdate={(body) => keyM.update.mutateAsync({ id: k.id, body })}
+                  />
+                ))}
+              </div>
+            )}
 
             <div className="key-create-grid" aria-label="添加检索 Key">
               <label className="field-label">

@@ -126,6 +126,15 @@ def checked_mathml(tex: str, *, display: bool = False) -> str:
         normalized = normalized.replace(r"\end{" + old + "}", r"\end{" + new + "}")
     try:
         value = convert(normalized, display="block" if display else "inline")
+        # The converter keeps these literal TeX escapes inside text runs.
+        # Their visible characters are underscore and percent, without a slash.
+        value = re.sub(
+            r"(<mtext(?:\s[^>]*)?>)(.*?)(</mtext>)",
+            lambda match: match[1] + match[2].replace(r"\_", "_").replace(r"\%", "%")
+            + match[3],
+            value,
+            flags=re.S,
+        )
         root = ET.fromstring(value)
     except Exception as exc:
         raise MathRenderError("公式语法无法解析") from exc
@@ -266,7 +275,20 @@ def office_math(tex: str, display: bool = False) -> str:
     import mathml2omml
 
     try:
-        return str(mathml2omml.convert(checked_mathml(tex, display=display)))
+        value = str(mathml2omml.convert(checked_mathml(tex, display=display)))
+        # mathml2omml closes the properties of a group accent with the outer
+        # element name. Correct that exact tag mismatch without dropping nodes.
+        value = re.sub(
+            r"(<m:groupChrPr>(?:\s*<m:(?:chr|pos|vertJc)\b[^<>]*/>)*\s*)</m:groupChr>",
+            r"\1</m:groupChrPr>",
+            value,
+        )
+        ET.fromstring(
+            '<root xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" '
+            'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+            + value + "</root>"
+        )
+        return value
     except MathRenderError:
         raise
     except Exception as exc:

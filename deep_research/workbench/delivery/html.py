@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import base64
+import math
 import re
 from collections.abc import Mapping
 from html import escape
@@ -147,6 +148,18 @@ def _image_src(src: str, images: Mapping[str, bytes]) -> str | None:
     return f"data:{mime};base64,{base64.b64encode(data).decode('ascii')}"
 
 
+def _pdf_math_spacing(content: str, assets: dict[bytes, MathAsset] | None) -> str:
+    """Reserve descent as well as image height for inline vector equations."""
+    height = 10.5 * 1.6
+    for identity in re.findall(r'id="math-([a-f0-9]+)"', content):
+        asset = (assets or {}).get(bytes.fromhex(identity))
+        if asset:
+            # Story shifts the image below the baseline, but its fixed body
+            # line height does not reserve that descent on the following line.
+            height = max(height, math.ceil(asset.height) + 2 * asset.descent)
+    return f' style="line-height:{height:.4f}pt"' if height > 10.5 * 1.6 + 0.5 else ""
+
+
 def blocks_html(
     blocks: list[Block],
     *,
@@ -199,7 +212,9 @@ def blocks_html(
                     if references and re.match(r"^\[\d+\]\s", plain(block.inlines))
                     else ""
                 )
-                parts.append(f"<p{style}>{inline(block.inlines)}</p>")
+                content = inline(block.inlines)
+                spacing = _pdf_math_spacing(content, math_assets) if pdf else ""
+                parts.append(f"<p{style}{spacing}>{content}</p>")
         elif block.kind == "quote":
             parts.append(f"<blockquote>{inline(block.inlines)}</blockquote>")
         elif block.kind == "list":
