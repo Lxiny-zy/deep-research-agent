@@ -1,6 +1,15 @@
 # 最新上线记录
 
-最新发布：**2026-11-22，源码快照 `caaa9802624649cc788035de50fc891400f6df275c6258c18876a12c89e6a3c4`**。
+最新发布：**2026-11-30，Git `main` 运行提交 `6aaa9bad72159cd0674b6c248ff9d960484dcb99`**。入口：<https://search.lxinyer.com/>。
+
+- 本地推送 GitHub 后，阿里云工作副本通过 `git pull --ff-only` 更新。发布的是该提交完整项目，不是只移植阅读器。服务器从同一提交编译前端，在已核对依赖锁的生产运行层上构建 `deep-research-agent:git-6aaa9bad7215`。候选镜像内 852 个文件与构建输入逐项匹配，OpenAPI 包含按页翻译和问答阅读上下文。
+- 历史 Compose 文件列表中有路径已不存在；首次启动检查在接触现役容器前停止。改用 Git 仓库内的 `docker-compose.yml`、现存 `dr-release-resources.yml` 和本版镜像覆盖文件。切换前验证环境、端口、卷和资源限制一致（仅应用版本标识主动更新），切换后重新核对实际配置指纹。
+- 数据库备份前后研究、问答及渲染的活动数均为 0。`database-before.sql.gz` 为 378,676,346 字节，通过 `gzip -t`；只替换 API，不替换数据库、产物或配置卷。数据库容器身份未变，Alembic 仍为 `0045`。原镜像保留为 `deep-research-agent:rollback-git-6aaa9bad7215`，发布目录为 `/www/wwwroot/deep-research-agent-deploy/git-reader-20261130-6aaa9bad7215`，内有 `image.yml` 和 `rollback.yml`。
+- 新 API 健康，内外 `/readyz` 均为 200，匿名 `/api/config` 返回 401。公网首页、入口 JS、精读分包、PDF worker 和 CMap 的字节与本地验收构建相同。未在线提交付费模型任务；此处验证部署，不声称验收真实模型翻译或科研回答质量。
+
+## 2026-11-22 交付门版本
+
+源码快照：`caaa9802624649cc788035de50fc891400f6df275c6258c18876a12c89e6a3c4`。
 
 - 用户在当次会话明确同意先行部署。内容是 2026-11-16 之后本地累积的四批改动，见 [主计划](IMPROVEMENT_PLAN.md)：任务场景分层与领域档案（删除自定义工作流编排入口）、交付前修复与撤回、核验未通过段落按原因分流、线上审计后的交付门升级。相对已部署的 `52c7b5f040ac`，后端运行文件改动 80 个、新增 1 个（`deep_research/domain_profile.py`）、删除 0 个；前端重新构建。依赖锁文件、第三方导入与迁移未变。交付格式版本由 72 升为 73：旧任务下次打开交付文件时按新规则重新生成，原报告正文与核验记录不改。
 - 镜像 `deep-research-agent:snapshot-caaa98026246`，ID `sha256:c096be043840201fc0c8008baa4c1e8fc2b296e5ccf8138efac58461e66d4ddf`；目录 `/www/wwwroot/deep-research-agent-deploy/no-task-quota-delivery-gates-20261122-caaa98026246`。上传归档及全部源码哈希通过；候选镜像在断网、限内存的隔离容器内核对 784 个运行文件逐项匹配，Python 3.11.17 下语法与关键模块导入通过。仅替换 api，数据库仍为 0045；容器 healthy、公网 `/readyz` 200，首页字节与本地构建一致，匿名访问接口返回 401。镜像沿用增量构建，旧前端构建里 77 个不再被引用的静态文件仍留在镜像层中，不影响运行。
