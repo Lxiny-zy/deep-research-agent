@@ -18,6 +18,28 @@ BlockKind = Literal[
     "heading", "paragraph", "list", "table", "code", "quote", "rule", "image", "math"
 ]
 
+# XML 1.0 不允许的字符（NUL、\x0b、\x0c 等控制符，孤立代理项，U+FFFE/U+FFFF）。来源原文与
+# 粘贴文字里偶尔带有它们；写进 DOCX/PPTX 时 lxml 直接报错，整份文件生成失败。
+_XML_ILLEGAL = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff￾￿]")
+
+
+def xml_text(text: str) -> str:
+    """去掉 XML 不允许的字符；换行、制表符与其余文字不变。"""
+    return _XML_ILLEGAL.sub("", text)
+
+
+def xml_safe(value: object) -> object:
+    """逐个字符串清理嵌套结构（幻灯片、导图）；其他类型原样返回。"""
+    if isinstance(value, str):
+        return xml_text(value)
+    if isinstance(value, list):
+        return [xml_safe(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(xml_safe(item) for item in value)
+    if isinstance(value, dict):
+        return {key: xml_safe(item) for key, item in value.items()}
+    return value
+
 
 @dataclass
 class Inline:
@@ -187,18 +209,20 @@ def parse_blocks(markdown: str) -> list[Block]:
                 ordered=bool(frame["ordered"]),
                 number=int(frame["counter"]),
             )
+            if not blocks or blocks[-1].kind != "list":
+                # 列表项内的代码、表格、标题等独立块打断了列表；其后的项续入新列表块
+                blocks.append(Block("list"))
             blocks[-1].items.append(item)
             index += 1
             continue
         if kind == "paragraph_open":
             inline = tokens[index + 1]
-            if list_stack:
-                # 列表项中的后续段落并入该项
-                if blocks and blocks[-1].kind == "list" and blocks[-1].items:
-                    current_inlines = blocks[-1].items[-1].inlines
-                    current_inlines.extend(
-                        ([Inline(" ")] if current_inlines else []) + _inlines(inline)
-                    )
+            if list_stack and blocks and blocks[-1].kind == "list" and blocks[-1].items:
+                # 列表项中的后续段落并入该项；被独立块打断后按普通段落保留，不丢正文
+                current_inlines = blocks[-1].items[-1].inlines
+                current_inlines.extend(
+                    ([Inline(" ")] if current_inlines else []) + _inlines(inline)
+                )
                 index += 3
                 continue
             children = inline.children or []
@@ -262,6 +286,46 @@ def parse_blocks(markdown: str) -> list[Block]:
             continue
         index += 1
     return blocks
+
+
+STACKED_TABLE_NOTE = "（此表在本版式中按行列出，完整表格见阅读版与 Word 版。）"
+
+
+def stack_tables(markdown: str) -> str:
+    """把每张表改写为逐行列出：行名一项，其下每列一条「列名：内容」。
+
+    供排不下宽表的版式使用（PDF）。单元格内容逐字保留，公式、引用角标原样带出；
+    没有表格时原样返回。
+    """
+    tokens = _parser().parse(markdown)
+    lines = markdown.splitlines(keepends=True)
+    replacements: list[tuple[int, int, list[str]]] = []
+    for index, token in enumerate(tokens):
+        if token.type != "table_open" or not token.map:
+            continue
+        rows: list[list[str]] = []
+        for inner in tokens[index + 1 :]:
+            if inner.type == "table_close":
+                break
+            if inner.type == "tr_open":
+                rows.append([])
+            elif inner.type == "inline" and rows:
+                rows[-1].append(inner.content.strip())
+        if len(rows) < 2:
+            continue
+        header, body = rows[0], rows[1:]
+        out = [STACKED_TABLE_NOTE, ""]
+        for row in body:
+            label = row[0] if row and row[0] else "—"
+            lead = f"{header[0]}：" if header and header[0] else ""
+            out.append(f"- **{lead}{label}**")
+            for column, value in enumerate(row[1:], 1):
+                name = header[column] if column < len(header) and header[column] else ""
+                out.append(f"  - {name}：{value or '—'}" if name else f"  - {value or '—'}")
+        replacements.append((token.map[0], token.map[1], [line + "\n" for line in out]))
+    for start, end, text in reversed(replacements):
+        lines[start:end] = [*text, "\n"]
+    return "".join(lines) if replacements else markdown
 
 
 def outline(blocks: list[Block]) -> list[tuple[int, str]]:

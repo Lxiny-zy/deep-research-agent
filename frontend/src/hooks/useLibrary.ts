@@ -2,13 +2,17 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   createCorpus,
   createProject,
+  deleteCorpus,
   deleteLibrarySource,
+  deleteProject,
   importLibrarySource,
   listCorpora,
   listLibrarySources,
   listProjects,
   listSourceChunks,
   setLibrarySourceStatus,
+  updateCorpus,
+  updateProject,
 } from '../api/client'
 import type { ImportSourceInput, LibrarySourceStatus } from '../types'
 
@@ -21,6 +25,31 @@ export function useCreateProject() {
   return useMutation({
     mutationFn: createProject,
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['projects'] }),
+  })
+}
+
+export function useUpdateProject() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({
+      projectId,
+      body,
+    }: {
+      projectId: string
+      body: { name: string; description?: string }
+    }) => updateProject(projectId, body),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['projects'] }),
+  })
+}
+
+export function useDeleteProject() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (projectId: string) => deleteProject(projectId),
+    onSuccess: (_data, projectId) => {
+      queryClient.removeQueries({ queryKey: ['projects', projectId] })
+      queryClient.invalidateQueries({ queryKey: ['projects'] })
+    },
   })
 }
 
@@ -40,6 +69,35 @@ export function useCreateCorpus(projectId: string | undefined) {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['projects'] })
       queryClient.invalidateQueries({ queryKey: ['projects', projectId, 'corpora'] })
+    },
+  })
+}
+
+export function useUpdateCorpus(projectId: string | undefined) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({
+      corpusId,
+      body,
+    }: {
+      corpusId: string
+      body: { name: string; description?: string }
+    }) => updateCorpus(projectId as string, corpusId, body),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['projects'] })
+      queryClient.invalidateQueries({ queryKey: ['projects', projectId, 'corpora'] })
+    },
+  })
+}
+
+export function useDeleteCorpus(projectId: string | undefined) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (corpusId: string) => deleteCorpus(projectId as string, corpusId),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['projects'] })
+      queryClient.invalidateQueries({ queryKey: ['projects', projectId, 'corpora'] })
+      queryClient.invalidateQueries({ queryKey: ['projects', projectId, 'sources'] })
     },
   })
 }

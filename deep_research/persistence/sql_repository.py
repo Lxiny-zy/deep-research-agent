@@ -1309,9 +1309,6 @@ class SqlRepository:
                 dispatch=dispatch_info(selected, now=now.timestamp()),
             )
 
-    async def _claim_with_limit(self, owner: str, seconds: int, maximum: int) -> ClaimedRun | None:
-        """Compatibility entry point; all claims use the same transaction."""
-        return await self.claim_next_run(owner, lease_seconds=seconds, max_active_runs=maximum)
 
     async def finalize(
         self,

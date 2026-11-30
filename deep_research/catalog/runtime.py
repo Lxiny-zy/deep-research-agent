@@ -28,7 +28,6 @@ from .dto import (
     ModelProfileFull,
     ModelProfileSnapshot,
     SearchProfileView,
-    WorkflowDefView,
 )
 from .search import SearchRuntime, default_search_ids, freeze_search_profiles
 
@@ -39,7 +38,6 @@ class CatalogSource(Protocol):
     async def list_agents(self) -> list[AgentCardView]: ...
     async def get_profile_full(self, profile_id: str) -> ModelProfileFull | None: ...
     async def get_default_profile(self) -> ModelProfileFull | None: ...
-    async def get_workflow_def(self, name: str) -> WorkflowDefView | None: ...
 
 
 _BUILTIN_TERMINAL_ROLES = {"synthesizer", "aggregator", *WORKBENCH_WRITER_ROLES}

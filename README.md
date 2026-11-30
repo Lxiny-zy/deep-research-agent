@@ -14,7 +14,7 @@
 
 ## 核心能力
 
-- **科研工作台（七类任务 + 学术问答）**：课题调研、文献综述、同行评审（1–10 分）、论文精读（含摘要翻译）、数据分析（确定性统计 + 图表）、幻灯片（PPTX + 演讲备注）、思维导图（交互 HTML / PNG），以及带逐字核验引用的多轮学术问答。每类任务由一张模板驱动任务契约、写作章节、交付格式与验收门；交付物以定稿 Markdown 为唯一真源同源生成 DOCX / PDF / HTML，并经引用、结构、篇幅、跨格式一致性等机械验收门登记。深度检索（多子问题检索 + 逐字核验 + 反思补洞）是可按任务选择的检索策略（不检索 / 快速 / 深度），不是独立板块；模型只通过 API 调用云端 LLM，不调度 GPU，交付物在部署服务器本地生成。运行详情为三栏工作区（步骤轨道 / 正文与交付 / 产物文件树），计划步骤部分完成或失败时由重规划器在限额内插入补救。详见 [docs/RESEARCH_WORKBENCH.md](docs/RESEARCH_WORKBENCH.md)；逐项功能覆盖与对应测试见 [docs/WORKBENCH_COVERAGE.md](docs/WORKBENCH_COVERAGE.md)。
+- **科研工作台（四个核心场景 + 学术问答）**：课题调研、文献综述、同行评审（1–10 分）、论文精读（含摘要翻译），以及带逐字核验引用的多轮学术问答，都落在「取证 → 逐字核验 → 带引用写作」这条链上。幻灯片（PPTX + 演讲备注）与思维导图（交互 HTML / PNG）是派生产物：从已完成的调研、综述或精读复用已核验证据生成，不再单独新建；数据分析（确定性统计 + 图表）已退出首页入口，接口与历史任务保留。题目属于高光谱 / 计算光学成像时，调研与综述自动按该学科口径取证，并在报告文档中附上由代码按已核验证据渲染的固定对照表。每类任务由一张模板驱动任务契约、写作章节、交付格式与验收门；交付物以定稿 Markdown 为唯一真源同源生成 DOCX / PDF / HTML，并经引用、结构、篇幅、跨格式一致性等机械验收门登记。深度检索（多子问题检索 + 逐字核验 + 反思补洞）是可按任务选择的检索策略（不检索 / 快速 / 深度），不是独立板块；模型只通过 API 调用云端 LLM，不调度 GPU，交付物在部署服务器本地生成。运行详情为三栏工作区（步骤轨道 / 正文与交付 / 产物文件树），计划步骤部分完成或失败时由重规划器在限额内插入补救。详见 [docs/RESEARCH_WORKBENCH.md](docs/RESEARCH_WORKBENCH.md)；逐项功能覆盖与对应测试见 [docs/WORKBENCH_COVERAGE.md](docs/WORKBENCH_COVERAGE.md)。
 - **任务附件**：新建任务时可拖入最多 8 个文件（PDF / Word / PPT / Excel / Markdown / 文本 / CSV，单个 16 MB 内），上传后解析为带定位的片段；PDF 原件另存至服务器文件存储供阅读器使用，保存失败会通过附件状态体现。`attachment_reader` 让模型分批阅读，读出的结论与检索来源同权经过来源门禁、逐字核验与语义核验。
 - **多 Agent 协作**：Planner / Researcher / Reflector / Synthesizer 各司其职，职责清晰。
 - **意图识别与请求侧门禁**：用户 query 与检索来源各走一条意图判定通道。输入侧是「多轮指代消解 → 三级意图级联 → 槽位抽取 → 澄清判定」四步：级联内部为「正则规则 → 本地 TF-IDF+逻辑回归（0 token，随包分发的 JSON 权重，纯 Python 推理）→ LLM 兜底」的成本阶梯；12 类可路由任务意图（另有 `unknown` 弃权态）会生成可审计的执行策略，决定工作流、子问题数、反思轮数、并发和证据要求。槽位覆盖时间、领域、语言、实体、输出格式、读者、地域、来源类型、新鲜度等约束并注入 Planner；风险意图（越狱 / 套取系统提示词 / 越权指令）在研究开始前拒识并产出说明性报告。策略与风险都只能收紧用户配置，显式 workflow 始终优先（详见 [docs/INTENT_RECOGNITION.md](docs/INTENT_RECOGNITION.md)）。
@@ -105,7 +105,7 @@ deep-research-agent/
 │   ├── execution.py         # 执行核心（与 HTTP 解耦：inline 与 worker 共用）
 │   ├── worker.py            # 独立执行进程：领取循环 / 毒任务熔断 / 优雅退出
 │   ├── api.py               # FastAPI + SSE（含历史 / 回放 / 恢复端点）
-│   └── catalog_api.py       # 角色广场 / 模型档案 / 自定义工作流 API
+│   └── catalog_api.py       # 角色广场 / 模型档案 / 检索资源 API
 ├── alembic/                 # 数据库迁移（env.py + versions/）
 ├── alembic.ini
 ├── Dockerfile               # 生产镜像（启动时迁移 + uvicorn）
@@ -134,7 +134,7 @@ python -m dotenv run -- python -m deep_research.cli "快照式高光谱成像中
 ```
 
 工作台左侧导航：**工作台**（选任务类型 → 描述问题或上传文件 → 选检索策略与档位 → 开始）、
-**学术问答**、**任务记录**、**资料库**、**设置**（工作流构建与角色广场在「设置 → 高级」）。
+**学术问答**、**任务记录**、**资料库**、**设置**（角色广场在「设置 → 高级」）。
 上传的 PDF / Word / PPT / Excel / Markdown / 文本 / CSV 由模型先逐片段阅读，结论与检索来源走同一套逐字核验，
 引用标注到文件名与页码 / 幻灯片 / 章节。
 
@@ -166,7 +166,7 @@ cd frontend && npm ci && npm run build  # 产出 frontend/dist
 python -m uvicorn --env-file .env deep_research.api:app  # 访问 http://127.0.0.1:8000
 ```
 
-页面提供：新建研究（可绑定项目资料库、选择工作流并调整研究参数）、资料库（项目 / 语料库 / 来源导入 / 原文片段预览 / 纳入或排除审核）、实时观看（Agent 时间线 / DAG 分层调度 / 流式报告 / 实时统计）、报告导出、历史列表与回放、工作流构建器、角色广场和全局设置。未认证访客会先看到欢迎页并可弹出密钥登录。后端 `GET /` 优先加载 `frontend/dist/index.html`，未构建时回退到占位页。
+页面提供：新建研究（选择场景与取证策略，可绑定项目资料库并调整研究参数）、资料库（项目 / 语料库 / 来源导入 / 原文片段预览 / 纳入或排除审核）、实时观看（Agent 时间线 / DAG 分层调度 / 流式报告 / 实时统计）、报告导出、历史列表与回放、角色广场和全局设置。未认证访客会先看到欢迎页并可弹出密钥登录。后端 `GET /` 优先加载 `frontend/dist/index.html`，未构建时回退到占位页。
 
 ## Docker 一键启动（含 PostgreSQL）
 
@@ -330,13 +330,13 @@ API 由环境变量 `DATABASE_URL` 选择 SqlRepository 后端（缺省 `sqlite+
 | `GET` / `POST` | `/api/projects/{id}/sources*` | 列出来源，导入 URL / DOI / 文本 / Markdown / PDF |
 | `PATCH` / `DELETE` | `/api/projects/{id}/sources/{source_id}` | 纳入、排除或删除来源 |
 | `GET` | `/api/projects/{id}/sources/{source_id}/chunks` | 查看带页码、章节或片段定位的正文块 |
-| `GET`  | `/api/workflows` | 可用工作流列表（内置模板 + 自定义） |
+| `GET`  | `/api/workflows` | 内置工作流列表（工作台入口按「场景 × 取证策略」选流程，不读这里） |
 | `GET`  | `/api/roles` | 可用 Agent 角色列表 |
 | `GET`  | `/api/config` | 当前全局配置（密钥脱敏） |
 | `PUT`  | `/api/config` | 更新并持久化全局配置（对后续 run 生效） |
 | `GET`  | `/api/research?q=` | 兼容旧 SSE 客户端：创建持久化 run 后转发事件流，响应含 `X-Run-ID` |
 
-角色广场 / 自定义工作流另有一组 Catalog API（`catalog_api.py`）：`/api/behaviors`、`/api/models*`、`/api/agents*`、`/api/search-keys*`、`/api/search-profiles*`、`/api/workflows/custom*`，覆盖角色卡、模型档案、检索资源与画布工作流的增删改查；`/api/agents/prompt-preview` 提供角色提示词预览。
+角色广场另有一组 Catalog API（`catalog_api.py`）：`/api/behaviors`、`/api/models*`、`/api/agents*`、`/api/search-keys*`、`/api/search-profiles*`，覆盖角色卡、模型档案与检索资源的增删改查；`/api/agents/prompt-preview` 提供角色提示词预览。
 
 ## 全局配置 · 前端设置中心
 

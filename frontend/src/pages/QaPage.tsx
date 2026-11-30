@@ -1,35 +1,28 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import '../styles/views/dialogue.css'
 import { groupSources } from '../lib/sourceLabel'
 import { AppIcon } from '../components/AppIcon'
 import { OpticalMark } from '../components/OpticalMark'
 import QaMessageView from '../components/QaMessage'
 import QaStreamingAnswer from '../components/QaStreamingAnswer'
+import { preloadQaAnswerBody } from '../components/qaAnswerBodyLoader'
 import {
-  createConversation,
   deleteConversation,
   getConversation,
   getReader,
 } from '../api/client'
 import { useProjects } from '../hooks/useLibrary'
 import { useThreadScroll } from '../hooks/useThreadScroll'
-import { useQaDraft } from '../hooks/useQaDraft'
 import { useConversations } from '../hooks/useConversations'
+import { useQaStreamSession } from '../hooks/useQaStreamSession'
 import {
   latestQaContinuation,
   pendingConversationId,
-  pendingQaId,
-  reconcileQaRequests,
-  runQaRequest,
-  savedQaScope,
-  type QaScope,
 } from '../lib/qaRequest'
-import { appendQaActivity } from '../lib/qaActivity'
-import { useCancelQaRequest } from '../hooks/useCancelQaRequest'
 import { PAGE_VOICE } from '../lib/pageVoice'
 import type {
-  QaActivity,
   QaConversation,
   QaEvidence,
   QaMessage,
@@ -124,44 +117,13 @@ export default function QaPage() {
 function QaWorkspace({ id, requestedRunId }: { id?: string; requestedRunId?: string }) {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
-  const { draft, setDraft, capture, restore, moveTo } = useQaDraft(
-    id ? `conversation:${id}` : `new:${requestedRunId ?? 'standalone'}`,
-  )
-  const [pending, setPending] = useState<string | null>(null)
-  const [streamingAnswer, setStreamingAnswer] = useState('')
-  const [activity, setActivity] = useState<QaActivity[]>([])
-  const [activeRequestId, setActiveRequestId] = useState<string | null>(null)
-  const activeRequestRef = useRef<string | null>(null)
-  const resumeRef = useRef<QaMessage | null>(null)
-  const revisionRef = useRef<QaMessage | null>(null)
-  const recoveryRef = useRef<QaMessage | null>(null)
-  const cancelledByUser = useRef(false)
-  const targetRef = useRef<string>()
-  const attemptedResume = useRef(new Set<string>())
-  const connection = useRef<AbortController | null>(null)
-  const stop = useCancelQaRequest((message, requestId) => {
-    if (message.status === 'cancelled' && requestId === activeRequestRef.current) {
-      cancelledByUser.current = true
-      connection.current?.abort()
-    }
-  })
-  const mounted = useRef(true)
-  useEffect(() => {
-    mounted.current = true
-    return () => {
-      mounted.current = false
-      connection.current?.abort()
-    }
-  }, [])
   const [withLibrary, setWithLibrary] = useState(false)
   const [projectId, setProjectId] = useState('')
   const [withWeb, setWithWeb] = useState(false)
   const [strictVerification, setStrictVerification] = useState(false)
-  const [activeVerification, setActiveVerification] = useState(false)
   const [contextOpen, setContextOpen] = useState(false)
   const [highlightedSourceIndex, setHighlightedSourceIndex] = useState<number | null>(null)
   const starterSourcesRef = useRef<QaSourceOption[]>([])
-  const createdId = useRef<string | undefined>(undefined)
   const projects = useProjects()
 
   const conversation = useQuery({
@@ -196,91 +158,44 @@ function QaWorkspace({ id, requestedRunId }: { id?: string; requestedRunId?: str
             ? '任务尚未完成，完成后可基于材料提问。'
             : '这次任务暂无可回查的原文材料，暂时不能提问。'
 
-  const ask = useMutation({
-    mutationFn: async (text: string) => {
-      const controller = new AbortController()
-      connection.current = controller
-      let target = id || createdId.current
-      const resume = resumeRef.current
-      resumeRef.current = null
-      const revision = revisionRef.current
-      revisionRef.current = null
-      const recovery = recoveryRef.current
-      recoveryRef.current = null
-      if (!target) {
-        const created = runId
-          ? await createConversation(text.slice(0, 60), runId)
-          : await createConversation(text.slice(0, 60))
-        controller.signal.throwIfAborted()
-        target = created.id
-        createdId.current = created.id
-      }
-      targetRef.current = target
+  const {
+    draft,
+    setDraft,
+    pending,
+    streamingAnswer,
+    activity,
+    activeRequestId,
+    activeVerification,
+    ask,
+    stop,
+    resumeRef,
+    revisionRef,
+    recoveryRef,
+    targetRef,
+    createdIdRef,
+    cancelledByUser,
+  } = useQaStreamSession({
+    conversationId: id,
+    draftKey: id ? `conversation:${id}` : `new:${requestedRunId ?? 'standalone'}`,
+    runId,
+    messages: conversation.data?.messages,
+    resolveScope: () => {
       const extraSources = starterSourcesRef.current
       starterSourcesRef.current = []
       const selectedSources = new Set<QaSourceOption>(extraSources)
       if (withLibrary) selectedSources.add('library')
       if (withWeb) selectedSources.add('web')
       const sources = [...selectedSources]
-      const revisionMessageId = revision?.id ?? resume?.request_payload?.revision_message_id
-      const scope: QaScope = recovery
-        ? { ...savedQaScope(recovery), resumeMessageId: recovery.id }
-        : resume
-          ? savedQaScope(resume)
-          : revisionMessageId
-            ? { sources: [], projectId: undefined, revisionMessageId, answerMode: 'verified' }
-            : {
-                sources,
-                projectId: withLibrary ? projectId : undefined,
-                answerMode:
-                  strictVerification && (runId || sources.length > 0) ? 'verified' : 'direct',
-              }
-      setActiveVerification(scope.answerMode === 'verified')
-      const requestId = pendingQaId(target, text, scope, resume?.request_id ?? undefined)
-      attemptedResume.current.add(requestId)
-      activeRequestRef.current = requestId
-      setActiveRequestId(requestId)
-      await runQaRequest(
-        target,
-        text,
-        scope,
-        requestId,
-        (delta) => setStreamingAnswer((current) => current + delta),
-        (event) => {
-          if (event.type === 'reset') setStreamingAnswer('')
-          if (event.type === 'reset' && event.replay) setActivity([])
-          setActivity((current) => appendQaActivity(current, event))
-        },
-        controller.signal,
-      )
-      return target
+      return {
+        sources,
+        projectId: withLibrary ? projectId : undefined,
+        answerMode: strictVerification && (runId || sources.length > 0) ? 'verified' : 'direct',
+      }
     },
-    onMutate: (text) => {
-      cancelledByUser.current = false
-      setPending(text)
-      setStreamingAnswer('')
-      setActivity([])
-      return capture()
-    },
-    onError: (_error, text, snapshot) => {
-      // A late failure belongs to the submitted request. Never overwrite a
-      // newer question the user started typing while that request was live.
-      if (mounted.current && !cancelledByUser.current) restore(text, snapshot)
-    },
-    onSettled: async (target) => {
-      await queryClient.invalidateQueries({ queryKey: ['qa-conversations'] })
-      if (target ?? targetRef.current)
-        await queryClient.invalidateQueries({
-          queryKey: ['qa-conversation', target ?? targetRef.current],
-        })
-      if (!mounted.current) return
-      setPending(null)
-      setActiveRequestId(null)
-      activeRequestRef.current = null
-      setStreamingAnswer('')
+    onSettledTarget: (target, { moveTo }) => {
       // The app remounts page content when the pathname changes. Keep the
       // first request and its error state visible until the answer is saved.
-      if (target && !id) {
+      if (!id) {
         moveTo(`conversation:${target}`)
         navigate(`/qa/${target}`, { replace: true })
       }
@@ -295,32 +210,24 @@ function QaWorkspace({ id, requestedRunId }: { id?: string; requestedRunId?: str
     },
   })
 
+  // 页面外壳先出现，正文渲染器在后台加载，提问前通常已就绪
   useEffect(() => {
-    if (id || createdId.current || ask.isPending) return
+    void preloadQaAnswerBody().catch(() => undefined)
+  }, [])
+
+  useEffect(() => {
+    if (id || createdIdRef.current || ask.isPending) return
     const pendingId = pendingConversationId((conversations.data ?? []).map((item) => item.id))
     if (pendingId) navigate(`/qa/${pendingId}`, { replace: true })
-  }, [id, conversations.data, ask.isPending, navigate])
+  }, [id, conversations.data, ask.isPending, navigate, createdIdRef])
 
-  const messages = (conversation.data?.messages ?? []).filter(
-    (m) => !activeRequestId || m.request_id !== activeRequestId,
+  const messages = useMemo(
+    () =>
+      (conversation.data?.messages ?? []).filter(
+        (m) => !activeRequestId || m.request_id !== activeRequestId,
+      ),
+    [conversation.data?.messages, activeRequestId],
   )
-  const asking = ask.isPending
-  const mutateQuestion = ask.mutate
-  useEffect(() => {
-    if (id && conversation.data) reconcileQaRequests(id, conversation.data.messages)
-    if (asking) return
-    const unfinished = conversation.data?.messages.find(
-      (m) =>
-        m.request_id &&
-        ['pending', 'running'].includes(m.status) &&
-        !attemptedResume.current.has(m.request_id),
-    )
-    if (unfinished?.request_id) {
-      attemptedResume.current.add(unfinished.request_id)
-      resumeRef.current = unfinished
-      mutateQuestion(unfinished.query)
-    }
-  }, [id, conversation.data, asking, mutateQuestion])
   const thread = useThreadScroll(
     id ?? 'new',
     `${messages.length}:${streamingAnswer.length}:${pending ?? ''}`,
@@ -341,17 +248,23 @@ function QaWorkspace({ id, requestedRunId }: { id?: string; requestedRunId?: str
   const verifiedSelected = strictVerification && hasReferenceSource
 
   // 本会话所有回答引用过的来源，按首次出现去重，并提取首条原文摘录供右栏边注展示
-  const allEvidence = messages.flatMap((message) => message.evidence)
-  const sources = [...new Set(messages.flatMap((message) => message.citations))].map((url) => {
-    const evidence = allEvidence.find((item) => item.source_url === url)
-    return { url, label: evidence?.source_reference || evidence?.source_title || url }
-  })
-  const groupedSources = groupSources(sources)
+  const allEvidence = useMemo(() => messages.flatMap((message) => message.evidence), [messages])
+  const sources = useMemo(
+    () =>
+      [...new Set(messages.flatMap((message) => message.citations))].map((url) => {
+        const evidence = allEvidence.find((item) => item.source_url === url)
+        return { url, label: evidence?.source_reference || evidence?.source_title || url }
+      }),
+    [messages, allEvidence],
+  )
+  const groupedSources = useMemo(() => groupSources(sources), [sources])
+  const groupedSourcesRef = useRef(groupedSources)
+  groupedSourcesRef.current = groupedSources
 
-  function locateSource(item: QaEvidence) {
+  const locateSource = useCallback((item: QaEvidence) => {
     const label = item.source_reference || item.source_title || item.source_url
     const rawTitle = (label.match(/^(.*?)（([^（）]*)）$/)?.[1] ?? label).trim() || label
-    const matchIndex = groupedSources.findIndex(
+    const matchIndex = groupedSourcesRef.current.findIndex(
       (group) =>
         group.url === item.source_url ||
         group.locations.some((loc) => loc.url === item.source_url) ||
@@ -366,7 +279,7 @@ function QaWorkspace({ id, requestedRunId }: { id?: string; requestedRunId?: str
           ?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' })
       })
     }
-  }
+  }, [])
 
   return (
     <div className="qa-layout">

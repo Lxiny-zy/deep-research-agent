@@ -13,15 +13,14 @@ from tavily import AsyncTavilyClient
 
 from ..models import Source
 from ..observability import EventType, Tracer
-from .base import SearchTool
-
-# 触发切换 key 的错误特征（不同 SDK/网关措辞不一，按子串宽松匹配）
-_FAILOVER_HINTS = ("quota", "limit", "429", "unauthorized", "401", "403", "exhaust", "credit")
+from .base import SearchTool, bounded_query
+from .key_health import failure_kind
 
 
 def _should_failover(exc: Exception) -> bool:
-    msg = str(exc).lower()
-    return any(h in msg for h in _FAILOVER_HINTS)
+    # 与 key_health 共用判定：裸「limit」会把「query length limit」这类参数错误
+    # 当成配额耗尽，导致粘滞切走仍然可用的 key。
+    return failure_kind(exc) is not None
 
 
 class TavilyKeyPoolSearch(SearchTool):
@@ -45,7 +44,8 @@ class TavilyKeyPoolSearch(SearchTool):
             self._tracer.emit("RESEARCHER", type_, message)
 
     async def search(self, query: str, *, max_results: int = 5) -> list[Source]:
-        if max_results <= 0:
+        query = bounded_query(query)
+        if max_results <= 0 or not query:
             return []
         # 竞态说明：search 会被多协程并发调用，await 期间其他协程可能已把 _idx
         # 粘滞切换到新 key。若按「入口快照 + 固定偏移」遍历，failover 瞬间的在途

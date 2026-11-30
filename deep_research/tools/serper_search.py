@@ -6,7 +6,7 @@ import httpx
 
 from ..models import Source
 from ..provider_limits import provider_request
-from .base import SearchTool
+from .base import SearchTool, bounded_query
 
 _ENDPOINT = "https://google.serper.dev/search"
 _MAX_RESULTS = 10
@@ -29,7 +29,8 @@ class SerperSearch(SearchTool):
         return "SerperSearch"
 
     async def search(self, query: str, *, max_results: int = 5) -> list[Source]:
-        if max_results <= 0:
+        query = bounded_query(query)
+        if max_results <= 0 or not query:
             return []
         requested = min(max_results, _MAX_RESULTS)
         async with provider_request(_ENDPOINT, self._api_key):

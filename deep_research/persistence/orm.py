@@ -651,10 +651,12 @@ class SearchKeyRow(Base):
 
 
 class WorkflowDefRow(Base):
-    """自定义工作流定义：用户在构建器里拼出的有序流程，存为可复用的命名实体。
+    """已停用的自定义工作流定义表：只为不做破坏性迁移而保留，没有任何读写代码。
 
-    steps 存 Step[] 的 JSON 序列（kind/agent/reflector/researcher/max_rounds…）；运行时
-    编排器按 name 取出、Step.model_validate 还原后交引擎执行。独立于单次 run，属全局配置。
+    「自定义工作流编排」功能已删除，工作流只由「任务场景 × 取证策略」决定。历史上用
+    自建流程跑过的任务不依赖本表——它们的定义冻结在各自 checkpoint 的
+    ``execution.definition``（steps / nodes / edges）里，恢复时直接交给引擎。
+    表结构与对应的 alembic 迁移保持原样；表里残留的行不会被任何入口列出或执行。
     """
 
     __tablename__ = "workflow_def"

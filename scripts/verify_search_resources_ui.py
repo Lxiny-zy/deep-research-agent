@@ -138,10 +138,8 @@ async def main() -> None:
                     ]
 
                     await page.goto(f"{origin}/agents")
-                    await page.get_by_role("button", name="新建角色", exact=True).click()
-                    await page.get_by_placeholder("如 my-critic", exact=True).fill(
-                        "news-researcher"
-                    )
+                    # 角色广场只定制内置角色：在研究员上绑定专属检索档案与角色指令。
+                    await page.get_by_role("button", name="配置研究员", exact=True).click()
                     await page.get_by_placeholder("如 严苛评审员", exact=True).fill("新闻研究员")
                     await page.get_by_role(
                         "checkbox", name="继承全局默认检索档案", exact=True
@@ -154,7 +152,7 @@ async def main() -> None:
                     await expect(
                         page.get_by_text("最终 System Prompt（含输出格式）", exact=True)
                     ).to_be_visible()
-                    dialog = page.get_by_role("dialog", name="新建角色", exact=True)
+                    dialog = page.get_by_role("dialog", name="配置角色", exact=True)
                     assert await dialog.evaluate(
                         """element => {
                             const rect = element.getBoundingClientRect();

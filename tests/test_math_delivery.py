@@ -189,7 +189,8 @@ def test_an_unpaired_dollar_does_not_swallow_the_next_paragraphs_math(newline):
         "- $\\beta_k \\stackrel{\\rm def}{=} \\mu_k/\\tau_k$ 的定义 [2]。",
     ])
     gate = markdown_gate(body)
-    assert gate.status == "fail"
+    # 公式写法是排版问题：检出并标注，不再判失败（交付出口负责规整）
+    assert gate.status == "warn"
     assert gate.issues == ["公式缺少数学标记：\\sim"]
 
 
@@ -197,7 +198,7 @@ def test_latex_text_commands_are_rewritten_as_markdown_not_wrapped_in_math():
     from deep_research.workbench.gates import markdown_gate
 
     gate = markdown_gate("代码公开于 \\url{https://github.com/example/mst} [1]。")
-    assert gate.status == "fail" and len(gate.issues) == 1
+    assert gate.status == "warn" and len(gate.issues) == 1
     assert gate.issues[0].startswith("LaTeX 文本命令不会渲染") and "数学标记" not in gate.issues[0]
 
 

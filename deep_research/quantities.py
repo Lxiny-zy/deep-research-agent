@@ -36,7 +36,7 @@ from __future__ import annotations
 
 import math
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 # 单位 → (归一化单位, 相对归一化单位的倍数)。
 # 只收录本领域真实出现的单位；未知单位保持原样参与"字面相等"比较，不做换算。
@@ -284,6 +284,28 @@ def parse_measurements(text: str) -> list[Measurement]:
     return out
 
 
+def _with_literal_unit(
+    found: list[Measurement], evidence: str, unit: str, canonical_unit: str
+) -> list[Measurement]:
+    """Attach an out-of-table unit (fps, GB, Hz ...) that literally follows a number.
+
+    The measurement regex only captures units it can convert.  Without this,
+    ``30 fps`` parses as a unitless 30 and an honest ``30 fps`` claim could
+    never match, contradicting the documented literal-equality contract.
+    """
+    key = unit.strip().casefold()
+    if not key or key in _UNIT_SCALE:
+        return found
+    pattern = re.compile(rf"\s*{re.escape(unit.strip())}(?![A-Za-z])", re.IGNORECASE)
+    out: list[Measurement] = []
+    for item in found:
+        tail = pattern.match(evidence, item.end) if not item.unit else None
+        if tail is not None:
+            item = replace(item, unit=canonical_unit, raw=evidence[item.start : tail.end()].strip())
+        out.append(item)
+    return out
+
+
 def _number_value(match: re.Match[str]) -> float | None:
     if match.group("ambiguous"):
         return None
@@ -491,7 +513,10 @@ def _relation_for_quantity(
         return ""
     tolerance = tolerance_for(rendered or repr(value), value) * scale
     candidates: list[tuple[int, int]] = []
-    for measurement in parse_measurements(evidence):
+    measurements = _with_literal_unit(
+        parse_measurements(evidence), evidence, unit, canonical_unit
+    )
+    for measurement in measurements:
         if (
             measurement.unit == canonical_unit
             and abs(measurement.value - target) <= tolerance
@@ -525,8 +550,10 @@ def _relation_for_quantity(
     right = re.split(r"[,，;；:：.!?。！？\n]", right)[0]
     matches: list[tuple[int, str]] = []
     for relation, pattern in _RELATION_PATTERNS:
+        # 左侧按关系词末尾到数值的距离计：「no more than」与内嵌的「more than」
+        # 距离相同，min 取模式表中靠前的 >= / <=，不会把上界读成下界。
         matches.extend(
-            (match.start() - len(left), relation)
+            (match.end() - len(left), relation)
             for match in re.finditer(pattern, left, re.IGNORECASE)
         )
         matches.extend(
@@ -590,7 +617,7 @@ def measurement_supported(
         ):
             return (False, "quantity_rendered_value_mismatch")
 
-    found = parse_measurements(evidence)
+    found = _with_literal_unit(parse_measurements(evidence), evidence, unit, canonical_unit)
     if not found:
         return (False, "no_measurement_in_evidence")
     same_measurement = [

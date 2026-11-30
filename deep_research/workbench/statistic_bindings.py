@@ -74,7 +74,8 @@ _VALUE = re.compile(
     r"\s*\}?\s*(?:\(\s*[A-Za-z_][\w.]*(?=\s*(?:为|是|=|:))|\([^)]*\))?\s*"
     r"(?:分别|均|都|约|大约|为|是|is|was|are|were|of|approximately|about)*"
     r"\s*(?P<op>[=:：<>≤≥]?=?|小于等于|大于等于|不超过|不高于|不低于|不小于|小于|低于|大于|高于)"
-    r"\s*(?P<value>" + _NUMBER + r")(?![0-9_.])",
+    # 句末英文句点不算数值的一部分：「is 1.5.」照常绑定
+    r"\s*(?P<value>" + _NUMBER + r")(?![0-9_]|\.\d)",
     re.I,
 )
 # 「配对平均差 `proposed_psnr` − `baseline_psnr` 为 0.765」：统计量与数值之间写出差值方向
@@ -146,7 +147,8 @@ def statistic_facts(ledger: dict[str, Any]) -> list[dict[str, Any]]:
 
     def add(scope: str, row: dict[str, Any], keys: list[str], **dimensions: Any) -> None:
         for key in keys:
-            if key not in row:
+            # 不可估计的统计量（None）不是可被正文引用的事实
+            if row.get(key) is None:
                 continue
             fact = {"scope": scope, **dimensions, "statistic": key, "value": row[key]}
             fact["id"] = hashlib.sha256(
@@ -959,7 +961,7 @@ def bind_statistics(markdown: str, ledger: dict[str, Any]) -> dict[str, Any]:
                 listed_rows = None
                 invalid_list = False
                 if offset in paired_value_lists:
-                    values = paired_value_lists[offset]
+                    values = list(paired_value_lists[offset])
                     if len(values) == len(candidates) == len(selected_variables) == 2:
                         listed_rows = next(
                             (
@@ -988,7 +990,8 @@ def bind_statistics(markdown: str, ledger: dict[str, Any]) -> dict[str, Any]:
                 )
                 each_group = len(current_groups) > 1
                 each_variable = not each_group and len(selected_variables) > 1
-                if respective_clause and (each_group or each_variable):
+                # 已逐项配对的两列列表不再吸收尾随数值，否则会越过 listed_rows
+                if listed_rows is None and respective_clause and (each_group or each_variable):
                     tail = re.match(
                         r"(?:\s*(?:[、,与和及]|以及)\s*" + _NUMBER + ")+", clause[match.end() :]
                     )

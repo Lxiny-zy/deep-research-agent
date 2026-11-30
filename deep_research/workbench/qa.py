@@ -20,7 +20,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-from ..agents.researcher import Researcher
+from ..agents.base import Blackboard
+from ..agents.researcher import Researcher, apply_researcher_role_card
 from ..call_budget import ModelCallLimitExceeded
 from ..context_budget import ContextBudget
 from ..generation_policy import generation_options
@@ -355,6 +356,7 @@ async def answer_question(
     cache_scope: str = "",
     scope_kind: Literal["paper", "research"] = "paper",
     scope_query: str = "",
+    reader_hint: str = "",
     revision_seed: dict[str, Any] | None = None,
     conversation_memory: dict[str, Any] | None = None,
     resume_checkpoint: dict[str, Any] | None = None,
@@ -373,6 +375,7 @@ async def answer_question(
             include_web=include_web, extra_search=extra_search,
             on_delta=on_delta, on_event=on_event, scope_kind=scope_kind,
             scope_query=scope_query, conversation_memory=conversation_memory,
+            reader_hint=reader_hint,
         )
     thoughts: list[dict[str, Any]] = []
     if resume_checkpoint is not None:
@@ -382,6 +385,7 @@ async def answer_question(
         return await _compose_answer(
             saved.material,
             ctx=ctx,
+            reader_hint=reader_hint,
             history=history,
             thoughts=[
                 *saved.thoughts,
@@ -462,6 +466,8 @@ async def answer_question(
     researcher.tracer = ctx.tracer
     researcher.settings = ctx.settings
     researcher.global_rules = getattr(ctx, "global_rules", None)
+    # 问答没有运行黑板；角色卡片从 ctx 绑定的目录运行时解析
+    apply_researcher_role_card(researcher, Blackboard(query=question), ctx)
 
     if revision_seed is not None:
         material = read_revision_state(revision_seed)
@@ -494,6 +500,7 @@ async def answer_question(
         return await _compose_answer(
             material,
             ctx=ctx,
+            reader_hint=reader_hint,
             history=history,
             memory=memory,
             thoughts=[
@@ -741,6 +748,13 @@ async def answer_question(
                 "observation": f"其他文献中保留 {len(other)} 条已核验证据",
             }
         )
+    if reader_hint and paper_sources and not any(
+        f.source_url == paper_sources[0].url for f in findings
+    ):
+        return QaAnswer(
+            answer="所选原页或原段还没有足以回答本轮问题的核验证据，未以其他材料代替。",
+            citations=[], findings=[], thoughts=thoughts, fallback=True,
+        )
     fulltext_sources = list(paper_sources or [])
     for thought in thoughts:
         if thought.get("tool") == "extraction_audit":
@@ -765,6 +779,7 @@ async def answer_question(
     return await _compose_answer(
         material,
         ctx=ctx,
+        reader_hint=reader_hint,
         history=history,
         memory=memory,
         thoughts=thoughts,
@@ -791,8 +806,13 @@ async def _compose_answer(
     memory: ConversationMemory | None = None,
     on_checkpoint: CheckpointWriter | None = None,
     saved_progress: dict[str, Any] | None = None,
+    reader_hint: str = "",
 ) -> QaAnswer:
     question, query = material.question, material.contextual_query
+    if reader_hint:
+        # Advice about the user's selected translation is question context,
+        # never an extraction/retrieval query, citation, finding or source.
+        question += "\n\n" + reader_hint
     findings, origins = material.findings, material.origins
     scope_kind, scope_query = material.scope_kind, material.scope_query
     unresolved_topics = material.unresolved_topics
@@ -911,6 +931,13 @@ async def _compose_answer(
         )
         findings = selection.findings
         material = material.model_copy(update={"findings": findings})
+    if reader_hint and material.sources and not any(
+        f.source_url == material.sources[0].url for f in findings
+    ):
+        return QaAnswer(
+            answer="当前模型窗口无法容纳所选原文的核验证据，未以附加资料代替。",
+            citations=[], findings=[], thoughts=thoughts, fallback=True,
+        )
     url_to_idx = selection.url_to_idx
     dialogue = (
         dialogue_context(

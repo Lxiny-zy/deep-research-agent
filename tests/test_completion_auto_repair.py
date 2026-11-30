@@ -26,11 +26,12 @@ class RepairModel(Judge):
 
 async def run_fixture(
     settings, *, broken=True, repaired=True, formats=None, short=False, repo=None,
-    max_revisions=0, model_call_limit=0,
+    max_revisions=0, model_call_limit=0, withdraw=True,
 ):
     settings.quality = {
         "max_revisions": max_revisions, "register_check": False, "require_limitations": False,
         "research_min_citations": 1,  # Repair fixture contains one verified source.
+        "withdraw_unresolved": withdraw,
     }
     if model_call_limit:
         settings.quality["task_max_model_calls"] = model_call_limit

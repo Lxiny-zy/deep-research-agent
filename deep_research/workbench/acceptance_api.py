@@ -21,7 +21,13 @@ from ..http.auth import principal_for
 from ..report.service import ReportService
 from .acceptance_context import TASK_WORK, build_context, safe_text
 from .acceptance_models import AcceptanceRequest
-from .acceptance_store import list_records, read_record, repeated_record, save_record
+from .acceptance_store import (
+    list_records,
+    read_record,
+    repeated_record,
+    resolved_request,
+    save_record,
+)
 from .delivery_store import DeliveryConflict
 from .publish import delivery_fingerprint
 from .reading_map import ReadingMapPage, ReadingUnitDetail, reading_page, reading_unit
@@ -74,7 +80,11 @@ async def _detail(request: Request, run_id: str) -> Any:
     return detail
 
 
-async def _context(request: Request, run_id: str, version: str, hsi: bool) -> tuple[Any, dict]:
+async def _context(
+    request: Request, run_id: str, version: str, hsi: bool | None
+) -> tuple[Any, dict]:
+    # hsi 为 None 表示调用方没有指定：ReportService 按任务冻结的领域档案决定是否附高光谱
+    # 固定表，与 GET /document 未带参数时得到的是同一份文档、同一个 content_version。
     detail = await _detail(request, run_id)
     document = await ReportService(request.app.state.repo).document(run_id, include_hsi_tables=hsi)
     if document.content_version != version or document.source_version != delivery_fingerprint(
@@ -138,7 +148,7 @@ async def get_context(
     run_id: str,
     request: Request,
     version: str = Query(pattern=r"^[0-9a-f]{64}$"),
-    include_hsi_tables: bool = False,
+    include_hsi_tables: bool | None = None,
 ) -> dict[str, Any]:
     _, context = await _context(request, run_id, version, include_hsi_tables)
     return {key: value for key, value in context.items() if not key.startswith("_")}
@@ -150,7 +160,7 @@ async def get_location(
     location_id: str,
     request: Request,
     version: str = Query(pattern=r"^[0-9a-f]{64}$"),
-    include_hsi_tables: bool = False,
+    include_hsi_tables: bool | None = None,
     offset: int = Query(default=0, ge=0),
     length: int = Query(default=600, ge=1, le=1200),
 ) -> dict[str, Any]:
@@ -174,7 +184,7 @@ async def get_location(
 async def get_reading_map(
     run_id: str, request: Request,
     version: str = Query(pattern=r"^[0-9a-f]{64}$"),
-    include_hsi_tables: bool = False,
+    include_hsi_tables: bool | None = None,
     offset: int = Query(default=0, ge=0), limit: int = Query(default=20, ge=1, le=50),
 ) -> ReadingMapPage:
     detail, context = await _context(request, run_id, version, include_hsi_tables)
@@ -184,7 +194,7 @@ async def get_reading_map(
 @router.get("/reading-map/units/{location_id}", response_model=ReadingUnitDetail)
 async def get_reading_unit(
     run_id: str, location_id: str, request: Request,
-    version: str = Query(pattern=r"^[0-9a-f]{64}$"), include_hsi_tables: bool = False,
+    version: str = Query(pattern=r"^[0-9a-f]{64}$"), include_hsi_tables: bool | None = None,
     text_offset: int = Query(default=0, ge=0),
     text_length: int = Query(default=1600, ge=1, le=2400),
     anchor_offset: int = Query(default=0, ge=0),
@@ -207,6 +217,9 @@ async def get_reading_unit(
 async def create_record(run_id: str, body: AcceptanceRequest, request: Request) -> dict:
     detail = await _detail(request, run_id)
     settings = request.app.state.settings
+    # 先把「未指定」换成这次验收实际所对文档的取值，再做幂等比对、读上下文和落盘：
+    # 三处用同一个布尔值，记录里登记的 include_hsi_tables 就是当时生成该文档版本的取值。
+    body = resolved_request(detail, body)
     previous = await _storage_call(repeated_record, detail, settings.artifact_root, body)
     if previous is not None:
         return previous
@@ -233,7 +246,7 @@ async def get_evidence(
     evidence_id: str,
     request: Request,
     version: str = Query(pattern=r"^[0-9a-f]{64}$"),
-    include_hsi_tables: bool = False,
+    include_hsi_tables: bool | None = None,
     offset: int = Query(default=0, ge=0),
     length: int = Query(default=600, ge=1, le=1200),
 ) -> dict[str, Any]:

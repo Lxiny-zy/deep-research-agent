@@ -6,8 +6,16 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 import RunPage from './RunPage'
+import { preloadRunFinishedPanels } from '../components/runFinishedPanels'
+import { preloadReportRenderers } from '../components/reportRenderers'
+import { preloadKatex } from '../lib/katexLoader'
+
+// 懒加载的面板 / 正文渲染器先就绪，断言与生产环境预取后的同步渲染一致
+beforeAll(async () => {
+  await Promise.all([preloadRunFinishedPanels(), preloadReportRenderers(), preloadKatex()])
+})
 
 vi.mock('../hooks/useResearchStream', () => ({
   useResearchStream: () => ({

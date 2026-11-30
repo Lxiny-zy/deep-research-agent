@@ -4,6 +4,7 @@ import asyncio
 
 import httpx
 import pytest
+from sqlalchemy import event
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import StaticPool
 
@@ -41,6 +42,12 @@ async def library_repo(request):  # type: ignore[no-untyped-def]
         poolclass=StaticPool,
         connect_args={"check_same_thread": False},
     )
+
+    @event.listens_for(engine.sync_engine, "connect")
+    def _foreign_keys(dbapi_conn, _record):  # type: ignore[no-untyped-def]
+        # 与生产 make_engine 一致：级联删除依赖 SQLite 外键约束
+        dbapi_conn.execute("PRAGMA foreign_keys=ON")
+
     await create_all(engine)
     yield SqlLibraryRepository(make_sessionmaker(engine))
     await engine.dispose()
@@ -51,6 +58,11 @@ async def test_library_roundtrip_review_and_project_search(library_repo) -> None
     project = await library_repo.create_project("alice", "Evidence review", "Reusable sources")
     corpora = await library_repo.list_corpora(project.id)
     assert len(corpora) == 1
+
+    for kind in ("docx", "pptx", "xlsx"):
+        with pytest.raises(SourceImportError, match="Base64"):
+            await prepare_source(kind=kind, title=kind, data_base64="InvalidBase64!")
+
     prepared = await prepare_source(
         kind="markdown",
         title="Benchmark notes",
@@ -209,6 +221,88 @@ async def test_duplicate_source_snapshot_is_rejected(library_repo) -> None:
     await library_repo.add_source(**kwargs)
     with pytest.raises(LibraryConflictError):
         await library_repo.add_source(**kwargs)
+
+
+@pytest.mark.asyncio
+async def test_project_and_corpus_rename_and_cascade_delete(library_repo) -> None:
+    project = await library_repo.create_project("alice", "Optics", "old")
+    other = await library_repo.create_project("alice", "Imaging")
+    default = (await library_repo.list_corpora(project.id))[0]
+    extra = await library_repo.create_corpus(project.id, "Extra")
+    prepared = await prepare_source(kind="text", title="Note", text="spectral evidence")
+    await library_repo.add_source(
+        project_id=project.id,
+        corpus_id=extra.id,
+        title=prepared.title,
+        kind=prepared.kind,
+        status="included",
+        origin_url=prepared.origin_url,
+        mime_type=prepared.mime_type,
+        content_hash=prepared.content_hash,
+        char_count=prepared.char_count,
+        metadata=prepared.metadata,
+        chunks=prepared.chunks,
+    )
+
+    # 只改大小写不是与自身冲突；描述为 None 时保持原值
+    renamed = await library_repo.update_project(project.id, " optics ", None)
+    assert (renamed.name, renamed.description) == ("optics", "old")
+    assert (renamed.corpus_count, renamed.source_count) == (2, 1)
+    assert (await library_repo.get_project(project.id)).name == "optics"
+    with pytest.raises(LibraryConflictError):
+        await library_repo.update_project(other.id, "OPTICS", None)
+    with pytest.raises(KeyError):
+        await library_repo.update_project("missing", "x", None)
+
+    corpus = await library_repo.update_corpus(project.id, extra.id, "extra", "notes")
+    assert (corpus.name, corpus.description, corpus.source_count) == ("extra", "notes", 1)
+    with pytest.raises(LibraryConflictError):
+        await library_repo.update_corpus(project.id, extra.id, default.name, None)
+    with pytest.raises(KeyError):
+        await library_repo.update_corpus(other.id, extra.id, "moved", None)
+
+    assert not await library_repo.delete_corpus(other.id, extra.id)
+    assert await library_repo.delete_corpus(project.id, extra.id)
+    assert await library_repo.list_sources(project.id) == []
+    assert [c.id for c in await library_repo.list_corpora(project.id)] == [default.id]
+
+    assert await library_repo.delete_project(project.id)
+    assert not await library_repo.delete_project(project.id)
+    assert await library_repo.get_project(project.id) is None
+    assert await library_repo.get_project(other.id) is not None
+
+
+@pytest.mark.asyncio
+async def test_doi_import_falls_back_to_crossref_abstract(monkeypatch) -> None:
+    from deep_research.library import ingestion
+
+    async def unreadable(url: str) -> tuple[bytes, str, str]:
+        raise SourceImportError("blocked")
+
+    async def crossref(doi: str) -> dict[str, object]:
+        return {
+            "title": "Coded aperture imaging",
+            "authors": ["Doe, Jane", "Roe, Rick"],
+            "year": 2024,
+            "venue": "Optics",
+            "abstract": "We reconstruct hyperspectral cubes.",
+            "doi": doi,
+        }
+
+    monkeypatch.setattr(ingestion, "_fetch", unreadable)
+    monkeypatch.setattr(ingestion, "_fetch_doi_metadata", crossref)
+    prepared = await prepare_source(kind="doi", title="", origin_url="10.1234/abc")
+    assert prepared.title == "Coded aperture imaging"
+    assert prepared.mime_type == "text/plain"
+    assert "Doe, Jane; Roe, Rick" in prepared.chunks[0]["content"]
+    assert prepared.metadata["doi_metadata"]["year"] == 2024
+
+    async def nothing(doi: str) -> dict[str, object]:
+        return {}
+
+    monkeypatch.setattr(ingestion, "_fetch_doi_metadata", nothing)
+    with pytest.raises(SourceImportError, match="blocked"):
+        await prepare_source(kind="doi", title="", origin_url="10.1234/abc")
 
 
 @pytest.mark.asyncio
@@ -456,3 +550,38 @@ async def test_project_api_reports_uninitialized_library(library_client, monkeyp
     monkeypatch.setattr(api.app.state, "library", None, raising=False)
     response = await client.get("/api/projects", headers=_headers(ALICE))
     assert response.status_code == 503
+
+
+@pytest.mark.asyncio
+async def test_project_api_rename_and_delete_projects_and_corpora(library_client) -> None:
+    client, _ = library_client
+    alice, bob = _headers(ALICE), _headers(BOB)
+    pid = (await client.post("/api/projects", headers=alice, json={"name": "Spectra"})).json()["id"]
+    await client.post("/api/projects", headers=alice, json={"name": "Taken"})
+    cid = (
+        await client.post(f"/api/projects/{pid}/corpora", headers=alice, json={"name": "Raw"})
+    ).json()["id"]
+
+    renamed = await client.patch(f"/api/projects/{pid}", headers=alice, json={"name": "spectra"})
+    assert renamed.status_code == 200 and renamed.json()["name"] == "spectra"
+    taken = await client.patch(f"/api/projects/{pid}", headers=alice, json={"name": "taken"})
+    assert taken.status_code == 409
+    assert (
+        await client.patch(f"/api/projects/{pid}", headers=alice, json={"name": "  "})
+    ).status_code == 422
+    # 他人项目不泄露存在性
+    assert (
+        await client.patch(f"/api/projects/{pid}", headers=bob, json={"name": "x"})
+    ).status_code == 404
+    assert (await client.delete(f"/api/projects/{pid}", headers=bob)).status_code == 404
+
+    corpus_url = f"/api/projects/{pid}/corpora/{cid}"
+    patched = await client.patch(corpus_url, headers=alice, json={"name": "Clean"})
+    assert patched.status_code == 200 and patched.json()["name"] == "Clean"
+    missing = f"/api/projects/{pid}/corpora/missing"
+    assert (await client.patch(missing, headers=alice, json={"name": "y"})).status_code == 404
+    assert (await client.delete(corpus_url, headers=alice)).status_code == 204
+    assert (await client.delete(corpus_url, headers=alice)).status_code == 404
+
+    assert (await client.delete(f"/api/projects/{pid}", headers=alice)).status_code == 204
+    assert (await client.get(f"/api/projects/{pid}", headers=alice)).status_code == 404

@@ -127,8 +127,12 @@ def _diagram_groups(model: Mindmap, branch: int) -> list[dict[str, Any]]:
 
 
 def _short_label(label: str) -> str:
-    if "$" in label or r"\(" in label or r"\[" in label:
+    if r"\(" in label or r"\[" in label:
         return "公式节点（完整公式见说明）"
+    if "$" in label:
+        # 交付时节点公式已规整为 $…$：短标签整句画出（mathtext 排不出时按原文字符画），
+        # 截断会切开公式，长标签仍以占位索引到说明
+        return label if len(label) <= 40 else "公式节点（完整公式见说明）"
     return label if len(label) <= 32 else label[:30] + "…"
 
 

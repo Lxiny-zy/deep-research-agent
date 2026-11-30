@@ -1,0 +1,67 @@
+/* Paper reader only. Keep the existing desktop columns, glass surfaces, fonts and theme tokens. */
+@layer views {
+  .reader-translation-mobile { display: none; }
+  .reader-ai-dock, .reader-translation-surface { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+  .reader-ai-dock { flex: 1; position: relative; }
+  .reader-layout[data-translation-view] .reader-translation-surface { flex: 1; }
+  .reader-layout[data-translation-view] .reader-ai-dock { flex: 0 0 auto; border-top: 1px solid var(--hairline); }
+  .reader-layout[data-dock-open] .reader-ai-dock { flex-basis: var(--reader-dock-size, 36%); }
+  .reader-ai-dock [hidden] { display: none; }
+  .reader-dock-bar, .reader-dock-tools, .reader-prompt-line, .reader-dock-bar .reader-kicker { display: flex; align-items: center; gap: var(--space-2); }
+  .reader-dock-bar { flex: none; flex-wrap: wrap; padding: 7px 14px 5px; }
+  .reader-dock-bar .reader-kicker { gap: 4px; }
+  .reader-dock-tools { margin-left: auto; }
+  .reader-dock-reference, .reader-answer-reference, .reader-pinned-text { color: var(--text-2); font-size: var(--text-xs); }
+  .reader-answer-reference { margin: 3px 0; }
+  .reader-pinned-text { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; margin: 0 14px 4px; }
+  .reader-dock-grip { height: 12px; flex: none; display: grid; place-items: center; cursor: ns-resize; touch-action: none; }
+  .reader-dock-grip::before { content: ''; width: 36px; height: 3px; border-radius: var(--radius-full); background: var(--border-strong); }
+  .reader-dock-grip:focus-visible::before, .reader-dock-grip:hover::before { background: var(--primary); }
+  .reader-dock-grip + .reader-dock-bar { padding-top: 0; }
+  .reader-ai-dock .reader-composer { flex: none; }
+  .reader-prompt-line { padding-right: 4px; }
+  .reader-prompt-line .qa-input { flex: 1; min-width: 0; }
+  .reader-layout[data-translation-view] .reader-composer { margin: 0 12px 8px; padding: 3px 6px; }
+  .reader-layout[data-translation-view] .reader-composer .qa-input { min-height: 34px; max-height: 5em; padding: 6px 8px; resize: none; }
+  .reader-context-status { margin: 3px 8px; }
+  .reader-context-status .reader-back { margin-inline-start: 6px; }
+  .reader-ai-dock .reader-capsule-dock { max-height: 17dvh; overflow-y: auto; }
+
+  .reader-page-translation { overflow-wrap: anywhere; }
+  .reader-translation-prose { font-family: var(--font-editorial); line-height: 1.85; white-space: pre-wrap; }
+  .reader-translation-prose p { margin: 0; }
+  .reader-translation-paragraph { display: grid; grid-template-columns: minmax(0, 1fr) 3.5rem; align-items: start; gap: 4px; margin-block-end: .8em; }
+  .reader-translation-ask { justify-self: end; white-space: nowrap; }
+  .reader-translation-selection-note { color: var(--text-2); font: var(--text-xs) var(--font-sans); }
+  @media (min-width: 961px) and (hover: hover) and (pointer: fine) {
+    .reader-translation-paragraph:not(:hover):not(:focus-within) .reader-translation-ask:not([data-selection-active]) { opacity: 0; }
+  }
+
+  @media screen and (max-width: 960px) {
+    .reader-layout[data-translation-view] {
+      height: calc(100dvh - 104px); min-height: 350px; gap: 6px;
+      grid-template-rows: auto minmax(0, 1fr) auto;
+    }
+    .reader-layout[data-dock-open] { grid-template-rows: auto minmax(0, 1fr) var(--reader-dock-size, 48%); }
+    .reader-translation-mobile { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
+    .reader-layout[data-translation-view] > .reader-chat { display: contents; }
+    .reader-layout[data-translation-view] > .reader-pane,
+    .reader-layout[data-translation-view] .reader-translation-surface { grid-area: 2 / 1; min-height: 0; }
+    .reader-layout[data-translation-view] .reader-ai-dock { grid-area: 3 / 1; }
+    .reader-layout[data-translation-view] .reader-ai-dock,
+    .reader-layout[data-translation-view] .reader-translation-surface {
+      background: var(--z2-sheet); border: 1px solid var(--border); border-radius: var(--radius-lg); overflow: hidden;
+    }
+    /* Overlap only the two reading surfaces, never the question input or its focus target. */
+    .reader-layout[data-translation-view='translation'] > .reader-pane,
+    .reader-layout[data-translation-view='original'] .reader-translation-surface { visibility: hidden; }
+    .reader-layout[data-dock-open] .reader-translation-surface .reader-verse { display: none; }
+    .reader-layout[data-dock-open] .reader-dock-bar { padding-inline: 9px; }
+    .reader-layout[data-translation-view] .reader-dock-tools { gap: 3px; }
+    .reader-layout[data-translation-view] .reader-ai-dock .reader-back { padding-inline: 7px; }
+  }
+
+  @media print {
+    .reader-translation-mobile, .reader-page-translation button, .reader-layout[data-translation-view] .reader-ai-dock { display: none; }
+  }
+}

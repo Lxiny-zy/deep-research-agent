@@ -17,6 +17,23 @@ from ..workbench.delivery.math_markdown import (
     validation_paragraphs,
 )
 
+# 「概述」既是摘要的等价标题，又常作「方法概述」等章节的后缀，只按标题开头匹配
+_PREFIX_ONLY_TITLE_KEYS = frozenset({"概述"})
+_HEADING_NUMBER = re.compile(r"^[\s\d.、:：()（）一二三四五六七八九十]+")
+
+
+def heading_matches(heading: str, keys: tuple[str, ...]) -> bool:
+    """Whether a section heading belongs to one of ``keys`` (e.g. abstract titles)."""
+    folded = _HEADING_NUMBER.sub("", heading).casefold()
+    for key in keys:
+        target = key.casefold()
+        if folded.startswith(target) or (
+            target not in _PREFIX_ONLY_TITLE_KEYS and target in folded
+        ):
+            return True
+    return False
+
+
 _CITATION = re.compile(r"\[(\d+(?:\s*[,，]\s*\d+)*)\]")
 # 紧跟公式结束符 $ 或 } 的减号是名称连字符（RDLUF-MixS$^2$-9stg），不是负号：
 # 第十三轮线上幻灯片据此报「数字 -9 在所引素材中找不到」，整份回退为证据摘录
@@ -260,9 +277,7 @@ def validate_body(
         ]
         if headings:
             heading = headings[-1]
-        exempt = bool(uncited_sections) and any(
-            key.casefold() in heading.casefold() for key in uncited_sections
-        )
+        exempt = bool(uncited_sections) and heading_matches(heading, uncited_sections)
         exempt = exempt or "\n".join(paragraph.splitlines()).strip() in frames
         content = "\n".join(
             line for line in paragraph.splitlines() if not line.lstrip().startswith("#")

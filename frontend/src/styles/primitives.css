@@ -2,6 +2,7 @@
    ATELIER OPTIQUE · 精密交互原语、手稿排版、对话框与新手引导
    ========================================================================== */
 
+@layer primitives {
 /* ---- 布局原语 ---- */
 .stack {
   display: flex;
@@ -1925,4 +1926,132 @@ div.badge.error {
     border-radius: 16px;
     width: 100%;
   }
+}
+
+/* ---- Z3 悬浮光学证据放大镜抽屉（EvidencePanel & EvidenceChoice 共享原语） ---- */
+.evidence-overlay {
+  inset: 0;
+  isolation: isolate;
+  pointer-events: none;
+  position: fixed;
+  z-index: var(--z-popover);
+}
+
+.evidence-drawer {
+  animation: atelier-loupe-in 200ms var(--ease);
+  background: var(--z3-loupe);
+  backdrop-filter: blur(28px) saturate(1.45);
+  -webkit-backdrop-filter: blur(28px) saturate(1.45);
+  border: 1px solid var(--border-strong);
+  border-radius: 22px 0 0 22px;
+  bottom: 12px;
+  box-shadow: var(--z3-shadow);
+  display: flex;
+  max-width: 100vw;
+  outline: none;
+  overflow: hidden;
+  pointer-events: auto;
+  position: absolute;
+  right: 0;
+  top: var(--topbar-height);
+  width: min(432px, 34vw);
+  z-index: 1;
+}
+
+@media screen and (min-width: 1200px) {
+  :root:has(.evidence-overlay) .main-content {
+    margin-right: min(432px, 34vw);
+  }
+}
+
+@media screen and (max-width: 1199px) {
+  .evidence-drawer {
+    border-left: 0;
+    border-radius: 22px 22px 0 0;
+    border-top: 1px solid var(--border-strong);
+    bottom: 0;
+    height: 48vh;
+    height: 48dvh;
+    top: auto;
+    width: 100%;
+  }
+
+  :root:has(.evidence-overlay) .main-content {
+    padding-bottom: calc(48vh + var(--space-6));
+    padding-bottom: calc(48dvh + var(--space-6));
+  }
+}
+
+@keyframes atelier-loupe-in {
+  from {
+    opacity: 0;
+    transform: translateX(20px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.evidence-drawer-inner {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.evidence-drawer-head {
+  align-items: flex-start;
+  background: var(--surface-solid);
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  gap: var(--space-3);
+  justify-content: space-between;
+  padding: var(--space-4) var(--space-5);
+}
+
+.evidence-drawer-head h3 {
+  font-family: var(--font-editorial);
+  font-synthesis-weight: none;
+  font-weight: 600;
+  letter-spacing: 0.015em;
+}
+
+.evidence-drawer-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-3);
+  overflow-y: auto;
+  padding: var(--space-4) var(--space-5) var(--space-6);
+}
+
+.evidence-card {
+  background: var(--surface-solid);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-xs);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+  /* 依据陈述里常有长链接与长标识符，窄屏下就地断行 */
+  overflow-wrap: anywhere;
+  padding: var(--space-4);
+}
+
+.evidence-card blockquote {
+  background: var(--surface-2);
+  border-left: 3px solid var(--mark);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  color: var(--text-2);
+  font-family: var(--font-editorial);
+  font-size: var(--text-sm);
+  font-synthesis-weight: none;
+  letter-spacing: 0.008em;
+  line-height: 1.76;
+  margin: 0;
+  overflow-wrap: anywhere;
+  padding: 10px 12px;
+}
 }

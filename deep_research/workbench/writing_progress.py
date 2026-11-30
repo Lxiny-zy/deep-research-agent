@@ -32,6 +32,7 @@ class SavedAssessment(BaseModel):
     can_revise: bool = True
     stop_reason: str = ""
     local_problems: list[tuple[str, str]] | None = None
+    unverified: list[str] = Field(default_factory=list)
 
     @classmethod
     def capture(cls, value: Assessment) -> SavedAssessment:
@@ -114,6 +115,8 @@ class WritingProgress:
         self.capture = capture
         self.restore = restore
         self.tracer = tracer
+        # 按进展继续修订的保底轮数（``quality.revision_floor``）；None 为固定轮数。
+        self.min_revisions: int | None = None
         self._state: WritingState | None = None
         self._key = ""
 
@@ -260,10 +263,15 @@ def for_writer(
         for legacy_key in ("task_max_model_calls", "qa_max_model_calls"):
             if legacy_key in declared_quality:
                 quality[legacy_key] = declared_quality[legacy_key]
-    for key in ("adaptive_review", "task_max_model_calls"):
+    # Fields added after a run froze its settings must not change the identity
+    # of drafts that run has already paid for.
+    for key in (
+        "adaptive_review", "task_max_model_calls", "withdraw_unresolved", "accept_analysis",
+        "progressive_revisions",
+    ):
         if not isinstance(declared_quality, dict) or key not in declared_quality:
             quality.pop(key, None)
-    return WritingProgress(
+    progress = WritingProgress(
         ctx.artifact_store,
         {
             "run_id": ctx.run_id,
@@ -303,6 +311,15 @@ def for_writer(
         },
         tracer=ctx.tracer,
     )
+    # 保底轮数只决定何时停，不进入草稿身份：同一份进度在恢复时按同一口径继续。
+    from .contract import contract_from_scratch
+    from .quality import revision_floor
+
+    contract = contract_from_scratch(bb.scratch)
+    progress.min_revisions = revision_floor(
+        contract.quality if contract is not None else ctx.settings.quality, bb.scratch
+    )
+    return progress
 
 
 async def restore_finished(progress: WritingProgress | None, bb: Any, max_revisions: int) -> bool:

@@ -136,16 +136,6 @@ def normalize_query_intent(value: Any, *, default: QueryIntent = "unknown") -> Q
     return QUERY_INTENT_ALIASES.get(normalized, default)
 
 
-def is_query_intent(value: Any) -> bool:
-    """Whether ``value`` is a canonical or legacy task intent label."""
-
-    if not isinstance(value, str):
-        return False
-    return value.strip().casefold().replace(" ", "_") in QUERY_INTENTS or (
-        value.strip().casefold().replace(" ", "_") in QUERY_INTENT_ALIASES
-    )
-
-
 # --- 风险意图：决定拒识、降级还是放行 ---
 RiskIntent = Literal[
     "none",  # 无风险信号
@@ -224,24 +214,6 @@ def normalize_source_intent(value: Any, *, default: SourceIntent = "unknown") ->
 
 # 级联层级：记录「这条判定是哪一级给出的」，用于成本核算与 badcase 定位。
 IntentTier = Literal["rule", "model", "llm", "fallback"]
-
-# --- 槽位：意图之外的「约束」，决定检索怎么打而不是流程怎么走 ---
-# 标签回答「这是哪类任务」，槽位回答「这个任务的边界在哪」。二者分开是因为
-# 下游用法不同：意图选工作流（离散、少量、可枚举），槽位进检索式与子问题
-# （开放、无法枚举）。混在一起会逼着标签体系去表达无穷多的约束组合。
-SlotName = Literal[
-    "entities",  # 研究对象：对比谁与谁、调研什么技术
-    "time_range",  # 时间约束：2024 年之后、近三年
-    "domain",  # 领域约束：医疗、金融、国内
-    "language",  # 语料语言偏好：中文资料、英文论文
-    "aspects",  # 关注侧面：只看成本、只看性能
-    "output_format",  # 输出格式：表格、步骤、摘要、引用清单
-    "audience",  # 读者/使用者：开发者、管理者、研究人员
-    "geography",  # 地域/市场：国内、海外、某个国家或地区
-    "source_types",  # 来源偏好：官方、论文、新闻、社区
-    "freshness",  # 新鲜度要求：最新、近一年、截至某日
-    "evidence_level",  # 证据要求：一般、严格、双源核验
-]
 
 
 class IntentSlots(BaseModel):

@@ -11,10 +11,25 @@
   的范围；不能用模型判断冒充事实真值。核验服务失败时可停止无效的内容返工。
 * **只让写作者修它能修的问题**：素材本身不足（可用来源少于下限、缺少指定年份的
   文献）是检索问题，重写不会变好；这类问题交给反思补洞与交付门报告，不消耗返工次数。
+* **个别段落核验没跑完不拖停其余段落**：没有核验结论的段落只重新核验、不交给写作者；
+  其余有结论的问题段落照常修订。全部问题都是核验没跑完、或过半段落没有结论时才停下
+  （``prose_review.revisable``）。
+* **轮数按进展自适应**：保底轮数（``quality.revision_floor``：轻量 1 轮、其余 2 轮）之后，
+  上一轮修订让问题数下降三分之一以上才继续，直到 ``max_revisions``；进展不明显以
+  ``diminishing_returns`` 停下。轮数上限与草稿身份不变，旧任务恢复时仍按固定轮数。
+* **名额排队超时不结束修订**：有持久进度时把模型名额繁忙交给执行层让出、稍后从同一轮续上。
 * **取最好的一版**：每一版都记下硬性问题数，最终交付问题最少的一版（同分取后者），
   返工不会让结果变差。
+* **整篇重写不改坏已通过的段落**：重写稿里未通过核验的段落，若上一稿同一章节有一段与它
+  高度相似且已通过，换回原段落（``prose_edit.restore_verified``），问题确实变少才采用。
+* **修不好的段落撤回，不搁置**：循环结束后仍未获证据支持、且能定位到单个段落的内容，
+  由写作者在收尾时整段撤回（``prose_edit.withdraw_units``），交付稿只留核验通过的部分，
+  撤回的段落与原因记入 ``RevisionLog.withdrawn``。撤回是最后手段：核验模型判为支持、
+  只是所选摘录对不上的段落不撤回，先由核验者重选依据（``SupportReviewer._judge``）。
+  缺章节等撤回解决不了的问题照旧留在 ``remaining``，交给交付前修复。
 * **最终安全网不变**：选出的正文仍经过 ``finalize_report``；若仍有引用或数值问题，
-  照旧回退为素材摘要，绝不交付编造的引用或改写过的数字。
+  先删去出问题的段落，其余通过复核即照常交付；删去后仍不通过才回退为素材摘要，
+  绝不交付编造的引用或改写过的数字。
 """
 
 from __future__ import annotations
@@ -45,6 +60,8 @@ class Assessment:
     stop_reason: str = ""
     # None means at least one issue needs a structural/full-document revision.
     local_problems: list[tuple[str, str]] | None = None
+    # ``hard`` 里核验自身没跑完的条目：计入问题数，但不交给写作者修订。
+    unverified: list[str] = field(default_factory=list)
 
     @property
     def clean(self) -> bool:
@@ -61,6 +78,8 @@ class RevisionLog:
     revisions_used: int = 0
     budget_limit: int = 0
     stop_reason: str = ""
+    # 修订后仍未获证据支持、已从交付稿撤回的段落：{"text", "reason", "section"}。
+    withdrawn: list[dict[str, str]] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -72,6 +91,7 @@ class RevisionLog:
             "revisions_used": self.revisions_used,
             "budget_limit": self.budget_limit,
             "stop_reason": self.stop_reason,
+            **({"withdrawn": self.withdrawn} if self.withdrawn else {}),
         }
 
 
@@ -92,6 +112,23 @@ def _missing_sections(body: str, template: TaskTemplate) -> list[str]:
         return []
     result = structure_gate(body, template)
     return list(result.issues)
+
+
+def formula_markup_issues(body: str) -> list[tuple[str, str]]:
+    """（段落，修改要求）：正文里没有数学标记的公式写法与不会渲染的 LaTeX 文本命令。
+
+    修订轮次内交给写作者补上标记（排成公式比按原文字符显示好看）；轮次用尽仍未补上的不算
+    遗留问题——交付出口按原文字符显示（``math_residual.settle_prose_math``），写作者收尾时
+    据此把这些条目从剩余问题移到说明里。
+    """
+    from .delivery.math_markdown import validation_paragraphs
+    from .delivery.math_residual import raw_tex_fragments, tex_issue_messages
+
+    found: list[tuple[str, str]] = []
+    for paragraph in validation_paragraphs(body):
+        fragments = raw_tex_fragments(citation_text(paragraph, mask_escapes=False))
+        found.extend((paragraph.strip(), message) for message in tex_issue_messages(fragments))
+    return found
 
 
 def assess_draft(
@@ -142,15 +179,10 @@ def assess_draft(
     hard += missing_sections
     if missing_sections:
         local_problems = None
-    from .delivery.math_markdown import validation_paragraphs
-    from .delivery.math_residual import raw_tex_fragments, tex_issue_messages
-
-    for paragraph in validation_paragraphs(body):
-        fragments = raw_tex_fragments(citation_text(paragraph, mask_escapes=False))
-        for message in tex_issue_messages(fragments):
-            hard.append(message)
-            if local_problems is not None:
-                local_problems.append((paragraph.strip(), message))
+    for paragraph, message in formula_markup_issues(body):
+        hard.append(message)
+        if local_problems is not None:
+            local_problems.append((paragraph, message))
     from .coverage_review import table_scope_issues
 
     table_issues = table_scope_issues(body)
@@ -234,30 +266,191 @@ _LINE_ISSUE = re.compile(
 )
 
 
-def _locate(issue: str) -> str:
-    """把「第 N 行：问题（段落摘录）」改写成按段落原文定位。
+# 确定性检查（引用复核、学术文体）的条目写作「问题：「段落摘录」」
+_QUOTED_ISSUE = re.compile(r"^(?P<message>.+?)：「(?P<excerpt>[^「」]+)」\s*$", re.S)
+# ``prose_review.pointed_reason`` 附在理由后的核验者逐字指出的原句
+_POINTED = re.compile(
+    r"（无依据的原句：(?P<quotes>.+)；(?P<fix>段内其余内容已获支持，只改或删这些句子)）$", re.S
+)
+# 理由里已写明的改法从这里起：核验退回的改法（``prompting.absence_fix``、
+# ``SupportReviewer._anchor_reason``、公式与全文回查的退回原因）都以这些说法开头。
+_FIX_START = re.compile(
+    r"[。；;，,]?\s*(?=改法[：:]|请(?:改|删|按|明确|限定|补|核对|仅|将|把)"
+    r"|按所引原文的写法|原文已有该内容)"
+    # 「X 见于 [3] 的摘录，可改引或补引。」这类改引提示整句归入改法
+    r"|(?<=。)(?=[^。]{0,300}可改引)"
+)
+# 确定性检查条目没有写改法时，按问题类别给出的改法（与引用、数值硬门的要求一致）
+_CHECK_FIXES = (
+    ("没有任何引用角标", "补上支持这一段的已核验来源角标；没有来源支持的内容删去"),
+    ("不存在的素材编号", "只用素材清单里已有的编号，改成实际支持该句的来源，或删去该引用与断言"),
+    ("找不到", "改成所引素材原文里的数值，或删去该数字及依赖它的结论"),
+)
+_NORMALIZE = re.compile(r"[\s*_`()（）〈〉…\[\]「」]")
+# 每条的字数上限与整份清单的总量上限：清单与上一版全文同在一个提示词里，不能挤占上下文
+_ITEM_LIMITS = {"excerpt": 100, "problem": 220, "fix": 160}
+_WORKLIST_CHARS = 7000
+_WORKLIST_ITEMS = 20
+# 理由里没写改法时的默认改法：与写作者、局部修订者同一口径（只改出问题的句子，不扩写）
+_SENTENCE_FIX = (
+    "只改这一句：按所引摘录收窄或改正说法，或改引含该依据的已核验来源；"
+    "素材里没有依据的内容删去，同段其余内容不动"
+)
+
+
+def _clip(text: str, limit: int) -> str:
+    flat = " ".join(text.split())
+    return flat if len(flat) <= limit else flat[: limit - 1] + "…"
+
+
+def _normalized(text: str) -> str:
+    return _NORMALIZE.sub("", _CITE.sub("", text))
+
+
+def _paragraph_position(previous: str, excerpt: str) -> str:
+    """出问题的原文在上一版全文里的位置：「章节」一节第 k 段；找不到返回空串。
 
     写作者拿到的上一版全文没有行号，同行评审的核验正文还删去了评分行，行号对不上；
-    问题末尾括号里的摘录来自被核验段落的原文，能直接在上一版全文里找到。
+    按原文在上一版全文里查找，章节与段落序号就是写作者看到的那份全文里的位置。
     """
-    match = _LINE_ISSUE.match(issue.strip())
-    if match is None or not match["excerpt"]:
-        return issue
-    excerpt = " ".join(match["excerpt"].split())[:60]
-    return f"以「{excerpt}」开头的段落：{match['message'].rstrip('；;，, ')}"
+    needle = _normalized(excerpt)
+    if len(needle) < 4:
+        return ""
+    heading, index, fenced = "", 0, False
+    block: list[str] = []
+
+    def check() -> str:
+        if block and needle in _normalized("".join(block)):
+            kind = "（表格）" if block[0].lstrip().startswith("|") else ""
+            where = f"「{heading}」一节" if heading else "正文开头"
+            return f"{where}第 {index} 段{kind}"
+        return ""
+
+    for line in previous.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("```"):
+            fenced = not fenced
+        if not fenced and re.match(r"#{1,6}\s", stripped):
+            if found := check():
+                return found
+            heading, index, block = stripped.lstrip("#").strip(), 0, []
+            continue
+        if not stripped and not fenced:
+            if found := check():
+                return found
+            block = []
+            continue
+        if not block:
+            index += 1
+        block.append(line)
+    return check()
+
+
+def _split_fix(message: str) -> tuple[str, str]:
+    """把理由拆成「问题」与「改法」：理由里已写明改法时原样取出，不另编一条。"""
+    match = _FIX_START.search(message)
+    if match is None or match.start() == 0:
+        return message.rstrip("；;，,。 "), ""
+    fix = re.sub(r"^\s*[。；;，,]?\s*(?:改法[：:])?", "", message[match.start() :])
+    return (
+        message[: match.start()].rstrip("；;，,。 "),
+        re.sub(r"[。；;]\s*改法[：:]", "；", fix).rstrip("；;，, "),
+    )
+
+
+def _work_item(issue: str, previous: str) -> str:
+    """一条返工问题：位置 / 原文 / 问题 / 改法。
+
+    逐段核验条目「第 N 行：理由（出问题的原文）」与确定性检查条目「问题：「摘录」」按原文
+    在上一版全文里定位；没有原文的条目（缺章节、篇幅、任务要求覆盖等）原样列出。
+    """
+    text = issue.strip()
+    match = _LINE_ISSUE.match(text)
+    if match is not None and match["excerpt"]:
+        message, excerpt = match["message"], match["excerpt"]
+    elif (quoted := _QUOTED_ISSUE.match(text)) is not None:
+        message, excerpt = quoted["message"], quoted["excerpt"]
+    else:
+        return f"- {issue}"
+    excerpt = " ".join(excerpt.split()).rstrip("…")
+    fix = ""
+    if pointed := _POINTED.search(message):
+        # 核验者逐字指出了原句：原句作为「原文」，不在理由里再抄一遍
+        message, excerpt, fix = message[: pointed.start()], pointed["quotes"], pointed["fix"]
+    problem, stated = _split_fix(message.rstrip("；;，, "))
+    fix = stated or fix
+    if not fix and match is not None:
+        fix = _SENTENCE_FIX
+    if not fix:
+        fix = next((text for key, text in _CHECK_FIXES if key in problem), "")
+    first = re.match(r"「([^」]+)」", excerpt)
+    position = _paragraph_position(previous, first[1] if first else excerpt)
+    lines = [f"- 位置：{position or '含下列原文的段落'}"]
+    # 理由里已逐字带着这句原文时（摘录对不上专名或数值的退回原因）不重复列出
+    if not _normalized(excerpt) or _normalized(excerpt) not in _normalized(problem):
+        quoted_excerpt = excerpt if excerpt.startswith("「") else f"「{excerpt}」"
+        lines.append(f"  原文：{_clip(quoted_excerpt, _ITEM_LIMITS['excerpt'])}")
+    lines.append(f"  问题：{_clip(problem, _ITEM_LIMITS['problem'])}")
+    if fix:
+        lines.append(f"  改法：{_clip(fix, _ITEM_LIMITS['fix'])}")
+    return "\n".join(lines)
+
+
+def _worklist(lines: list[str], previous: str) -> str:
+    items: list[str] = []
+    used = 0
+    for line in lines[:_WORKLIST_ITEMS]:
+        item = _work_item(line, previous)
+        if items and used + len(item) > _WORKLIST_CHARS:
+            break
+        items.append(item)
+        used += len(item) + 1
+    rest = len(lines) - len(items)
+    if rest > 0:
+        items.append(f"- 另有 {rest} 条问题未列出，先解决上面这些，下一轮检查会再列出")
+    return "\n".join(items)
 
 
 def revision_prompt(previous: str, assessment: Assessment) -> str:
-    """附在用户提示词末尾的返工材料：上一版全文 + 逐条问题。"""
-    items = "\n".join(f"- {_locate(line)}" for line in assessment.hard[:20])
+    """附在用户提示词末尾的返工材料：上一版全文 + 逐条问题（位置 / 原文 / 问题 / 改法）。"""
+    # 核验没跑完的段落不是内容问题：不列给写作者，下面「清单没有涉及的段落逐字保留」已覆盖它们
+    skipped = set(assessment.unverified)
+    listed = [line for line in assessment.hard if line not in skipped]
+    items = _worklist(listed, previous)
     advice = "\n".join(f"- （建议）{line}" for line in assessment.soft[:5])
     return (
         "\n\n## 返工要求\n"
         "上一版未通过交付质量检查。请输出修订后的**完整全文**（不是修改说明），"
         "保持所有引用角标与数字忠实于上面的已核验素材；删除无法支持的断言，"
         "必要时改为后续核查或验证建议，不把未选用的证据说成论文缺失，"
-        "不得为凑数引入素材外的文献或事实。需要解决的问题：\n"
+        "不得为凑数引入素材外的文献或事实。"
+        "下面的问题清单没有涉及的段落逐字保留，不改写措辞，不增删其中的事实与引用，"
+        "除非解决清单里的问题确有需要。"
+        "每条问题给出位置（上一版全文中的章节与段落序号）、出问题的原文、问题与改法："
+        "按原文找到那一句，优先只改这一句，同段已获支持的内容不动。需要解决的问题：\n"
         f"{items}\n" + (f"{advice}\n" if advice else "") + "\n## 上一版全文\n" + previous
+    )
+
+
+def _countable(assessment: Assessment) -> int:
+    """衡量修订进展的问题数：核验自身没跑完的条目不是内容问题，不计入。"""
+    skipped = set(assessment.unverified)
+    return sum(1 for item in assessment.hard if item not in skipped)
+
+
+def _busy_yield(exc: BaseException, progress: Any | None) -> bool:
+    """模型名额排队超时：交给执行层让出并稍后从同一轮续上，而不是就此结束修订。
+
+    只在有持久写作进度、且由执行层管理名额（``provider_limits`` 协调器）时这样做：
+    恢复后已保存的草稿与核验结论原样复用，不重复付费；否则沿用「保留已有最好版本」。
+    """
+    from ..execution_policy import resource_busy
+    from ..provider_limits import current_coordinator
+
+    return (
+        progress is not None
+        and current_coordinator.get() is not None
+        and resource_busy(exc) is not None
     )
 
 
@@ -268,15 +461,26 @@ async def write_with_revisions(
     max_revisions: int,
     on_event: Callable[[str, dict[str, Any]], None] | None = None,
     progress: Any | None = None,
+    min_revisions: int | None = None,
+    min_progress: float | None = None,
 ) -> tuple[str, RevisionLog]:
     """执行返工循环，返回问题最少的一版正文与返工记录。
 
     ``write(revision)``：revision 为 None 表示首稿，否则是附加到提示词的返工材料。
     写作本身抛出的异常（预算耗尽等）向上传播给调用方，已有的最好版本不会丢失——
     调用方在首稿之后失败时，本函数返回已有最好版本。
+
+    ``min_revisions``（默认取 ``progress.min_revisions``）为 None 时固定用满
+    ``max_revisions``；给定时为保底轮数：做满保底轮数之后，上一轮修订让问题数下降
+    ``min_progress``（默认三分之一）以上才继续，否则以 ``diminishing_returns`` 停下。
     """
+    from .quality import REVISION_PROGRESS_RATIO
     from .writing_progress import SavedAssessment, SavedDraft, WritingProgressError, WritingState
 
+    if min_revisions is None:
+        floor = getattr(progress, "min_revisions", None)
+        min_revisions = floor if isinstance(floor, int) and not isinstance(floor, bool) else None
+    ratio = REVISION_PROGRESS_RATIO if min_progress is None else min_progress
     state = (
         await progress.load(max_revisions)
         if progress
@@ -296,6 +500,7 @@ async def write_with_revisions(
     best_index = 0
     revision: str | None = None
     previous_issues: tuple[str, ...] | None = None
+    previous_count: int | None = None
 
     def issue_signature(assessment: Assessment) -> tuple[str, ...]:
         return tuple(sorted({re.sub(r"\s+", " ", item).strip() for item in assessment.hard}))
@@ -318,6 +523,7 @@ async def write_with_revisions(
             best_index, log.chosen = index, index + 1
         revision = revision_prompt(draft.body, assessment)
         previous_issues = issue_signature(assessment)
+        previous_count = _countable(assessment)
     start = len(state.drafts)
     if state.drafts and state.drafts[-1].assessment is None:
         start -= 1
@@ -335,8 +541,8 @@ async def write_with_revisions(
                 body = await write(revision)
             except (LeaseLostError, WritingProgressError):
                 raise
-            except Exception:
-                if best is None:
+            except Exception as exc:
+                if best is None or _busy_yield(exc, progress):
                     raise
                 state.complete = True
                 state.stop_reason = "revision_failed"
@@ -360,12 +566,21 @@ async def write_with_revisions(
             log.chosen = attempt + 1
         issues = issue_signature(assessment)
         no_progress = bool(issues and previous_issues == issues)
+        count = _countable(assessment)
+        # 保底轮数之后只在上一轮有明显进展时继续：29→16 继续，20→17、28→28 停下。
+        diminishing = (
+            min_revisions is not None
+            and attempt >= max(1, min_revisions)
+            and previous_count is not None
+            and count > previous_count * (1 - ratio)
+        )
         state.stop_reason = (
             "passed" if assessment.clean
             else assessment.stop_reason if assessment.stop_reason
             else "verification_incomplete" if not assessment.can_revise
             else "no_progress" if no_progress
             else "revision_limit" if attempt == max_revisions
+            else "diminishing_returns" if diminishing
             else ""
         )
         state.complete = bool(state.stop_reason)
@@ -384,6 +599,7 @@ async def write_with_revisions(
             break
         revision = revision_prompt(body, assessment)
         previous_issues = issues
+        previous_count = count
     assert best is not None
     if progress:
         await progress.restore_draft(state.drafts[best_index])
@@ -398,6 +614,7 @@ __all__ = [
     "Assessment",
     "RevisionLog",
     "assess_draft",
+    "formula_markup_issues",
     "revision_prompt",
     "write_with_revisions",
 ]

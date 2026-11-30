@@ -7,6 +7,7 @@
      - 等宽代码（--font-mono）：严格仅限纯十六进制哈希、运行短号与原始代码块
    ========================================================================== */
 
+@layer views {
 .run-page,
 .run-workbench {
   --run-nav-height: 42px;
@@ -192,6 +193,13 @@
   max-width: 520px;
   padding: var(--space-10) var(--space-6);
   text-align: center;
+}
+
+.run-missing-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  justify-content: center;
 }
 
 /* 胶囊标签编辑器（TagEditor） */
@@ -2361,7 +2369,11 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
+  max-height: calc(100vh - 156px);
+  max-height: calc(100dvh - 156px);
   min-width: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   position: sticky;
   top: calc(74px + var(--run-nav-height, 42px) + 20px);
 }
@@ -2455,6 +2467,8 @@
     gap: var(--space-5);
     grid-column: 1 / -1;
     grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
+    max-height: none;
+    overflow-y: visible;
     padding-top: var(--space-5);
     position: static;
   }
@@ -2472,6 +2486,8 @@
 
   .run-left-pane,
   .run-right-pane {
+    max-height: none;
+    overflow-y: visible;
     position: static;
   }
 
@@ -2876,6 +2892,28 @@
   margin: var(--space-5) 48px 0;
   overflow-wrap: anywhere;
   padding: 10px 14px;
+}
+
+/* 报告渲染器到达前的段落占位：保留原文换行，长链接与长公式不撑破版心 */
+.report-plain-paragraph {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+/* KaTeX 到达前的公式源码 */
+.math-text.is-pending {
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.run-panels-loading {
+  align-items: center;
+  color: var(--text-muted);
+  display: flex;
+  font-size: var(--text-sm);
+  gap: 8px;
+  margin-top: var(--space-4);
+  padding: 14px 18px;
 }
 
 .run-validation-note .app-icon {
@@ -4309,39 +4347,8 @@ details[open] > .run-collapsible-head > .app-icon {
   gap: 2px;
 }
 
-/* Z3 悬浮光学证据放大镜抽屉（EvidencePanel · .evidence-drawer） */
-.evidence-overlay {
-  inset: 0;
-  isolation: isolate;
-  pointer-events: none;
-  position: fixed;
-  z-index: 60;
-}
-
-.evidence-drawer {
-  animation: atelier-loupe-in 200ms var(--ease);
-  background: var(--z3-loupe);
-  backdrop-filter: blur(18px) saturate(1.14);
-  -webkit-backdrop-filter: blur(18px) saturate(1.14);
-  border-left: 1px solid var(--border-strong);
-  bottom: 0;
-  box-shadow: var(--z3-shadow);
-  display: flex;
-  max-width: 100vw;
-  outline: none;
-  pointer-events: auto;
-  position: absolute;
-  right: 0;
-  top: var(--topbar-height);
-  width: min(432px, 34vw);
-  z-index: 1;
-}
-
+/* Z3 悬浮光学证据抽屉对 RunPage 三栏网格的让位（基础抽屉样式见 primitives.css） */
 @media screen and (min-width: 1200px) {
-  :root:has(.evidence-overlay) .main-content {
-    margin-right: min(432px, 34vw);
-  }
-
   :root:has(.evidence-overlay) .run-workbench-grid {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -4354,50 +4361,6 @@ details[open] > .run-collapsible-head > .app-icon {
   :root:has(.evidence-overlay) .run-right-pane {
     position: static;
   }
-}
-
-@media screen and (max-width: 1199px) {
-  .evidence-drawer {
-    border-left: 0;
-    border-top: 1px solid var(--border-strong);
-    height: 48vh;
-    height: 48dvh;
-    top: auto;
-    width: 100%;
-  }
-
-  :root:has(.evidence-overlay) .main-content {
-    padding-bottom: calc(48vh + var(--space-6));
-    padding-bottom: calc(48dvh + var(--space-6));
-  }
-}
-
-@keyframes atelier-loupe-in {
-  from {
-    opacity: 0;
-    transform: translateX(20px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
-.evidence-drawer-inner {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.evidence-drawer-head {
-  align-items: flex-start;
-  background: var(--surface-solid);
-  border-bottom: 1px solid var(--border);
-  display: flex;
-  gap: var(--space-3);
-  justify-content: space-between;
-  padding: var(--space-4) var(--space-5);
 }
 
 .evidence-drawer-title {
@@ -4462,15 +4425,6 @@ details[open] > .run-collapsible-head > .app-icon {
   min-width: 0;
 }
 
-.evidence-drawer-body {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: var(--space-3);
-  overflow-y: auto;
-  padding: var(--space-4) var(--space-5) var(--space-6);
-}
-
 .evidence-verse {
   color: var(--mark-text);
   font-family: var(--font-serif);
@@ -4486,17 +4440,6 @@ details[open] > .run-collapsible-head > .app-icon {
   font-size: var(--text-xs);
   line-height: 1.6;
   padding: 9px 12px;
-}
-
-.evidence-card {
-  background: var(--surface-solid);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow-xs);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  padding: var(--space-4);
 }
 
 .evidence-claim {
@@ -5094,4 +5037,5 @@ details[open] > .run-collapsible-head > .app-icon {
     animation: none;
     background-color: var(--brass-soft);
   }
+}
 }

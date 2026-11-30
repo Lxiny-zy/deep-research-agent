@@ -210,7 +210,13 @@ class ReviewEvidenceCoverage:
             )
             for attempt in range(rounds + 1):
                 plan = await check(sources, question, read, record)
-                if plan is None or plan.sufficient or attempt == rounds:
+                # answer_with_gaps 的 source_urls 必为空；不能把「停止补读」当成「读全部剩余」
+                if (
+                    plan is None
+                    or plan.sufficient
+                    or plan.next_step == "answer_with_gaps"
+                    or attempt == rounds
+                ):
                     break
                 chosen = [
                     s

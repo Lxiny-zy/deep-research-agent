@@ -5,6 +5,8 @@ search must continue to work in installations that do not install the
 optional PDF extra.  The parser is conservative: malformed, oversized, or
 non-PDF responses raise a typed error so callers can keep the original
 metadata source instead of presenting a partial document as full text.
+A PDF longer than the page limit is the one degraded case: only its first
+pages are parsed, and ``PdfDocument.truncation_notice`` says so explicitly.
 """
 
 from __future__ import annotations
@@ -152,10 +154,26 @@ class PdfDocument:
     title: str = ""
     authors: tuple[str, ...] = ()
     scholarly: ScholarlyMetadata | None = None
+    # 原文件的总页数；超过页数上限时只解析前 ``page_count`` 页（0 表示与 page_count 相同）
+    source_page_count: int = 0
 
     @property
     def content(self) -> str:
         return self.text
+
+    @property
+    def pages_truncated(self) -> bool:
+        return self.source_page_count > self.page_count
+
+    @property
+    def truncation_notice(self) -> str:
+        """对用户与下游取证的截断说明；未截断时为空。"""
+        if not self.pages_truncated:
+            return ""
+        return (
+            f"PDF 共 {self.source_page_count} 页，超过单份页数上限，"
+            f"已截断，仅解析前 {self.page_count} 页"
+        )
 
 
 # A few callers use the resource-oriented spelling; keep it as a harmless
@@ -451,15 +469,18 @@ def parse_oa_pdf(raw: bytes, limits: OaPdfLimits | None = None) -> PdfDocument:
     document = None
     try:
         document = fitz.open(stream=data, filetype="pdf")
+        # 只有权限密码的 PDF 会被自动以空密码打开；needs_pass 表示必须输入打开密码
+        if getattr(document, "needs_pass", False):
+            raise OaPdfParseError("PDF is encrypted and needs a password")
         page_count = len(document)
         if page_count < 1:
             raise OaPdfParseError("PDF contains no pages")
-        if page_count > lim.max_pages:
-            raise OaPdfParseError("PDF exceeds page count limit")
+        # 页数超过上限时降级继续：只解析前 max_pages 页，截断写进 PdfDocument，由调用方标注
         pages: list[str] = []
         layouts: list[list[PdfLine]] = []
         total = 0
-        for page in document:
+        for page_index in range(min(page_count, lim.max_pages)):
+            page = document[page_index]
             layout: list[PdfLine] = []
             try:
                 text = _page_text(page, fitz, lim.max_page_chars, layout=layout)
@@ -495,6 +516,7 @@ def parse_oa_pdf(raw: bytes, limits: OaPdfLimits | None = None) -> PdfDocument:
         title=title,
         authors=authors,
         scholarly=scholarly,
+        source_page_count=page_count,
     )
 
 

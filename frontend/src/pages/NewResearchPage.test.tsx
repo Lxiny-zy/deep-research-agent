@@ -1,18 +1,16 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { appendTurn } from '../lib/conversation'
-import type { AssessResponse, WorkflowInfo } from '../types'
+import type { AssessResponse } from '../types'
 import NewResearchPage from './NewResearchPage'
 
 const mocks = vi.hoisted(() => ({
-  listWorkflows: vi.fn(),
   createRun: vi.fn(),
   assessIntent: vi.fn(),
   useConfig: vi.fn(),
 }))
 
 vi.mock('../api/client', () => ({
-  listWorkflows: mocks.listWorkflows,
   createRun: mocks.createRun,
   assessIntent: mocks.assessIntent,
 }))
@@ -30,20 +28,6 @@ vi.mock('../hooks/useWorkbench', () => ({
 vi.mock('../hooks/useLibrary', () => ({
   useProjects: () => ({ data: [] }),
 }))
-
-const WORKFLOWS: WorkflowInfo[] = [
-  { name: 'deep', description: '内置默认流程', default: 'True', custom: 'False' },
-  { name: 'beta', description: '自定义流程', default: 'False', custom: 'True' },
-  { name: 'guarded', description: '内部安全编排', default: 'False', custom: 'False' },
-]
-
-function deferred<T>() {
-  let resolve!: (value: T) => void
-  const promise = new Promise<T>((res) => {
-    resolve = res
-  })
-  return { promise, resolve }
-}
 
 /** 默认的 assess 响应：信息够了，直接建 run。绝大多数用例不关心澄清。 */
 async function ready(body: { query: string }): Promise<AssessResponse> {
@@ -73,21 +57,9 @@ function asking(question: string, options: string[], gap = 'direction'): AssessR
   }
 }
 
-function Harness() {
-  const navigate = useNavigate()
-  return (
-    <>
-      <button type="button" data-testid="go-beta" onClick={() => navigate('/?workflow=beta')}>
-        go beta
-      </button>
-      <NewResearchPage />
-    </>
-  )
-}
-
-describe('NewResearchPage workflow list race', () => {
+describe('NewResearchPage composer', () => {
   beforeEach(() => {
-    mocks.listWorkflows.mockReset()
+    localStorage.clear()
     mocks.createRun.mockReset()
     mocks.assessIntent.mockReset()
     mocks.assessIntent.mockImplementation(ready)
@@ -95,16 +67,13 @@ describe('NewResearchPage workflow list race', () => {
     mocks.useConfig.mockReturnValue({ data: { require_corroboration: false } })
   })
 
-  it('keeps the composer body free of nested panel shells', async () => {
-    mocks.listWorkflows.mockResolvedValue(WORKFLOWS)
-
+  it('keeps the composer body free of nested panel shells', () => {
     const { container, unmount } = render(
       <MemoryRouter initialEntries={['/']}>
         <NewResearchPage />
       </MemoryRouter>,
     )
 
-    await screen.findByRole('combobox')
     expect(container.querySelector('.research-composer-body')).not.toBeNull()
     expect(container.querySelector('.composer-monolith')).not.toBeNull()
     expect(container.querySelector('.research-composer-body .panel')).toBeNull()
@@ -113,41 +82,38 @@ describe('NewResearchPage workflow list race', () => {
     expect(document.documentElement.dataset.researchMode).toBeUndefined()
   })
 
-  it('ignores a late response from a superseded listWorkflows request', async () => {
-    const first = deferred<WorkflowInfo[]>()
-    const second = deferred<WorkflowInfo[]>()
-    mocks.listWorkflows.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+  it('不再提供编排流程选择：?workflow= 参数被忽略，创建请求不带 workflow', async () => {
+    // 工作流完全由「模板 × 取证策略」决定，用户不再自选或自建编排。
+    mocks.createRun.mockResolvedValue({ run_id: 'run-1' })
 
     render(
-      <MemoryRouter initialEntries={['/']}>
-        <Harness />
+      <MemoryRouter initialEntries={['/?workflow=hsi_review']}>
+        <NewResearchPage />
       </MemoryRouter>,
     )
 
-    // 导航到 ?workflow=beta 触发第二次请求；第二次先返回并选中 beta。
-    fireEvent.click(screen.getByTestId('go-beta'))
-    expect(mocks.listWorkflows).toHaveBeenCalledTimes(2)
-    await act(async () => {
-      second.resolve(WORKFLOWS)
-      await Promise.resolve()
-    })
-    expect(screen.getByRole('combobox')).toHaveValue('beta')
+    fireEvent.click(screen.getByText('高级调校'))
+    expect(screen.queryByLabelText(/编排流程/)).not.toBeInTheDocument()
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '开始研究' }))
 
-    // 第一次请求的迟到响应不得把选择弹回默认的 deep。
-    await act(async () => {
-      first.resolve(WORKFLOWS)
-      await Promise.resolve()
-    })
-    expect(screen.getByRole('combobox')).toHaveValue('beta')
+    await waitFor(() => expect(mocks.createRun).toHaveBeenCalledTimes(1))
+    expect(mocks.createRun.mock.calls[0][0]).not.toHaveProperty('workflow')
   })
 
-  it('hides the global intent gate and runtime orchestration from the workflow selector', async () => {
-    mocks.listWorkflows.mockResolvedValue([
-      ...WORKFLOWS,
-      { name: 'quick', description: '快速查询', default: 'False', custom: 'False' },
-      { name: 'brief', description: '内部简报', default: 'False', custom: 'False' },
-      { name: 'hsi_review', description: 'HSI 文献审查', default: 'False', custom: 'False' },
-    ])
+  it('忽略旧草稿里已取消的 workflow 字段，照常恢复问题与参数', async () => {
+    mocks.createRun.mockResolvedValue({ run_id: 'run-1' })
+    localStorage.setItem(
+      'dr_research_draft',
+      JSON.stringify({
+        query: '旧草稿里的问题',
+        params: { max_rounds: 2 },
+        workflow: 'hsi_review',
+        project_id: '',
+        savedAt: Date.now(),
+        context: '',
+      }),
+    )
 
     render(
       <MemoryRouter initialEntries={['/']}>
@@ -155,20 +121,29 @@ describe('NewResearchPage workflow list race', () => {
       </MemoryRouter>,
     )
 
-    const selector = await screen.findByLabelText(/编排流程/)
-    expect([...selector.querySelectorAll('option')].map((option) => option.value)).toEqual([
-      'deep',
-      'beta',
-      'hsi_review',
-    ])
-    expect(selector).toHaveTextContent('使用当前模板检索策略（默认）')
-    expect(selector).not.toHaveTextContent('guarded')
-    expect(selector).not.toHaveTextContent('brief')
-    expect(selector).not.toHaveTextContent('快速查询')
+    expect(screen.getByLabelText(/研究问题/)).toHaveValue('旧草稿里的问题')
+    expect(screen.getByText('已恢复上次草稿')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '开始研究' }))
+
+    await waitFor(() => expect(mocks.createRun).toHaveBeenCalledTimes(1))
+    const [body] = mocks.createRun.mock.calls[0]
+    expect(body).toMatchObject({ query: '旧草稿里的问题', params: { max_rounds: 2 } })
+    expect(body).not.toHaveProperty('workflow')
+  })
+
+  it('说明高光谱 / 计算光学题目会自动按学科口径取证', () => {
+    render(
+      <MemoryRouter initialEntries={['/']}>
+        <NewResearchPage />
+      </MemoryRouter>,
+    )
+
+    expect(
+      screen.getByText(/题目属于高光谱 \/ 计算光学成像时，课题调研与文献综述会自动按该学科口径取证/),
+    ).toBeInTheDocument()
   })
 
   it('把严格双源门禁的单次覆盖随创建请求提交', async () => {
-    mocks.listWorkflows.mockResolvedValue(WORKFLOWS)
     mocks.createRun.mockResolvedValue({ run_id: 'run-1' })
 
     render(
@@ -191,7 +166,6 @@ describe('NewResearchPage workflow list race', () => {
   })
 
   it('在单次覆盖为空时展示开启的全局门禁状态', async () => {
-    mocks.listWorkflows.mockReturnValue(new Promise<WorkflowInfo[]>(() => {}))
     mocks.useConfig.mockReturnValue({ data: { require_corroboration: true } })
 
     render(
@@ -211,13 +185,11 @@ describe('NewResearchPage workflow list race', () => {
 describe('NewResearchPage 追问上下文', () => {
   beforeEach(() => {
     sessionStorage.clear()
-    mocks.listWorkflows.mockReset()
     mocks.createRun.mockReset()
     mocks.assessIntent.mockReset()
     mocks.assessIntent.mockImplementation(ready)
     mocks.useConfig.mockReset()
     mocks.useConfig.mockReturnValue({ data: { require_corroboration: false } })
-    mocks.listWorkflows.mockResolvedValue(WORKFLOWS)
     mocks.createRun.mockResolvedValue({ run_id: 'run-2' })
   })
 
@@ -291,8 +263,6 @@ describe('NewResearchPage 追问上下文', () => {
   })
 
   it('没有上下文时不展示追问区块', () => {
-    mocks.listWorkflows.mockReturnValue(new Promise<WorkflowInfo[]>(() => {}))
-
     render(
       <MemoryRouter initialEntries={['/']}>
         <NewResearchPage />
@@ -305,9 +275,6 @@ describe('NewResearchPage 追问上下文', () => {
   it('从运行页跳来追问时清空默认示例问题', () => {
     // 留着示例文案的话，用户会对着一段与上文无关的问题继续追问。
     seedThread()
-    // 工作流列表挂起：本用例只关心 followup 参数对输入框的影响，
-    // 让它 resolve 只会引入一次与断言无关的异步状态更新。
-    mocks.listWorkflows.mockReturnValue(new Promise<WorkflowInfo[]>(() => {}))
 
     render(
       <MemoryRouter initialEntries={['/?followup=1']}>
@@ -324,12 +291,10 @@ describe('NewResearchPage 追问上下文', () => {
 describe('NewResearchPage 澄清循环', () => {
   beforeEach(() => {
     sessionStorage.clear()
-    mocks.listWorkflows.mockReset()
     mocks.createRun.mockReset()
     mocks.assessIntent.mockReset()
     mocks.useConfig.mockReset()
     mocks.useConfig.mockReturnValue({ data: { require_corroboration: false } })
-    mocks.listWorkflows.mockResolvedValue(WORKFLOWS)
     mocks.createRun.mockResolvedValue({ run_id: 'run-3' })
   })
 

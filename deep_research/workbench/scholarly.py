@@ -24,6 +24,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Literal
 
+from ..report.validation import heading_matches
 from .delivery.markdown import parse_blocks, plain
 from .delivery.math_markdown import citation_text
 from .quality import QualityPolicy
@@ -487,7 +488,7 @@ def check_repetition(markdown: str) -> list[Finding]:
 
 def check_abstract(markdown: str) -> list[Finding]:
     for title, text in _sections(markdown):
-        if any(key in title.casefold() for key in _ABSTRACT_TITLES):
+        if heading_matches(title, _ABSTRACT_TITLES):
             if _CITE.search(citation_text(text)):
                 return [
                     Finding(

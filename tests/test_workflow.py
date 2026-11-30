@@ -172,6 +172,100 @@ def test_validate_workflow_rules_and_custom_terminal():
     assert validate_workflow(custom, avail, max_rounds_cap=2, terminal_roles={"my_writer"}) == []
 
 
+def test_card_behavior_decides_terminal_roles_for_validation():
+    """终端角色按角色卡最终生效的 behavior 判定，再交给校验器：
+
+    - 已启用的 synthesize 卡片可以收尾；critique 卡片与已停用的卡片不行；
+    - 与内置角色同名的卡片若改了 behavior，该内置名就不再是终端角色。
+    """
+    from deep_research.catalog.dto import AgentCardView
+    from deep_research.catalog.runtime import terminal_roles_for_cards
+
+    def card(name: str, behavior: str, *, enabled: bool = True) -> AgentCardView:
+        return AgentCardView(id=name, name=name, behavior=behavior, enabled=enabled)
+
+    cards = [
+        card("my-writer", "synthesize"),
+        card("my-critic", "critique"),
+        card("disabled-writer", "synthesize", enabled=False),
+    ]
+    terminals = terminal_roles_for_cards(cards)
+    assert {"synthesizer", "my-writer"} <= terminals
+    assert not {"my-critic", "disabled-writer"} & terminals
+
+    avail = {"planner", "researcher", "synthesizer", "my-writer", "my-critic"}
+    custom_terminal = [Step(agent="researcher"), Step(agent="my-writer")]
+    assert (
+        validate_workflow(custom_terminal, avail, max_rounds_cap=2, terminal_roles=terminals) == []
+    )
+    not_terminal = [Step(agent="researcher"), Step(agent="my-critic")]
+    assert any(
+        "终端" in e
+        for e in validate_workflow(not_terminal, avail, max_rounds_cap=2, terminal_roles=terminals)
+    )
+
+    # 同名覆盖：synthesizer 卡片改成 research 行为后，标准三步流程失去终端
+    overridden = terminal_roles_for_cards([card("synthesizer", "research")])
+    assert "synthesizer" not in overridden
+    standard = [Step(agent="planner"), Step(agent="researcher"), Step(agent="synthesizer")]
+    assert validate_workflow(standard, avail, max_rounds_cap=2) == []
+    assert any(
+        "终端" in e
+        for e in validate_workflow(standard, avail, max_rounds_cap=2, terminal_roles=overridden)
+    )
+
+
+def test_graph_terminal_validation_requires_every_branch_to_reach_the_report_node():
+    """图流程（旧 checkpoint 冻结的定义、外部计划编译结果）必须汇入唯一的报告节点。"""
+    from deep_research.orchestration import WorkflowEdge, WorkflowNode, graph_topo_layers
+
+    def node(node_id: str, agent: str) -> dict:
+        return {"id": node_id, "step": {"kind": "agent", "agent": agent}}
+
+    def edge(source: str, target: str) -> dict:
+        return {"id": f"{source}{target}", "source": source, "target": target}
+
+    plan, research, synth = node("a", "planner"), node("b", "researcher"), node("c", "synthesizer")
+    second_research = node("d", "researcher")
+
+    # 线性、以及「分叉后汇合」的图都合法
+    assert (
+        validate_workflow_graph_terminal([plan, research, synth], [edge("a", "b"), edge("b", "c")])
+        == []
+    )
+    diamond = [edge("a", "b"), edge("a", "d"), edge("b", "c"), edge("d", "c")]
+    assert validate_workflow_graph_terminal([plan, research, second_research, synth], diamond) == []
+
+    # 分叉后有一支没有汇入报告节点
+    unmerged = validate_workflow_graph_terminal(
+        [plan, research, synth], [edge("a", "b"), edge("a", "c")]
+    )
+    assert unmerged and "Synthesizer" in unmerged[0]
+
+    # 报告节点不是终点：会在研究结果写入前生成报告
+    early = validate_workflow_graph_terminal(
+        [node("synth", "synthesizer"), node("research", "researcher")], [edge("synth", "research")]
+    )
+    assert early and "Synthesizer" in early[0]
+
+    # 自定义终端角色经 terminal_roles 生效
+    writer_graph = [plan, node("w", "my-writer")]
+    assert validate_workflow_graph_terminal(writer_graph, [edge("a", "w")]) != []
+    assert (
+        validate_workflow_graph_terminal(
+            writer_graph, [edge("a", "w")], terminal_roles={"my-writer"}
+        )
+        == []
+    )
+
+    # 执行顺序由边决定，而不是节点在列表里的先后
+    layers = graph_topo_layers(
+        [WorkflowNode.model_validate(n) for n in (plan, research, synth)],
+        [WorkflowEdge.model_validate(e) for e in (edge("b", "a"), edge("a", "c"))],
+    )
+    assert [[n.id for n in layer] for layer in layers] == [["b"], ["a"], ["c"]]
+
+
 def test_validate_workflow_caps_retry_budget():
     """字段级合法（max_attempts≤10、retry_backoff≤60）也不许组合出小时级最坏退避。"""
     avail = {"researcher", "synthesizer"}

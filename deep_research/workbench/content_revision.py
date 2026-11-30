@@ -8,11 +8,12 @@ from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from ..config import Settings
+from ..domain_profile import DOMAIN_PROFILE_KEY
 from ..models import Report
 from ..orchestration import WorkflowRun
 from ..persistence.repository import RunDetail
 from .contract import CONTRACT_SCRATCH_KEY, build_contract, contract_from_scratch
-from .extraction import processing_failures
+from .gates import blocking_processing_failures
 from .support import digest
 from .templates import get_template
 
@@ -47,6 +48,9 @@ _CONTENT_KEYS = {
     "intent_route",
     "project_id",
     "project_owner_id",
+    # 领域档案在建任务时冻结；修订子任务沿用父任务的结论，报告才会继续附同一套固定表。
+    # 没有档案的历史任务不含这个键，content_state / source_version 的结果不变。
+    DOMAIN_PROFILE_KEY,
 }
 _CONTENT_GATES = {
     "task_content",
@@ -111,7 +115,7 @@ def revision_offer(detail: RunDetail, gates: list[Any]) -> dict[str, Any]:
         reason = "请先完成当前任务；执行中断时可使用任务恢复。"
     elif contract is None or contract.template not in WRITERS:
         reason = "此历史任务缺少继续修订所需的任务信息。"
-    elif processing_failures(detail.results):
+    elif blocking_processing_failures(detail.results):
         reason = "材料处理尚未完成，请先处理检索或抽取错误。"
     elif contract.template == "dataAnalysis" and not (contract.dataset_csv or contract.demo_data):
         reason = "没有保留可复用的原始数据。"

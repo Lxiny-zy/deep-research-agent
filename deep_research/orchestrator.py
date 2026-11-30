@@ -714,35 +714,12 @@ class DeepResearchAgent:
             original.attempt = durable.attempt
         self._persisted_event_count += len(pending)
 
-    async def _resolve_workflow(self) -> Workflow:
-        """解析本次要跑的工作流：内置预置优先 → 自定义（catalog 按名）→ 兜底默认。
-
-        自定义工作流来自 catalog DB（构建器页面存的命名流程）；存时已 validate_workflow 校验过，
-        这里再 Step.model_validate 还原。catalog 不可用 / 未命中时一律回退 get_workflow（→deep）。
-        """
-        name = self._workflow_name
-        if name and name not in WORKFLOWS and self._catalog_repo is not None:
-            try:
-                wd = await self._catalog_repo.get_workflow_def(name)
-            except Exception:
-                self.tracer.emit("ORCHESTRATOR", "info", f"加载自定义工作流「{name}」失败，回退")
-                wd = None
-            if wd is not None and wd.enabled:
-                return Workflow(
-                    name=wd.name,
-                    description=wd.description,
-                    steps=[Step.model_validate(s) for s in wd.steps],
-                    nodes=wd.nodes,
-                    edges=wd.edges,
-                )
-        return get_workflow(name)
-
     async def _apply_intent_gate(self, bb: Blackboard, ctx: RunContext) -> None:
         """在引擎启动前统一执行意图门禁——所有入口的必经之路。
 
         **为什么不做成工作流里的一个步骤**：那样门禁只在编排了 ``intent_router``
         的流程（历史上的 ``guarded``）里生效，而 ``/api/research`` 快路径、CLI、
-        自定义流程和 planner-authored 流程都可能不走那条流程。把安全属性挂在
+        旧 checkpoint 里冻结的自建流程和 planner-authored 流程都可能不走那条流程。把安全属性挂在
         「用户/路由恰好选中了某条工作流」上，等于让它可被绕过——安全门禁必须在
         **所有执行路径的交汇点**上，而 ``_run_workflow`` 正是这个点。
 
@@ -869,7 +846,7 @@ class DeepResearchAgent:
             # Direct library/CLI callers do not have the API's separate
             # ``requested_workflow`` field.  Treat a named workflow as an
             # explicit choice so a factual query cannot silently replace
-            # ``quick`` (or a catalog workflow) with an inferred route.  The
+            # ``quick`` (or another named workflow) with an inferred route.  The
             # legacy ``guarded`` alias is intentionally excluded: old callers
             # used it as an intent-gate entry point, and its compatibility
             # intent_router step must remain runnable.
@@ -938,9 +915,12 @@ class DeepResearchAgent:
         await self._apply_intent_gate(bb, ctx)
 
         if existing_execution is not None and existing_execution.definition:
+            # 冻结在 checkpoint 里的定义优先：历史上用自建流程跑过的任务靠它恢复，
+            # 其中的 steps / nodes / edges 原样交给引擎，不再回查任何流程目录。
             wf = Workflow.model_validate(existing_execution.definition)
         else:
-            wf = await self._resolve_workflow()
+            # 新任务只认内置注册表；未知名由 get_workflow 回退到默认流程。
+            wf = get_workflow(self._workflow_name)
 
         if (
             existing_execution is None
@@ -1126,10 +1106,16 @@ class DeepResearchAgent:
                 node_to_plan = {
                     node_id: plan_id for plan_id, node_id in runtime_plan_step_mapping.items()
                 }
+                last_index = {
+                    str(getattr(step, "node_id", "")): index
+                    for index, step in enumerate(runtime_steps)
+                }
                 for runtime_index, runtime_step in enumerate(runtime_steps):
                     status = getattr(runtime_step.status, "value", runtime_step.status)
                     if status != "failed":
                         continue
+                    if last_index.get(str(getattr(runtime_step, "node_id", ""))) != runtime_index:
+                        continue  # 同一节点之后已重跑：过时的失败记录不降级计划步骤
                     # Research/reflect stages (and generic external-plan
                     # executors) can yield useful evidence even when one
                     # provider/model call is incomplete.  Keep that truthful
@@ -1524,6 +1510,9 @@ class DeepResearchAgent:
                         "completion_repair_issues": candidate.scratch[REPAIR_KEY]["content"].get(
                             "issues", []
                         ),
+                        "completion_repair_blocking": candidate.scratch[REPAIR_KEY][
+                            "content"
+                        ].get("blocking", []),
                     },
                 }
             )

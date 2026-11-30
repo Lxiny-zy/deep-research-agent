@@ -126,10 +126,41 @@ async def test_failed_dependency_settles_and_successor_receives_remaining_contex
             statement="available", source_url="https://example.org/available",
         )])
 
+    tracer = Tracer()
     results = await research_dag([
         SubQuestion(question="failed"), SubQuestion(question="child", depends_on=[0]),
-    ], work, Tracer())
-    assert [r.sub_question for r in results] == ["child"]
+    ], work, tracer)
+    # 未预期异常不再静默丢弃：记为抽取调用失败，进入 F32 分级；只留异常类名。
+    assert [r.sub_question for r in results] == ["failed", "child"]
+    failed = results[0]
+    assert not failed.findings and failed.extraction_audit is not None
+    assert failed.extraction_audit.issues == ["extraction_call_failed:ValueError"]
+    assert "source unavailable" not in failed.model_dump_json() + str(tracer.events)
+
+    from deep_research.workbench.gates import blocking_processing_failures, source_processing_gate
+
+    assert blocking_processing_failures(results) == []
+    gate = source_processing_gate(results)
+    assert gate is not None and gate.status == "warn"
+
+
+@pytest.mark.asyncio
+async def test_control_flow_errors_still_propagate_from_dag():
+    from deep_research.execution_policy import TaskYield
+    from deep_research.observability import Tracer
+    from deep_research.scheduler import research_dag
+
+    async def work(question, context):
+        raise TaskYield("checkpoint")
+
+    with pytest.raises(TaskYield):
+        await research_dag([SubQuestion(question="q")], work, Tracer())
+
+    async def cancelled(question, context):
+        raise asyncio.CancelledError
+
+    with pytest.raises(asyncio.CancelledError):
+        await research_dag([SubQuestion(question="q")], cancelled, Tracer())
 
 
 @pytest.mark.asyncio

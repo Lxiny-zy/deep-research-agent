@@ -1,11 +1,12 @@
-import { useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import CelestialCanvas from './components/CelestialCanvas'
 import LoginGate from './components/LoginGate'
-import WelcomePage from './components/WelcomePage'
-import OnboardingTour from './components/OnboardingTour'
 import { OpticalMark } from './components/OpticalMark'
+
+const WelcomePage = lazy(() => import('./components/WelcomePage'))
+const OnboardingTour = lazy(() => import('./components/OnboardingTour'))
 import { PAGE_META, pageKey, type PageKey } from './lib/pageMeta'
 import { hasSeenIntro, hasSeenTour, markIntroSeen, markTourSeen } from './lib/onboarding'
 import { AppIcon, type AppIconName } from './components/AppIcon'
@@ -21,6 +22,8 @@ import {
 import { recentEntry } from './lib/recentEntry'
 import { useTheme } from './lib/theme'
 import { usePageBackdrop } from './lib/pageBackdrop'
+import { useRouteFocus } from './hooks/useRouteFocus'
+import { prefetchPagesWhenIdle, prefetchPath, type PageModuleKey } from './lib/routeModules'
 
 type Role = 'admin' | 'researcher' | 'reader'
 
@@ -60,7 +63,6 @@ const WORKSPACE_NAV: NavItem[] = [
 ]
 
 const ADVANCED_NAV: NavItem[] = [
-  { to: '/workflows', label: '研究策略', page: 'workflows', icon: 'workflow', roles: ['admin'] },
   { to: '/agents', label: '角色广场', page: 'agents', icon: 'users', roles: ['admin'] },
   { to: '/settings', label: '设置', page: 'tools', icon: 'settings', roles: ['admin'] },
 ]
@@ -72,10 +74,11 @@ const PAGE_TITLE: [RegExp, string][] = [
   [/^\/history/, '任务记录'],
   [/^\/qa/, '学术问答'],
   [/^\/library/, '资料库'],
-  [/^\/workflows/, '研究策略'],
   [/^\/agents/, '角色广场'],
   [/^\/settings/, '设置'],
 ]
+
+const DEFAULT_TITLE = 'Science Research · 实证研究工作台'
 
 const ROLE_LABEL: Record<Role, string> = {
   admin: '管理员',
@@ -101,10 +104,11 @@ function recentDate(value: string) {
 function RecentRunsPopover({ enabled }: { enabled: boolean }) {
   const location = useLocation()
   const detailsRef = useRef<HTMLDetailsElement>(null)
+  const [opened, setOpened] = useState(false)
   const recent = useQuery({
     queryKey: ['runs', { limit: 6, sidebar: true }],
     queryFn: ({ signal }) => listRuns({ limit: 6 }, signal),
-    enabled,
+    enabled: enabled && opened,
     staleTime: 15_000,
   })
   const items = Array.isArray(recent.data) ? recent.data : []
@@ -112,19 +116,23 @@ function RecentRunsPopover({ enabled }: { enabled: boolean }) {
 
   useEffect(() => {
     if (detailsRef.current) detailsRef.current.open = false
+    setOpened(false)
   }, [location.pathname])
 
   useEffect(() => {
+    if (!opened) return
     const onPointerDown = (event: PointerEvent) => {
       const node = detailsRef.current
       if (!node?.open) return
       if (event.target instanceof Node && !node.contains(event.target)) {
         node.open = false
+        setOpened(false)
       }
     }
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && detailsRef.current?.open) {
         detailsRef.current.open = false
+        setOpened(false)
       }
     }
     document.addEventListener('pointerdown', onPointerDown)
@@ -133,10 +141,14 @@ function RecentRunsPopover({ enabled }: { enabled: boolean }) {
       document.removeEventListener('pointerdown', onPointerDown)
       document.removeEventListener('keydown', onKeyDown)
     }
-  }, [])
+  }, [opened])
 
   return (
-    <details className="dock-recent" ref={detailsRef}>
+    <details
+      className="dock-recent"
+      ref={detailsRef}
+      onToggle={(event) => setOpened(event.currentTarget.open)}
+    >
       <summary className="dock-pill-btn dock-recent-trigger" title="最近研究记录">
         <AppIcon name="clock" size={15} strokeWidth={1.7} aria-hidden="true" />
         <span>最近</span>
@@ -165,6 +177,8 @@ function RecentRunsPopover({ enabled }: { enabled: boolean }) {
                 to={`/runs/${run.id}`}
                 title={run.query}
                 className={location.pathname === `/runs/${run.id}` ? 'active' : ''}
+                onPointerEnter={() => prefetchPath(`/runs/${run.id}`)}
+                onFocus={() => prefetchPath(`/runs/${run.id}`)}
               >
                 <span className="sidebar-recent-title">{entry.title}</span>
                 <span className="sidebar-recent-meta">
@@ -194,6 +208,8 @@ export default function App() {
   const [mobileOpen, setMobileOpen] = useState(false)
   const [introDone, setIntroDone] = useState(hasSeenIntro)
   const [showTour, setShowTour] = useState(() => hasSeenIntro() && !hasSeenTour())
+  const mainColumnRef = useRef<HTMLDivElement>(null)
+  const mainRef = useRef<HTMLElement>(null)
   const theme = useTheme()
   usePageBackdrop()
   const location = useLocation()
@@ -212,13 +228,15 @@ export default function App() {
   }
   const tour =
     showTour && !showLogin ? (
-      <OnboardingTour
-        onClose={closeTour}
-        onComplete={() => {
-          closeTour()
-          enterWorkspace()
-        }}
-      />
+      <Suspense fallback={null}>
+        <OnboardingTour
+          onClose={closeTour}
+          onComplete={() => {
+            closeTour()
+            enterWorkspace()
+          }}
+        />
+      </Suspense>
     ) : null
   const keyStatus = {
     local: '密钥已记住',
@@ -245,12 +263,30 @@ export default function App() {
   }, [location.pathname])
 
   useEffect(() => {
+    const el = mainColumnRef.current
+    if (el && 'inert' in el) {
+      el.inert = mobileOpen
+    }
+  }, [mobileOpen])
+
+  const routeAnnouncement = useRouteFocus(mainRef, { paused: mobileOpen })
+
+  useEffect(() => {
     if (!mobileOpen) return
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') setMobileOpen(false)
     }
     document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
+    // 抽屉只在窄屏可见；拉宽窗口后按钮与遮罩隐藏，必须同时解除主区 inert
+    const narrow = window.matchMedia?.('(max-width: 960px)')
+    const onViewport = (event: MediaQueryListEvent) => {
+      if (!event.matches) setMobileOpen(false)
+    }
+    narrow?.addEventListener?.('change', onViewport)
+    return () => {
+      document.removeEventListener('keydown', onKey)
+      narrow?.removeEventListener?.('change', onViewport)
+    }
   }, [mobileOpen])
 
   useEffect(() => {
@@ -307,6 +343,19 @@ export default function App() {
     retryAuth()
   }
 
+  // 进入工作区后，空闲时预取常用页面分包（任务页最常由提交与记录跳转进入，排第一）
+  useEffect(() => {
+    if (authStatus !== 'verified') return
+    const keys: PageModuleKey[] =
+      role === 'reader' ? ['run', 'history', 'library'] : ['run', 'qa', 'history', 'library']
+    return prefetchPagesWhenIdle(keys)
+  }, [authStatus, role])
+
+  const documentTitle = PAGE_TITLE.find(([pattern]) => pattern.test(location.pathname))?.[1]
+  useEffect(() => {
+    document.title = documentTitle ? `${documentTitle} · Science Research` : DEFAULT_TITLE
+  }, [documentTitle])
+
   if (authStatus === 'checking') {
     return (
       <main className="boot-screen">
@@ -354,18 +403,20 @@ export default function App() {
   if (authStatus === 'guest') {
     return (
       <>
-        <WelcomePage
-          onEnter={() => {
-            markIntroSeen()
-            setIntroDone(true)
-            enterWorkspace()
-          }}
-          onTour={() => setShowTour(true)}
-          onToggleTheme={theme.toggle}
-          dark={theme.dark}
-          reveal={false}
-          held={showLogin}
-        />
+        <Suspense fallback={null}>
+          <WelcomePage
+            onEnter={() => {
+              markIntroSeen()
+              setIntroDone(true)
+              enterWorkspace()
+            }}
+            onTour={() => setShowTour(true)}
+            onToggleTheme={theme.toggle}
+            dark={theme.dark}
+            reveal={false}
+            held={showLogin}
+          />
+        </Suspense>
         {tour}
         {showLogin && (
           <LoginGate onClose={() => setShowLogin(false)} onAuthenticated={onAuthenticated} />
@@ -384,12 +435,9 @@ export default function App() {
   const workspaceLinks = visible(WORKSPACE_NAV)
   const advancedLinks = visible(ADVANCED_NAV)
   const forbidden =
-    (role !== 'admin' && ['/settings', '/agents', '/workflows'].includes(location.pathname)) ||
+    (role !== 'admin' && ['/settings', '/agents'].includes(location.pathname)) ||
     (role === 'reader' && (location.pathname === '/' || location.pathname.startsWith('/qa')))
-  const wide =
-    location.pathname === '/workflows' ||
-    location.pathname.startsWith('/runs/') ||
-    location.pathname.startsWith('/qa')
+  const wide = location.pathname.startsWith('/runs/') || location.pathname.startsWith('/qa')
   const shellClass = ['app-shell', mobileOpen ? 'is-mobile-open' : ''].filter(Boolean).join(' ')
 
   const renderNavLink = (item: NavItem) => (
@@ -399,6 +447,8 @@ export default function App() {
       end={item.end}
       className={({ isActive }) => `sidebar-link${isActive ? ' active' : ''}`}
       title={PAGE_META[item.page].note}
+      onPointerEnter={() => prefetchPath(item.to)}
+      onFocus={() => prefetchPath(item.to)}
     >
       <AppIcon name={item.icon} size={15} strokeWidth={1.7} aria-hidden="true" />
       <span className="sidebar-link-label">
@@ -410,7 +460,7 @@ export default function App() {
 
   return (
     <div className={shellClass}>
-      <CelestialCanvas ambient={location.pathname !== '/'} />
+      <CelestialCanvas ambient={location.pathname !== '/'} paused={showIntro} />
 
       <a className="skip-link" href="#workspace-main">
         跳到页面内容
@@ -462,6 +512,7 @@ export default function App() {
             type="button"
             className="btn btn-ghost icon-button dock-icon-btn dock-desktop-only"
             onClick={() => navigate('/history', { state: { focusSearch: true } })}
+            onPointerEnter={() => prefetchPath('/history')}
             aria-label="搜索任务记录"
             title="搜索任务记录"
           >
@@ -525,9 +576,12 @@ export default function App() {
 
       <div className="sidebar-scrim" onClick={() => setMobileOpen(false)} aria-hidden="true" />
 
-      <div className="main-column">
-        <main className="main-content" id="workspace-main" tabIndex={-1}>
-          <div className={`content-area${wide ? ' is-wide' : ''}`} key={location.pathname}>
+      <div className="main-column" ref={mainColumnRef}>
+        <main className="main-content" id="workspace-main" tabIndex={-1} ref={mainRef}>
+          <p className="sr-only" aria-live="polite" aria-atomic="true">
+            {routeAnnouncement}
+          </p>
+          <div className={`content-area${wide ? ' is-wide' : ''}`}>
             {forbidden ? (
               <section className="panel permission-state" role="status">
                 <span className="permission-state-badge" aria-hidden="true">
@@ -552,7 +606,9 @@ export default function App() {
       </div>
 
       {showIntro ? (
-        <WelcomePage onEnter={finishIntro} onToggleTheme={theme.toggle} dark={theme.dark} />
+        <Suspense fallback={null}>
+          <WelcomePage onEnter={finishIntro} onToggleTheme={theme.toggle} dark={theme.dark} />
+        </Suspense>
       ) : (
         tour
       )}

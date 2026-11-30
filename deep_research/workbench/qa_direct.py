@@ -76,7 +76,7 @@ def _format(
 
 def _select_passages(
     sources: list[Source], query: str, origins: dict[str, str],
-    budget: ContextBudget, system: str, dynamic: str,
+    budget: ContextBudget, system: str, dynamic: str, focus_url: str = "",
 ) -> tuple[list[Passage], str, list[str], bool]:
     full = [Passage(source, i, 0, source.content.strip()) for i, source in enumerate(sources)]
     context, urls = _format(full, origins, False)
@@ -97,11 +97,12 @@ def _select_passages(
             start = max(0, offset - 150)
             pieces.append(Passage(source, i, start, text[start:offset + 3000]))
 
-    def score(passage: Passage) -> tuple[int, int, int]:
+    def score(passage: Passage) -> tuple[bool, int, int, int]:
         source = passage.source
         counts = Counter(_lexemes(source.title + " " + source.locator + " " + passage.text))
         value = sum(min(counts[term], 3) for term in terms)
-        return value, -passage.source_index, -passage.offset
+        primary = bool(focus_url and source.url == focus_url)
+        return primary, value, -passage.source_index, -passage.offset
 
     selected: list[Passage] = []
     for passage in sorted(pieces, key=score, reverse=True):
@@ -109,7 +110,7 @@ def _select_passages(
         context, urls = _format(candidate, origins, True)
         if budget.fits(system, PrefixPrompt(context, dynamic), reserve_tokens=128):
             selected = candidate
-    if not selected:
+    if not selected or (focus_url and not any(p.source.url == focus_url for p in selected)):
         raise InputCapacityError("本轮问题与原文片段无法放入模型上下文，请缩小范围或调整模型容量")
     context, urls = _format(selected, origins, True)
     return selected, context, urls, True
@@ -120,6 +121,7 @@ async def answer_direct_question(
     paper_sources: list[Source] | None = None,
     include_web: bool = False, extra_search: SearchTool | None = None,
     scope_kind: str = "paper", scope_query: str = "",
+    reader_hint: str = "",
     conversation_memory: dict[str, Any] | None = None,
     on_delta: Callable[[str], None] | None = None,
     on_event: Callable[[dict[str, Any]], None] | None = None,
@@ -150,6 +152,7 @@ async def answer_direct_question(
         return await _knowledge_answer(question, query, history, ctx, memory, thoughts, on_delta)
 
     sources = list(paper_sources or [])
+    focus_url = sources[0].url if sources and reader_hint else ""
     origins = {source.url: scope_kind for source in sources}
     backends = []
     if include_web:
@@ -197,6 +200,11 @@ async def answer_direct_question(
         if source.content.strip() and policy.evaluate(source).allowed:
             admitted.setdefault(source.url, source)
     sources = list(admitted.values())
+    if focus_url and focus_url not in admitted:
+        return QaAnswer(
+            answer="所选原文无法作为本轮证据，未以其他资料代替。", citations=[], findings=[],
+            thoughts=thoughts, fallback=True,
+        )
     if not sources:
         return QaAnswer(
             answer="附加检索未能返回可用材料，请稍后再试。" if retrieval_incomplete
@@ -213,6 +221,8 @@ async def answer_direct_question(
     )
     system = leaf_system_prompt(_SYSTEM + scope_contract, getattr(ctx, "global_rules", None))
     task = f"【原任务主题】\n{scope_query}\n\n" if scope_kind == "research" and scope_query else ""
+    if reader_hint:
+        task += reader_hint + "\n\n"
     history_chars = min(8192, max(0, budget.remaining(system, task, question) // 6))
     dialogue = dialogue_context(
         history, history_chars, memory=memory, require_complete_constraints=True,
@@ -227,7 +237,7 @@ async def answer_direct_question(
     # work off the API event loop so unrelated questions and cancellation stay
     # responsive; the existing bounded worker pool limits concurrent work.
     passages, context, citations, partial = await run_blocking(
-        _select_passages, sources, query, origins, budget, system, dynamic,
+        _select_passages, sources, query, origins, budget, system, dynamic, focus_url,
     )
     thoughts.append({
         "tool": "source_context", "input": "", "observation": (

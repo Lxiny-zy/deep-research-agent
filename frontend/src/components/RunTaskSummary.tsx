@@ -11,11 +11,13 @@ export default function RunTaskSummary({ info }: { info: RunTemplateInfo | undef
   const { template, contract, extras, intake, analysis } = info
   if (template.key === 'autoResearch' && !contract) return null
   const failures = intake?.failures ?? []
+  const hsiProfile = info.domain_profile === 'hsi'
   // 任务类型已经显示在页头；没有任何可补充的事实时不再单占一行。
   const hasFacts = Boolean(
     info.revision_source ||
       info.continuation_source ||
       info.derived_source ||
+      hsiProfile ||
       (contract?.papers && contract.papers.length > 0) ||
       intake ||
       analysis ||
@@ -147,6 +149,12 @@ export default function RunTaskSummary({ info }: { info: RunTemplateInfo | undef
             <dd>
               {extras.stats.branches} 个分支 · {extras.stats.nodes} 个节点
             </dd>
+          </>
+        )}
+        {hsiProfile && (
+          <>
+            <dt>领域取证</dt>
+            <dd>高光谱计算成像（规划按该学科口径取证，报告附代码渲染的对照表）</dd>
           </>
         )}
         {contract?.focus && (

@@ -738,8 +738,12 @@ class PeerReviewChecker:
                 self.comparisons[self._pair_key(pairs[pair.pair_id], bases)] = pair.model_dump(
                     exclude={"pair_id"},
                 )
+        # 与 _retain 的条目形状一致（base + type + severity），否则缓存键永远对不上
+        derived_only = {"reason", "action", "action_ready"}
         critical = [
-            {k: v for k, v in i.items() if k != "reason"} for i in record["items"] if _critical(i)
+            {k: v for k, v in i.items() if k not in derived_only}
+            for i in record["items"]
+            if _critical(i)
         ]
         identities = {_history_item(i)["id"] for i in critical}
         needed = [h for h in record["critical_history"] if h["id"] not in identities]

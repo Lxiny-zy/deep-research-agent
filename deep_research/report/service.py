@@ -6,6 +6,7 @@ from collections.abc import Callable
 
 from ..blocking import run_blocking
 from ..checkpoints import RUN_SETTINGS_KEY
+from ..domain_profile import hsi_tables_enabled
 from ..persistence.repository import ResearchRepository, RunDetail
 from ..reproducibility import RUN_MANIFEST_CHECKPOINT_KEY
 from .assemble import assemble_document, table_citations
@@ -37,6 +38,19 @@ def requires_corroboration(detail: RunDetail) -> bool:
     return isinstance(raw_settings, dict) and raw_settings.get("require_corroboration") is True
 
 
+def include_hsi_tables_for(detail: RunDetail, requested: bool | None = None) -> bool:
+    """把「是否附高光谱固定表」解析成确定的布尔值；所有文档入口共用这一处。
+
+    显式的 true / false 原样返回，``None``（未指定）才读该任务 checkpoint 里冻结的
+    领域档案。验收记录与渲染回执登记的是这里的返回值而不是 ``None``：文档版本由它
+    决定，登记时与回读时必须指向同一份文档。
+    """
+    execution = detail.orchestration
+    checkpoint = execution.checkpoint if execution is not None else None
+    scratch = checkpoint.get("scratch") if isinstance(checkpoint, dict) else None
+    return hsi_tables_enabled(scratch, requested)
+
+
 class ReportService:
     def __init__(
         self,
@@ -47,7 +61,14 @@ class ReportService:
     ) -> None:
         self.repo, self.assembler, self.event_limit = repo, assembler, event_limit
 
-    async def document(self, run_id: str, *, include_hsi_tables: bool = False) -> ReportDocument:
+    async def document(
+        self, run_id: str, *, include_hsi_tables: bool | None = None
+    ) -> ReportDocument:
+        """装配该任务的结构化报告文档。
+
+        ``include_hsi_tables`` 显式给出时照办；未指定（``None``）时按任务冻结的领域档案
+        决定，没有档案记录的历史任务等同 ``False``。
+        """
         detail = await self.repo.get_run(run_id)
         if detail is None:
             raise ReportNotFoundError(run_id)
@@ -78,7 +99,8 @@ class ReportService:
             events=events,
             query=detail.query,
             require_corroboration=requires_corroboration(detail),
-            include_hsi_tables=include_hsi_tables,
+            # 装配器收到的始终是解析后的布尔值，显式传参的调用与改动前完全一致。
+            include_hsi_tables=include_hsi_tables_for(detail, include_hsi_tables),
         )
         from ..persistence.event_metrics import blocked_source_count
 
@@ -197,9 +219,9 @@ class ReportService:
                         semantic_verification=True,
                         support_status="fail" if issues or not bound else "pass",
                     )
-        from ..workbench.extraction import processing_failures
+        from ..workbench.gates import blocking_processing_failures
 
-        if failures := processing_failures(detail.results):
+        if failures := blocking_processing_failures(detail.results):
             document.final_validation = FinalReportValidation(
                 scope="source_processing",
                 issues=failures,

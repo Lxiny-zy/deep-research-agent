@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from abc import ABC, abstractmethod
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -57,6 +58,25 @@ def required_sections(question: str) -> set[str]:
     ):
         required.add("conclusion")
     return required
+
+
+# Tavily 与 Brave 拒绝超过 400 个字符的检索式（HTTP 400/422），整条子问题被当作检索式
+# 兜底时常常超过这个长度：每个后端都失败，子问题记成「检索失败」。在词边界处截短后再发，
+# 截掉的只是长问题尾部的限定语，召回由完整子问题驱动的证据抽取补足。
+MAX_QUERY_CHARS = 400
+_QUERY_SPACE = re.compile(r"\s+")
+
+
+def bounded_query(query: str, limit: int = MAX_QUERY_CHARS) -> str:
+    """Collapse whitespace and cut an over-long search query at a word boundary."""
+    text = _QUERY_SPACE.sub(" ", query).strip()
+    if len(text) <= limit:
+        return text
+    cut = text[:limit]
+    boundary = max(cut.rfind(" "), *(cut.rfind(mark) for mark in "，。；、,;"))
+    if boundary >= limit // 2:
+        cut = cut[:boundary]
+    return cut.rstrip(" ，。；、,;")
 
 
 class SearchTool(ABC):

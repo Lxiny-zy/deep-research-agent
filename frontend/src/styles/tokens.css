@@ -75,6 +75,20 @@
   --duration: 200ms;
   --duration-slow: 420ms;
 
+  /* ---- 统一 Z 轴层级标尺（Z-Index Scale） ---- */
+  --z-canvas: 0;
+  --z-content: 1;
+  --z-frame: 2;
+  --z-sticky: 15;
+  --z-scrim: 38;
+  --z-dock: 40;
+  --z-drawer: 50;
+  --z-popover: 60;
+  --z-overlay: 75;
+  --z-welcome: 90;
+  --z-modal: 100;
+  --z-skip: 200;
+
   /* ---- Light · 凝脂画廊天穹（Porcelain Daylight Observatory · 静谧雾化漫射） ---- */
   --z0-desk: #f3f6fc;
   --z0-canvas:
@@ -221,8 +235,6 @@
   --tooltip-text: #f8fafc;
 
   --flow-edge: #55617a;
-  --flow-edge-cond: #a85d0a;
-  --flow-edge-hot: #1d3b8b;
 
   --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.04);
   --shadow-sm:
@@ -381,8 +393,6 @@
   --tooltip-text: #f5f8ff;
 
   --flow-edge: #8c96b0;
-  --flow-edge-cond: #f0ad4e;
-  --flow-edge-hot: #7aa2ff;
 
   --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.5);
   --shadow-sm:

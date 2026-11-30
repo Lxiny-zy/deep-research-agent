@@ -107,4 +107,32 @@ describe('App authentication bootstrap', () => {
     expect(configCalls).toHaveLength(2)
     expect(getApiKey()).toBe('still-valid')
   })
+
+  it('does not fetch recent runs on mount until RecentRunsPopover is toggled open', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      if (String(input).includes('/api/runs')) {
+        return new Response(JSON.stringify([{ id: 'r1', query: '量子纠缠综述', status: 'done' }]), {
+          status: 200,
+        })
+      }
+      return new Response('{}', { status: 200 })
+    })
+
+    const { container } = renderApp()
+
+    expect(await screen.findByTestId('console')).toBeInTheDocument()
+    expect(
+      fetchMock.mock.calls.filter(([input]) => String(input).includes('/api/runs')),
+    ).toHaveLength(0)
+
+    const details = container.querySelector('details.dock-recent') as HTMLDetailsElement
+    expect(details).toBeInTheDocument()
+    details.open = true
+    fireEvent(details, new Event('toggle'))
+
+    expect(await screen.findByText('量子纠缠综述')).toBeInTheDocument()
+    expect(
+      fetchMock.mock.calls.filter(([input]) => String(input).includes('/api/runs?limit=6')),
+    ).toHaveLength(1)
+  })
 })

@@ -244,3 +244,43 @@ it('splits wide benchmark tables into balanced continuation panels in print mode
   expect(screen.getByText(/续表（第 2 \/ 2 组指标）/)).toBeInTheDocument()
   expect(screen.getAllByText('HSI simulation data')).toHaveLength(2)
 })
+
+it('renders plain-text cells directly while keeping KaTeX and clickable citations for rich cells', async () => {
+  const onCite = vi.fn((_locs, children) => (
+    <button type="button" data-testid="rich-cite-btn">
+      {children}
+    </button>
+  ))
+  const mixedTable: TableBlock = {
+    ...TABLE,
+    columns: [
+      { key: 'plain', label: 'Plain Metric', unit: '', align: 'left', numeric: false, note_ref: null },
+      { key: 'math', label: 'Formula', unit: '', align: 'left', numeric: false, note_ref: null },
+      { key: 'cited', label: 'Cited Note', unit: '', align: 'left', numeric: false, note_ref: null },
+    ],
+    rows: [
+      {
+        label: 'Model X',
+        citation: null,
+        cells: {
+          plain: { value: '38.36 dB', numeric: 38.36, citations: [], note_ref: null, disputed: false },
+          math: { value: '$\\alpha + \\beta$', numeric: null, citations: [], note_ref: null, disputed: false },
+          cited: { value: 'See paper [1]', numeric: null, citations: [], note_ref: null, disputed: false },
+        },
+      },
+    ],
+    notes: [],
+  }
+  const { container } = render(
+    <StructuredDocumentPreview document={doc({ blocks: [mixedTable] })} renderCitation={onCite} />,
+  )
+  const cells = container.querySelectorAll('tbody td')
+  // Plain-text cell renders text node directly without Markdown <p>/<span> wrapper
+  expect(cells[0].textContent).toBe('38.36 dB')
+  expect(cells[0].querySelector('span')).toBeNull()
+  // Math cell still renders KaTeX
+  expect(cells[1].querySelector('.katex')).not.toBeNull()
+  // Citation cell still renders clickable citation via renderCitation
+  expect(within(cells[2] as HTMLElement).getByTestId('rich-cite-btn')).toHaveTextContent('[1]')
+  expect(onCite).toHaveBeenCalledWith([1], '[1]')
+})

@@ -137,15 +137,24 @@ def source_body(markdown: str) -> str:
     from .workbench.delivery.math_markdown import citation_text
 
     masked = citation_text(markdown)
-    headings = list(_REFERENCE_SECTION.finditer(masked))
-    body = markdown
-    for heading in reversed(headings):
+    spans: list[tuple[int, int]] = []
+    for heading in _REFERENCE_SECTION.finditer(masked):
         level = len(heading[0].split()[0])
         following = re.search(rf"(?m)^#{{1,{level}}}[ \t]+\S", masked[heading.end() :])
         end = heading.end() + following.start() if following else len(markdown)
         start = heading.start() + (1 if heading[0].startswith("\n") else 0)
-        body = body[:start] + body[end:]
-    return body.strip()
+        # 嵌套的参考文献小标题落在上一段区间内：合并区间，按原文坐标一次性切除
+        if spans and start <= spans[-1][1]:
+            spans[-1] = (spans[-1][0], max(spans[-1][1], end))
+        else:
+            spans.append((start, end))
+    kept: list[str] = []
+    cursor = 0
+    for start, end in spans:
+        kept.append(markdown[cursor:start])
+        cursor = end
+    kept.append(markdown[cursor:])
+    return "".join(kept).strip()
 
 
 def _primary_reference(source: Source | None) -> str:

@@ -31,6 +31,7 @@ export default function ReportActions({
   contentVersion,
   previewing = false,
   onTogglePreview,
+  onBeforePrint,
   capabilities,
   supportFailed = false,
 }: {
@@ -44,6 +45,8 @@ export default function ReportActions({
   contentVersion?: string
   previewing?: boolean
   onTogglePreview?: () => void
+  /** 打印前同步挂载打印 DOM；返回 Promise 时等它完成再打开打印对话框 */
+  onBeforePrint?: () => void | Promise<void>
   capabilities?: Partial<Record<RunDocumentFormat, boolean>>
   supportFailed?: boolean
 }) {
@@ -192,7 +195,15 @@ export default function ReportActions({
       <button
         type="button"
         className="btn btn-ghost btn-sm"
-        onClick={() => window.print()}
+        onClick={() => {
+          const ready = onBeforePrint?.()
+          if (ready)
+            void ready.then(
+              () => window.print(),
+              () => window.print(),
+            )
+          else window.print()
+        }}
         disabled={disabled}
       >
         <AppIcon name="printer" size={14} aria-hidden="true" />

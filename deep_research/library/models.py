@@ -7,7 +7,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-SourceKind = Literal["text", "markdown", "url", "doi", "pdf"]
+SourceKind = Literal["text", "markdown", "url", "doi", "pdf", "docx", "pptx", "xlsx"]
 SourceStatus = Literal["included", "excluded"]
 
 

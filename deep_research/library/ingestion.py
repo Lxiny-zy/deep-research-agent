@@ -8,7 +8,8 @@ import hashlib
 import re
 from dataclasses import dataclass
 from html.parser import HTMLParser
-from urllib.parse import urljoin, urlsplit, urlunsplit
+from typing import Any
+from urllib.parse import quote, urljoin, urlsplit, urlunsplit
 
 import httpx
 
@@ -24,6 +25,7 @@ CHUNK_CHARS = 3_600
 CHUNK_OVERLAP = 320
 MAX_REDIRECTS = 4
 DOCUMENT_ACCEPT = "text/html,text/plain,text/markdown,application/pdf;q=0.9,*/*;q=0.1"
+_CONTROL_CHARS = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
 
 class SourceImportError(ValueError):
@@ -186,17 +188,75 @@ async def _fetch(url: str) -> tuple[bytes, str, str]:
             except SourceImportError:
                 raise
             except (httpx.HTTPError, OSError) as exc:
-                raise SourceImportError(f"无法读取来源：{type(exc).__name__}") from exc
+                raise SourceImportError(f"无法读取来源：{_fetch_failure(exc)}") from exc
     raise SourceImportError("来源重定向次数过多")
 
 
+_MANUAL_IMPORT = "可以下载 PDF 后上传，或直接粘贴正文"
+
+
+def _fetch_failure(exc: BaseException) -> str:
+    """把网络层异常说成用户能处理的话；不回显 URL 与响应内容。"""
+    name = type(exc).__name__
+    if isinstance(exc, httpx.HTTPStatusError):
+        status = exc.response.status_code
+        if status in {401, 402, 403}:
+            return f"来源拒绝访问（HTTP {status}），常见于需要登录或订阅的页面；{_MANUAL_IMPORT}"
+        if status in {404, 410}:
+            return f"来源地址不存在（HTTP {status}），请检查链接是否完整"
+        if status == 429:
+            return f"来源站点限制了访问频率（HTTP {status}），请稍后再试；{_MANUAL_IMPORT}"
+        if status >= 500:
+            return f"来源站点暂时不可用（HTTP {status}），请稍后再试"
+        return f"来源返回错误（HTTP {status}）；{_MANUAL_IMPORT}"
+    if isinstance(exc, httpx.TimeoutException):
+        return f"读取来源超时（{name}），请稍后再试；{_MANUAL_IMPORT}"
+    if isinstance(exc, httpx.ConnectError):
+        return f"无法连接到来源站点（{name}），请检查链接或稍后再试"
+    if isinstance(exc, httpx.RemoteProtocolError | httpx.ReadError):
+        return f"来源站点中途断开连接（{name}），请稍后再试"
+    return f"{name}；{_MANUAL_IMPORT}"
+
+
+# 解析器的英文原因 → 用户能据此处理的说明。按出现顺序匹配第一条。
+_PDF_FAILURES = (
+    ("encrypted", "PDF 已加密，需要打开密码才能读取。请在 PDF 阅读器中去掉密码后重新上传"),
+    (
+        "no extractable text",
+        "PDF 中没有可提取的文字，可能是扫描件或纯图片。"
+        "请上传带文字层的版本（可先用 OCR 识别），或直接粘贴正文",
+    ),
+    ("no pages", "PDF 没有任何页面，文件可能不完整，请重新下载后上传"),
+    ("text limit", "PDF 文字量超过单份 100 万字符上限，请拆分成几份分别上传"),
+    ("input size limit", f"来源文件超过 {DOCUMENT_LIMIT_LABEL} 限制"),
+    ("not a PDF", "文件不是有效的 PDF（文件头不符），请确认文件完整，或改用原始文件"),
+    ("PyMuPDF", "服务器暂未安装 PDF 解析组件，暂时无法读取 PDF；可以先粘贴正文"),
+)
+
+
+def _pdf_failure(exc: OaPdfParseError, limits: OaPdfLimits) -> str:
+    reason = str(exc)
+    for marker, message in _PDF_FAILURES:
+        if marker.casefold() in reason.casefold():
+            return message.format(pages=limits.max_pages)
+    return "PDF 文件已损坏或格式不受支持，无法解析。请重新导出或重新下载后上传"
+
+
 def _decode_text(raw: bytes) -> str:
+    # 记事本另存为「Unicode」得到带 BOM 的 UTF-16；按 UTF-8/GB18030 解码会整份失败
+    if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+        try:
+            return raw.decode("utf-16")
+        except UnicodeDecodeError:
+            pass
     for encoding in ("utf-8-sig", "utf-8", "gb18030"):
         try:
             return raw.decode(encoding)
         except UnicodeDecodeError:
             continue
-    raise SourceImportError("文档不是可识别的 UTF-8 或 GB18030 文本")
+    raise SourceImportError(
+        "文档编码无法识别（支持 UTF-8、UTF-16、GB18030/GBK）；请另存为 UTF-8 文本后重新上传"
+    )
 
 
 def _chunks_for_text(
@@ -207,7 +267,8 @@ def _chunks_for_text(
     page_end: int | None = None,
     ordinal_start: int = 0,
 ) -> list[dict[str, object]]:
-    cleaned = text.replace("\x00", "").strip()
+    # NUL 让 PostgreSQL 拒绝写入，\x0b 等控制符写进 DOCX/PPTX 是非法 XML；换行与制表符保留
+    cleaned = _CONTROL_CHARS.sub("", text).strip()
     if not cleaned:
         return []
     chunks: list[dict[str, object]] = []
@@ -266,6 +327,64 @@ def _decode_base64(value: str) -> bytes:
     return raw
 
 
+def _first(value: object) -> str:
+    if isinstance(value, list):
+        value = value[0] if value else ""
+    return str(value or "").strip()
+
+
+async def _fetch_doi_metadata(doi: str) -> dict[str, Any]:
+    """Best-effort Crossref lookup; any failure yields no metadata."""
+    try:
+        async with provider_http_client(timeout=8.0) as client:
+            response = await client.get(f"https://api.crossref.org/works/{quote(doi, safe='')}")
+        if not response.is_success:
+            return {}
+        data = response.json().get("message") or {}
+        authors = []
+        for author in data.get("author") or []:
+            name = ", ".join(
+                part for part in (author.get("family"), author.get("given")) if part
+            ) or str(author.get("name") or "").strip()
+            if name:
+                authors.append(name)
+        date_parts = (data.get("issued") or {}).get("date-parts") or [[None]]
+        year = date_parts[0][0] if date_parts and date_parts[0] else None
+        return {
+            "title": _first(data.get("title")),
+            "authors": authors,
+            "year": year,
+            "venue": _first(data.get("container-title")),
+            "abstract": re.sub(r"<[^>]+>", "", str(data.get("abstract") or "")).strip(),
+            "doi": doi,
+        }
+    except Exception:
+        return {}
+
+
+async def _fetch_with_doi_fallback(doi: str, url: str) -> tuple[bytes, str, str, dict[str, Any]]:
+    """Fetch the DOI landing page; fall back to the Crossref abstract when it is unreadable.
+
+    Crossref is consulted only after the landing page fails, so a readable DOI
+    costs exactly one request and is still resolved through doi.org.
+    """
+    try:
+        raw, mime, resolved = await _fetch(url)
+        if raw:
+            return raw, mime, resolved, {}
+        failure: SourceImportError | None = None
+    except SourceImportError as exc:
+        failure = exc
+    metadata = await _fetch_doi_metadata(doi)
+    if metadata.get("abstract"):
+        parts = [metadata["title"], "; ".join(metadata["authors"]), metadata["abstract"]]
+        text = "\n\n".join(part for part in parts if part)
+        return text.encode("utf-8"), "text/plain", url, metadata
+    if failure is not None:
+        raise failure
+    raise SourceImportError(f"无法读取 DOI 来源：{url}")
+
+
 async def prepare_source(
     *,
     kind: str,
@@ -280,6 +399,7 @@ async def prepare_source(
     resolved_url = origin_url.strip()
     resolved_mime = mime_type.strip().lower()
     raw: bytes
+    doi_metadata: dict[str, Any] = {}
     if kind == "doi":
         doi = normalize_doi(origin_url)
         resolved_url = f"https://doi.org/{doi}"
@@ -293,8 +413,14 @@ async def prepare_source(
     elif data_base64:
         raw = _decode_base64(data_base64)
     elif kind in {"url", "doi", "pdf"} and resolved_url:
-        raw, fetched_mime, resolved_url = await _fetch(resolved_url)
-        resolved_mime = resolved_mime or fetched_mime
+        if kind == "doi":
+            raw, fetched_mime, resolved_url, doi_metadata = await _fetch_with_doi_fallback(
+                doi, resolved_url
+            )
+            resolved_mime = fetched_mime
+        else:
+            raw, fetched_mime, resolved_url = await _fetch(resolved_url)
+            resolved_mime = resolved_mime or fetched_mime
     else:
         raise SourceImportError("请提供文档内容或可访问的来源地址")
 
@@ -319,14 +445,16 @@ async def prepare_source(
         metadata = {"format": office_kind, "sections": len(office_sections)}
         resolved_mime = MIME_BY_KIND[office_kind]
     elif is_pdf:
-        try:
-            document = await run_blocking(
-                parse_oa_pdf,
-                raw,
-                OaPdfLimits(max_input_bytes=MAX_SOURCE_BYTES, max_total_chars=MAX_SOURCE_CHARS),
+        if not raw.startswith(b"%PDF") and b"<html" in raw[:4096].lower():
+            raise SourceImportError(
+                "下载得到的是网页而不是 PDF，常见于需要登录或订阅的下载链接；"
+                "请在浏览器中下载 PDF 后上传"
             )
+        limits =OaPdfLimits(max_input_bytes=MAX_SOURCE_BYTES, max_total_chars=MAX_SOURCE_CHARS)
+        try:
+            document = await run_blocking(parse_oa_pdf, raw, limits)
         except OaPdfParseError as exc:
-            raise SourceImportError(str(exc)) from exc
+            raise SourceImportError(_pdf_failure(exc, limits)) from exc
         full_text = document.text
         chunks = []
         for section in document.sections:
@@ -345,6 +473,13 @@ async def prepare_source(
             "authors": list(document.authors),
             "scholarly": document.scholarly.model_dump(mode="json") if document.scholarly else None,
         }
+        if document.pages_truncated:
+            # 超长 PDF 降级继续：只解析前 N 页，元数据与提示里明确写出截断范围
+            metadata.update(
+                source_page_count=document.source_page_count,
+                pages_truncated=True,
+                parse_notice=document.truncation_notice,
+            )
         resolved_title = resolved_title or document.title
         resolved_mime = "application/pdf"
     else:
@@ -366,14 +501,25 @@ async def prepare_source(
         chunks = _chunks_for_text(full_text)
 
     if not full_text.strip() or not chunks:
-        raise SourceImportError("来源中没有可提取的正文")
+        if resolved_mime == "text/html":
+            raise SourceImportError(
+                "网页中没有可提取的正文，可能需要登录或由脚本动态加载；"
+                + _MANUAL_IMPORT
+            )
+        raise SourceImportError("来源中没有可提取的正文（内容为空或只有空白）")
+    if doi_metadata:
+        metadata = {**metadata, "doi_metadata": doi_metadata}
+        resolved_title = resolved_title or str(doi_metadata.get("title") or "")
     resolved_title = (
         resolved_title
         or (urlsplit(resolved_url).hostname if resolved_url else "未命名来源")
         or "未命名来源"
     )
+    notice = str(metadata.get("parse_notice") or "")
+    suffix = f"（{notice}）" if notice else ""
     return PreparedSource(
-        title=resolved_title[:300],
+        # 截断说明随标题进入资料库列表、检索来源与参考文献，取证时模型也看得到
+        title=resolved_title[: 300 - len(suffix)] + suffix,
         kind=kind,
         origin_url=resolved_url,
         mime_type=resolved_mime,

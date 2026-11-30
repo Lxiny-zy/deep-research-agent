@@ -40,11 +40,22 @@ def _payload(row: dict | None = None) -> dict:
     payload = {
         "schema_version": 1,
         "dataset": ["case-1"],
+        "workflows": ["deep"],
+        "repetitions": 1,
         "rows": [row or _row()],
     }
     encoded_rows = json.dumps(payload["rows"], ensure_ascii=False, sort_keys=True)
     payload["rows_sha256"] = hashlib.sha256(encoded_rows.encode("utf-8")).hexdigest()
     payload["dataset_sha256"] = hashlib.sha256(b"dataset").hexdigest()
+    return payload
+
+
+def _payload_with_rows(rows: list[dict]) -> dict:
+    payload = _payload()
+    payload["rows"] = rows
+    payload["repetitions"] = max((row.get("repeat_index", 0) for row in rows), default=0) + 1
+    encoded_rows = json.dumps(rows, ensure_ascii=False, sort_keys=True)
+    payload["rows_sha256"] = hashlib.sha256(encoded_rows.encode("utf-8")).hexdigest()
     return payload
 
 
@@ -160,4 +171,87 @@ def test_load_benchmark_rejects_modified_rows(tmp_path) -> None:
     path.write_text(json.dumps(payload), encoding="utf-8")
 
     with pytest.raises(ValueError, match="rows_sha256 mismatch"):
+        load_benchmark(path)
+
+
+@pytest.mark.parametrize(
+    ("run_status", "judge_status", "failure_metric"),
+    [
+        ("failed", "not_run", "run_status"),
+        ("complete", "failed", "judge_status"),
+    ],
+)
+def test_failed_evaluation_rows_never_pass_quality_gates(
+    run_status: str, judge_status: str, failure_metric: str
+) -> None:
+    row = _row()
+    row.update(run_status=run_status, judge_status=judge_status, score_average=None)
+
+    report = evaluate_regression(_payload(row))
+
+    assert not report.passed
+    assert failure_metric in {failure.metric for failure in report.failures}
+
+
+def test_duplicate_candidate_rows_are_reported_instead_of_overwritten() -> None:
+    report = evaluate_regression(_payload_with_rows([_row(), _row()]))
+
+    assert "duplicate_rows" in {failure.metric for failure in report.failures}
+
+
+def test_baseline_and_candidate_must_have_the_same_repetition_identities() -> None:
+    first = _row()
+    second = {**_row(), "repeat_index": 1}
+    report = evaluate_regression(_payload_with_rows([first]), _payload_with_rows([first, second]))
+
+    assert "missing_rows" in {failure.metric for failure in report.failures}
+
+    report = evaluate_regression(_payload_with_rows([first, second]), _payload_with_rows([first]))
+    assert "extra_rows" in {failure.metric for failure in report.failures}
+
+
+def test_declared_evaluation_matrix_rejects_missing_repetition_without_baseline() -> None:
+    candidate = _payload_with_rows([_row()])
+    candidate["repetitions"] = 2
+    report = evaluate_regression(candidate)
+
+    assert "incomplete_evaluation_matrix" in {failure.metric for failure in report.failures}
+
+
+def test_fixed_source_comparison_rejects_snapshot_drift() -> None:
+    baseline_row = {**_row(), "source_snapshot_sha256": "a" * 64}
+    candidate_row = {**_row(), "source_snapshot_sha256": "b" * 64}
+    report = evaluate_regression(
+        _payload(candidate_row),
+        _payload(baseline_row),
+        policy=RegressionPolicy(require_same_source_snapshots=True),
+    )
+
+    assert "source_snapshot_drift" in {failure.metric for failure in report.failures}
+
+
+def test_fixed_source_comparison_fails_closed_without_hashes() -> None:
+    report = evaluate_regression(
+        _payload(),
+        _payload(),
+        policy=RegressionPolicy(require_same_source_snapshots=True),
+    )
+
+    assert "source_snapshot_missing" in {failure.metric for failure in report.failures}
+
+
+def test_cleanup_failure_fails_closed_even_when_scored() -> None:
+    row = _row()
+    row["cleanup_error_type"] = "RuntimeError"
+    report = evaluate_regression(_payload(row))
+
+    assert "cleanup_status" in {failure.metric for failure in report.failures}
+
+
+def test_load_benchmark_rejects_duplicate_repetition_identity(tmp_path) -> None:
+    payload = _payload_with_rows([_row(), _row()])
+    path = tmp_path / "duplicate.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="duplicate row identity"):
         load_benchmark(path)

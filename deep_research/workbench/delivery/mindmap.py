@@ -12,6 +12,7 @@ from __future__ import annotations
 import io
 import re
 import unicodedata
+from functools import lru_cache
 from html import escape
 from typing import Any
 from urllib.parse import urlsplit
@@ -41,7 +42,10 @@ def _wrap(text: str, columns: int = 32) -> list[str]:
     lines, line, width = [], "", 0
     # Keep method names, decimal/scientific values, ranges and citation marks
     # intact. An unusually long token widens its node instead of losing text.
-    tokens = re.findall(r"\r?\n|(?:\[\d+\])+|[A-Za-z0-9][A-Za-z0-9_+./%−–-]*|.", text)
+    # A $…$ formula stays on one line: split across lines, neither half renders.
+    tokens = re.findall(
+        r"\r?\n|(?<!\\)\$[^$\n]{1,80}(?<!\\)\$|(?:\[\d+\])+|[A-Za-z0-9][A-Za-z0-9_+./%−–-]*|.", text
+    )
     for token in tokens:
         size = sum(2 if unicodedata.east_asian_width(c) in {"F", "W"} else 1 for c in token)
         if token in {"\n", "\r\n"} or (line and width + size > columns):
@@ -561,6 +565,24 @@ def _outline_html(mindmap: dict[str, Any]) -> str:
     )
 
 
+_DOLLAR = re.compile(r"(?<!\\)\$")
+
+
+@lru_cache(maxsize=1024)
+def _png_line(line: str) -> str:
+    """matplotlib 把成对的 $ 当作 mathtext；它排不出的公式改为按原文字符画出，不让出图失败。"""
+    dollars = len(_DOLLAR.findall(line))
+    if not dollars or dollars % 2:
+        return line
+    from matplotlib.mathtext import MathTextParser
+
+    try:
+        MathTextParser("path").parse(line, dpi=72)
+    except Exception:  # noqa: BLE001 - 不支持的命令、未配对的括号等，一律退回原文字符
+        return _DOLLAR.sub(r"\\$", line)
+    return line
+
+
 def render_mindmap_png(mindmap: dict[str, Any]) -> bytes:
     """用 matplotlib 画同一套布局的静态 PNG（与 SVG 共用 ``_layout``）。"""
     import matplotlib
@@ -614,7 +636,7 @@ def render_mindmap_png(mindmap: dict[str, Any]) -> bytes:
         ax.text(
             node["x"],
             node["y"],
-            "\n".join(node["lines"]),
+            "\n".join(_png_line(line) for line in node["lines"]),
             ha="center",
             va="center",
             fontsize=node["size"] * 0.72,
@@ -631,7 +653,7 @@ def render_mindmap_png(mindmap: dict[str, Any]) -> bytes:
             ax.text(
                 note["x"],
                 note["y"] + index * 20,
-                line,
+                _png_line(line),
                 fontsize=10,
                 ha="left",
                 va="baseline",

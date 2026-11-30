@@ -35,9 +35,11 @@ from urllib.parse import quote
 from uuid import uuid4
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import AliasChoices, BaseModel, Field, ValidationError, field_validator
+from starlette.types import Scope
 
 from . import runtime_config
 from .agents.intent_router import (
@@ -78,6 +80,7 @@ from .http.sse import (
     _SSE_EVENT_BATCH_SIZE,  # noqa: F401  经 api 命名空间再导出（既有测试依赖）
     _stream_run_sse,
 )
+from .http.user_text import clean_question
 from .intent import readiness as readiness_module
 from .intent.cascade import IntentCascade
 from .intent.readiness import MAX_CLARIFY_ROUNDS
@@ -237,6 +240,11 @@ class CreateRunRequest(BaseModel):
     # 不看这个字段，拒识照常拦截。
     clarified: bool = False
 
+    @field_validator("query")
+    @classmethod
+    def _clean_query(cls, value: str) -> str:
+        return clean_question(value)
+
 
 class CreateRunResponse(BaseModel):
     run_id: str
@@ -263,6 +271,11 @@ class AssessRequest(BaseModel):
     # 用户显式跳过追问（点了「直接研究」）。服务端仍要把已答槽位合成进最终
     # 问题——跳过的是**后续追问**，不是已经给过的答案；风险门禁也照常跑。
     skip: bool = False
+
+    @field_validator("query")
+    @classmethod
+    def _clean_query(cls, value: str) -> str:
+        return clean_question(value)
 
 
 class AssessResponse(BaseModel):
@@ -718,6 +731,8 @@ class _RateLimiter:
 
 
 _run_limiter = _RateLimiter(max_calls=10, window_seconds=60.0)
+# Explicit page reads must not spend the caller's research-creation allowance.
+_translation_limiter = _RateLimiter(max_calls=10, window_seconds=60.0)
 # 澄清判定独立限流：一次澄清循环最多 3 轮，与建 run 共用配额的话，
 # 用户问三个问题就能把 10 次/分钟的建 run 额度耗掉大半。这条路径只跑
 # 规则 + 本地模型（零 token、毫秒级），配额可以宽得多。
@@ -765,6 +780,13 @@ async def _check_rate_limit(request: Request) -> None:
 async def _check_assess_rate_limit(request: Request) -> None:
     if not await _shared_rate_limit(request, "assess", _assess_limiter):
         raise HTTPException(status_code=429, detail="too many requests, slow down")
+
+
+async def _admit_reader_translation(request: Request) -> None:
+    if not await _shared_rate_limit(request, "reader-translation", _translation_limiter):
+        raise HTTPException(
+            429, {"code": "translation_busy", "message": "请求过于频繁，请稍后再翻译。"}
+        )
 
 
 async def _shared_rate_limit(request: Request, action: str, limiter: _RateLimiter) -> bool:
@@ -974,6 +996,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 
 app = FastAPI(title="Science Research", lifespan=lifespan)
+app.state.admit_reader_translation = _admit_reader_translation
 install_error_handlers(app)
 
 # 角色广场 catalog 路由（模型档案 / 角色卡片 / 搜索 key），统一套用 API key 鉴权
@@ -990,6 +1013,9 @@ app.include_router(workbench_router, dependencies=[Depends(require_api_key)])
 app.include_router(acceptance_router, dependencies=[Depends(require_api_key)])
 app.include_router(operations_router, dependencies=[Depends(require_api_key)])
 app.include_router(qa_router, dependencies=[Depends(require_api_key)])
+
+
+app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=5)
 
 
 @app.middleware("http")
@@ -1062,6 +1088,22 @@ async def security_headers(request: Request, call_next):  # type: ignore[no-unty
                 )
 
 
+class _FrontendAssetsStaticFiles(StaticFiles):
+    """Serve Vite hashed assets with immutable caching and PDF.js sidecars with 7-day caching."""
+
+    async def get_response(self, path: str, scope: Scope) -> Response:
+        response = await super().get_response(path, scope)
+        if response.status_code == 200:
+            normalized = path.replace("\\", "/").lstrip("/")
+            cache_control = (
+                "public, max-age=604800"
+                if normalized.startswith("pdfjs/")
+                else "public, max-age=31536000, immutable"
+            )
+            response.headers.setdefault("Cache-Control", cache_control)
+        return response
+
+
 # 生产同源托管：把 Vite 构建产物的静态资源挂在 /assets/*（须在末尾 catch-all SPA 路由
 # 之前注册）。dist 未构建时跳过——开发期前端走 Vite dev server，不经后端静态服务。
 _FRONTEND_ASSETS = _FRONTEND_DIST.parent / "assets"
@@ -1069,7 +1111,11 @@ _FRONTEND_ASSETS = _FRONTEND_DIST.parent / "assets"
 # 旧版 Python 的 mimetypes 未必认得这个扩展名。
 mimetypes.add_type("text/javascript", ".mjs")
 if _FRONTEND_ASSETS.is_dir():
-    app.mount("/assets", StaticFiles(directory=str(_FRONTEND_ASSETS)), name="assets")
+    app.mount(
+        "/assets",
+        _FrontendAssetsStaticFiles(directory=str(_FRONTEND_ASSETS)),
+        name="assets",
+    )
 
 
 def _worker_mode(app: FastAPI) -> bool:
@@ -1360,12 +1406,16 @@ def _read_frontend(path_str: str, mtime: float) -> str:
 
 
 @app.get("/", response_class=HTMLResponse)
-async def index() -> str:
+async def index() -> HTMLResponse:
     for path in (_FRONTEND_DIST, _FRONTEND_INDEX):
         if path.exists():
-            return _read_frontend(str(path), path.stat().st_mtime)
-    return (
-        "<h1>Science Research</h1><p>未找到前端页面（缺少 <code>frontend/index.html</code>）。</p>"
+            return HTMLResponse(
+                _read_frontend(str(path), path.stat().st_mtime),
+                headers={"Cache-Control": "no-cache"},
+            )
+    return HTMLResponse(
+        "<h1>Science Research</h1><p>未找到前端页面（缺少 <code>frontend/index.html</code>）。</p>",
+        headers={"Cache-Control": "no-cache"},
     )
 
 
@@ -1739,7 +1789,7 @@ async def create_run(
         task_template.key != "autoResearch" or req.strategy is not None or not req.workflow
     ):
         # 模板 + 策略是用户显式选择的任务：它们决定的工作流优先于 workflow 字段。
-        # 课题调研在未显式选策略时仍允许沿用请求里的自定义工作流。
+        # 课题调研在未显式选策略时仍沿用请求里点名的内置流程（旧 API 的直接调用方式）。
         update: dict[str, Any] = {"workflow": task_template.workflow_for(req.strategy)}
         if task_template.key != "autoResearch":
             update["clarified"] = True
@@ -1914,6 +1964,13 @@ async def create_run(
             # 契约与模板一起冻结进初始 checkpoint：恢复后的尝试、worker 与交付层
             # 读到的都是创建时的同一份任务理解，不会因模板表后续调整而漂移。
             scratch[CONTRACT_SCRATCH_KEY] = contract.model_dump(mode="json")
+            # 领域档案与工作流正交：题目显式落在高光谱 / 计算光学领域的调研与综述，
+            # 自动启用该学科的取证约定和固定表，不再要求用户另选一条专属流程。
+            from .domain_profile import DOMAIN_PROFILE_KEY, resolve_domain_profile
+
+            profile = resolve_domain_profile(task_template.key, req.query, effective_query)
+            if profile is not None:
+                scratch[DOMAIN_PROFILE_KEY] = profile
     if req.attachments:
         from .workbench.attachments import (
             ATTACHMENTS_SCRATCH_KEY,
@@ -1943,22 +2000,8 @@ async def create_run(
             scratch["project_owner_id"] = project.owner_id
     catalog = getattr(request.app.state, "catalog", None)
     if not execution.definition:
-        workflow_def = None
-        if catalog is not None:
-            try:
-                workflow_def = await catalog.get_workflow_def(workflow_name)
-            except Exception:
-                logger.exception("failed to snapshot custom workflow %s", workflow_name)
-        if workflow_def is not None and workflow_def.enabled:
-            execution.definition = {
-                "name": workflow_def.name,
-                "description": workflow_def.description,
-                "steps": workflow_def.steps,
-                "nodes": workflow_def.nodes,
-                "edges": workflow_def.edges,
-            }
-        else:
-            execution.definition = get_workflow(workflow_name).model_dump(mode="json")
+        # 工作流完全由「场景 × 取证策略」决定，只从内置注册表取；不再有用户自建的流程。
+        execution.definition = get_workflow(workflow_name).model_dump(mode="json")
         execution.workflow_name = str(execution.definition["name"])
     try:
         if project is not None and not _workflow_consumes_library(execution.definition):
@@ -2108,11 +2151,11 @@ async def resume_run(run_id: str, request: Request) -> CreateRunResponse:
 
 
 @app.get("/api/workflows", dependencies=[Depends(require_api_key)])
-async def list_workflows(request: Request) -> list[dict[str, str]]:
-    """可选的任务流程列表（供前端选择器）：内置预置 + 已启用的自定义工作流。"""
+async def list_workflows() -> list[dict[str, str]]:
+    """内置任务流程列表，供直接调用方查询；工作台入口按「场景 × 取证策略」选流程，不读这里。"""
     from .workflows import DEFAULT_WORKFLOW, PUBLIC_WORKFLOWS
 
-    out = [
+    return [
         {
             "name": wf.name,
             "description": wf.description,
@@ -2121,25 +2164,19 @@ async def list_workflows(request: Request) -> list[dict[str, str]]:
         }
         for wf in PUBLIC_WORKFLOWS.values()
     ]
-    try:  # 并入自定义工作流；catalog 不可用时优雅降级，仅返回内置
-        for wd in await request.app.state.catalog.list_workflow_defs():
-            if wd.enabled:
-                out.append(
-                    {
-                        "name": wd.name,
-                        "description": wd.description or wd.display_name,
-                        "default": "False",
-                        "custom": "True",
-                    }
-                )
-    except Exception:
-        logger.exception("读取自定义工作流失败，仅返回内置流程")
-    return out
 
 
-# 可编排进自定义工作流的内置角色（排除 coordinator/aggregator——它们是 compose/fanout 专用原语）。
-# label/description 供构建器角色选择器展示——裸英文标识符对不熟悉本系统术语的用户过于晦涩。
+# 角色广场里可定制的内置角色（排除 coordinator/aggregator——它们是 compose/fanout 专用原语）。
+# label/description 供角色广场展示——裸英文标识符对不熟悉本系统术语的用户过于晦涩。
 # 声明顺序即管线执行序（规划→研究→反思→综合→评审），角色列表按此展示而非字母序。
+# 内置可组合角色名 → 其 behavior（工作台写作者角色名与 behavior 同名）
+_BUILTIN_BEHAVIOR = {
+    "planner": "plan",
+    "researcher": "research",
+    "reflector": "reflect",
+    "synthesizer": "synthesize",
+    "critic": "critique",
+}
 _COMPOSABLE_BUILTINS: dict[str, tuple[str, str]] = {
     "planner": (
         "规划师",
@@ -2166,7 +2203,7 @@ _COMPOSABLE_BUILTINS: dict[str, tuple[str, str]] = {
 
 @app.get("/api/roles", dependencies=[Depends(require_api_key)])
 async def list_roles(request: Request) -> list[dict[str, object]]:
-    """可编排角色（供构建器角色选择器）：内置可组合角色 + 已启用自定义卡片。"""
+    """角色广场的角色列表：内置角色 + 已启用的角色卡。"""
     from .catalog.runtime import terminal_roles_for_cards
     from .registry import available
     from .workbench.roles import CARD_WRITER_BEHAVIORS
@@ -2178,6 +2215,7 @@ async def list_roles(request: Request) -> list[dict[str, object]]:
         "peer_reviewer": ("论文审稿", "保留审稿结构、评分与依据核对流程。"),
         "slide_writer": ("汇报幻灯片", "保留幻灯片结构、内容核验与生成流程。"),
         "mindmap_writer": ("研究思维导图", "保留节点关系、引用与导图生成流程。"),
+        "data_analyst": ("数据分析写作", "保留确定性统计计算与图表生成，配置统计解读要求。"),
     }
     metadata = {**_COMPOSABLE_BUILTINS, **specialized}
     builtin = {n for n in available() if n in metadata}
@@ -2197,12 +2235,16 @@ async def list_roles(request: Request) -> list[dict[str, object]]:
         cards = [card for card in await request.app.state.catalog.list_agents() if card.enabled]
         terminal_roles = terminal_roles_for_cards(cards)
         for card in cards:
+            # 同名卡片只调提示词或模型时仍是内置角色；改了 behavior 就是另一个角色
+            is_builtin = card.name in builtin and card.behavior == _BUILTIN_BEHAVIOR.get(
+                card.name, card.name
+            )
             roles[card.name] = {
                 "name": card.name,
-                "label": card.display_name or card.name,
-                "description": card.description,
-                "icon": card.icon,
-                "builtin": False,
+                "label": card.display_name or (metadata[card.name][0] if is_builtin else card.name),
+                "description": card.description or (metadata[card.name][1] if is_builtin else ""),
+                "icon": roles[card.name]["icon"] if is_builtin else card.icon,
+                "builtin": is_builtin,
                 "produces_report": card.name in terminal_roles,
             }
     except Exception:
@@ -2531,8 +2573,10 @@ async def _enrich_run_detail(repo: ResearchRepository, detail: RunDetail) -> Run
 
 
 async def _load_report_document(
-    request: Request, run_id: str, *, include_hsi_tables: bool
+    request: Request, run_id: str, *, include_hsi_tables: bool | None
 ) -> ReportDocument:
+    # ``include_hsi_tables`` 为 None 表示调用方没有带这个查询参数：由 ReportService 按
+    # 任务冻结的领域档案决定是否附高光谱固定表。显式的 true / false 原样下传。
     service = ReportService(
         request.app.state.repo, assembler=assemble_document, event_limit=_DOCUMENT_EVENT_LIMIT
     )
@@ -2592,7 +2636,7 @@ async def get_run_document(
     run_id: str,
     request: Request,
     response: Response,
-    include_hsi_tables: bool = Query(default=False),
+    include_hsi_tables: bool | None = Query(default=None),
 ) -> ReportDocument:
     """结构化报告文档：证据装置随报告一起交付，不再只存在于前端的即时 join。
 
@@ -2653,7 +2697,7 @@ async def _queued_document_render(
 async def get_run_document_markdown(
     run_id: str,
     request: Request,
-    include_hsi_tables: bool = Query(default=False),
+    include_hsi_tables: bool | None = Query(default=None),
 ) -> PlainTextResponse:
     """Download the report as Markdown, with the evidence apparatus included.
 
@@ -2684,7 +2728,7 @@ async def get_run_document_csv(
     run_id: str,
     request: Request,
     table_id: str | None = Query(default=None, min_length=1, max_length=128),
-    include_hsi_tables: bool = Query(default=False),
+    include_hsi_tables: bool | None = Query(default=None),
 ) -> PlainTextResponse:
     """Download one structured report table as UTF-8 CSV.
 
@@ -2716,7 +2760,7 @@ async def get_run_document_xlsx(
     run_id: str,
     request: Request,
     table_id: str | None = Query(default=None, min_length=1, max_length=128),
-    include_hsi_tables: bool = Query(default=False),
+    include_hsi_tables: bool | None = Query(default=None),
 ) -> Response:
     """Download one structured report table as an XLSX workbook.
 
@@ -2748,7 +2792,7 @@ async def get_run_document_xlsx(
 async def get_run_document_pdf(
     run_id: str,
     request: Request,
-    include_hsi_tables: bool = Query(default=False),
+    include_hsi_tables: bool | None = Query(default=None),
 ) -> Response:
     """Download a server-rendered PDF when the optional PDF extra is installed."""
     document = await _load_report_document(request, run_id, include_hsi_tables=include_hsi_tables)
@@ -2772,7 +2816,7 @@ async def get_run_document_latex(
     request: Request,
     profile: str = Query(default="academic", pattern="^(academic|technical|executive|appendix)$"),
     template: str = Query(default="ctexart", pattern="^(ctexart|ctexrep|ieeetran|acmart)$"),
-    include_hsi_tables: bool = Query(default=False),
+    include_hsi_tables: bool | None = Query(default=None),
 ) -> PlainTextResponse:
     """Download the reproducible LaTeX source for an academic-style report."""
     document = await _load_report_document(request, run_id, include_hsi_tables=include_hsi_tables)
@@ -2791,7 +2835,7 @@ async def get_run_document_latex(
 async def get_run_document_bib(
     run_id: str,
     request: Request,
-    include_hsi_tables: bool = Query(default=False),
+    include_hsi_tables: bool | None = Query(default=None),
 ) -> PlainTextResponse:
     """Download the same run's references as a deterministic BibTeX file."""
     document = await _load_report_document(request, run_id, include_hsi_tables=include_hsi_tables)
@@ -2812,7 +2856,7 @@ async def get_run_document_bundle(
     request: Request,
     profile: str = Query(default="academic", pattern="^(academic|technical|executive|appendix)$"),
     template: str = Query(default="ctexart", pattern="^(ctexart|ctexrep|ieeetran|acmart)$"),
-    include_hsi_tables: bool = Query(default=False),
+    include_hsi_tables: bool | None = Query(default=None),
 ) -> Response:
     """Download the complete non-secret reproducibility bundle for a run."""
     document = await _load_report_document(request, run_id, include_hsi_tables=include_hsi_tables)
@@ -2843,7 +2887,7 @@ async def get_run_document_paper_pdf(
     request: Request,
     profile: str = Query(default="academic", pattern="^(academic|technical|executive|appendix)$"),
     template: str = Query(default="ctexart", pattern="^(ctexart|ctexrep|ieeetran|acmart)$"),
-    include_hsi_tables: bool = Query(default=False),
+    include_hsi_tables: bool | None = Query(default=None),
 ) -> Response:
     """Compile a paper-style PDF from the fixed XeLaTeX template."""
     document = await _load_report_document(request, run_id, include_hsi_tables=include_hsi_tables)
@@ -2984,8 +3028,8 @@ async def spa_fallback(full_path: str) -> Response:
         ".json",
     }:
         if candidate.is_file():
-            return FileResponse(candidate)
+            return FileResponse(candidate, headers={"Cache-Control": "public, max-age=3600"})
         raise HTTPException(404, "asset not found")
     if candidate.suffix and not full_path.startswith("runs/"):
         raise HTTPException(404, "asset not found")
-    return HTMLResponse(await index())
+    return await index()

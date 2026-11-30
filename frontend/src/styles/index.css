@@ -1,7 +1,9 @@
 /* ============================================================================
-   ATELIER OPTIQUE · 样式唯一主入口（零重复覆盖层）
-   加载顺序：自托管字体 → 设计令牌 → 基础重置 → 4 层 Z 轴表面 → 原语组件 → 全局外壳 → 各视图专章 → 打印专版
+   ATELIER OPTIQUE · 样式唯一主入口（零重复覆盖层 · CSS @layer 级联架构）
+   级联层序：base → surfaces → primitives → shell → views（按路由按需加载） → print（按需加载）
    ========================================================================== */
+
+@layer base, surfaces, primitives, shell, views, print;
 
 @import './fonts.css';
 @import './tokens.css';
@@ -9,10 +11,3 @@
 @import './surfaces.css';
 @import './primitives.css';
 @import './shell.css';
-@import './views/welcome.css';
-@import './views/composer.css';
-@import './views/run-stage.css';
-@import './views/dialogue.css';
-@import './views/archive.css';
-@import './views/studio.css';
-@import './print.css';

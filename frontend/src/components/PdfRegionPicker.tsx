@@ -72,6 +72,7 @@ export default function PdfRegionPicker({
         cMapUrl: `${ASSET_BASE}cmaps/`,
         cMapPacked: true,
         standardFontDataUrl: `${ASSET_BASE}standard_fonts/`,
+        useWasm: false,
       })
       loadingRef.current = loading
       const pdf = await loading.promise
@@ -129,17 +130,36 @@ export default function PdfRegionPicker({
       const scale = Math.min(2, width / selected.getViewport({ scale: 1 }).width)
       const viewport = selected.getViewport({ scale })
       const canvas = canvasRef.current
-      const ratio = Math.min(window.devicePixelRatio || 1, 2)
-      canvas.width = Math.ceil(viewport.width * ratio)
-      canvas.height = Math.ceil(viewport.height * ratio)
+      const ratio = Math.min(
+        window.devicePixelRatio || 1,
+        2,
+        Math.sqrt(4_000_000 / Math.max(1, viewport.width * viewport.height)),
+        8192 / Math.max(1, viewport.width, viewport.height),
+      )
       setSize({ width: viewport.width, height: viewport.height })
+      const bitmap = window.document.createElement('canvas')
+      bitmap.width = Math.max(1, Math.ceil(viewport.width * ratio))
+      bitmap.height = Math.max(1, Math.ceil(viewport.height * ratio))
+      const bitmapContext = bitmap.getContext('2d')
+      if (!bitmapContext) throw new Error('浏览器无法创建 PDF 画布')
       task = selected.render({
-        canvas,
-        canvasContext: canvas.getContext('2d')!,
+        canvas: bitmap,
+        canvasContext: bitmapContext,
         viewport,
         transform: ratio === 1 ? undefined : [ratio, 0, 0, ratio, 0, 0],
       })
-      await task.promise
+      try {
+        await task.promise
+        if (cancelled || !canvasRef.current) return
+        canvas.width = bitmap.width
+        canvas.height = bitmap.height
+        const display = canvas.getContext('2d')
+        if (!display) throw new Error('浏览器无法显示 PDF 画布')
+        display.drawImage?.(bitmap, 0, 0)
+      } finally {
+        bitmap.width = 0
+        bitmap.height = 0
+      }
       const text = await selected.getTextContent()
       if (!cancelled)
         setContext(

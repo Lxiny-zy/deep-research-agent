@@ -10,6 +10,18 @@ async function setup(page: Page, request: APIRequestContext) {
     localStorage.setItem('dr_welcome_tour_seen', '1')
     sessionStorage.setItem('sr_intro_seen', '1')
   })
+  // 幻灯片改为从已完成任务的结果继续生成，不再是首页入口；PDF 图像区域选择只存在于
+  // 它保留下来的输入分支里。入口层级由服务端模板的 entry 字段决定，这里取真实的模板
+  // 列表、只把幻灯片的 entry 标回 primary，其余内容仍来自真实后端。
+  await page.route('**/api/templates', async (route) => {
+    const response = await route.fetch()
+    if (!response.ok()) return route.fulfill({ response })
+    const templates = (await response.json()) as { key: string; entry?: string }[]
+    await route.fulfill({
+      response,
+      json: templates.map((item) => (item.key === 'slides' ? { ...item, entry: 'primary' } : item)),
+    })
+  })
   await page.goto('/')
   await page.locator('.intro-enter').click()
   await page.getByLabel('访问密钥', { exact: true }).fill('synthetic-browser-alice-key')

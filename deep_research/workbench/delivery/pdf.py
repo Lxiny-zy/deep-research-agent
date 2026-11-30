@@ -38,6 +38,10 @@ class PdfRenderError(RuntimeError):
     pass
 
 
+class PdfTableLayoutError(PdfRenderError):
+    """表格放不进版心、单元格文字越界：内容没有问题，换一种版式就能排下。"""
+
+
 def _fitz():  # type: ignore[no-untyped-def]
     try:
         import pymupdf
@@ -94,18 +98,21 @@ def _tail_sentinel(markdown: str) -> str:
     for block in reversed(parse_blocks(markdown)):
         if block.kind not in {"paragraph", "list", "quote", "heading", "table"}:
             continue
-        inlines = block.inlines
+        # 片段取自单个列表项或单元格，不跨项拼接：PDF 里相邻的项之间有项目符号，
+        # 表格改为逐行列出时（见 render_pdf）相邻单元格之间还多了列名，跨项的片段找不到。
+        groups = [block.inlines]
         if block.kind == "list":
-            inlines = [inline for item in block.items for inline in item.inlines]
+            groups = [item.inlines for item in block.items]
         elif block.kind == "table":
-            inlines = [inline for row in block.rows for cell in row for inline in cell]
-        # Vector equations carry ActualText in separate PDF streams; their
-        # extraction order need not match their visual position in a sentence.
-        # Formula completeness is checked independently during vector placement.
-        prose = "".join(inline.text for inline in inlines if not inline.math)
-        text = re.sub(_IGNORED_TAIL, "", unicodedata.normalize("NFC", prose))
-        if len(text) >= 4:
-            return text[-6:]
+            groups = [cell for row in block.rows for cell in row]
+        for inlines in reversed(groups):
+            # Vector equations carry ActualText in separate PDF streams; their
+            # extraction order need not match their visual position in a sentence.
+            # Formula completeness is checked independently during vector placement.
+            prose = "".join(inline.text for inline in inlines if not inline.math)
+            text = re.sub(_IGNORED_TAIL, "", unicodedata.normalize("NFC", prose))
+            if len(text) >= 4:
+                return text[-6:]
     return ""
 
 
@@ -130,6 +137,29 @@ def _subset_fonts(document) -> None:  # type: ignore[no-untyped-def]
 
 
 def render_pdf(
+    markdown: str,
+    *,
+    title: str,
+    meta: str = "",
+    images: Mapping[str, bytes] | None = None,
+) -> bytes:
+    """排版 PDF；表格排不下时把表格改为逐行列出再排一次，不让一张表拦下整份 PDF。
+
+    线上有任务正文全部通过核验，只因一张表的单元格文字越界就没有 PDF、整个任务停在待复核。
+    逐行列出不删任何内容，原表格在阅读版与 Word 版中照常保留。
+    """
+    try:
+        return _render_pdf(markdown, title=title, meta=meta, images=images)
+    except PdfTableLayoutError:
+        from .markdown import stack_tables
+
+        stacked = stack_tables(markdown)
+        if stacked == markdown:
+            raise
+        return _render_pdf(stacked, title=title, meta=meta, images=images)
+
+
+def _render_pdf(
     markdown: str,
     *,
     title: str,
@@ -203,13 +233,13 @@ def render_pdf(
                 next_page()
                 story, fits_here, rect = fit(full, cursor)
             if not fits_here:
-                raise PdfRenderError("表格不能完整放入页面，未裁剪内容")
+                raise PdfTableLayoutError("表格不能完整放入页面，未裁剪内容")
             draw_cells(story)
             table_fragments.append((pages - 1, table.header, cursor, rect.y1))
             cursor = rect.y1
             return
         if not table.rows:
-            raise PdfRenderError("表格表头或表题超过一页可用高度，未裁剪内容")
+            raise PdfTableLayoutError("表格表头或表题超过一页可用高度，未裁剪内容")
         start = 0
         while start < len(table.rows):
             low, high, count = 1, len(table.rows) - start, 0
@@ -226,7 +256,9 @@ def render_pdf(
                 next_page()
                 continue
             if count == 0:
-                raise PdfRenderError("表格单行或表题超过一页可用高度，未裁剪内容；请拆分长单元格")
+                raise PdfTableLayoutError(
+                    "表格单行或表题超过一页可用高度，未裁剪内容；请拆分长单元格"
+                )
             # Do not leave a lone final row if both fragments can hold more.
             if len(table.rows) - start - count == 1 and count > 2:
                 count -= 1
@@ -234,7 +266,7 @@ def render_pdf(
                 table.html(table.rows[start : start + count], continued=start > 0), cursor
             )
             if not fits_here:
-                raise PdfRenderError("表格分页测量不一致，未交付截断表格")
+                raise PdfTableLayoutError("表格分页测量不一致，未交付截断表格")
             draw_cells(story)
             table_fragments.append((pages - 1, table.header, cursor, rect.y1))
             cursor = rect.y1
@@ -369,9 +401,14 @@ def _layout_parts(
             parts.extend(_layout_parts(prefix, page_height, page_width, heading_height))
             for index, list_html in enumerate(items):
                 html = (lead if index == 0 else "") + list_html
-                parts.append(LayoutPart(
-                    html, minimum_height=heading_height(html), keep_together=True,
-                ))
+                try:
+                    parts.append(LayoutPart(
+                        html, minimum_height=heading_height(html), keep_together=True,
+                    ))
+                except PdfRenderError:
+                    # 一个列表项连同嵌套子项比一页还高（含公式的长提纲）：整块放不下，
+                    # 改为跨页连续排版。此前这里以「图表标题超过一页可用高度」中止整份 PDF。
+                    parts.append(LayoutPart(html))
             offset = end
         parts.extend(_layout_parts(body[offset:], page_height, page_width, heading_height))
         return parts
@@ -508,12 +545,12 @@ def verify_pdf(
                         _header_text(plain_html(cell))
                         not in page_text
                     ):
-                        raise PdfRenderError("PDF 表格续页缺少完整表头")
+                        raise PdfTableLayoutError("PDF 表格续页缺少完整表头")
                 for word in page.get_text("words"):
                     if top <= (word[1] + word[3]) / 2 <= bottom and (
                         word[0] < 52 or word[2] > page.rect.width - 52
                     ):
-                        raise PdfRenderError("PDF 表格内容超出版心，未通过可读性检查")
+                        raise PdfTableLayoutError("PDF 表格内容超出版心，未通过可读性检查")
     if table_cells:
         with _fitz().open(stream=data, filetype="pdf") as document:
             words = {i: page.get_text("words") for i, page in enumerate(document)}
@@ -522,7 +559,9 @@ def verify_pdf(
                 for word in words[page_number]:
                     if y0 <= (word[1] + word[3]) / 2 <= y1 and x0 - 0.5 <= word[0] < x1:
                         if word[2] > x1 + 1:
-                            raise PdfRenderError("PDF 表格单元格文字越界，可能覆盖相邻列")
+                            raise PdfTableLayoutError(
+                                "PDF 表格单元格文字越界，可能覆盖相邻列"
+                            )
     if figure_widths:
         pymupdf = _fitz()
         with pymupdf.open(stream=data, filetype="pdf") as document:
@@ -675,4 +714,11 @@ def pdf_layout_advisories(data: bytes, *, glyph_sample: int = 240) -> list[str]:
     return advisories
 
 
-__all__ = ["PdfRenderError", "pdf_layout_advisories", "pdf_text", "render_pdf", "verify_pdf"]
+__all__ = [
+    "PdfRenderError",
+    "PdfTableLayoutError",
+    "pdf_layout_advisories",
+    "pdf_text",
+    "render_pdf",
+    "verify_pdf",
+]

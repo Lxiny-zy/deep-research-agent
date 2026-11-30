@@ -103,18 +103,15 @@ async def preflight_workflow(
     catalog: Any, settings: Settings, workflow_name: str
 ) -> ResourcePreflight:
     from ..orchestrator import workflow_catalog_roles
-    from ..workflow import Workflow
     from ..workflows import WORKFLOWS, get_workflow
     from .runtime import create_catalog_runtime_snapshot
 
     try:
-        if workflow_name in WORKFLOWS:
-            workflow = get_workflow(workflow_name)
-        else:
-            custom = await catalog.get_workflow_def(workflow_name)
-            if custom is None or not custom.enabled:
-                raise ValueError("工作流不存在或已停用")
-            workflow = Workflow.model_validate(custom.model_dump())
+        # 预检只面向内置流程；get_workflow 对未知名会静默回退到默认流程，
+        # 这里必须显式拒绝，否则拼错的名字会得到一份「deep 流程可用」的假结论。
+        if workflow_name not in WORKFLOWS:
+            raise ValueError("工作流不存在")
+        workflow = get_workflow(workflow_name)
         required = workflow_catalog_roles(workflow)
         snapshot = await create_catalog_runtime_snapshot(catalog, required, settings)
         return await inspect_snapshot(catalog, settings, snapshot, required, workflow=workflow_name)

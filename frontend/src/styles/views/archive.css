@@ -5,6 +5,7 @@
              --font-mono 严格限于真实哈希、ID 指纹与原始 URL。
    ========================================================================== */
 
+@layer views {
 .history-page,
 .library-page {
   background: transparent;
@@ -597,6 +598,8 @@
   line-height: 1.58;
   min-width: 0;
   overflow: hidden;
+  /* 整段是长链接的研究问题也能折进两行，而不是被横向截掉 */
+  overflow-wrap: anywhere;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
@@ -1738,4 +1741,5 @@
     animation: none !important;
     transition: none;
   }
+}
 }

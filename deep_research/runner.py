@@ -350,14 +350,16 @@ class CommandRunner:
             )
         )
         prefix = str(workspace)
-        command.extend(
-            argument.replace(prefix + os.sep, "/workspace/")
-            if prefix + os.sep in argument
-            else "/workspace"
-            if argument == prefix
-            else argument
-            for argument in argv
-        )
+
+        def sandboxed(argument: str) -> str:
+            if argument == prefix:
+                return "/workspace"
+            if argument.endswith("=" + prefix):
+                # ``-outdir=<workspace>``：输出就在工作区根目录
+                argument = argument[: -len(prefix)] + "/workspace"
+            return argument.replace(prefix + os.sep, "/workspace/")
+
+        command.extend(sandboxed(argument) for argument in argv)
         return tuple(command)
 
     def register(self, definition: OperationDefinition) -> None:

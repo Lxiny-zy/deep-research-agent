@@ -1,4 +1,5 @@
-import { useMemo } from 'react'
+import '../styles/print.css'
+import { memo, useMemo } from 'react'
 import Markdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { mathRemarkPlugins, mathRehypePlugins, normalizeMathMarkdown } from '../lib/scientificMath'
@@ -16,6 +17,8 @@ import { displayReportTitle } from '../lib/reportTitle'
 import { verificationText } from '../lib/verificationText'
 import { catalogForReport, citedDocuments, documentNumber } from '../lib/bibliography'
 import type { Finding, ReportDocument } from '../types'
+
+const REMARK_PLUGINS = [remarkGfm, ...mathRemarkPlugins, remarkCitations]
 
 // 可打印报告：屏幕上的应用 → 纸上的报告。
 //
@@ -184,7 +187,7 @@ function EvidenceCard({ finding }: { finding: Finding }) {
   )
 }
 
-export default function PrintableReport({
+function PrintableReport({
   markdown,
   query,
   runId,
@@ -235,6 +238,7 @@ export default function PrintableReport({
     () => catalog?.body ?? stripTrailingReferences(markdown),
     [markdown, catalog],
   )
+  const normalizedBody = useMemo(() => normalizeMathMarkdown(body), [body])
 
   const cited = useMemo(() => citedSources(targets), [targets])
 
@@ -308,11 +312,11 @@ export default function PrintableReport({
 
       <section className="print-body markdown-content">
         <Markdown
-          remarkPlugins={[remarkGfm, ...mathRemarkPlugins, remarkCitations]}
+          remarkPlugins={REMARK_PLUGINS}
           rehypePlugins={mathRehypePlugins}
           components={components}
         >
-          {normalizeMathMarkdown(body)}
+          {normalizedBody}
         </Markdown>
       </section>
 
@@ -375,3 +379,5 @@ export default function PrintableReport({
     </section>
   )
 }
+
+export default memo(PrintableReport)

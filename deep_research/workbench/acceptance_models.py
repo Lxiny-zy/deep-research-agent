@@ -60,7 +60,10 @@ class AcceptanceRequest(BaseModel):
     request_id: str = Field(min_length=8, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
     document_version: str = Field(pattern=r"^[0-9a-f]{64}$")
     delivery_version: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
-    include_hsi_tables: bool = False
+    # None 表示「未指定」：由任务冻结的领域档案决定验收所对的文档是否附高光谱固定表。
+    # 它只存在于请求入口——acceptance_store.resolved_request 会先把它换成确定的布尔值，
+    # 请求哈希与落盘记录里永远是 true / false，字段顺序也不能动（哈希按整份请求计算）。
+    include_hsi_tables: bool | None = None
     phase: Literal["initial", "recovery"] = "initial"
     first_attempt_status: Literal["unknown", "done", "needs_review", "error", "cancelled"] = (
         "unknown"

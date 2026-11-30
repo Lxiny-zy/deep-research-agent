@@ -1,3 +1,4 @@
+import '../styles/views/welcome.css'
 import { useEffect, useRef, useState } from 'react'
 import { AppIcon } from './AppIcon'
 import { OpticalMark } from './OpticalMark'
@@ -228,7 +229,7 @@ export default function WelcomePage({
 
       <footer className="intro-foot">
         <span className="intro-colophon">
-          有一分证据，说一分话 · 课题调研 · 文献综述 · 论文精读 · 同行评审 · 数据分析
+          有一分证据，说一分话 · 课题调研 · 文献综述 · 论文精读 · 同行评审
         </span>
         <span className="intro-coordinates" aria-hidden="true">
           {issueLabel()} · 典藏学术版

@@ -16,6 +16,8 @@ const mocks = vi.hoisted(() => ({
     truncated: false,
   })),
   getRun: vi.fn(),
+  getRunTemplate: vi.fn(),
+  getRunDocument: vi.fn(),
   listProjects: vi.fn(),
   listConversations: vi.fn(),
   getConversation: vi.fn(),
@@ -25,22 +27,33 @@ const mocks = vi.hoisted(() => ({
   cancelQaRequest: vi.fn(),
 }))
 vi.mock('../api/client', async () => ({ ...(await vi.importActual('../api/client')), ...mocks }))
-vi.mock('../components/PdfViewer', () => ({
-  default: (props: {
+vi.mock('../components/PdfViewer', async () => {
+  const { useEffect } = await import('react')
+  return { default: function MockPdf(props: {
     documentId: string
     highlight?: { quote: string; preferredPage?: number | null; token: number } | null
-  }) => (
-    <div
+    onTranslationLocation?: (loc: { page: number; total: number; sourceSha256: string }) => void
+  }) {
+    const { onTranslationLocation, documentId } = props
+    useEffect(() => { onTranslationLocation?.({ page: 2, total: 4, sourceSha256: 'b'.repeat(64) }) }, [onTranslationLocation, documentId])
+    return <div
       data-testid="pdf"
       data-doc={props.documentId}
       data-quote={props.highlight?.quote ?? ''}
       data-preferred-page={props.highlight?.preferredPage ?? ''}
       data-token={props.highlight?.token}
     />
-  ),
-}))
+  } }
+})
 
 const ATT = 'a'.repeat(24)
+const pdfContext = { document_id: `att-${ATT}`, source_sha256: 'b'.repeat(64), page: 2 }
+async function openHistory() {
+  fireEvent.click(await screen.findByRole('button', { name: '展开对话' }))
+}
+async function openOptions() {
+  fireEvent.click(await screen.findByRole('button', { name: '问答选项' }))
+}
 const documents: ReaderDocument[] = [
   { id: `att-${ATT}`, kind: 'attachment', title: 'mst.pdf', pdf: true, note: '' },
   {
@@ -117,6 +130,9 @@ beforeEach(() => {
     results: [],
     report: { markdown: '## 精读报告\n\n方法要点。', citations: [] },
   })
+  // 模板信息带领域档案；默认是没有档案的任务。结构化文档在本文件多数用例里不可用。
+  mocks.getRunTemplate.mockResolvedValue({ domain_profile: null })
+  mocks.getRunDocument.mockRejectedValue(new Error('document unavailable'))
   mocks.listProjects.mockResolvedValue([{ id: 'p1', name: '光谱重建' }])
   mocks.listConversations.mockResolvedValue([])
   mocks.createConversation.mockResolvedValue({ ...answered, messages: [], message_count: 0 })
@@ -146,6 +162,7 @@ describe('ReaderPage', () => {
       mocks.listConversations.mockResolvedValue([{ ...answered, messages: [] }])
       mocks.getConversation.mockResolvedValue({ ...answered, messages: [parent, child] })
       renderPage()
+      await openHistory()
       const parentView = await screen.findByRole('article', { name: '第 1 轮问答' })
       expect(
         within(parentView).queryByRole('button', { name: '继续未完成的回答' }),
@@ -176,6 +193,7 @@ describe('ReaderPage', () => {
       mocks.listConversations.mockResolvedValue([{ ...answered, messages: [] }])
       mocks.getConversation.mockResolvedValue({ ...answered, messages: [parent, child] })
       renderPage()
+      await openHistory()
       const parentView = await screen.findByRole('article', { name: '第 1 轮问答' })
       expect(parentView).toHaveTextContent('后续轮次尚未完成')
       expect(
@@ -205,6 +223,7 @@ describe('ReaderPage', () => {
     mocks.listConversations.mockResolvedValue([{ ...answered, messages: [] }])
     mocks.getConversation.mockResolvedValue({ ...answered, messages: [stopped] })
     renderPage()
+    await openHistory()
     const resume = await screen.findByRole('button', { name: '继续未完成的回答' })
     expect(mocks.askQuestion).not.toHaveBeenCalled()
     fireEvent.click(resume)
@@ -228,6 +247,7 @@ describe('ReaderPage', () => {
     mocks.listConversations.mockResolvedValue([{ ...answered, messages: [] }])
     mocks.getConversation.mockResolvedValue({ ...answered, messages: [parent] })
     renderPage()
+    await openHistory()
     fireEvent.click(await screen.findByRole('button', { name: '继续修订回答' }))
     await waitFor(() =>
       expect(mocks.askQuestion).toHaveBeenCalledWith(
@@ -392,6 +412,7 @@ describe('ReaderPage', () => {
     })
     renderPage()
     await screen.findByTestId('pdf')
+    await openOptions()
     const toggle = screen.getByRole('checkbox', { name: '严格核验（较慢）' })
     expect(toggle).not.toBeChecked()
     if (verified) fireEvent.click(toggle)
@@ -417,6 +438,7 @@ describe('ReaderPage', () => {
   it('does not recover an old repeated answer from a stale conversation cache', async () => {
     mocks.listConversations.mockResolvedValue([answered])
     renderPage()
+    await openHistory()
     await screen.findByRole('button', { name: '浏览引用 1 的来源记录' })
     const oldRepeat = { ...answered.messages[0], id: 'm2', position: 1, answer: '之前的回答' }
     const durable = { ...answered, message_count: 2, messages: [...answered.messages, oldRepeat] }
@@ -445,6 +467,7 @@ describe('ReaderPage', () => {
       mocks.getReader.mockResolvedValue({ ...reader, status, can_ask: true })
       renderPage()
       expect(await screen.findByTestId('pdf')).toHaveAttribute('data-doc', `att-${ATT}`)
+      await openOptions()
       const paper = screen.getByRole('checkbox', { name: '本论文' })
       expect(paper).toBeChecked()
       expect(paper).toBeDisabled()
@@ -460,7 +483,7 @@ describe('ReaderPage', () => {
         'c1',
         '用了什么数据集？',
         expect.any(AbortSignal),
-        { sources: [], answerMode: 'direct', projectId: undefined, requestId: expect.any(String) },
+        { sources: [], answerMode: 'direct', projectId: undefined, requestId: expect.any(String), readerContext: pdfContext },
         expect.any(Function),
         expect.any(Function),
       )
@@ -493,6 +516,7 @@ describe('ReaderPage', () => {
   it('requires a project before the library joins, then sends the chosen sources', async () => {
     renderPage()
     await screen.findByTestId('pdf')
+    await openOptions()
     fireEvent.click(screen.getByRole('checkbox', { name: '资料库' }))
     fireEvent.click(screen.getByRole('checkbox', { name: '联网检索' }))
     fireEvent.change(screen.getByLabelText('向这篇论文提问'), { target: { value: '和综述比呢？' } })
@@ -508,7 +532,7 @@ describe('ReaderPage', () => {
         'c1',
         '和综述比呢？',
         expect.any(AbortSignal),
-        { sources: ['library', 'web'], answerMode: 'direct', projectId: 'p1', requestId: expect.any(String) },
+        { sources: ['library', 'web'], answerMode: 'direct', projectId: 'p1', requestId: expect.any(String), readerContext: pdfContext },
         expect.any(Function),
         expect.any(Function),
       ),
@@ -518,6 +542,7 @@ describe('ReaderPage', () => {
   it('locates inline paper citations and opens external citations without a source list', async () => {
     mocks.listConversations.mockResolvedValue([answered])
     renderPage()
+    await openHistory()
     const locate = await screen.findByRole('button', { name: '浏览引用 1 的来源记录' })
     expect(screen.queryByRole('list', { name: '本论文引用' })).not.toBeInTheDocument()
     expect(screen.getByRole('link', { name: '查看引用 2：A survey' })).toHaveAttribute(
@@ -537,6 +562,7 @@ describe('ReaderPage', () => {
   it('retries the same citation even when the clock has not advanced', async () => {
     mocks.listConversations.mockResolvedValue([answered])
     renderPage()
+    await openHistory()
     const locate = await screen.findByRole('button', { name: '浏览引用 1 的来源记录' })
     const clock = vi.spyOn(Date, 'now').mockReturnValue(12345)
     try {
@@ -562,6 +588,32 @@ describe('ReaderPage', () => {
     )
     fireEvent.click(screen.getByRole('tab', { name: /精读报告/ }))
     expect(await screen.findByRole('heading', { name: '精读报告' })).toBeInTheDocument()
+  })
+
+  it('requests the report document with HSI tables when the run carries the hsi profile', async () => {
+    mocks.getRunTemplate.mockResolvedValue({ domain_profile: 'hsi' })
+    renderPage()
+    await waitFor(() =>
+      expect(mocks.getRunDocument).toHaveBeenCalledWith(
+        'r1',
+        expect.objectContaining({ includeHsiTables: true }),
+      ),
+    )
+    // 档案有结论之前不取文档：不会先按「不附表」取到另一个版本。
+    expect(mocks.getRunDocument).not.toHaveBeenCalledWith(
+      'r1',
+      expect.objectContaining({ includeHsiTables: false }),
+    )
+  })
+
+  it('keeps requesting the plain report document for runs without a domain profile', async () => {
+    renderPage()
+    await waitFor(() =>
+      expect(mocks.getRunDocument).toHaveBeenCalledWith(
+        'r1',
+        expect.objectContaining({ includeHsiTables: false }),
+      ),
+    )
   })
 })
 

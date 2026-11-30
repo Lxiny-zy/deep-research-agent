@@ -31,6 +31,46 @@ export function NotFoundPage() {
   )
 }
 
+/**
+ * 发布新版本后，旧页面里尚未下载的分包已从服务器下线，按需加载会失败。
+ * 这不是渲染故障：告诉用户重新载入即可，而不是笼统地报「运行期中断」。
+ */
+function isStaleChunkError(error: unknown) {
+  const message = error instanceof Error ? error.message : typeof error === 'string' ? error : ''
+  return /Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module|Unable to preload CSS/i.test(
+    message,
+  )
+}
+
+function StaleVersionPage() {
+  return (
+    <main className="route-state-page">
+      <section className="route-state atelier-sheet has-crop-marks" role="alert">
+        <span className="route-state-emblem" aria-hidden="true">
+          <OpticalMark size={36} variant="glyph" />
+        </span>
+        <span className="route-state-rubric" aria-hidden="true">
+          § 版本更替 · 旧卷已换新编
+        </span>
+        <h1>工作台已更新</h1>
+        <p>
+          当前页面仍是更新前的版本，所需文件已被新版本替换。重新加载即可进入最新版本；已提交的科研任务不受影响。
+        </p>
+        <div className="route-state-actions">
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => window.location.reload()}
+          >
+            <AppIcon name="refresh" size={15} aria-hidden="true" />
+            重新加载
+          </button>
+        </div>
+      </section>
+    </main>
+  )
+}
+
 export default function ErrorPage() {
   const error = useRouteError()
   if (isRouteErrorResponse(error) && error.status === 404) {
@@ -40,6 +80,7 @@ export default function ErrorPage() {
       </main>
     )
   }
+  if (isStaleChunkError(error)) return <StaleVersionPage />
   const statusCode = isRouteErrorResponse(error) ? String(error.status) : '500'
   return (
     <main className="route-state-page">

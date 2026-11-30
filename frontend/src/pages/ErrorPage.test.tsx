@@ -36,6 +36,18 @@ describe('ErrorPage', () => {
     expect(alert).not.toHaveTextContent('boom')
     spy.mockRestore()
   })
+
+  it('explains a stale release when a page chunk can no longer be fetched', async () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    renderWithRouteError(
+      new TypeError('Failed to fetch dynamically imported module: /assets/RunPage-old.js'),
+    )
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('工作台已更新')
+    expect(alert).not.toHaveTextContent('RunPage-old')
+    expect(screen.getByRole('button', { name: /重新加载/ })).toBeInTheDocument()
+    spy.mockRestore()
+  })
 })
 
 describe('NotFoundPage', () => {

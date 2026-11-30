@@ -12,7 +12,7 @@ import io
 import math
 import re
 from collections.abc import Iterator
-from typing import Any
+from typing import Any, cast
 
 from lxml import etree
 from pptx import Presentation
@@ -22,7 +22,7 @@ from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 from pptx.util import Emu, Pt
 
 from ..slide_content import meaningful_notes
-from .markdown import _inlines, _parser
+from .markdown import _inlines, _parser, xml_safe, xml_text
 from .math import MathRenderError, math_asset, office_math
 
 _W, _H = Emu(12192000), Emu(6858000)  # 16:9
@@ -268,6 +268,42 @@ def _split_bullet(
     return pieces
 
 
+def slide_text_fits(
+    text: str, *, width: int = _CHARS_PER_LINE * 2, reference: bool = False
+) -> bool:
+    """这段文字能否按演示文稿的版面规则排出：公式不超过行宽，且能转换为 Office Math。
+
+    与 ``render_pptx`` / ``fit_report`` 走同一套估算与转换；交付前据此决定公式规整是否采用。
+    """
+    if not text:
+        return True
+    try:
+        for piece in _split_bullet(text, columns=width, reference=reference):
+            _estimated_lines(piece, width=width, reference=reference)
+        tokens = _parser().parseInline(text)
+        for item in _inlines(tokens[0] if tokens else None):
+            if item.math:
+                office_math(item.text, item.display)
+    except Exception:  # noqa: BLE001 - 排不出的写法由调用方退回原文或按原文字符显示
+        return False
+    return True
+
+
+def literal_math(text: str) -> str:
+    """把文字里的公式改成行内代码（按原文字符显示）；公式以外的文字一个不改。"""
+    spans = _math_spans(text)
+    parts: list[str] = []
+    last = 0
+    for start in sorted(spans):
+        end, tex, _ = spans[start]
+        fence = "``" if "`" in tex else "`"
+        pad = " " if fence == "``" else ""
+        parts += [text[last:start], f"{fence}{pad}{tex.strip()}{pad}{fence}"]
+        last = end
+    parts.append(text[last:])
+    return "".join(parts)
+
+
 def reference_pages(references: list[str]) -> list[list[str]]:
     """Fit full citations at readable size; long entries continue without clipping."""
     pages: list[list[str]] = []
@@ -358,7 +394,9 @@ def render_pptx(
     citations: list[str] | None = None,
     images: dict[str, bytes] | None = None,
 ) -> bytes:
-    deck = paginate_deck(deck)
+    # XML 不允许的控制字符会让整份文件写不出来；只去掉这些字符，其余文字不变
+    deck = paginate_deck(cast(dict[str, Any], xml_safe(deck)))
+    citations = [xml_text(str(item)) for item in citations or []]
     presentation = Presentation()
     presentation.slide_width, presentation.slide_height = _W, _H
     blank = presentation.slide_layouts[5]  # "Title Only": real title placeholder
@@ -415,9 +453,11 @@ def render_pptx(
             paragraph = frame.paragraphs[0] if index == 0 else frame.add_paragraph()
             _paragraph(paragraph, f"•  {bullet}", size=_BULLET_PT)
             paragraph.space_after = Pt(10)
+        scope_notes: list[str] = []
         if visual:
-            from .pptx_visuals import draw_visual
+            from .pptx_visuals import draw_visual, fit_caption
 
+            visual, scope_notes = fit_caption(visual)
             draw_visual(
                 slide, visual, images or {}, top=2750000 if spec.get("bullets") else 1400000
             )
@@ -431,7 +471,11 @@ def render_pptx(
         _text(page.text_frame, str(number), size=11, color=_MUTED)
         page.text_frame.paragraphs[0].alignment = PP_ALIGN.RIGHT
         note = str(spec.get("notes", ""))
-        slide.notes_slide.notes_text_frame.text = note if meaningful_notes(note) else ""
+        note = note if meaningful_notes(note) else ""
+        if scope_notes:
+            # 页面上排不下的图表口径说明完整写进备注，不截断
+            note = "\n".join(filter(None, [note.rstrip(), "图表口径说明：", *scope_notes]))
+        slide.notes_slide.notes_text_frame.text = note
 
     for page_index, references in enumerate(reference_pages(citations or [])):
         refs = presentation.slides.add_slide(blank)
@@ -466,4 +510,4 @@ def pptx_stats(data: bytes) -> dict[str, int]:
     return {"slides": len(presentation.slides), "with_notes": notes}
 
 
-__all__ = ["fit_report", "pptx_stats", "render_pptx"]
+__all__ = ["fit_report", "literal_math", "pptx_stats", "render_pptx", "slide_text_fits"]

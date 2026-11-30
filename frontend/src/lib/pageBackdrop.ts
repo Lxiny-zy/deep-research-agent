@@ -2,21 +2,28 @@ import { useEffect } from 'react'
 
 /**
  * 全站底面：一层光学游标微刻度与纸张肌理，指针所到之处像阅读灯一样把底台照亮（见 surfaces.css）。
- * 这里只负责把指针位置写进 --lamp-x / --lamp-y；每帧至多写一次。
+ * 使用独立合成层元素 `.backdrop-lamp` 仅更新 transform 与 opacity，避免触碰根元素 CSS 变量引发整树重算。
  * 触屏与「减少动态效果」下不跟随指针，只保留静态点阵。
  */
 export function usePageBackdrop() {
   useEffect(() => {
-    const root = document.documentElement
     const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
+    if (reduced) return
+
+    const lamp = document.createElement('div')
+    lamp.className = 'backdrop-lamp'
+    lamp.setAttribute('aria-hidden', 'true')
+    document.body.appendChild(lamp)
+
+    const root = document.documentElement
     let frame = 0
     let x = 0
     let y = 0
+
     const apply = () => {
       frame = 0
-      root.style.setProperty('--lamp-x', `${x}px`)
-      root.style.setProperty('--lamp-y', `${y}px`)
-      root.dataset.lamp = 'on'
+      lamp.style.transform = `translate3d(${x - 340}px, ${y - 340}px, 0)`
+      lamp.style.opacity = '1'
     }
     const onMove = (event: PointerEvent) => {
       if (event.pointerType === 'touch') return
@@ -25,19 +32,21 @@ export function usePageBackdrop() {
       if (!frame) frame = requestAnimationFrame(apply)
     }
     const onLeave = () => {
-      delete root.dataset.lamp
+      if (frame) {
+        cancelAnimationFrame(frame)
+        frame = 0
+      }
+      lamp.style.opacity = '0'
     }
-    if (!reduced) {
-      window.addEventListener('pointermove', onMove, { passive: true })
-      root.addEventListener('pointerleave', onLeave)
-    }
+
+    window.addEventListener('pointermove', onMove, { passive: true })
+    root.addEventListener('pointerleave', onLeave)
+
     return () => {
       cancelAnimationFrame(frame)
       window.removeEventListener('pointermove', onMove)
       root.removeEventListener('pointerleave', onLeave)
-      delete root.dataset.lamp
-      root.style.removeProperty('--lamp-x')
-      root.style.removeProperty('--lamp-y')
+      lamp.remove()
     }
   }, [])
 }

@@ -9,6 +9,7 @@ export const BEHAVIOR_LABELS: Record<Behavior, string> = {
   critique: '评审',
   research_writer: '课题调研写作', survey_writer: '文献综述写作', paper_reader: '论文精读',
   peer_reviewer: '论文审稿', slide_writer: '汇报幻灯片', mindmap_writer: '研究思维导图',
+  data_analyst: '数据分析写作',
 }
 
 export const BEHAVIOR_HINTS: Record<Behavior, string> = {
@@ -23,12 +24,14 @@ export const BEHAVIOR_HINTS: Record<Behavior, string> = {
   peer_reviewer: '保留论文审稿、评分和证据核验流程',
   slide_writer: '保留幻灯片结构、依据核验和生成流程',
   mindmap_writer: '保留导图结构、关系核验和生成流程',
+  data_analyst: '保留确定性统计计算与图表生成，配置统计解读要求',
 }
 
 export const BUILTIN_BEHAVIORS: Record<string, Behavior> = {
   planner: 'plan', researcher: 'research', reflector: 'reflect', synthesizer: 'synthesize', critic: 'critique',
   research_writer: 'research_writer', survey_writer: 'survey_writer', paper_reader: 'paper_reader',
   peer_reviewer: 'peer_reviewer', slide_writer: 'slide_writer', mindmap_writer: 'mindmap_writer',
+  data_analyst: 'data_analyst',
 }
 
 export function behaviorLabel(b: string): string {

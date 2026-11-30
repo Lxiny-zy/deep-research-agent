@@ -3,6 +3,7 @@
    废除 L 型传统后台骨架，全幅透出 CelestialCanvas 星轨，顶部居中悬浮玻璃胶囊岛
    ========================================================================== */
 
+@layer shell {
 html {
   scroll-padding-top: 84px;
 }
@@ -40,12 +41,7 @@ html {
 /* ---- Z3 顶部居中雕塑感悬浮灵动胶囊（Floating Celestial Capsule Dock） ---- */
 .celestial-dock {
   align-items: center;
-  background: var(--sidebar-bg);
-  backdrop-filter: blur(28px) saturate(1.5);
-  -webkit-backdrop-filter: blur(28px) saturate(1.5);
-  border: 1px solid var(--sidebar-border);
   border-radius: var(--radius-full);
-  box-shadow: var(--z3-shadow);
   color: var(--sidebar-text);
   display: flex;
   gap: 5px;
@@ -55,12 +51,26 @@ html {
   padding: 5px 8px;
   position: sticky;
   top: 14px;
+  width: fit-content;
+  z-index: var(--z-dock);
+}
+
+.celestial-dock::before {
+  background: var(--sidebar-bg);
+  backdrop-filter: blur(28px) saturate(1.5);
+  -webkit-backdrop-filter: blur(28px) saturate(1.5);
+  border: 1px solid var(--sidebar-border);
+  border-radius: inherit;
+  box-shadow: var(--z3-shadow);
+  content: '';
+  inset: 0;
+  pointer-events: none;
+  position: absolute;
   transition:
     box-shadow var(--duration) var(--ease),
     border-color var(--duration) var(--ease),
     background var(--duration) var(--ease);
-  width: fit-content;
-  z-index: 40;
+  z-index: -1;
 }
 
 /* 左侧品牌端帽 */
@@ -283,7 +293,7 @@ html {
   right: 0;
   top: calc(100% + 12px);
   width: min(312px, calc(100vw - 28px));
-  z-index: 60;
+  z-index: var(--z-popover);
 }
 
 .dock-recent-head {
@@ -494,7 +504,6 @@ html {
   min-width: 0;
   overflow-x: clip;
   position: relative;
-  z-index: 1;
 }
 
 .main-content {
@@ -504,12 +513,25 @@ html {
   padding: 20px clamp(16px, 4vw, 48px) 64px;
 }
 
+.main-content:has(.qa-layout, .reader-layout) {
+  padding-bottom: 16px;
+}
+
 .content-area {
-  animation: atelier-fade-in 200ms var(--ease);
+  animation: atelier-content-enter 200ms var(--ease);
   background: transparent;
   margin: 0 auto;
   max-width: var(--content-max);
   width: 100%;
+}
+
+@keyframes atelier-content-enter {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
 }
 
 .content-area.is-wide {
@@ -944,7 +966,7 @@ html {
       transform 200ms var(--ease-damped),
       visibility 200ms;
     visibility: hidden;
-    z-index: 50;
+    z-index: var(--z-drawer);
   }
 
   .app-shell.is-mobile-open .dock-drawer {
@@ -1003,11 +1025,15 @@ html {
     display: block;
     inset: 0;
     position: fixed;
-    z-index: 38;
+    z-index: var(--z-scrim);
   }
 
   .main-content {
     padding: 14px 16px 48px;
+  }
+
+  .main-content:has(.qa-layout, .reader-layout) {
+    padding-bottom: 12px;
   }
 }
 
@@ -1030,7 +1056,55 @@ html {
   }
 
   .celestial-dock,
+  .celestial-dock::before,
   .dock-drawer {
     transition: none;
   }
+}
+
+/* ---- 页面切换进度：仅在等待页面分包时出现，短于 120ms 的切换不显示 ---- */
+.route-progress {
+  height: 2px;
+  inset: 0 0 auto;
+  overflow: hidden;
+  pointer-events: none;
+  position: fixed;
+  z-index: var(--z-skip);
+  animation: route-progress-in var(--duration) var(--ease) 120ms both;
+}
+
+.route-progress-bar {
+  background: var(--primary);
+  display: block;
+  height: 100%;
+  transform-origin: left center;
+  animation: route-progress-advance 2.4s var(--ease-out) 120ms both;
+}
+
+@keyframes route-progress-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* 先快后慢地逼近终点但不触达：分包到达时整条随组件卸载，不伪造完成 */
+@keyframes route-progress-advance {
+  from {
+    transform: scaleX(0.08);
+  }
+  to {
+    transform: scaleX(0.86);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .route-progress-bar {
+    animation: none;
+    opacity: 0.7;
+    transform: none;
+  }
+}
 }

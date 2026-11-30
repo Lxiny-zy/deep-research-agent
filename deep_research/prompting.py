@@ -83,6 +83,101 @@ MEASUREMENT_SCOPE_RULES = (
 )
 
 
+_SOURCE_STATEMENT_RULE = (
+    "来源原文自己指出的局限、成立条件或性质（如原文写某类方法缺乏可解释性），"
+    "照原文转述并引用该来源，这不属于缺失判断。"
+)
+
+
+def absence_rule(open_evidence: bool) -> str:
+    """缺失类表述的统一写法：写作者、局部修订者与核验退回的改法共用这一条。
+
+    两类任务能通过核验的写法不同（见 ``fulltext_review.requires_fulltext``）。开放检索的
+    综合报告拿到的多是检索片段，无从逐篇回查全文，只能交代本次证据的范围；精读与评审
+    取得了论文全文，可以作全文范围内的缺失判断，由程序回查。此前写作者被要求写「现有证据
+    未给出」、局部修订者被禁止这样改、核验又要求写「全文文本中未见」，三处互相矛盾，
+    真实任务里同一句话因此反复被退回。
+    """
+    if open_evidence:
+        return (
+            "素材没有覆盖的内容，写成对本次证据范围的说明：「本次核验的证据未给出……」，"
+            "该分句自身不带引用编号、不点名某篇文献，接在同段带引用的事实之后，不单独成段；"
+            "或写成不含缺失判断的核查建议。"
+            "不写「论文未报告」「该工作缺少……」这类针对具体文献的缺失或缺陷判断。"
+            + _SOURCE_STATEMENT_RULE
+        )
+    return (
+        "判断某篇论文缺少某项内容时，写「本次取得的全文文本中未见……」并引用该论文；"
+        "系统会回查该论文全文，原文已有的内容不能写成缺失，没有取得完整全文的文献不作缺失判断。"
+        "落不到某篇已引用论文上的内容，写成不含缺失判断的核查建议，不写成论文缺陷。"
+        + _SOURCE_STATEMENT_RULE
+    )
+
+
+def absence_fix(open_evidence: bool) -> str:
+    """缺失类断言未通过核验时给修订者的改法（附在退回原因之后）。"""
+    if open_evidence:
+        return (
+            "改法：改成对本次证据范围的说明（「本次核验的证据未给出……」，该分句不带引用编号），"
+            "或删去该判断"
+        )
+    return "改法：删去该判断，或改成不含缺失判断的核查建议（如「建议核对……」）"
+
+
+# 归纳句的统一要求。真实任务里核验判不支持的段落集中在摘要、方法对比、开放问题与结论：
+# 数量性概括（「多数工作」）、把目标写成已实现、由一条素材反推另一面、重述事实时漏掉引用。
+SYNTHESIS_RULES = (
+    "归纳句与事实句同样逐句核验：「多数」「主要」「普遍」「已成为」这类概括只在素材原文有此表述时写，"
+    "否则列举已核验的具体工作并各自引用；原文写的是目标、设想或拟解决的问题，不写成已实现；"
+    "不由一条素材反推它没有说的另一面（原文说缺乏引导时性能下降，不等于引导充分时性能提升）；"
+    # 摘要按规范不带引用角标（scholarly.check_abstract），所以这里不要求摘要带引用
+    "在对比、结论等处重述前文事实时带上同样的引用；按要求不带引用的摘要只写正文里已有引用"
+    "支持的内容，不加入正文没有的背景判断。"
+)
+
+# 报告自己的分析句能否通过，取决于任务冻结的质量策略（``accept_analysis``，核验者据此决定是否
+# 追加 ``support.ANALYSIS_RULES``）。此前写作者无论策略如何都被邀请写分析句，而策略关闭时
+# （旧任务续写、用户在设置页关闭）核验者逐句要求原话，同一句话写了就被退回。
+REPORT_ANALYSIS_RULE = (
+    "报告自己的分析（对同段已引用事实的归纳、比较边界提醒或解释）写成报告的判断，紧跟它所依据的"
+    "带引用事实，不带来新的数值、方法名或实验结果，不写成某篇文献的结论。"
+)
+STRICT_ANALYSIS_RULE = (
+    "本次核验不单列报告自己的分析：归纳、比较边界提醒与解释也要由所引素材的原文直接表达，"
+    "素材原文没有的解释与推论不写。"
+)
+
+
+def synthesis_rules(accept_analysis: bool = True) -> str:
+    """归纳句规则 + 与核验口径一致的分析句写法。"""
+    return SYNTHESIS_RULES + (REPORT_ANALYSIS_RULE if accept_analysis else STRICT_ANALYSIS_RULE)
+
+
+def accepts_report_analysis(contract: object) -> bool:
+    """核验者是否接受报告自己的分析句；写作者与局部修订者按同一结论取写法。
+
+    与 ``ProseReviewer`` 构造 ``SupportReviewer`` 时的判定相同：任务冻结的质量策略里有
+    ``accept_analysis`` 且为真才接受；没有任务契约或旧策略没有这一项时按严格口径。
+    """
+    quality = getattr(contract, "quality", None)
+    return isinstance(quality, dict) and bool(quality.get("accept_analysis"))
+
+
+# 句子与所引素材逐字对得上，是写作者、局部修订者共同的硬规则，也是核验后程序逐句机械复核的
+# 口径（``support_alignment.alignment_issue``）：按引用角标与句号切分句子，带数字或专名的句子
+# 须有所选摘录原样出现其中的专名或数字，句中数字须出现在所引摘录里（显式算式除外）。
+# 线上未通过段落约三分之一是「核验判支持、程序认为摘录对不上」；写作与修订按同一口径动笔，
+# 比写后退回省一整轮核验。
+VERBATIM_RULE = (
+    "句中的数字、单位与专有名词（方法、数据集、指标、器件名）要能在该句所引那条素材的原文里"
+    "逐字找到（素材标明的对象名也算）；素材原文里没有的数字或专名不写。"
+    "一句话需要两条素材的事实时，拆成两句分别引用，不把不同素材的数字或名称并进一句只标一个角标；"
+    "保留原文专名的写法，不用同义词或自拟译名替换。"
+    "角标紧跟它所支持的分句：程序按角标与句号切分句子逐句比对，角标之后的分句若带数字或专名，"
+    "要自带角标。"
+)
+
+
 # Leaf model calls return content to the executor; they do not own its tools,
 # filesystem, checkpoints, budgets or delivery status. Keep their common factual
 # boundary separate from the full orchestration policy loaded below.
@@ -184,6 +279,10 @@ ROLE_CONTRACTS = {
         "输出 Markdown，参考来源由程序追加。"
     ),
     "critique": "评审给定报告，输出总体评价、问题和建议；不替代或重写原报告。",
+    "data_analyst": (
+        "统计由程序确定性计算；只解释统计台账中的数字，不计算、改写或编造数值。"
+        "角色指令只调整解读重点与表达，不移除统计核查、表格规格或图表生成流程。"
+    ),
 }
 
 
@@ -239,9 +338,17 @@ def role_prompt_parts(behavior: str, custom: str = "", mode: str = "append") -> 
 
 
 __all__ = [
+    "REPORT_ANALYSIS_RULE",
+    "STRICT_ANALYSIS_RULE",
+    "SYNTHESIS_RULES",
+    "VERBATIM_RULE",
+    "absence_fix",
+    "absence_rule",
+    "accepts_report_analysis",
     "compose_system_prompt",
     "load_global_rules",
     "leaf_system_prompt",
     "role_prompt_parts",
     "structured_system_prompt",
+    "synthesis_rules",
 ]

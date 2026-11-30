@@ -29,7 +29,7 @@ from ..persistence.repository import LeaseLostError
 from ..prompting import SCIENTIFIC_MARKDOWN
 from ..registry import register
 from .contract import TaskContract, contract_from_scratch
-from .templates import get_template
+from .templates import TaskTemplate, get_template
 from .writers import WORKBENCH_SCRATCH_KEY, WriterState, _skeleton
 
 ANALYSIS_SCRATCH_KEY = "analysis"
@@ -1095,11 +1095,21 @@ class DataAnalyst:
     """执行确定性统计分析，再让模型只解释算好的数字。"""
 
     name: str
+    template_key: str = "dataAnalysis"
+    system: str = ""
+    default_card_prompt = "解释确定性统计结果，区分统计事实、推断与局限。"
+
+    def _card_rules(self) -> str:
+        return f"\n\n【角色要求】\n{self.system}" if self.system else ""
+
+    def system_prompt(self, template: TaskTemplate, contract: TaskContract | None = None) -> str:
+        """台账约束的写作契约；角色卡片只追加解读要求，不替换数字纪律。"""
+        return _ANALYSIS_SYSTEM + "\n\n" + _skeleton(template) + self._card_rules()
 
     async def step(self, bb: Blackboard, ctx: RunContext) -> Blackboard:
         from ..blocking import run_blocking
 
-        template = get_template("dataAnalysis")
+        template = get_template(self.template_key)
         assert template is not None
         contract = contract_from_scratch(bb.scratch)
         question = contract.focus if contract is not None else bb.query
@@ -1120,7 +1130,7 @@ class DataAnalyst:
             bb,
             ctx,
             self.name,
-            _ANALYSIS_SYSTEM + _skeleton(template),
+            _ANALYSIS_SYSTEM + _skeleton(template) + self._card_rules(),
             inputs={
                 "csv": csv_text,
                 "question": question,
@@ -1175,9 +1185,7 @@ class DataAnalyst:
             data={"category": "analysis", "rows": result.rows, "tests": len(result.tests)},
         )
         system = ctx.content_prompt(
-            _ANALYSIS_SYSTEM
-            + "\n\n"
-            + _skeleton(template)
+            self.system_prompt(template, contract)
             + "\n\n你只负责解释下面【统计台账】里的数字，不得计算、改写或编造任何数字；"
             "引用数字时原样照抄台账写法。用中文写作。"
             "每条统计数值写明原始变量名；分组统计同时写明分组列与组名。"

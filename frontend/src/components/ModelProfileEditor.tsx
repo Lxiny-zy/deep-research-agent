@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import { useModelProbe } from '../hooks/useCatalog'
 import type { ModelProfile, ModelProfileInput } from '../types'
 import { AppIcon } from './AppIcon'
-import { useModalFocus } from '../hooks/useModalFocus'
+import { useFocusTrap } from '../hooks/useFocusTrap'
 
 interface Props {
   initial?: ModelProfile | null
@@ -16,7 +16,7 @@ interface Props {
 /** 模型档案新建/编辑表单。api_key 留空＝保持不变（脱敏表单不回写清空）。 */
 export default function ModelProfileEditor({ initial, onSubmit, onCancel, pending, error }: Props) {
   const dialogRef = useRef<HTMLDivElement>(null)
-  useModalFocus(dialogRef, onCancel)
+  useFocusTrap(dialogRef, onCancel)
   const editing = !!initial
   const [name, setName] = useState(initial?.name ?? '')
   const [baseUrl, setBaseUrl] = useState(initial?.base_url ?? '')

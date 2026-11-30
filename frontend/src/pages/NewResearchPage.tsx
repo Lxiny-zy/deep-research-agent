@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
+import '../styles/views/composer.css'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { AppIcon } from '../components/AppIcon'
 import ClarifyDialog from '../components/ClarifyDialog'
@@ -17,18 +18,16 @@ import type { StrategyKey, TierKey } from '../types'
 import { useConfig } from '../hooks/useConfig'
 import { useResearchDraft } from '../hooks/useResearchDraft'
 import { useProjects } from '../hooks/useLibrary'
-import { assessIntent, createRun, listWorkflows } from '../api/client'
+import { assessIntent, createRun } from '../api/client'
 import { advance, emptySlots, isSkip, type ClarifyState } from '../lib/clarification'
 import { clearThread, loadThread } from '../lib/conversation'
-import {
-  BUILTIN_TEMPLATE_META,
-  isDefaultWorkflow,
-  isUserFacingWorkflow,
-} from '../lib/workflowTemplates'
-import type { ConversationTurn, WorkflowInfo } from '../types'
+import { isPrimaryTemplate } from '../lib/templateEntry'
+import type { ConversationTurn } from '../types'
 import { PAGE_VOICE } from '../lib/pageVoice'
 import { useRunningHead } from '../lib/runningHead'
+import { prefetchPage } from '../lib/routeModules'
 
+const DEFAULT_TEMPLATE = 'autoResearch'
 const DEFAULT_QUERY = '快照式高光谱成像中，深度展开网络相比端到端网络的优势与局限是什么？'
 const SAMPLES = [
   'CASSI 系统中编码孔径失配对重建质量的影响有哪些量化研究？',
@@ -55,7 +54,7 @@ function ResearchComposer() {
   const [searchParams] = useSearchParams()
   const isFollowUp = searchParams.get('followup') === '1'
   const initialProjectId = isFollowUp ? searchParams.get('project') || '' : ''
-  const initialTemplate = searchParams.get('template') || 'autoResearch'
+  const initialTemplate = searchParams.get('template') || DEFAULT_TEMPLATE
   const [thread, setThread] = useState<ConversationTurn[]>(() => loadThread())
   const [draftContext] = useState(() =>
     isFollowUp
@@ -63,14 +62,25 @@ function ResearchComposer() {
       : '',
   )
   const draft = useResearchDraft(
-    isFollowUp || initialTemplate !== 'autoResearch' ? '' : DEFAULT_QUERY,
+    isFollowUp || initialTemplate !== DEFAULT_TEMPLATE ? '' : DEFAULT_QUERY,
     draftContext,
     initialProjectId,
   )
-  const { query, params, workflow, project_id: projectId } = draft
+  const { query, params, project_id: projectId } = draft
   const projects = useProjects()
   const templates = useTemplates()
-  const [templateKey, setTemplateKey] = useState(initialTemplate)
+  const [requestedTemplate, setTemplateKey] = useState(initialTemplate)
+  // 首页只能新建入口层级为 primary 的模板。链接参数指向别的模板（幻灯片、思维导图只能
+  // 从结果继续生成，数据分析已停用入口），或模板列表还没到时，一律落在默认模板上，不停留
+  // 在一个选择器里看不到的模板。层级由服务端数据决定，改回 primary 即恢复。
+  const primaryTemplates = useMemo(
+    () => (templates.data ?? []).filter(isPrimaryTemplate),
+    [templates.data],
+  )
+  const templateKey = primaryTemplates.some((item) => item.key === requestedTemplate)
+    ? requestedTemplate
+    : ((primaryTemplates.find((item) => item.key === DEFAULT_TEMPLATE) ?? primaryTemplates[0])
+        ?.key ?? DEFAULT_TEMPLATE)
 
   // 实时驱动全屏 CelestialCanvas 几何拓扑形变
   useEffect(() => {
@@ -80,17 +90,12 @@ function ResearchComposer() {
     }
   }, [templateKey])
 
-  const activeTemplate = templates.data?.find((item) => item.key === templateKey)
-  const isDataTask = activeTemplate
-    ? activeTemplate.input_kind === 'dataset'
-    : templateKey === 'dataAnalysis'
-  const isPaperTask = activeTemplate
-    ? activeTemplate.input_kind === 'paper'
-    : ['peerReview', 'paperRead'].includes(templateKey)
-  const templateSupportsLibrary = activeTemplate
-    ? activeTemplate.supports_library !== false
-    : !['peerReview', 'paperRead', 'dataAnalysis'].includes(templateKey)
-  const templateOwnsWorkflow = Boolean(activeTemplate && activeTemplate.key !== 'autoResearch')
+  // 模板列表未到时 templateKey 必为默认的课题调研：按主题输入、可用资料库处理。
+  const activeTemplate = primaryTemplates.find((item) => item.key === templateKey)
+  const isDataTask = activeTemplate?.input_kind === 'dataset'
+  const isPaperTask = activeTemplate?.input_kind === 'paper'
+  const templateSupportsLibrary = activeTemplate?.supports_library !== false
+  const templateOwnsWorkflow = Boolean(activeTemplate && activeTemplate.key !== DEFAULT_TEMPLATE)
   const strategies = activeTemplate?.strategies ?? []
   const [strategyChoice, setStrategyChoice] = useState<{
     template: string
@@ -103,11 +108,9 @@ function ResearchComposer() {
   const supportsLibrary = templateSupportsLibrary && strategy !== 'none'
   const effectiveProjectId = supportsLibrary ? projectId : ''
   const contract = useContractPreview(templateKey, query, templateOwnsWorkflow, strategy)
-  const customWorkflow =
-    !templateOwnsWorkflow && workflow && workflow !== 'deep' && workflow !== 'quick'
-      ? workflow
-      : null
-  const strategyWorkflow = strategies.find((item) => item.key === strategy)?.workflow
+  // 工作流完全由「模板 × 取证策略」决定；这里只把它交给运行前的配置检查。
+  const plannedWorkflow =
+    strategies.find((item) => item.key === strategy)?.workflow ?? activeTemplate?.workflow ?? ''
   const tiers = useTiers()
   const usage = useUsage()
   const [tierChoice, setTierChoice] = useState<{
@@ -128,9 +131,6 @@ function ResearchComposer() {
   const [demoData, setDemoData] = useState(false)
   const datasetSheet = chosenSheet(dataset)
   const attachments = useAttachments()
-  const draftRef = useRef(draft)
-  draftRef.current = draft
-  const [workflows, setWorkflows] = useState<WorkflowInfo[]>([])
   const [submitting, setSubmitting] = useState(false)
   const [phase, setPhase] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -140,10 +140,6 @@ function ResearchComposer() {
   const errorRef = useRef<HTMLDivElement>(null)
   const heroRef = useRef<HTMLElement>(null)
   useRunningHead(heroRef)
-
-  useEffect(() => {
-    if (customWorkflow) setDrawerOpen(true)
-  }, [customWorkflow])
 
   useEffect(() => {
     if (!drawerOpen) return
@@ -184,27 +180,6 @@ function ResearchComposer() {
     requestRef.current = new AbortController()
   }
 
-  useEffect(() => {
-    let stale = false
-    const preferred = searchParams.get('workflow')
-    listWorkflows()
-      .then((items) => {
-        if (stale) return
-        const visible = items.filter((item) => isUserFacingWorkflow(item) && item.name !== 'quick')
-        setWorkflows(visible)
-        const selected =
-          visible.find((item) => item.name === preferred) ??
-          visible.find((item) => item.name === draftRef.current.workflow) ??
-          visible.find(isDefaultWorkflow) ??
-          visible[0]
-        if (selected) draftRef.current.update({ workflow: selected.name }, false)
-      })
-      .catch(() => {})
-    return () => {
-      stale = true
-    }
-  }, [searchParams])
-
   function dropThread() {
     clearThread()
     setThread([])
@@ -226,9 +201,8 @@ function ResearchComposer() {
       {
         query: finalQuery,
         params: hasParams ? effectiveParams : null,
-        workflow: customWorkflow,
         template: activeTemplate ? activeTemplate.key : null,
-        strategy: customWorkflow ? null : strategy,
+        strategy,
         dataset: isDataTask && datasetSheet && dataset?.mode !== 'merge' ? datasetSheet.csv : null,
         dataset_merge:
           isDataTask && dataset?.mode === 'merge' ? (dataset.merge?.request ?? null) : null,
@@ -252,10 +226,10 @@ function ResearchComposer() {
       JSON.stringify({
         query,
         params: effectiveParams,
-        workflow,
         projectId: effectiveProjectId,
         thread,
         templateKey,
+        strategy,
         tier,
         dataset: dataset
           ? [
@@ -336,6 +310,8 @@ function ResearchComposer() {
     beginRequest()
     setSubmitting(true)
     setError(null)
+    // 确认研究范围与建任务期间并行下载任务页分包，建好后即可直接进入
+    prefetchPage('run')
     try {
       if (templateOwnsWorkflow) {
         await launch(value, true)
@@ -390,7 +366,6 @@ function ResearchComposer() {
     }
   }
 
-  const activeWorkflow = workflows.find((item) => item.name === workflow)
   const draftLabel = {
     idle: '',
     restored: '已恢复上次草稿',
@@ -400,7 +375,6 @@ function ResearchComposer() {
     cleared: '草稿已清除',
   }[draft.status]
 
-  const isResearch = !templateOwnsWorkflow
   const submitLabel = submitting
     ? '提交中…'
     : templateOwnsWorkflow && activeTemplate
@@ -416,6 +390,16 @@ function ResearchComposer() {
         : '支持拖拽 PDF、Word、CSV 等参考资料，与检索来源同权参与原文核验'
 
   const examples = templateOwnsWorkflow && activeTemplate ? activeTemplate.examples : SAMPLES
+
+  // 入口说明：领域档案只作用于按主题取证的任务；从结果继续生成的模板名称取自服务端。
+  const domainProfileNote = !isDataTask && !isPaperTask
+  const derivedTitles = (templates.data ?? [])
+    .filter((item) => item.entry === 'derived')
+    .map((item) => item.title)
+  const derivedNames =
+    derivedTitles.length > 1
+      ? `${derivedTitles.slice(0, -1).join('、')}与${derivedTitles[derivedTitles.length - 1]}`
+      : derivedTitles[0]
 
   return (
     <div className="home-page">
@@ -435,14 +419,14 @@ function ResearchComposer() {
 
       <fieldset className="composer-stage" disabled={busy}>
         <div className="research-composer-body">
-          {templates.data && templates.data.length > 1 && thread.length === 0 && (
+          {primaryTemplates.length > 1 && thread.length === 0 && (
             <TaskTemplatePicker
-              templates={templates.data}
+              templates={primaryTemplates}
               value={templateKey}
               disabled={busy}
               onChange={(key) => {
                 setTemplateKey(key)
-                if (query === DEFAULT_QUERY && key !== 'autoResearch')
+                if (query === DEFAULT_QUERY && key !== DEFAULT_TEMPLATE)
                   draft.update({ query: '' }, false)
               }}
             />
@@ -599,7 +583,7 @@ function ResearchComposer() {
 
             <div className="monolith-footer">
               <div className="monolith-controls">
-                {strategies.length > 0 && !customWorkflow && (
+                {strategies.length > 0 && (
                   <StrategySelector
                     strategies={strategies}
                     value={strategy ?? strategies[0].key}
@@ -655,36 +639,6 @@ function ResearchComposer() {
                     <span>高级调校</span>
                   </summary>
                   <div className="home-config" aria-label="研究配置">
-                    {isResearch && workflows.length > 0 && (
-                      <div className="home-disclosure">
-                        <label className="field-label" htmlFor="workflow">
-                          编排流程
-                          <span className="select-with-icon">
-                            <AppIcon name="workflow" size={15} aria-hidden="true" />
-                            <select
-                              id="workflow"
-                              className="input"
-                              value={workflow}
-                              onChange={(event) => draft.update({ workflow: event.target.value })}
-                            >
-                              {workflows.map((item) => (
-                                <option key={item.name} value={item.name}>
-                                  {item.name === 'deep'
-                                    ? '使用当前模板检索策略（默认）'
-                                    : `${BUILTIN_TEMPLATE_META[item.name]?.title || item.name}${isDefaultWorkflow(item) ? '（默认）' : ''}`}
-                                </option>
-                              ))}
-                            </select>
-                          </span>
-                          {activeWorkflow && (
-                            <span className="hint">
-                              {BUILTIN_TEMPLATE_META[activeWorkflow.name]?.description ??
-                                activeWorkflow.description}
-                            </span>
-                          )}
-                        </label>
-                      </div>
-                    )}
                     <SettingsPanel
                       value={params}
                       onChange={(next) => draft.update({ params: next })}
@@ -692,10 +646,7 @@ function ResearchComposer() {
                       autoExpand={drawerOpen}
                       singlePaperMode={isPaperTask}
                     />
-                    <ResourcePreflightPanel
-                      key={customWorkflow ?? strategyWorkflow ?? workflow}
-                      workflow={customWorkflow ?? strategyWorkflow ?? workflow}
-                    />
+                    <ResourcePreflightPanel key={plannedWorkflow} workflow={plannedWorkflow} />
                   </div>
                 </details>
               </div>
@@ -744,6 +695,16 @@ function ResearchComposer() {
                 </button>
               ))}
             </div>
+          )}
+
+          {thread.length === 0 && (domainProfileNote || derivedNames) && (
+            <p className="hint">
+              {domainProfileNote &&
+                '题目属于高光谱 / 计算光学成像时，课题调研与文献综述会自动按该学科口径取证，并在报告中附上由代码渲染的对照表。'}
+              {domainProfileNote && derivedNames && <br />}
+              {derivedNames &&
+                `${derivedNames}不单独新建：任务完成后，可在结果页的交付物区用本结果继续生成，不支持的任务会在那里说明原因。`}
+            </p>
           )}
 
           {templateOwnsWorkflow && activeTemplate && (

@@ -1,4 +1,6 @@
-import QaAnswerBody from './QaAnswerBody'
+import { useMemo } from 'react'
+import { splitStreamingMarkdownBlocks } from '../lib/streamingBlocks'
+import QaAnswerBody from './LazyQaAnswerBody'
 import { AppIcon } from './AppIcon'
 import type { QaActivity } from '../types'
 import QaActivityView from './QaActivityView'
@@ -18,6 +20,7 @@ export default function QaStreamingAnswer({
   const stage = [...activity]
     .reverse()
     .find((item) => item.type === 'status' || item.type === 'reset')
+  const blocks = useMemo(() => splitStreamingMarkdownBlocks(text), [text])
   return (
     <div className="qa-answer-row">
       <QaAvatar active />
@@ -37,7 +40,9 @@ export default function QaStreamingAnswer({
             className="markdown-body qa-answer-body live-markdown"
             data-testid="qa-streaming-answer"
           >
-            <QaAnswerBody text={text} streaming />
+            {blocks.map((block, index) => (
+              <QaAnswerBody key={index} text={block} streaming />
+            ))}
           </div>
         )}
       </div>

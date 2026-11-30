@@ -21,9 +21,25 @@ export const templateKeys = [
   'slides',
   'mindmap',
 ] as const
+/**
+ * 入口层级与服务端一致：四个核心场景可在首页直接新建；幻灯片、思维导图只能从已完成
+ * 任务的结果继续生成；数据分析不再提供入口。
+ */
+const templateEntries: Record<(typeof templateKeys)[number], NonNullable<TaskTemplate['entry']>> = {
+  autoResearch: 'primary',
+  litReview: 'primary',
+  peerReview: 'primary',
+  paperRead: 'primary',
+  dataAnalysis: 'retired',
+  slides: 'derived',
+  mindmap: 'derived',
+}
+export const primaryTemplateKeys = templateKeys.filter((key) => templateEntries[key] === 'primary')
+export const hiddenTemplateKeys = templateKeys.filter((key) => templateEntries[key] !== 'primary')
 export const templates = templateKeys.map(
   (key, i): TaskTemplate => ({
     key,
+    entry: templateEntries[key],
     title: templateNames[i],
     tagline: '检索材料、核验证据并生成研究产物',
     description: '',
@@ -60,6 +76,14 @@ export const templates = templateKeys.map(
         : [],
   }),
 )
+
+/**
+ * 入口层级是数据驱动的：把指定模板标回 primary，它就重新出现在首页。
+ * 页面里保留的数据分析、幻灯片、思维导图输入分支靠这个继续覆盖。
+ */
+export function withPrimaryEntry(...keys: TaskTemplate['key'][]): TaskTemplate[] {
+  return templates.map((item) => (keys.includes(item.key) ? { ...item, entry: 'primary' } : item))
+}
 
 export const answer = {
   id: 'message-1',
@@ -214,17 +238,6 @@ export class ControlledApi {
           tokens: { used: 0, limit: null },
           exhausted: false,
         })
-      if (path === '/api/workflows')
-        return reply([
-          {
-            name: 'deep',
-            description: '深度检索流程',
-            default: 'True',
-            custom: 'False',
-            nodes: [],
-            edges: [],
-          },
-        ])
       if (path === '/api/projects')
         return reply([
           { id: 'controlled-project', name: this.privateProject, included_source_count: 3 },
@@ -349,6 +362,15 @@ export class ControlledApi {
               note: '受控论文未提供 PDF',
             },
           ],
+        })
+      if (path === '/api/runs/controlled-run/template')
+        return reply({
+          template: templates.find((item) => item.key === 'paperRead'),
+          contract: null,
+          extras: {},
+          analysis: null,
+          intake: null,
+          domain_profile: null,
         })
       if (path === '/api/runs/controlled-run')
         return reply({

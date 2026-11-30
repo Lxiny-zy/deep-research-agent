@@ -197,4 +197,40 @@ async def test_writer_stops_regenerating_an_identical_invalid_figure(settings, m
     assert model.parse_calls == 2
     extras = bb.scratch["workbench"]["extras"]
     assert extras["figure_revision"]["stop_reason"] == "no_progress"
+    # 未声明按进展继续修订的旧口径：图示沿用 max_revisions
+    assert extras["figure_revision"]["budget_limit"] == 4
     assert extras["figure_review"]["status"] == "fail"
+
+
+async def test_progressive_writer_caps_figure_revisions_at_the_floor(settings, monkeypatch):
+    """正文按进展最多修 4 轮时，可选图示只用保底轮数（非轻量任务 2 轮）。"""
+
+    class Model(FakeLLM):
+        async def parse(self, system, user, schema, **kwargs):
+            assert schema is ConceptFigure
+            self.parse_calls += 1
+            return invalid_figure()
+
+    class Writer(TemplateWriter):
+        name = "research_writer"
+
+        async def _write_checked(self, *args, **kwargs):
+            return "## 结论\n\n发现X [1]。", None
+
+    async def approved(self, body):
+        return {"status": "pass", "issues": []}
+
+    monkeypatch.setattr(ProseReviewer, "review", approved)
+    settings.quality = {
+        "max_revisions": 4, "adaptive_review": False, "progressive_revisions": True,
+    }
+    model = Model()
+    bb = Blackboard(
+        query="研究结果并生成配套概念图",
+        results=[ResearchResult(sub_question="q", findings=[verified_finding()])],
+    )
+    await Writer().step(
+        bb, RunContext(llm=model, search_tool=FakeSearch(), tracer=Tracer(), settings=settings),
+    )
+    log = bb.scratch["workbench"]["extras"]["figure_revision"]
+    assert log["budget_limit"] == 2 and log["revisions_used"] <= 2

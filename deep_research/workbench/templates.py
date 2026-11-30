@@ -24,6 +24,11 @@ InputKind = Literal["topic", "paper", "dataset"]
 #   quick —— 规划后检索一轮即写作；
 #   deep  —— 多子问题检索 + 逐字核验 + 反思补洞（原「深度研究」链路）。
 Strategy = Literal["none", "quick", "deep"]
+# 入口层级：模板在产品里以什么身份出现，与它的写作契约、验收门正交。
+#   primary —— 首页可直接新建的核心场景，都落在「取证 → 逐字核验 → 带引用写作」这条链上；
+#   derived —— 交付形式而非独立任务：从已完成的核心任务复用已核验证据生成（见 ``derivation``）；
+#   retired —— 不再作为入口提供；契约保留，历史任务照常展示与恢复。
+Entry = Literal["primary", "derived", "retired"]
 
 STRATEGY_LABELS: dict[str, tuple[str, str]] = {
     "none": ("不检索", "只使用你提供的材料"),
@@ -65,6 +70,9 @@ class TaskTemplate:
     examples: tuple[str, ...] = ()
     # 写作者提示词里追加的任务特定要求（风格、打分、语言等）。
     writer_brief: str = ""
+    # 各章节除基本事实外还需要哪些证据（局限、对比、分歧……）。规划子问题时用，
+    # 让检索覆盖到这些内容，而不是留给写作者在没有素材的情况下归纳。
+    evidence_needs: str = ""
     # 正文最少字数（中文按字、英文按词近似）；0 = 不设下限。
     min_length: int = 0
     # 需要至少多少条已验证引用才算合格；0 = 允许无引用（如数据分析）。
@@ -75,6 +83,7 @@ class TaskTemplate:
     # Whether a selected private-library project is consumed by this task.
     # Specialised paper/data workflows use their own fixed inputs instead.
     supports_library: bool = True
+    entry: Entry = "primary"
 
     @property
     def workflow(self) -> str:
@@ -132,6 +141,7 @@ class TaskTemplate:
             "min_citations": self.min_citations,
             "tags": list(self.tags),
             "supports_library": self.supports_library,
+            "entry": self.entry,
         }
 
 
@@ -179,6 +189,10 @@ AUTO_RESEARCH = TaskTemplate(
         "CASSI 系统中编码孔径失配对重建质量的影响有哪些量化研究？",
         "2024–2026 年扩散模型用于光谱重建的代表工作与瓶颈",
     ),
+    evidence_needs=(
+        "除现状与代表结论外，子问题要覆盖：结论成立的条件与适用范围、来源之间的分歧、"
+        "来源自己指出的局限与不确定性。"
+    ),
     min_length=600,
     min_citations=3,
     accepts_attachments=True,
@@ -206,7 +220,7 @@ LIT_REVIEW = TaskTemplate(
             "摘要",
             "综述范围、检索口径与主要发现",
             ("Abstract",),
-            avoid="罗列文献而不给出主要发现",
+            avoid="罗列文献而不给出主要发现；写入正文没有引用支持的背景判断",
         ),
         SectionSpec(
             "introduction",
@@ -227,14 +241,16 @@ LIT_REVIEW = TaskTemplate(
             "方法对比",
             "用表格或段落横向比较主流方法",
             ("对比分析", "比较", "横向评估", "Comparison"),
-            avoid="把不同数据集、指标或设置下的数值直接比高低；比较维度前后不一",
+            avoid="把不同数据集、指标或设置下的数值直接比高低；比较维度前后不一；"
+            "用「多数」「普遍」概括而不列举具体工作",
         ),
         SectionSpec(
             "open_problems",
             "开放问题",
-            "尚未解决的问题与未来方向",
+            "来源指出的局限、未解决问题与未来方向",
             ("未来方向", "挑战", "展望", "Future Work", "Open Problems"),
-            avoid="只写「有待进一步研究」而不指出具体缺口及其依据",
+            avoid="只写「有待进一步研究」而不落到具体来源指出的局限或成立条件；"
+            "把本次证据没有覆盖的方面写成领域空白",
         ),
         SectionSpec(
             "conclusion",
@@ -252,6 +268,10 @@ LIT_REVIEW = TaskTemplate(
     writer_brief=(
         "以学术综述文体写作：按主题而不是按论文逐篇罗列；每个主题说明问题、"
         "代表方法、各自假设与局限；方法对比优先用 evidence-table 结构化表格规格。"
+    ),
+    evidence_needs=(
+        "除各类方法的原理与结果外，子问题要覆盖：各方法的假设与适用条件、来源自己指出的局限"
+        "或失效情形、不同方法在相同数据集与指标下的对比结论、来源提出的未解决问题与未来方向。"
     ),
     min_length=1500,
     min_citations=6,
@@ -373,7 +393,7 @@ PAPER_READ = TaskTemplate(
         SectionSpec(
             "limitations",
             "局限与未解问题",
-            "原文明确说明的局限与适用边界（未报告的关键实验条件如实注明）",
+            "原文明确说明的局限与适用边界；全文中未见的关键实验条件如实注明",
             ("局限",),
             avoid="把素材没有涉及的内容写成论文缺陷",
         ),
@@ -430,6 +450,7 @@ DATA_ANALYSIS = TaskTemplate(
     tier_default="light",
     tags=("数据", "统计"),
     supports_library=False,
+    entry="retired",
 )
 
 SLIDES = TaskTemplate(
@@ -463,6 +484,7 @@ SLIDES = TaskTemplate(
     accepts_attachments=True,
     tier_default="standard",
     tags=("演示", "PPT"),
+    entry="derived",
 )
 
 MINDMAP = TaskTemplate(
@@ -487,6 +509,7 @@ MINDMAP = TaskTemplate(
     accepts_attachments=True,
     tier_default="light",
     tags=("导图", "知识结构"),
+    entry="derived",
 )
 
 TASK_TEMPLATES: dict[str, TaskTemplate] = {
@@ -522,18 +545,26 @@ def template_for_workflow(workflow: str | None) -> TaskTemplate | None:
 
 
 def public_templates() -> list[dict[str, object]]:
+    """全部模板的公开描述；入口是否展示由 ``entry`` 决定，历史任务仍需要其余模板的说明。"""
     return [template.to_public() for template in TASK_TEMPLATES.values()]
+
+
+def primary_templates() -> tuple[TaskTemplate, ...]:
+    """首页可直接新建的核心场景。"""
+    return tuple(t for t in TASK_TEMPLATES.values() if t.entry == "primary")
 
 
 __all__ = [
     "DEFAULT_TEMPLATE",
     "TASK_TEMPLATES",
     "DeliverableFormat",
+    "Entry",
     "STRATEGY_LABELS",
     "SectionSpec",
     "Strategy",
     "TaskTemplate",
     "get_template",
+    "primary_templates",
     "public_templates",
     "template_for_workflow",
 ]

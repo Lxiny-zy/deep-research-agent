@@ -1,3 +1,4 @@
+import '../styles/views/run-stage.css'
 import OrchestrationPipeline from '../components/OrchestrationPipeline'
 import StatsBar from '../components/StatsBar'
 import { telemetryStageMessage, useLiveTelemetryDemo } from '../hooks/useLiveTelemetryDemo'

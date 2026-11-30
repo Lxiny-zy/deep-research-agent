@@ -95,3 +95,33 @@ async def test_failed_extraction_keeps_sources_and_blocks_official_delivery(sett
     await repo.save_result(run_id, bb.results[0])
     retained = await repo.get_run(run_id)
     assert retained.results[0].extraction_audit.sources == audit.sources
+
+
+async def test_minority_extraction_failure_is_annotated_not_blocking(settings):
+    """F32：三个子问题中一个抽取失败，其余素材照常写作交付，缺口作为标注列出。"""
+    from deep_research.workbench.gates import blocking_processing_failures, source_processing_gate
+
+    class Failed(FakeLLM):
+        async def parse(self, system, user, schema, **kwargs):
+            if schema is ExtractedFindingList:
+                raise InputCapacityError("provider-private-message")
+            return await super().parse(system, user, schema, **kwargs)
+
+    tracer = Tracer()
+    good = Researcher(FakeLLM(), FakeSearch(), tracer, settings)
+    bad = Researcher(Failed(), FakeSearch(), tracer, settings)
+    results = [
+        await good.run("可用子问题一", search_queries=["a"]),
+        await good.run("可用子问题二", search_queries=["b"]),
+        await bad.run("失败子问题", search_queries=["c"]),
+    ]
+    assert all(result is not None for result in results)
+    assert any(result.findings for result in results[:2])
+    assert processing_failures(results)
+    assert blocking_processing_failures(results) == []
+    gate = source_processing_gate(results)
+    assert gate is not None and gate.status == "warn" and gate.metrics["partial"]
+    assert "其余 2 个子问题" in gate.issues[0]
+    assert source_processing_gate(results[2:]).status == "fail"
+    second_failure = await bad.run("失败子问题二", search_queries=["d"])
+    assert blocking_processing_failures([results[0], results[2], second_failure]) != []

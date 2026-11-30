@@ -18,6 +18,7 @@ class RegressionPolicy:
     max_judge_score_drop: float = 0.25
     max_token_increase_rate: float = 0.25
     require_same_dataset: bool = True
+    require_same_source_snapshots: bool = False
 
 
 @dataclass(frozen=True)
@@ -55,6 +56,16 @@ def load_benchmark(path: Path | str) -> dict[str, Any]:
     actual_hash = hashlib.sha256(encoded_rows.encode("utf-8")).hexdigest()
     if actual_hash != expected_hash:
         raise ValueError("benchmark rows_sha256 mismatch")
+    seen: set[tuple[str, str, int]] = set()
+    for index, row in enumerate(data["rows"]):
+        if not isinstance(row, dict):
+            raise ValueError(f"benchmark row {index} must be an object")
+        key = _row_key(row)
+        if key is None:
+            raise ValueError(f"benchmark row {index} has an invalid identity")
+        if key in seen:
+            raise ValueError(f"benchmark contains duplicate row identity: {key}")
+        seen.add(key)
     return data
 
 
@@ -104,8 +115,63 @@ def _read_row_float(
     return _read_float(report, scope, row, field_name)
 
 
-def _row_key(row: dict[str, Any]) -> tuple[str, str]:
-    return str(row.get("case_id", "")), str(row.get("workflow", ""))
+def _row_key(row: dict[str, Any]) -> tuple[str, str, int] | None:
+    case_id = row.get("case_id")
+    workflow = row.get("workflow")
+    repeat_index = row.get("repeat_index", 0)
+    if (
+        not isinstance(case_id, str)
+        or not case_id.strip()
+        or not isinstance(workflow, str)
+        or not workflow.strip()
+        or type(repeat_index) is not int
+        or repeat_index < 0
+    ):
+        return None
+    return case_id, workflow, repeat_index
+
+
+def _index_rows(
+    rows: list[Any], report: RegressionReport, *, source: str
+) -> dict[tuple[str, str, int], dict[str, Any]]:
+    indexed: dict[tuple[str, str, int], dict[str, Any]] = {}
+    for index, row in enumerate(rows):
+        if not isinstance(row, dict):
+            report.failures.append(
+                RegressionFailure(
+                    scope=f"{source}/row-{index}",
+                    metric="invalid_row",
+                    actual=type(row).__name__,
+                    expected="object with case_id, workflow and non-negative repeat_index",
+                    message="benchmark row has an invalid shape or identity",
+                )
+            )
+            continue
+        key = _row_key(row)
+        if key is None:
+            report.failures.append(
+                RegressionFailure(
+                    scope=f"{source}/row-{index}",
+                    metric="invalid_row_identity",
+                    actual=repr((row.get("case_id"), row.get("workflow"), row.get("repeat_index"))),
+                    expected="non-empty case_id/workflow and non-negative integer repeat_index",
+                    message="benchmark row identity is invalid",
+                )
+            )
+            continue
+        if key in indexed:
+            report.failures.append(
+                RegressionFailure(
+                    scope=f"{source}/{key[1]}/{key[0]}/repeat-{key[2]}",
+                    metric="duplicate_rows",
+                    actual="duplicate identity",
+                    expected="one row per case/workflow/repetition",
+                    message="duplicate benchmark rows must not silently overwrite one another",
+                )
+            )
+            continue
+        indexed[key] = row
+    return indexed
 
 
 def _unsupported_rate(metrics: dict[str, Any]) -> float:
@@ -151,9 +217,58 @@ def evaluate_regression(
                 message="candidate benchmark must contain at least one result row",
             )
         )
-    candidate_rows = {
-        _row_key(row): row for row in (raw_candidate_rows or []) if isinstance(row, dict)
-    }
+    candidate_rows = _index_rows(
+        raw_candidate_rows if isinstance(raw_candidate_rows, list) else [],
+        report,
+        source="candidate",
+    )
+
+    matrix_fields_present = any(
+        field_name in candidate for field_name in ("dataset", "workflows", "repetitions")
+    )
+    if matrix_fields_present:
+        dataset = candidate.get("dataset")
+        workflows = candidate.get("workflows")
+        repetitions = candidate.get("repetitions", 1)
+        if (
+            not isinstance(dataset, list)
+            or not dataset
+            or any(not isinstance(case_id, str) or not case_id.strip() for case_id in dataset)
+            or len(set(dataset)) != len(dataset)
+            or not isinstance(workflows, list)
+            or not workflows
+            or any(not isinstance(workflow, str) or not workflow.strip() for workflow in workflows)
+            or len(set(workflows)) != len(workflows)
+            or type(repetitions) is not int
+            or repetitions < 1
+        ):
+            report.failures.append(
+                RegressionFailure(
+                    scope="benchmark",
+                    metric="invalid_evaluation_matrix",
+                    actual="invalid dataset/workflows/repetitions metadata",
+                    expected="unique non-empty IDs and a positive repetition count",
+                    message="evaluation matrix metadata must define unique expected cells",
+                )
+            )
+        else:
+            expected_rows = {
+                (case_id, workflow, repeat_index)
+                for case_id in dataset
+                for workflow in workflows
+                for repeat_index in range(repetitions)
+            }
+            actual_rows = set(candidate_rows)
+            if actual_rows != expected_rows:
+                report.failures.append(
+                    RegressionFailure(
+                        scope="benchmark",
+                        metric="incomplete_evaluation_matrix",
+                        actual=str(sorted(actual_rows)),
+                        expected=str(sorted(expected_rows)),
+                        message="candidate must contain exactly one row for every declared cell",
+                    )
+                )
 
     if baseline is not None and policy.require_same_dataset:
         report.checks += 1
@@ -171,7 +286,51 @@ def evaluate_regression(
             )
 
     for key, row in candidate_rows.items():
-        scope = f"{key[1]}/{key[0]}"
+        scope = f"{key[1]}/{key[0]}/repeat-{key[2]}"
+        run_status = row.get("run_status", "complete")
+        judge_status = row.get("judge_status", "complete")
+        if run_status != "complete":
+            report.failures.append(
+                RegressionFailure(
+                    scope=scope,
+                    metric="run_status",
+                    actual=str(run_status),
+                    expected="complete",
+                    message="incomplete research attempts cannot pass benchmark gates",
+                )
+            )
+            continue
+        if judge_status != "complete":
+            report.failures.append(
+                RegressionFailure(
+                    scope=scope,
+                    metric="judge_status",
+                    actual=str(judge_status),
+                    expected="complete",
+                    message="unscored research attempts cannot pass benchmark gates",
+                )
+            )
+            continue
+        if row.get("cleanup_error_type"):
+            report.failures.append(
+                RegressionFailure(
+                    scope=scope,
+                    metric="cleanup_status",
+                    actual=str(row["cleanup_error_type"]),
+                    expected="no cleanup error",
+                    message="agent cleanup failed for this benchmark cell",
+                )
+            )
+        if row.get("metrics_error_type"):
+            report.failures.append(
+                RegressionFailure(
+                    scope=scope,
+                    metric="metrics_status",
+                    actual=str(row["metrics_error_type"]),
+                    expected="metrics collected or explicitly absent by protocol",
+                    message="deterministic metrics collection failed for this benchmark cell",
+                )
+            )
         metrics = row.get("metrics")
         if not isinstance(metrics, dict):
             report.failures.append(
@@ -276,9 +435,12 @@ def evaluate_regression(
     if baseline is None:
         return report
 
-    baseline_rows = {
-        _row_key(row): row for row in baseline.get("rows", []) if isinstance(row, dict)
-    }
+    raw_baseline_rows = baseline.get("rows", [])
+    baseline_rows = _index_rows(
+        raw_baseline_rows if isinstance(raw_baseline_rows, list) else [],
+        report,
+        source="baseline",
+    )
     report.checks += 1
     missing = sorted(set(baseline_rows) - set(candidate_rows))
     if missing:
@@ -288,14 +450,62 @@ def evaluate_regression(
                 metric="missing_rows",
                 actual=str(missing),
                 expected="all baseline rows",
-                message="candidate is missing baseline workflow/case cells",
+                message="candidate is missing baseline workflow/case/repetition cells",
+            )
+        )
+    extra = sorted(set(candidate_rows) - set(baseline_rows))
+    if extra:
+        report.failures.append(
+            RegressionFailure(
+                scope="benchmark",
+                metric="extra_rows",
+                actual=str(extra),
+                expected="the same case/workflow/repetition cells as baseline",
+                message="candidate and baseline repetition identities must match exactly",
             )
         )
 
     for key in sorted(set(candidate_rows) & set(baseline_rows)):
-        scope = f"{key[1]}/{key[0]}"
+        scope = f"{key[1]}/{key[0]}/repeat-{key[2]}"
         candidate_row = candidate_rows[key]
         baseline_row = baseline_rows[key]
+        if (
+            candidate_row.get("run_status", "complete") != "complete"
+            or candidate_row.get("judge_status", "complete") != "complete"
+        ):
+            continue
+        if policy.require_same_source_snapshots:
+            report.checks += 1
+            candidate_snapshot = candidate_row.get("source_snapshot_sha256")
+            baseline_snapshot = baseline_row.get("source_snapshot_sha256")
+            if (
+                not isinstance(candidate_snapshot, str)
+                or not candidate_snapshot
+                or not isinstance(baseline_snapshot, str)
+                or not baseline_snapshot
+            ):
+                report.failures.append(
+                    RegressionFailure(
+                        scope=scope,
+                        metric="source_snapshot_missing",
+                        actual=str(candidate_snapshot),
+                        expected="non-empty matching source snapshot hashes",
+                        message="fixed-source comparison requires hashes for both rows",
+                    )
+                )
+            elif candidate_snapshot != baseline_snapshot:
+                report.failures.append(
+                    RegressionFailure(
+                        scope=scope,
+                        metric="source_snapshot_drift",
+                        actual=candidate_snapshot,
+                        expected=baseline_snapshot,
+                        message=(
+                            "candidate and baseline were evaluated against different source "
+                            "snapshots"
+                        ),
+                    )
+                )
         candidate_score = _read_row_float(report, scope, candidate_row, "score_average")
         baseline_score = _read_row_float(report, scope, baseline_row, "score_average")
         if candidate_score is None or baseline_score is None:

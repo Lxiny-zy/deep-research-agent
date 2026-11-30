@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field, field_validator
 from starlette.responses import StreamingResponse
 
 from ..http.auth import principal_for
+from ..http.user_text import clean_user_text
 from ..observability import Event
 from .qa import answer_question
 from .qa_admission import QaLimits, QaQueueFull
@@ -33,6 +34,13 @@ from .qa_checkpoint import (
     read_checkpoint,
 )
 from .qa_jobs import start_turn
+from .qa_reader_focus import (
+    PRIVATE_FOCUS,
+    ReaderQuestionContext,
+    freeze_reader_focus,
+    read_reader_focus,
+    saved_reader_context,
+)
 from .qa_requests import INTERRUPTED, MemoryQaRequests, RequestConflict, SqlQaRequests
 from .qa_store import (
     ConversationFullError,
@@ -53,6 +61,11 @@ class CreateConversation(BaseModel):
     # 论文与开放研究的对话绑定所属任务；为空即学术问答页的独立会话
     run_id: str | None = Field(None, max_length=64)
 
+    @field_validator("title")
+    @classmethod
+    def _clean_title(cls, value: str) -> str:
+        return clean_user_text(value)
+
 
 class AskRequest(BaseModel):
     query: str = Field(min_length=1, max_length=2000)
@@ -63,13 +76,16 @@ class AskRequest(BaseModel):
     request_id: str | None = Field(None, min_length=8, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
     revision_message_id: str | None = Field(None, min_length=1, max_length=64)
     resume_message_id: str | None = Field(None, min_length=1, max_length=64)
+    reader_context: ReaderQuestionContext | None = None
 
     @field_validator("query")
     @classmethod
     def nonempty_query(cls, value: str) -> str:
-        if not value.strip():
+        # 去掉粘贴带进来的不可见控制字符（NUL 写库 500、\x0b 导出非法 XML），保留换行与制表符
+        cleaned = clean_user_text(value)
+        if not cleaned:
             raise ValueError("问题不能为空")
-        return value.strip()
+        return cleaned
 
 
 def _store(request: Request) -> QaStore:
@@ -196,7 +212,18 @@ async def delete_conversation(conversation_id: str, request: Request) -> None:
 @router.post("/conversations/{conversation_id}/messages", status_code=201)
 async def ask(conversation_id: str, body: AskRequest, request: Request) -> dict[str, Any]:
     runtime = await _prepare_turn(conversation_id, body, request)
-    result = await asyncio.shield(runtime.task)
+    try:
+        result = await asyncio.shield(runtime.task)
+    except asyncio.CancelledError:
+        current = asyncio.current_task()
+        if current is not None and current.cancelling():
+            raise  # 客户端断开：路由自身被取消，照常传播
+        # 后台执行被中断（如租约被判过期）：与流式接口一致返回 503，而不是 500
+        from .qa_requests import INTERRUPTED
+
+        raise HTTPException(
+            503, {"code": "qa_interrupted", "message": INTERRUPTED}
+        ) from None
     if result["status"] == "error":
         raise HTTPException(
             502,
@@ -219,6 +246,22 @@ async def _prepare_turn(cid: str, body: AskRequest, request: Request) -> Any:
     request_id = body.request_id or str(uuid4())
     requests = _requests(request)
     existing = await requests.get(cid, request_id)
+    private: dict[str, Any] = {}
+    # Explicit continuation/revision is pinned to the original turn, not to the
+    # page the browser happens to be displaying now. Never trust client private fields.
+    ancestor_id = body.resume_message_id or body.revision_message_id
+    if ancestor_id:
+        ancestor = next((m for m in conversation.messages if m.id == ancestor_id), None)
+        if ancestor is not None:
+            try:
+                inherited = saved_reader_context(ancestor.request_payload)
+            except ValueError as exc:
+                raise HTTPException(409, "原问题的阅读范围损坏，无法继续或修订") from exc
+            if body.reader_context is not None and body.reader_context != inherited:
+                raise HTTPException(409, "继续或修订须保留原页、原段和原注释")
+            body = body.model_copy(update={"reader_context": inherited})
+            if inherited is not None:
+                private[PRIVATE_FOCUS] = ancestor.request_payload.get(PRIVATE_FOCUS)
     legacy = existing is not None and "answer_mode" not in existing.request_payload
     if (
         body.revision_message_id
@@ -228,6 +271,8 @@ async def _prepare_turn(cid: str, body: AskRequest, request: Request) -> Any:
         body = body.model_copy(update={"answer_mode": "verified"})
     body = body.model_copy(update={"request_id": request_id, "sources": sorted(set(body.sources))})
     payload = body.model_dump(exclude={"request_id"}, mode="json")
+    if body.reader_context is None:
+        payload.pop("reader_context", None)  # keep pre-upgrade request identities
     if body.revision_message_id is None:
         # Preserve hashes of requests reserved before revision support existed.
         payload.pop("revision_message_id", None)
@@ -252,10 +297,14 @@ async def _prepare_turn(cid: str, body: AskRequest, request: Request) -> Any:
             await _resume_state(request, conversation, body)
         elif body.revision_message_id is not None:
             await _revision_seed(request, conversation, body)
+        elif body.reader_context is not None:
+            await _paper_scope(request, conversation, body, capture=private)
         else:
             await _paper_scope(request, conversation, body)
     try:
-        await requests.reserve(cid, request_id, digest, {**payload, "_actor": principal.id})
+        await requests.reserve(
+            cid, request_id, digest, {**payload, **private, "_actor": principal.id}
+        )
     except QaQueueFull as exc:
         raise HTTPException(
             429, {"code": "qa_queue_full", "message": str(exc)}, headers={"Retry-After": "5"}
@@ -352,6 +401,11 @@ async def _answer(
             for message in conversation.messages[:parent_index]
             if message.status in {"done", "fallback"}
         ]
+    elif body.reader_context is not None:
+        frozen = prior_request.request_payload.get(PRIVATE_FOCUS) if prior_request else None
+        scope = await _paper_scope(
+            request, conversation, body, frozen_focus=frozen,
+        )
     else:
         scope = await _paper_scope(request, conversation, body)
     history = [
@@ -512,6 +566,8 @@ async def _answer(
                     "message": "实际模型或角色配置已变化，原阶段结果不可继续",
                 },
             )
+        if body.reader_context is not None:
+            scope["reader_hint"] = body.reader_context.hint()
         result = await answer_question(
             body.query,
             history=history,
@@ -654,11 +710,28 @@ async def _revision_seed(
     if parent.status != "fallback" or body.query != parent.query or body.sources or body.project_id:
         raise HTTPException(409, "只能复用未通过回答的原问题和材料继续修订")
     try:
+        parent_context = saved_reader_context(parent.request_payload)
+        if parent_context != body.reader_context:
+            raise ValueError("修订须保留原阅读范围")
+        bound_source = None
+        if parent_context is not None:
+            bound_source = read_reader_focus(
+                parent.request_payload.get(PRIVATE_FOCUS), conversation.run_id or "", parent_context
+            )
         raw = stored_revision_state(parent.thoughts)
         if raw is not None:
-            return read_revision_state(raw).sealed()
+            state = read_revision_state(raw)
+            if bound_source is not None and (
+                state.question != parent.query
+                or not state.sources
+                or state.sources[0] != bound_source
+            ):
+                raise ValueError("修订材料与此问题绑定的原页不一致")
+            return state.sealed()
         if conversation.run_id is None:
             return legacy_revision_state(parent, sources=[])
+        if parent_context is not None:
+            raise ValueError("选段问答缺少原修订快照，未改用全文材料")
         from .qa_scope import task_qa_scope
 
         detail = await request.app.state.repo.get_run(conversation.run_id)
@@ -703,7 +776,8 @@ async def revise_answer_stream(
 
 
 async def _paper_scope(
-    request: Request, conversation: QaConversation, body: AskRequest
+    request: Request, conversation: QaConversation, body: AskRequest, *,
+    frozen_focus: Any = None, capture: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Resolve the explicit source scope for general and task-bound Q&A.
 
@@ -712,6 +786,8 @@ async def _paper_scope(
     include their frozen source snapshots and may add either source.
     """
     if conversation.run_id is None:
+        if body.reader_context is not None:
+            raise HTTPException(422, "当前页问答只能用于关联原论文的对话")
         scope: dict[str, Any] = {"include_web": "web" in body.sources}
     else:
         from .qa_scope import task_qa_scope
@@ -729,7 +805,31 @@ async def _paper_scope(
                     "status": detail.status,
                 },
             )
-        task_scope = task_qa_scope(detail)
+        if body.reader_context is not None:
+            from .reader import ReaderError
+            from .translation_page import TranslationError
+
+            try:
+                if capture is not None:
+                    frozen_focus = await freeze_reader_focus(
+                        detail, request.app.state.settings, body.reader_context
+                    )
+                    capture[PRIVATE_FOCUS] = frozen_focus
+                source = read_reader_focus(frozen_focus, conversation.run_id, body.reader_context)
+            except ReaderError as exc:
+                raise HTTPException(404, {"code": "pdf_unavailable", "message": str(exc)}) from exc
+            except TranslationError as exc:
+                raise HTTPException(exc.status, {"code": exc.code, "message": str(exc)}) from exc
+            except ValueError as exc:
+                raise HTTPException(
+                    409, {"code": "reader_focus_unavailable", "message": str(exc)}
+                ) from exc
+            # No whole-document findings or sources can ride along as paper evidence.
+            from .qa_scope import TaskQaScope
+
+            task_scope = TaskQaScope("paper", [source], [], detail.query)
+        else:
+            task_scope = task_qa_scope(detail)
         if not task_scope.sources:
             raise HTTPException(
                 409,
@@ -808,6 +908,9 @@ async def _recovery_environment(
             "revision_seed",
         }
     }
+    request_identity = body.model_dump(exclude={"request_id", "resume_message_id", "answer_mode"})
+    if body.reader_context is None:
+        request_identity.pop("reader_context", None)
     return environment_hash(
         {
             "contract": 1,
@@ -815,7 +918,7 @@ async def _recovery_environment(
             "context_policy": CONTEXT_POLICY_VERSION,
             "evidence_policy": environment_hash(SemanticEvidenceVerifier._SYSTEM),
             "actor": principal_for(request).id,
-            "request": body.model_dump(exclude={"request_id", "resume_message_id", "answer_mode"}),
+            "request": request_identity,
             "settings": asdict(request.app.state.settings),
             "catalog": catalog_state,
             "global_rules": load_global_rules(),
@@ -845,11 +948,14 @@ async def _resume_state(
         ):
             raise ValueError("继续时须保留原问题和来源范围")
         checkpoint = read_checkpoint(parent.request_payload.get("_checkpoint"))
-        scope = (
-            {"revision_seed": await _revision_seed(request, conversation, body)}
-            if body.revision_message_id
-            else await _paper_scope(request, conversation, body)
-        )
+        if body.revision_message_id:
+            scope = {"revision_seed": await _revision_seed(request, conversation, body)}
+        elif body.reader_context is not None:
+            scope = await _paper_scope(
+                request, conversation, body, frozen_focus=parent.request_payload.get(PRIVATE_FOCUS)
+            )
+        else:
+            scope = await _paper_scope(request, conversation, body)
         candidates = conversation.messages
         if body.revision_message_id:
             parent_index = next(

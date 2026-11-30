@@ -799,9 +799,12 @@ class WorkflowEngine:
         正常，所以把失败步骤列进 output，并发一条可检索的告警事件。
         """
         run = self.runtime.run
+        # steps 是只追加的历史：让出 / 瞬时失败重抛前会先记一条 FAILED，恢复后同一
+        # node_id 再次成功。只看每个节点的最新记录，避免把已恢复的运行判为降级。
+        latest = {step.node_id: step for step in (run.steps if run is not None else [])}
         failed = [
             step.label or step.node_id
-            for step in (run.steps if run is not None else [])
+            for step in latest.values()
             if step.status == StepStatus.FAILED
         ]
         if failed:

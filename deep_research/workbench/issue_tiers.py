@@ -12,6 +12,17 @@
   段落原文保留并追加 ``〔待核：原因〕``，全部条目附在完成记录的 ``flagged`` 中。
 * 建议（advisory）——文体类代码，沿用 ``gate_classification.STYLE_CODES``。
 
+排版问题不是硬门：正文里没有数学标记的公式写法、交付文件里残留的公式语法，交付出口会
+排成公式或按原文字符显示（``math_residual.settle_prose_math``），仍剩下的只标注待核。
+线上审计（2026-11-21）里这一项是近期拦下交付最多的硬门，而它既不涉及事实也不涉及文件完整性。
+
+分级处理的是「修了仍没修好」的剩余问题，不是问题的第一道处理。写作者在分级之前先收尾：
+修订用尽后仍未获证据支持、且能定位到单个段落的内容整段撤回（``prose_edit.withdraw_units``，
+质量策略 ``withdraw_unresolved``，默认开启），终稿复核删去个别引用或数值有问题的段落后
+其余通过也照常交付。所以到这里还剩下的，是撤回解决不了的问题——缺章节、任务要求未覆盖、
+表格结构、核验自身没跑完的段落、核验模型判为支持但所选摘录对不上的段落（内容未必无据，
+不撤回）——以及关闭撤回时保留下来的待核段落。
+
 分级只按检查器给出的问题代码、门名与记录结构判断，不做关键词匹配；
 未登记的代码、门与无法解析的记录一律按硬门处理（宁可多停一次，也不放过事实问题）。
 """
@@ -23,18 +34,6 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from .gates import GateResult
 
-# 终稿机械复核（report/validation.py）的问题代码。
-HARD_VALIDATION_CODES = frozenset(
-    {
-        "invalid_citation",
-        "unsupported_number",
-        "invalid_calculation",
-        # 未渲染的表格规格是 JSON 原文，不能作为正文保留，也不是可标注的段落。
-        "unrendered_table",
-        "empty_report",
-        "no_eligible_evidence",
-    }
-)
 # 只有这些代码的段落在终稿中原文保留并标注待核；段内数值仍须在已核验素材中找到。
 REVISABLE_VALIDATION_CODES = frozenset({"uncited_paragraph"})
 
@@ -76,6 +75,11 @@ REVISABLE_GATES = frozenset(
     }
 )
 
+# 公式写法类代码：排版问题，标注待核，不拦截交付。
+MATH_MARKUP = "math_markup"  # 正文里的公式写法没有数学标记
+MATH_RESIDUAL = "math_residual"  # 交付文件里残留未排版的公式语法
+QUOTE_EXCLUDED = "quote_excluded"  # 超长摘录未进入交付物（quote_recovery.quote_length_findings）
+
 # 逐条问题记录门：门名 → 可修订代码。
 _FINDING_GATES = {
     "prose_evidence": REVISABLE_PROSE_CODES,
@@ -83,6 +87,13 @@ _FINDING_GATES = {
     "scholarly": REVISABLE_SCHOLARLY_CODES,
     # 表格逐格支持判定与正文段落同级；表格未渲染、内容被改写、依据越界等结构问题仍是硬门
     "table_evidence": frozenset({"cell_unsupported"}),
+    # 裸 HTML、页内锚点、未闭合代码块、图数不一致、文件自检失败仍是硬门
+    "markdown": frozenset({MATH_MARKUP}),
+    "consistency": frozenset({MATH_RESIDUAL}),
+    # 引文超长：未进入交付物的超长摘录（重新核验未成功、或来源未被正文引用）只标注；
+    # 被正文引用的超长引文（quote_overlong_cited）仍是硬门。
+    # 见 quote_recovery.quote_length_findings。
+    "evidence_quote_length": frozenset({QUOTE_EXCLUDED}),
 }
 
 
@@ -135,6 +146,13 @@ def split_blocked(gate: GateResult, blocked: list[str]) -> tuple[list[str], list
         # 第十四轮线上幻灯片正文与 PPTX 均已生成，仅因 3 页要点偏密、1 页缺备注停在待复核。
         or (gate.name == "slides" and gate.status == "warn")
         or (gate.name == "review_coverage" and gate.metrics.get("scope") == "peer_review")
+        # 少数子问题抽取未完成、其余子问题有素材（gates.source_processing_gate）：标注缺口后交付。
+        # 全部或过半失败时门是 fail，仍是硬门。
+        or (
+            gate.name == "source_processing"
+            and gate.status == "warn"
+            and gate.metrics.get("partial") is True
+        )
     )
     # 没有具体问题文本的失败（只剩兜底说明）无法定位，按硬门处理。
     if revisable_gate and gate.issues:
@@ -159,7 +177,8 @@ def revisable_code(gate_name: str, code: Any) -> bool:
 
 
 __all__ = [
-    "HARD_VALIDATION_CODES",
+    "MATH_MARKUP",
+    "MATH_RESIDUAL",
     "REVISABLE_GATES",
     "REVISABLE_NODE_CODES",
     "REVISABLE_PROSE_CODES",

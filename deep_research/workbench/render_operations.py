@@ -42,7 +42,9 @@ class RenderOperationRequest(BaseModel):
         ]
         | None
     ) = None
-    include_hsi_tables: bool = False
+    # None 表示「未指定」：导出按任务冻结的领域档案决定是否附高光谱固定表。submit() 在
+    # 登记回执前把它换成确定的布尔值，回执里的 specification 永远是 true / false。
+    include_hsi_tables: bool | None = None
     table_id: str | None = Field(default=None, min_length=1, max_length=128)
     profile: Literal["academic", "technical", "executive", "appendix"] = "academic"
     template: Literal["ctexart", "ctexrep", "ieeetran", "acmart"] = "ctexart"
@@ -162,6 +164,28 @@ async def owned_job(request: Request, run_id: str, job_id: str) -> RenderJob:
     return job
 
 
+def _resolved_operation(detail: Any, body: RenderOperationRequest) -> RenderOperationRequest:
+    """把未指定的 ``include_hsi_tables`` 固定成布尔值，再用于幂等比对、装配文档和登记回执。
+
+    回执的 specification 与请求逐字段比对：同一个 request_id 重放时必须得到同一份
+    specification，所以不能把「未指定」原样存进去再在以后重新解析。
+
+    * 显式 true / false：原样返回，specification 与改动前逐字节一致；
+    * 导出（export）未指定：按任务冻结的领域档案解析，没有档案的历史任务得到 false，
+      与旧默认值生成的回执相同，旧请求可以照常重放；
+    * 交付包与单格式修复（bundle / retry）不读这个字段：未指定时保持旧默认值 false，
+      这两类回执在任何任务上都不变。
+    """
+    if body.include_hsi_tables is not None:
+        return body
+    resolved = False
+    if body.kind == "export":
+        from ..report.service import include_hsi_tables_for
+
+        resolved = include_hsi_tables_for(detail)
+    return body.model_copy(update={"include_hsi_tables": resolved})
+
+
 async def submit(request: Request, run_id: str, body: RenderOperationRequest) -> dict[str, Any]:
     from ..http.auth import principal_for
 
@@ -172,6 +196,7 @@ async def submit(request: Request, run_id: str, body: RenderOperationRequest) ->
     if detail is None:
         raise HTTPException(404, "run not found")
     service = service_for(repo, settings)
+    body = _resolved_operation(detail, body)
     specification = body.model_dump(mode="json")
     alias = await run_blocking(operation_alias, detail, service.root, body.request_id)
     if alias is not None:

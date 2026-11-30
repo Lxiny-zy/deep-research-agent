@@ -25,11 +25,8 @@ from .catalog.dto import (
     SearchKeyView,
     SearchProfileInput,
     SearchProfileView,
-    WorkflowDefCreate,
-    WorkflowDefUpdate,
-    WorkflowDefView,
 )
-from .catalog.repository import CatalogRepository, WorkflowVersionConflictError
+from .catalog.repository import CatalogRepository
 from .catalog.search import build_profile_tool, list_search_profiles, validate_search_bindings
 from .config import Settings
 from .observability import Tracer
@@ -334,7 +331,6 @@ def _raise_for_integrity(exc: IntegrityError, *, duplicate_detail: str, fk_detai
 _PROFILE_DUPLICATE = "同名模型档案已存在，请改名"
 _AGENT_DUPLICATE = "同名角色卡片已存在，请改名"
 _AGENT_BAD_PROFILE = "绑定的模型档案不存在（model_profile_id 无效）"
-_WORKFLOW_DUPLICATE = "同名自定义工作流已存在，请改名"
 
 
 def _reject_reserved_agent_name(name: str) -> None:
@@ -344,121 +340,6 @@ def _reject_reserved_agent_name(name: str) -> None:
             status_code=422,
             detail=f"名称「{name}」为系统保留（与运行终态事件的 ORCHESTRATOR Stage 冲突），请改名",
         )
-
-
-def _reject_builtin_name(name: str) -> None:
-    """自定义流程名不得与内置流程同名（否则运行解析时被内置优先级永久屏蔽）。"""
-    from .workflows import WORKFLOWS
-
-    # Workflow lookup is intentionally conservative and keeps the authored
-    # identifier as-is, so the catalog boundary must reject every spelling
-    # that would be indistinguishable from a built-in in the product UI.
-    # Without normalization, ``DEEP`` or `` guarded `` could be persisted as
-    # a second template and then surprise callers during route resolution.
-    normalized = name.strip().casefold()
-    if any(normalized == builtin.strip().casefold() for builtin in WORKFLOWS):
-        raise HTTPException(status_code=422, detail=f"名称「{name}」与内置流程冲突，请改名")
-
-
-async def _validate_custom_steps(
-    steps: list[dict],
-    catalog: CatalogRepository,
-    settings: Settings,
-    *,
-    nodes: list[dict] | None = None,
-    edges: list[dict] | None = None,
-) -> None:
-    """校验自定义工作流的 steps 是否安全可执行（复用引擎的 validate_workflow）；不合法抛 422。"""
-    from .catalog.runtime import terminal_roles_for_cards
-    from .registry import available
-    from .workflow import Step, validate_workflow, validate_workflow_graph_terminal
-
-    enabled_cards = [c for c in await catalog.list_agents() if c.enabled]
-    # 可编排角色 = 内置注册角色 + 已启用自定义卡片名（运行期 resolve_agent 能解析这两类）
-    available_roles = set(available()) | {c.name for c in enabled_cards}
-    # 终端角色按最终生效的角色卡片行为计算，避免同名覆盖造成误判。
-    terminal_roles = terminal_roles_for_cards(enabled_cards)
-    try:
-        parsed = [Step.model_validate(s) for s in steps]
-    except Exception as e:
-        raise HTTPException(status_code=422, detail=f"步骤格式非法：{e}") from e
-    errors = validate_workflow(
-        parsed,
-        available_roles,
-        max_rounds_cap=settings.max_rounds,
-        terminal_roles=terminal_roles,
-        require_terminal_last=nodes is None,
-    )
-    if nodes is not None and edges is not None:
-        errors.extend(
-            validate_workflow_graph_terminal(
-                nodes,
-                edges,
-                terminal_roles=terminal_roles,
-            )
-        )
-    if errors:
-        raise HTTPException(status_code=422, detail="工作流不合法：" + "；".join(errors))
-
-
-def _normalize_graph_payload(
-    payload: WorkflowDefCreate | WorkflowDefUpdate,
-    *,
-    existing: WorkflowDefView | None = None,
-) -> list[dict] | None:
-    """Keep legacy steps and the graph representation synchronized during migration."""
-    from .orchestration import (
-        WorkflowEdge,
-        WorkflowNode,
-        WorkflowViewport,
-        evaluate_condition,
-        graph_topological_steps,
-        steps_to_graph,
-    )
-
-    fields = payload.model_fields_set
-    try:
-        if fields & {"nodes", "edges"}:
-            existing_nodes = existing.nodes if existing is not None else []
-            existing_edges = existing.edges if existing is not None else []
-            if existing is not None and not existing_nodes and existing.steps:
-                legacy_nodes, legacy_edges = steps_to_graph(existing.steps)
-                existing_nodes = [node.model_dump() for node in legacy_nodes]
-                existing_edges = [edge.model_dump() for edge in legacy_edges]
-            raw_nodes = payload.nodes if "nodes" in fields else existing_nodes
-            raw_edges = payload.edges if "edges" in fields else existing_edges
-            nodes = [WorkflowNode.model_validate(node) for node in (raw_nodes or [])]
-            edges = [WorkflowEdge.model_validate(edge) for edge in (raw_edges or [])]
-            for edge in edges:
-                evaluate_condition(edge.condition, {})
-            steps = graph_topological_steps(nodes, edges)
-            payload.steps = steps
-            payload.nodes = [node.model_dump() for node in nodes]
-            payload.edges = [edge.model_dump() for edge in edges]
-            raw_viewport = (
-                payload.viewport
-                if "viewport" in fields
-                else (existing.viewport if existing is not None else {})
-            )
-            payload.viewport = WorkflowViewport.model_validate(raw_viewport or {}).model_dump()
-            return steps
-        if "steps" in fields or isinstance(payload, WorkflowDefCreate):
-            steps = payload.steps or []
-            nodes, edges = steps_to_graph(steps)
-            payload.nodes = [node.model_dump() for node in nodes]
-            payload.edges = [edge.model_dump() for edge in edges]
-            raw_viewport = (
-                payload.viewport
-                if "viewport" in fields
-                else (existing.viewport if existing is not None else {})
-            )
-            payload.viewport = WorkflowViewport.model_validate(raw_viewport or {}).model_dump()
-            return steps
-        if "viewport" in fields:
-            payload.viewport = WorkflowViewport.model_validate(payload.viewport or {}).model_dump()
-    except Exception as exc:
-        raise HTTPException(status_code=422, detail=f"工作流图非法：{exc}") from exc
-    return None
 
 
 router = APIRouter(prefix="/api")
@@ -828,69 +709,3 @@ async def test_key(key_id: str, request: Request) -> TestResult:
         else _probe_search_for_provider(provider, secret, request.app.state.settings)
     )
     return await _run_probe(probe)
-
-
-# ── 自定义工作流 ──────────────────────────────────────────────────────────
-@router.get("/workflows/custom")
-async def list_custom_workflows(request: Request) -> list[WorkflowDefView]:
-    return await _catalog(request).list_workflow_defs()
-
-
-@router.post("/workflows/custom", status_code=201)
-async def create_custom_workflow(req: WorkflowDefCreate, request: Request) -> WorkflowDefView:
-    _reject_builtin_name(req.name)
-    steps = _normalize_graph_payload(req) or []
-    await _validate_custom_steps(
-        steps,
-        _catalog(request),
-        request.app.state.settings,
-        nodes=req.nodes,
-        edges=req.edges,
-    )
-    try:
-        return await _catalog(request).create_workflow_def(req)
-    except IntegrityError as exc:
-        _raise_for_integrity(
-            exc, duplicate_detail=_WORKFLOW_DUPLICATE, fk_detail=_AGENT_BAD_PROFILE
-        )
-
-
-@router.put("/workflows/custom/{workflow_id}")
-async def update_custom_workflow(
-    workflow_id: str, req: WorkflowDefUpdate, request: Request
-) -> WorkflowDefView:
-    catalog = _catalog(request)
-    existing = await catalog.get_workflow_def_by_id(workflow_id)
-    if existing is None:
-        raise HTTPException(status_code=404, detail="workflow not found")
-    if req.version is not None and req.version != existing.version:
-        raise HTTPException(
-            status_code=409,
-            detail=(
-                f"工作流已被其他会话更新（当前版本 {existing.version}，"
-                f"提交版本 {req.version}），请刷新后重试"
-            ),
-        )
-    steps = _normalize_graph_payload(req, existing=existing)
-    if steps is not None:
-        await _validate_custom_steps(
-            steps,
-            catalog,
-            request.app.state.settings,
-            nodes=req.nodes,
-            edges=req.edges,
-        )
-    try:
-        view = await catalog.update_workflow_def(workflow_id, req)
-    except WorkflowVersionConflictError as exc:
-        raise HTTPException(status_code=409, detail="工作流已被其他会话更新，请刷新后重试") from exc
-    if view is None:
-        raise HTTPException(status_code=404, detail="workflow not found")
-    return view
-
-
-@router.delete("/workflows/custom/{workflow_id}", status_code=204)
-async def delete_custom_workflow(workflow_id: str, request: Request) -> Response:
-    if not await _catalog(request).delete_workflow_def(workflow_id):
-        raise HTTPException(status_code=404, detail="workflow not found")
-    return Response(status_code=204)

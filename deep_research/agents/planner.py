@@ -7,6 +7,7 @@ from typing import cast
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from ..config import Settings
+from ..domain_profile import HSI_PROFILE, stored_domain_profile
 from ..generation_policy import generation_options
 from ..intent.types import IntentSlots
 from ..llm import LLM
@@ -116,6 +117,13 @@ def _hsi_schema_contract() -> str:
 
 def _is_hsi_context(bb: Blackboard) -> bool:
     """Return whether the checkpoint explicitly selects the HSI report path."""
+    # 领域档案与工作流正交：建任务时按用户原话判定并冻结进 checkpoint。工作台的
+    # research / lit_review* 流程都显式指定自己的工作流，下面的标记要么要求工作流
+    # 就是 hsi_review，要么取决于意图分类恰好落在高光谱意图上，对这些流程都不稳定；
+    # 档案是它们唯一确定的高光谱标记。本函数只回答「是否追加取证约定」，多个标记
+    # 同时成立也只追加一次，且不读写任何预算键，子问题上限不受影响。
+    if stored_domain_profile(bb.scratch) == HSI_PROFILE:
+        return True
     policy = bb.scratch.get(INTENT_POLICY_KEY)
     if isinstance(policy, dict):
         if policy.get("workflow") == _HSI_WORKFLOW:
@@ -181,8 +189,23 @@ class Planner:
             str(query),
             max_sub_questions=limit,
             constraints=self._constraints(bb),
+            evidence_needs=self._evidence_needs(bb),
         )
         return bb
+
+    @staticmethod
+    def _evidence_needs(bb: Blackboard) -> str:
+        """交付物各章节需要的证据类型（模板自带），没有任务契约的普通研究为空。
+
+        规划者此前不知道交付物有「方法对比」「开放问题」这些章节，子问题只覆盖现状与方法；
+        写作者到了这几节没有素材，只能归纳，核验未通过的段落也集中在这里。
+        """
+        from ..workbench.contract import contract_from_scratch
+        from ..workbench.templates import get_template
+
+        contract = contract_from_scratch(bb.scratch)
+        template = get_template(contract.template) if contract is not None else None
+        return template.evidence_needs if template is not None else ""
 
     @staticmethod
     def _constraints(bb: Blackboard) -> str:
@@ -232,6 +255,7 @@ class Planner:
         *,
         max_sub_questions: int | None = None,
         constraints: str = "",
+        evidence_needs: str = "",
     ) -> ResearchPlan:
         limit = max_sub_questions or self.settings.max_sub_questions
         self.tracer.emit("PLANNER", "start", "拆解研究问题…")
@@ -240,9 +264,14 @@ class Planner:
             if constraints
             else ""
         )
+        needs_block = (
+            f"\n\n交付物的取证需要（安排子问题时覆盖到，不扩大研究范围）：\n{evidence_needs}"
+            if evidence_needs
+            else ""
+        )
         plan = await self.llm.parse(
             leaf_system_prompt(self.system, self.global_rules),
-            f"研究问题：{query}{constraint_block}\n\n请给出不超过 {limit} 个子问题。",
+            f"研究问题：{query}{constraint_block}{needs_block}\n\n请给出不超过 {limit} 个子问题。",
             ResearchPlan,
         )
         plan.sub_questions = plan.sub_questions[:limit]

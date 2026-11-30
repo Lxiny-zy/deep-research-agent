@@ -1,3 +1,4 @@
+import '../styles/views/archive.css'
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useLocation, useNavigate, useOutletContext } from 'react-router-dom'
 import { AppIcon } from '../components/AppIcon'
@@ -9,6 +10,7 @@ import PageHeader from '../components/PageHeader'
 import RunFingerprint from '../components/RunFingerprint'
 import { useBatchDeleteRuns, useDeleteRun, useRunsList, useTags } from '../hooks/useRuns'
 import type { RunStatus } from '../types'
+import { prefetchPage } from '../lib/routeModules'
 
 const PAGE = 20
 
@@ -292,7 +294,7 @@ export default function HistoryPage() {
               filtersActive
                 ? '换一个关键词，或清除筛选查看全部任务。'
                 : canCreate
-                  ? '前往工作台选择课题调研、文献综述、论文精读或数据分析任务，完整留存取证链路与交付物。'
+                  ? '前往工作台选择课题调研、文献综述、论文精读或同行评审任务，完整留存取证链路与交付物。'
                   : '当前账号暂无可见任务。'
             }
           >
@@ -354,6 +356,8 @@ export default function HistoryPage() {
                     className={`history-run-row${isSelected ? ' is-selected' : ''}${active ? ' is-live' : ''}`}
                     key={run.id}
                     role="row"
+                    // 悬停到行上即预取任务页分包，点进去不再等待
+                    onPointerEnter={() => prefetchPage('run')}
                     onClick={(event) => {
                       // 整行可点击进入详情；勾选框、链接与按钮保留各自的行为
                       const target = event.target as HTMLElement
@@ -378,6 +382,7 @@ export default function HistoryPage() {
                           to={`/runs/${run.id}`}
                           className="history-run-query"
                           title={run.query}
+                          onFocus={() => prefetchPage('run')}
                         >
                           {run.query}
                         </Link>

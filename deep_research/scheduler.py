@@ -12,7 +12,7 @@ import asyncio
 from collections.abc import Awaitable, Callable
 
 from .dag import build_dag, detect_cycle, topo_layers
-from .models import Finding, ResearchResult, SubQuestion
+from .models import ExtractionAudit, Finding, ResearchResult, SubQuestion
 from .observability import Tracer
 from .persistence.repository import LeaseLostError
 from .research_progress import ResearchProgressError
@@ -99,11 +99,32 @@ async def research_dag(
                 except (LeaseLostError, ResearchProgressError):
                     raise
                 except Exception as exc:
-                    from .execution_policy import automatic_retry_blocked, resource_busy
+                    from .execution_policy import TaskYield, automatic_retry_blocked, resource_busy
 
-                    if automatic_retry_blocked(exc) or resource_busy(exc) is not None:
+                    if (
+                        isinstance(exc, TaskYield)
+                        or automatic_retry_blocked(exc)
+                        or resource_busy(exc) is not None
+                    ):
                         raise
-                    tracer.emit("RESEARCHER", "error", f"子问题执行出现未预期异常：{exc}")
+                    # 不能静默丢弃：丢掉的子问题既不计失败、也不在交付物里注明缺口，
+                    # 读者会把「没跑完」误读为「来源里没有」。记成抽取调用失败，进入
+                    # F32 的分级（少数失败标注后交付、过半失败才拦截）。只记异常类名，
+                    # 异常消息可能含服务商私有内容，不进结果、事件与交付物。
+                    kind = type(exc).__name__
+                    question = sub_questions[index].question
+                    tracer.emit(
+                        "RESEARCHER",
+                        "error",
+                        f"子问题执行出现未预期异常（{kind}），已记为处理未完成：{question}",
+                        data={"category": "extraction_failure", "error": kind},
+                    )
+                    collected[index] = ResearchResult(
+                        sub_question=question,
+                        extraction_audit=ExtractionAudit(
+                            question=question, issues=[f"extraction_call_failed:{kind}"]
+                        ),
+                    )
                     continue
                 if isinstance(res, ResearchResult) and (res.findings or res.extraction_audit):
                     collected[idx] = res

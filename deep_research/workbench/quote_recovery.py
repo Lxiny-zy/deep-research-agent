@@ -15,6 +15,7 @@ from ..models import (
     Source,
 )
 from ..prompting import PrefixPrompt
+from .issue_tiers import QUOTE_EXCLUDED
 from .quality import policy_from
 
 _UNRESOLVED = "quote_length_unresolved:"
@@ -35,6 +36,70 @@ def quote_length_issues(results: list[ResearchResult], limit: int) -> list[str]:
                 if issue.startswith(_UNRESOLVED)
             )
     return list(dict.fromkeys(issues))
+
+
+# 交付门 ``evidence_quote_length`` 的逐条代码（``issue_tiers`` 按代码分级）：
+# 被正文引用的超长引文是硬门；未进入交付物的只作标注。
+QUOTE_CITED = "quote_overlong_cited"
+
+
+def overlong_quote(finding: Finding, limit: int) -> bool:
+    """按当前上限仍可进入交付物、但引文超长的发现（现行规则下它不会通过核验）。"""
+    return report_eligible(finding) and len(finding.evidence_quote.strip()) > limit
+
+
+def quote_length_findings(
+    results: list[ResearchResult], limit: int, cited_urls: set[str]
+) -> list[dict[str, str]]:
+    """交付前的引文长度检查，按「是否进入交付物」分成硬门与标注两类。
+
+    超长引文在研究阶段（``EvidenceVerifier``）和工作流入口（``recover_blackboard_quotes``）
+    已经处理：能重新选出合规短引文的换成短引文，选不出的改记未核验并留下
+    ``quote_length_unresolved:`` 诊断，从此不再是可交付素材。所以残留到交付门的只有两种：
+
+    * 重新核验没成功的历史发现——它已不在交付素材里，正文不能据它写作，证据附录也不收录。
+      过去这一条也让整份交付失败，但被拦下的内容本来就不在交付物里。只标注缺口。
+    * 仍标为已核验的超长引文——任务冻结的引文上限比研究时更严，或历史任务在上限调低后
+      重新生成交付。它的来源未被正文引用时，只从证据附录里略去并标注；被正文引用时，
+      正文的支持判定（按来源取证）可能正依赖它，不能当作已核验内容交付，仍是硬门。
+    """
+    findings: list[dict[str, str]] = []
+    for result in results:
+        for finding in result.findings:
+            if not overlong_quote(finding, limit):
+                continue
+            if finding.source_url in cited_urls:
+                findings.append(
+                    {
+                        "code": QUOTE_CITED,
+                        "message": f"证据引文超过 {limit} 字，须重新选择连续短引文："
+                        f"{finding.source_url}",
+                    }
+                )
+            else:
+                findings.append(
+                    {
+                        "code": QUOTE_EXCLUDED,
+                        "message": f"证据引文超过 {limit} 字，正文未引用该来源，"
+                        f"证据附录已略去这条摘录：{finding.source_url}",
+                    }
+                )
+        if result.extraction_audit:
+            findings.extend(
+                {
+                    "code": QUOTE_EXCLUDED,
+                    "message": "历史超长引文未能重新核验，该发现未进入交付物："
+                    + issue.removeprefix(_UNRESOLVED),
+                }
+                for issue in result.extraction_audit.issues
+                if issue.startswith(_UNRESOLVED)
+            )
+    unique: dict[str, dict[str, str]] = {}
+    for item in findings:
+        # 同一条消息若既有硬门又有标注，以硬门为准
+        if item["message"] not in unique or item["code"] == QUOTE_CITED:
+            unique[item["message"]] = item
+    return list(unique.values())
 
 
 def needs_quote_repair(result: ResearchResult, limit: int) -> bool:

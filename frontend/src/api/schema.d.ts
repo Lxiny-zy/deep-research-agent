@@ -395,10 +395,12 @@ export interface paths {
         get: operations["get_project_api_projects__project_id__get"];
         put?: never;
         post?: never;
-        delete?: never;
+        /** Delete Project */
+        delete: operations["delete_project_api_projects__project_id__delete"];
         options?: never;
         head?: never;
-        patch?: never;
+        /** Update Project */
+        patch: operations["update_project_api_projects__project_id__patch"];
         trace?: never;
     };
     "/api/projects/{project_id}/corpora": {
@@ -417,6 +419,24 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/corpora/{corpus_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Corpus */
+        delete: operations["delete_corpus_api_projects__project_id__corpora__corpus_id__delete"];
+        options?: never;
+        head?: never;
+        /** Update Corpus */
+        patch: operations["update_corpus_api_projects__project_id__corpora__corpus_id__patch"];
         trace?: never;
     };
     "/api/projects/{project_id}/sources": {
@@ -676,7 +696,7 @@ export interface paths {
         };
         /**
          * List Roles
-         * @description 可编排角色（供构建器角色选择器）：内置可组合角色 + 已启用自定义卡片。
+         * @description 角色广场的角色列表：内置角色 + 已启用的角色卡。
          */
         get: operations["list_roles_api_roles_get"];
         put?: never;
@@ -1285,6 +1305,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/runs/{run_id}/reader/{document_id}/translation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Translate Reader Page
+         * @description 按需翻译当前原版的一页。沿用 run 属主与研究权限，不接受上传的任意文本。
+         */
+        post: operations["translate_reader_page_api_runs__run_id__reader__document_id__translation_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/runs/{run_id}/render-operations": {
         parameters: {
             query?: never;
@@ -1700,48 +1740,12 @@ export interface paths {
         };
         /**
          * List Workflows
-         * @description 可选的任务流程列表（供前端选择器）：内置预置 + 已启用的自定义工作流。
+         * @description 内置任务流程列表，供直接调用方查询；工作台入口按「场景 × 取证策略」选流程，不读这里。
          */
         get: operations["list_workflows_api_workflows_get"];
         put?: never;
         post?: never;
         delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/workflows/custom": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List Custom Workflows */
-        get: operations["list_custom_workflows_api_workflows_custom_get"];
-        put?: never;
-        /** Create Custom Workflow */
-        post: operations["create_custom_workflow_api_workflows_custom_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/workflows/custom/{workflow_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** Update Custom Workflow */
-        put: operations["update_custom_workflow_api_workflows_custom__workflow_id__put"];
-        post?: never;
-        /** Delete Custom Workflow */
-        delete: operations["delete_custom_workflow_api_workflows_custom__workflow_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1876,11 +1880,8 @@ export interface components {
              * @enum {string}
              */
             first_attempt_status?: "unknown" | "done" | "needs_review" | "error" | "cancelled";
-            /**
-             * Include Hsi Tables
-             * @default false
-             */
-            include_hsi_tables?: boolean;
+            /** Include Hsi Tables */
+            include_hsi_tables?: boolean | null;
             /** Issues */
             issues?: components["schemas"]["AcceptanceIssue"][];
             /**
@@ -2020,6 +2021,7 @@ export interface components {
             project_id?: string | null;
             /** Query */
             query: string;
+            reader_context?: components["schemas"]["ReaderQuestionContext"] | null;
             /** Request Id */
             request_id?: string | null;
             /** Resume Message Id */
@@ -3246,7 +3248,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "text" | "markdown" | "url" | "doi" | "pdf";
+            kind: "text" | "markdown" | "url" | "doi" | "pdf" | "docx" | "pptx" | "xlsx";
             /**
              * Mime Type
              * @default
@@ -3493,7 +3495,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "text" | "markdown" | "url" | "doi" | "pdf";
+            kind: "text" | "markdown" | "url" | "doi" | "pdf" | "docx" | "pptx" | "xlsx";
             /** Metadata */
             metadata?: {
                 [key: string]: unknown;
@@ -3972,6 +3974,35 @@ export interface components {
             /** Text */
             text: string;
         };
+        /** ReaderPageTranslation */
+        ReaderPageTranslation: {
+            /** Page */
+            page: number;
+            /** Paragraphs */
+            paragraphs: string[];
+            /** Source Sha256 */
+            source_sha256: string;
+        };
+        /** ReaderQuestionContext */
+        ReaderQuestionContext: {
+            /** Document Id */
+            document_id: string;
+            /** Page */
+            page: number;
+            /** Paragraph Index */
+            paragraph_index?: number | null;
+            /** Selected Translation */
+            selected_translation?: string | null;
+            /** Source Sha256 */
+            source_sha256: string;
+        };
+        /** ReaderTranslationRequest */
+        ReaderTranslationRequest: {
+            /** Page */
+            page: number;
+            /** Source Sha256 */
+            source_sha256: string;
+        };
         /** ReadingAnchor */
         ReadingAnchor: {
             /** Context After */
@@ -4210,11 +4241,8 @@ export interface components {
         RenderOperationRequest: {
             /** Format */
             format?: ("md" | "html" | "pdf" | "docx" | "pptx" | "png" | "csv" | "xlsx" | "tex" | "bib" | "bundle" | "paper-pdf") | null;
-            /**
-             * Include Hsi Tables
-             * @default false
-             */
-            include_hsi_tables?: boolean;
+            /** Include Hsi Tables */
+            include_hsi_tables?: boolean | null;
             /**
              * Kind
              * @enum {string}
@@ -5019,6 +5047,20 @@ export interface components {
             /** Ok */
             ok: boolean;
         };
+        /** UpdateCorpusRequest */
+        UpdateCorpusRequest: {
+            /** Description */
+            description?: string | null;
+            /** Name */
+            name: string;
+        };
+        /** UpdateProjectRequest */
+        UpdateProjectRequest: {
+            /** Description */
+            description?: string | null;
+            /** Name */
+            name: string;
+        };
         /** UpdateSourceRequest */
         UpdateSourceRequest: {
             /**
@@ -5039,120 +5081,6 @@ export interface components {
             msg: string;
             /** Error Type */
             type: string;
-        };
-        /** WorkflowDefCreate */
-        WorkflowDefCreate: {
-            /**
-             * Description
-             * @default
-             */
-            description?: string;
-            /**
-             * Display Name
-             * @default
-             */
-            display_name?: string;
-            /** Edges */
-            edges?: {
-                [key: string]: unknown;
-            }[];
-            /**
-             * Enabled
-             * @default true
-             */
-            enabled?: boolean;
-            /** Name */
-            name: string;
-            /** Nodes */
-            nodes?: {
-                [key: string]: unknown;
-            }[];
-            /** Steps */
-            steps?: {
-                [key: string]: unknown;
-            }[];
-            /**
-             * Version
-             * @default 1
-             */
-            version?: number;
-            /** Viewport */
-            viewport?: {
-                [key: string]: unknown;
-            };
-        };
-        /** WorkflowDefUpdate */
-        WorkflowDefUpdate: {
-            /** Description */
-            description?: string | null;
-            /** Display Name */
-            display_name?: string | null;
-            /** Edges */
-            edges?: {
-                [key: string]: unknown;
-            }[] | null;
-            /** Enabled */
-            enabled?: boolean | null;
-            /** Nodes */
-            nodes?: {
-                [key: string]: unknown;
-            }[] | null;
-            /** Steps */
-            steps?: {
-                [key: string]: unknown;
-            }[] | null;
-            /** Version */
-            version?: number | null;
-            /** Viewport */
-            viewport?: {
-                [key: string]: unknown;
-            } | null;
-        };
-        /**
-         * WorkflowDefView
-         * @description 自定义工作流对外视图（无密钥，steps 原样透出供前端编辑/后端运行）。
-         */
-        WorkflowDefView: {
-            /**
-             * Description
-             * @default
-             */
-            description?: string;
-            /**
-             * Display Name
-             * @default
-             */
-            display_name?: string;
-            /** Edges */
-            edges?: {
-                [key: string]: unknown;
-            }[];
-            /**
-             * Enabled
-             * @default true
-             */
-            enabled?: boolean;
-            /** Id */
-            id: string;
-            /** Name */
-            name: string;
-            /** Nodes */
-            nodes?: {
-                [key: string]: unknown;
-            }[];
-            /** Steps */
-            steps?: {
-                [key: string]: unknown;
-            }[];
-            /**
-             * Version
-             * @default 1
-             */
-            version?: number;
-            /** Viewport */
-            viewport?: {
-                [key: string]: unknown;
-            };
         };
         /** WorkflowRun */
         WorkflowRun: {
@@ -6138,6 +6066,76 @@ export interface operations {
             };
         };
     };
+    delete_project_api_projects__project_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-api-key"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_project_api_projects__project_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-api-key"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateProjectRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Project"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_corpora_api_projects__project_id__corpora_get: {
         parameters: {
             query?: never;
@@ -6192,6 +6190,78 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Corpus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_corpus_api_projects__project_id__corpora__corpus_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-api-key"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                project_id: string;
+                corpus_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_corpus_api_projects__project_id__corpora__corpus_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-api-key"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                project_id: string;
+                corpus_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateCorpusRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -7053,7 +7123,7 @@ export interface operations {
         parameters: {
             query: {
                 version: string;
-                include_hsi_tables?: boolean;
+                include_hsi_tables?: boolean | null;
             };
             header?: {
                 "x-api-key"?: string | null;
@@ -7092,7 +7162,7 @@ export interface operations {
         parameters: {
             query: {
                 version: string;
-                include_hsi_tables?: boolean;
+                include_hsi_tables?: boolean | null;
                 offset?: number;
                 length?: number;
             };
@@ -7134,7 +7204,7 @@ export interface operations {
         parameters: {
             query: {
                 version: string;
-                include_hsi_tables?: boolean;
+                include_hsi_tables?: boolean | null;
                 offset?: number;
                 length?: number;
             };
@@ -7176,7 +7246,7 @@ export interface operations {
         parameters: {
             query: {
                 version: string;
-                include_hsi_tables?: boolean;
+                include_hsi_tables?: boolean | null;
                 offset?: number;
                 limit?: number;
             };
@@ -7215,7 +7285,7 @@ export interface operations {
         parameters: {
             query: {
                 version: string;
-                include_hsi_tables?: boolean;
+                include_hsi_tables?: boolean | null;
                 text_offset?: number;
                 text_length?: number;
                 anchor_offset?: number;
@@ -7630,7 +7700,7 @@ export interface operations {
     get_run_document_api_runs__run_id__document_get: {
         parameters: {
             query?: {
-                include_hsi_tables?: boolean;
+                include_hsi_tables?: boolean | null;
             };
             header?: {
                 "x-api-key"?: string | null;
@@ -7666,7 +7736,7 @@ export interface operations {
     get_run_document_bib_api_runs__run_id__document_bib_get: {
         parameters: {
             query?: {
-                include_hsi_tables?: boolean;
+                include_hsi_tables?: boolean | null;
             };
             header?: {
                 "x-api-key"?: string | null;
@@ -7704,7 +7774,7 @@ export interface operations {
             query?: {
                 profile?: string;
                 template?: string;
-                include_hsi_tables?: boolean;
+                include_hsi_tables?: boolean | null;
             };
             header?: {
                 "x-api-key"?: string | null;
@@ -7741,7 +7811,7 @@ export interface operations {
         parameters: {
             query?: {
                 table_id?: string | null;
-                include_hsi_tables?: boolean;
+                include_hsi_tables?: boolean | null;
             };
             header?: {
                 "x-api-key"?: string | null;
@@ -7777,7 +7847,7 @@ export interface operations {
     get_run_document_markdown_api_runs__run_id__document_md_get: {
         parameters: {
             query?: {
-                include_hsi_tables?: boolean;
+                include_hsi_tables?: boolean | null;
             };
             header?: {
                 "x-api-key"?: string | null;
@@ -7815,7 +7885,7 @@ export interface operations {
             query?: {
                 profile?: string;
                 template?: string;
-                include_hsi_tables?: boolean;
+                include_hsi_tables?: boolean | null;
             };
             header?: {
                 "x-api-key"?: string | null;
@@ -7851,7 +7921,7 @@ export interface operations {
     get_run_document_pdf_api_runs__run_id__document_pdf_get: {
         parameters: {
             query?: {
-                include_hsi_tables?: boolean;
+                include_hsi_tables?: boolean | null;
             };
             header?: {
                 "x-api-key"?: string | null;
@@ -7889,7 +7959,7 @@ export interface operations {
             query?: {
                 profile?: string;
                 template?: string;
-                include_hsi_tables?: boolean;
+                include_hsi_tables?: boolean | null;
             };
             header?: {
                 "x-api-key"?: string | null;
@@ -7926,7 +7996,7 @@ export interface operations {
         parameters: {
             query?: {
                 table_id?: string | null;
-                include_hsi_tables?: boolean;
+                include_hsi_tables?: boolean | null;
             };
             header?: {
                 "x-api-key"?: string | null;
@@ -8127,6 +8197,45 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    translate_reader_page_api_runs__run_id__reader__document_id__translation_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-api-key"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                run_id: string;
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReaderTranslationRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReaderPageTranslation"];
                 };
             };
             /** @description Validation Error */
@@ -9119,144 +9228,6 @@ export interface operations {
                         [key: string]: string;
                     }[];
                 };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    list_custom_workflows_api_workflows_custom_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                "x-api-key"?: string | null;
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["WorkflowDefView"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    create_custom_workflow_api_workflows_custom_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                "x-api-key"?: string | null;
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["WorkflowDefCreate"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["WorkflowDefView"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    update_custom_workflow_api_workflows_custom__workflow_id__put: {
-        parameters: {
-            query?: never;
-            header?: {
-                "x-api-key"?: string | null;
-                authorization?: string | null;
-            };
-            path: {
-                workflow_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["WorkflowDefUpdate"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["WorkflowDefView"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    delete_custom_workflow_api_workflows_custom__workflow_id__delete: {
-        parameters: {
-            query?: never;
-            header?: {
-                "x-api-key"?: string | null;
-                authorization?: string | null;
-            };
-            path: {
-                workflow_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
             };
             /** @description Validation Error */
             422: {

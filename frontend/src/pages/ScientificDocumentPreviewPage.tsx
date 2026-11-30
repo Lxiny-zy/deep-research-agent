@@ -1,3 +1,4 @@
+import '../styles/views/run-stage.css'
 import { useState } from 'react'
 import ReportView from '../components/ReportView'
 import ReportActions from '../components/ReportActions'

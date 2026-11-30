@@ -40,7 +40,7 @@ async def test_revisable_leftovers_finish_done_with_markers_and_formal_files(
     settings, cooperative_render
 ):
     repo, run_id, model, _ = await run_fixture(
-        settings, max_revisions=0, formats=["md", "html", "docx", "pdf"]
+        settings, max_revisions=0, formats=["md", "html", "docx", "pdf"], withdraw=False
     )
     detail = await repo.get_run(run_id)
     completion = detail.orchestration.checkpoint["scratch"]["_completion"]
@@ -246,8 +246,9 @@ def test_corrupted_file_still_blocks_even_when_only_revisable_content_remains(se
     assert record["status"] == "needs_review" and record["flagged"]
 
 
-async def test_bad_citation_end_to_end_still_needs_review_without_formal_files(
-    settings, cooperative_render
+@pytest.mark.parametrize("withdraw", [True, False])
+async def test_bad_citation_never_reaches_any_delivered_file(
+    settings, cooperative_render, withdraw
 ):
     import tests.test_completion_auto_repair as fixture
 
@@ -255,15 +256,50 @@ async def test_bad_citation_end_to_end_still_needs_review_without_formal_files(
     fixture.BAD = "变量存在相关关系 [7]。"
     try:
         repo, run_id, _, _ = await run_fixture(
-            settings, max_revisions=0, formats=["md", "html", "docx", "pdf"]
+            settings, max_revisions=0, formats=["md", "html", "docx", "pdf"], withdraw=withdraw
         )
     finally:
         fixture.BAD = original
     detail = await repo.get_run(run_id)
-    assert detail.status == "needs_review"
+    # 引用越界仍是硬门：出问题的段落不进任何交付文件。它被整段撤回，
+    # 其余正文通过复核，所以任务完成并生成正式文件，而不是整份停在待复核。
+    assert detail.status == "done", detail.completion
+    assert "[7]" not in detail.report.markdown
     bundle = build_bundle(detail)
-    assert not FORMAL & {file.format for file in bundle.files}
-    assert any(gate.name == "task_content" and gate.blocking_issues for gate in bundle.gates)
+    assert FORMAL <= {file.format for file in bundle.files}
+    assert not any(gate.name == "task_content" for gate in bundle.gates)
+    assert not any(gate.blocking_issues for gate in bundle.gates)
+    for file in bundle.files:
+        if file.format in {"md", "html"}:
+            assert "[7]" not in file.data.decode() and "〔待核：" not in file.data.decode()
+    completion = detail.orchestration.checkpoint["scratch"]["_completion"]
+    assert any("已撤回未获证据支持的段落" in note for note in completion["advisories"])
+
+
+async def test_unsupported_paragraph_is_withdrawn_and_formal_files_carry_no_marker(
+    settings, cooperative_render
+):
+    repo, run_id, model, _ = await run_fixture(
+        settings, max_revisions=0, formats=["md", "html", "docx", "pdf"]
+    )
+    detail = await repo.get_run(run_id)
+    completion = detail.orchestration.checkpoint["scratch"]["_completion"]
+    assert detail.status == "done", completion["issues"]
+    assert completion["issues"] == [] and completion["flagged"] == []
+    # 修不好的段落整段撤回，其余正文逐字保留，不替换成素材摘录。
+    assert BAD.rstrip("。") not in detail.report.markdown and GOOD in detail.report.markdown
+    assert "已验证素材摘要" not in detail.report.markdown
+    assert "本段结论待进一步核验" not in detail.report.markdown
+    bundle = build_bundle(detail)
+    assert FORMAL <= {file.format for file in bundle.files}
+    source = next(f for f in bundle.files if f.format == "md").data.decode()
+    assert "变量已经证明因果关系" not in source and "〔待核：" not in source
+    assert "## 待核事项" not in source
+    assert not any(gate.blocking_issues or gate.flagged for gate in bundle.gates)
+    # 撤回了什么、为什么，在完成记录里说清楚。
+    assert any(
+        "已撤回未获证据支持的段落" in note and "因果" in note for note in completion["advisories"]
+    )
 
 
 # ---------------------------------------------------------------- (c) 整篇素材摘要
@@ -313,7 +349,7 @@ def test_markers_keep_tables_and_code_blocks_intact():
     assert len(short_reason("第 3 行：" + "很长的原因" * 30)) <= 40
 
 
-def test_flagged_repair_round_only_when_budget_remains(settings):
+def test_flagged_repair_round_runs_unless_disabled_or_stalled(settings):
     from deep_research.orchestrator import create_initial_execution
 
     detail = RunDetail(id="r", query="Q", status="running",
@@ -322,9 +358,14 @@ def test_flagged_repair_round_only_when_budget_remains(settings):
     settings.quality = {"max_revisions": 2}
     scratch["workbench"] = {"extras": {"revision": {"revisions_used": 1}}}
     assert _worth_revising_flagged(detail, settings)
+    # 写作阶段把次数用完不再挡住交付前的那一轮修复。
     scratch["workbench"]["extras"]["revision"] = {"revisions_used": 2}
-    assert not _worth_revising_flagged(detail, settings)
-    scratch["workbench"]["extras"]["revision"] = {"revisions_used": 0, "stop_reason": "no_progress"}
+    assert _worth_revising_flagged(detail, settings)
+    for stalled in ("no_progress", "revision_failed"):
+        scratch["workbench"]["extras"]["revision"] = {"revisions_used": 0, "stop_reason": stalled}
+        assert not _worth_revising_flagged(detail, settings)
+    settings.quality = {"max_revisions": 0}
+    scratch["workbench"]["extras"]["revision"] = {"revisions_used": 0}
     assert not _worth_revising_flagged(detail, settings)
 
 

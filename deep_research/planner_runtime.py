@@ -9,6 +9,7 @@ and can be replayed independently of the Blackboard checkpoint.
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
@@ -68,12 +69,7 @@ def _safe_step_id(index: int, step: Step) -> str:
     role = (step.agent or step.kind or "step").lower()
     # Execution-plan identifiers are ASCII kebab-case even when a deployment
     # registers a role with a non-ASCII display name.
-    role = (
-        "".join(char if ("a" <= char <= "z" or "0" <= char <= "9") else "-" for char in role).strip(
-            "-"
-        )
-        or "step"
-    )
+    role = re.sub(r"[^a-z0-9]+", "-", role).strip("-") or "step"
     return f"step-{index + 1}-{role}"[:80].rstrip("-")
 
 
@@ -206,34 +202,6 @@ def plan_json(plan: ExecutionPlan) -> dict[str, Any]:
 
 def persist_plan(store: ArtifactStore, plan: ExecutionPlan) -> Path:
     return store.write_control_json(f"{PLAN_CONTROL_DIR}/{plan.slug}.json", plan_json(plan))
-
-
-def load_plan_from_blackboard(
-    store: ArtifactStore | None,
-    bb: Any,
-    *,
-    slug: str,
-    query: str,
-    workflow: Workflow,
-) -> ExecutionPlan:
-    """Load an existing plan or create the first durable projection.
-
-    The Blackboard is checked first because it is part of the fenced
-    checkpoint.  The control file is a recovery fallback for workers that
-    restarted after the plan write but before the next checkpoint.  A stale or
-    malformed control file is never silently adopted for a fresh run.
-    """
-
-    raw = getattr(bb, "scratch", {}).get(PLAN_SCRATCH_KEY)
-    if isinstance(raw, Mapping):
-        from .planning import validate_execution_plan
-
-        return validate_execution_plan(raw, initial=False)
-    if store is not None:
-        persisted = load_persisted_plan(store, slug)
-        if persisted is not None:
-            return persisted
-    return build_execution_plan(query, workflow, slug=slug)
 
 
 def store_plan_in_blackboard(bb: Any, plan: ExecutionPlan) -> None:
@@ -483,7 +451,6 @@ __all__ = [
     "build_execution_plan",
     "coerce_execution_plan",
     "load_persisted_plan",
-    "load_plan_from_blackboard",
     "persist_manifest_snapshot",
     "persist_blackboard_artifacts",
     "persist_plan",

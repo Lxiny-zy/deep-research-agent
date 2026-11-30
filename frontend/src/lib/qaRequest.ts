@@ -1,6 +1,6 @@
 import { ApiError, askQuestion, getQaRequest } from '../api/client'
 import { canRecoverQaAnswer } from './qaRecovery'
-import type { QaActivity, QaAnswerMode, QaMessage, QaSourceOption } from '../types'
+import type { QaActivity, QaAnswerMode, QaMessage, QaSourceOption, ReaderQuestionContext } from '../types'
 
 export type QaScope = {
   sources: QaSourceOption[]
@@ -8,6 +8,7 @@ export type QaScope = {
   projectId?: string
   revisionMessageId?: string
   resumeMessageId?: string
+  readerContext?: ReaderQuestionContext
 }
 
 export function savedQaScope(message: QaMessage): QaScope {
@@ -17,6 +18,7 @@ export function savedQaScope(message: QaMessage): QaScope {
     projectId: message.request_payload?.project_id ?? undefined,
     revisionMessageId: message.request_payload?.revision_message_id ?? undefined,
     resumeMessageId: message.request_payload?.resume_message_id ?? undefined,
+    ...(message.request_payload?.reader_context ? { readerContext: { ...message.request_payload.reader_context } } : {}),
   }
 }
 
@@ -35,8 +37,9 @@ export function latestQaContinuation(
   )
 }
 const memory = new Map<string, { query: string; scope: string; id: string }>()
+let credentialEpoch = 0
 if (typeof window !== 'undefined')
-  window.addEventListener('dr:credentials-cleared', () => memory.clear())
+  window.addEventListener('dr:credentials-cleared', () => { credentialEpoch++; memory.clear() })
 
 function clearPending(cid: string, requestId: string) {
   let current = memory.get(cid)
@@ -72,13 +75,29 @@ export function reconcileQaRequests(cid: string, messages: QaMessage[]) {
   }
 }
 
-export function pendingQaId(cid: string, query: string, scope: QaScope, resumed?: string): string {
+/** Bind a request to the exact selection without putting translated paper text in sessionStorage. */
+export async function pendingQaId(
+  cid: string, query: string, scope: QaScope, resumed?: string, signal?: AbortSignal,
+): Promise<string> {
+  signal?.throwIfAborted()
+  const epoch = credentialEpoch
+  const focus = scope.readerContext
+  let selectionHash: string | null = null
+  if (focus?.selected_translation) {
+    const subtle = globalThis.crypto?.subtle
+    if (!subtle) throw new Error('请使用 HTTPS 或 localhost 打开后再提交选段提问。')
+    const digest = await subtle.digest('SHA-256', new TextEncoder().encode(focus.selected_translation))
+    signal?.throwIfAborted()
+    if (epoch !== credentialEpoch) throw new DOMException('登录状态已改变', 'AbortError')
+    selectionHash = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('')
+  }
   const signature = JSON.stringify([
     Array.from(new Set(scope.sources)).sort(),
     scope.projectId ?? '',
     scope.answerMode ?? 'direct',
     ...(scope.revisionMessageId ? [scope.revisionMessageId] : []),
     ...(scope.resumeMessageId ? ['resume', scope.resumeMessageId] : []),
+    ...(focus ? [['reader', focus.document_id, focus.source_sha256, focus.page, focus.paragraph_index ?? null, selectionHash]] : []),
   ])
   let previous = memory.get(cid)
   try {

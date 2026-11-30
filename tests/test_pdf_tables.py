@@ -66,10 +66,22 @@ def test_long_table_repeats_headers_preserves_every_row_and_keeps_column_positio
             assert all(w[0] >= 52 and w[2] <= page.rect.width - 52 for w in page.get_text("words"))
 
 
-def test_unrenderable_row_is_reported_instead_of_clipped_or_looped():
+def test_unrenderable_row_is_listed_row_by_row_instead_of_clipped_or_looped():
+    from deep_research.workbench.delivery.markdown import STACKED_TABLE_NOTE
+    from deep_research.workbench.delivery.pdf import PdfTableLayoutError, _render_pdf
+
     body = "| Identifier | Description |\n|---|---|\n| BIG | " + "很长的单元格内容。" * 1000 + " |"
-    with pytest.raises(PdfRenderError, match="单行"):
-        render_pdf(body, title="长单元格")
+    # 表格版式仍然排不下这一行，也仍然不裁剪
+    with pytest.raises(PdfTableLayoutError, match="单行"):
+        _render_pdf(body, title="长单元格")
+    # 交付时改为逐行列出：内容一字不少，不再让一张表拦下整份 PDF
+    data = render_pdf(body, title="长单元格")
+    with pymupdf.open(stream=data, filetype="pdf") as document:
+        text = re.sub(r"\s+", "", "".join(page.get_text() for page in document))
+    # 按单字计数：整句会被分页处的页码隔开
+    assert text.count("很") == 1000 and text.count("容") == 1000
+    assert "BIG" in text and "Description：" in text
+    assert re.sub(r"\s+", "", STACKED_TABLE_NOTE) in text
 
 
 def test_long_identifiers_do_not_overlap_adjacent_numeric_cells(monkeypatch):
@@ -100,7 +112,12 @@ def test_long_identifiers_do_not_overlap_adjacent_numeric_cells(monkeypatch):
 
     monkeypatch.setattr(module, "table_from_html", broken_widths)
     with pytest.raises(PdfRenderError, match="单元格"):
-        render_pdf(body, title="Injected overlapping columns")
+        module._render_pdf(body, title="Injected overlapping columns")
+    # 列宽排不开时不交付压字的表格，改为逐行列出，数值仍然齐全
+    listed = render_pdf(body, title="Injected overlapping columns")
+    with pymupdf.open(stream=listed, filetype="pdf") as document:
+        text = "".join(page.get_text() for page in document)
+    assert "method_a_psnr_db" in text and "0.7211" in text and "32.35" in text
 
 
 def test_short_paper_names_remain_intact_beside_long_narrative_columns():

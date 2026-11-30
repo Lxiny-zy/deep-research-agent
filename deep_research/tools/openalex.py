@@ -143,9 +143,11 @@ class OpenAlexSearch(SearchTool):
         return await expand_leading(candidates, expand, papers=SEARCH_FULLTEXT_PAPERS)
 
     async def aclose(self) -> None:
-        await self._client.aclose()
-        if self._pdf_fetcher is not None:
-            await self._pdf_fetcher.aclose()
+        try:
+            await self._client.aclose()
+        finally:
+            if self._pdf_fetcher is not None:
+                await self._pdf_fetcher.aclose()
 
     async def _fulltext_sources(self, source: Source, query: str) -> list[Source]:
         fetcher = self._pdf_fetcher

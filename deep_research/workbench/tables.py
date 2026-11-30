@@ -213,7 +213,8 @@ def source_tables(quote: str) -> list[list[list[str]]]:
         if block.kind == "table"
     ]
     for match in re.finditer(
-        r"\\begin\{tabular\}\{[^{}]+\}([\s\S]*?)(?:\\end\{tabular\}|$)", quote
+        # 列格式允许一层嵌套：{@{}lcc@{}}、{p{2cm}cc}
+        r"\\begin\{tabular\}\{(?:[^{}]|\{[^{}]*\})+\}([\s\S]*?)(?:\\end\{tabular\}|$)", quote
     ):
         raw = re.sub(r"\\(?:toprule|midrule|bottomrule|hline)\b", "", match[1])
         rows = []
@@ -563,7 +564,11 @@ def render_table(
         for item in evidence_records(results, mapping, corroboration=corroboration)
         if item["id"] in used
     ]
-    rendered.markdown = _table(block, heading_level=3)
+    from .delivery.math_residual import unglue_digit_math
+
+    # 条件字段照录原文（512$\times$512）；规整放在唯一渲染出口，
+    # 写入正文的表格与验收时重建的表格才能逐字一致，交付也不残留裸 TeX。
+    rendered.markdown = unglue_digit_math(_table(block, heading_level=3))
     return rendered
 
 
@@ -695,12 +700,7 @@ def render_specs(
                 ledger_columns=ledger_columns,
             )
             record["specs"].append(spec.model_dump(mode="json"))
-            from .delivery.math_residual import unglue_digit_math
-
-            # 条件字段照录原文（512$\times$512），渲染后的表格同样要规整，否则交付残留裸 TeX
-            replacements.append(
-                (token.map[0], token.map[1], unglue_digit_math(table.markdown) + "\n")
-            )
+            replacements.append((token.map[0], token.map[1], table.markdown + "\n"))
         except ValueError as exc:
             record["errors"].append(str(exc))
     for start, end, text in reversed(replacements):
@@ -785,8 +785,9 @@ def table_issues(
     # Captions and scope notes are part of the same frozen table, not editable model prose.
     if any(table.markdown.strip() not in markdown for table in tables):
         return ["表格标题、单位或口径脚注已被改写"]
-    if record.get("errors"):
-        return ["表格规格存在未解决错误：" + str(record["errors"])]
+    # ``errors`` 记的是没能渲染的规格。正文里已经没有规格原文（上面第一项检查），说明那张表
+    # 已从交付稿省略：这是交付说明（``omitted_table_notes``），不是其余表格的问题。此前这里
+    # 把它当硬门，线上三份综述因一张已省略的表而整份没有正式文件。
     if not require_review:
         return []
     if record.get("review_hash") != _signature(tables):
@@ -903,6 +904,132 @@ async def review_tables(
     return table_issues(
         markdown, results, mapping, record, corroboration=corroboration, ledger=ledger
     )
+
+
+def lenient_spec(content: str, findings: dict[str, Finding]) -> tuple[TableSpec, list[str]]:
+    """修订轮次用尽后仍不能渲染的规格：只放弃出问题的单元格，保住整张表。
+
+    补全漏列的单元格、丢掉没有对应列的单元格，去掉不存在、未通过核验或指标不符的发现编号。
+    这些格按「本次已核验发现未列」处理（数值列仍由代码补入同对象同指标的已核验数值），不显示
+    任何未核验的内容。行名重复、实验范围不一致、单位或口径混合、原表无法解析等错误不在此列，
+    照常抛出，整张表从正文省略。返回（规格，处理说明）。
+    """
+    raw = json.loads(content)
+    if not isinstance(raw, dict):
+        raise ValueError("表格规格不是 JSON 对象")
+    notes: list[str] = []
+    columns, rows = raw.get("columns"), raw.get("rows")
+    if isinstance(columns, list) and isinstance(rows, list):
+        keys = [column.get("key") for column in columns if isinstance(column, dict)]
+        for row in rows:
+            cells = row.get("cells") if isinstance(row, dict) else None
+            if not isinstance(cells, dict) or set(cells) == set(keys):
+                continue
+            row["cells"] = {key: cells.get(key, []) for key in keys}
+            notes.append(f"行「{row.get('label', '')}」的单元格与列不一致，漏列的格按未列出处理")
+    spec = resolve_finding_ids(TableSpec.model_validate(raw), findings)
+    by_key = {column.key: column for column in spec.columns}
+
+    def usable(key: str, column: ColumnSpec) -> bool:
+        finding = findings.get(key)
+        if finding is None:
+            return False
+        if column.field != "quantity":
+            return True
+        quantity = finding.quantity
+        return (
+            quantity is not None
+            and quantity.value is not None
+            and math.isfinite(quantity.value)
+            and (quantity.uncertainty is None or math.isfinite(quantity.uncertainty))
+            and quantity.metric.casefold() == column.metric.casefold()
+        )
+
+    repaired = []
+    for row in spec.rows:
+        cells = {}
+        for key, ids in row.cells.items():
+            kept = [item for item in ids if usable(item, by_key[key])]
+            if len(kept) != len(ids):
+                notes.append(
+                    f"行「{row.label}」列「{by_key[key].label}」有 {len(ids) - len(kept)} 个"
+                    "发现编号不存在或指标不符，已忽略"
+                )
+            cells[key] = kept
+        repaired.append(row.model_copy(update={"cells": cells}))
+    return spec.model_copy(update={"rows": repaired}), notes
+
+
+def salvage_tables(
+    markdown: str,
+    record: dict[str, Any],
+    results: list[ResearchResult],
+    mapping: dict[str, int],
+    *,
+    corroboration: bool = False,
+) -> tuple[str, int]:
+    """把修订后仍是规格原文的表格按宽松规则重新渲染，返回（正文，保住的表格数）。
+
+    ``record`` 就地更新：保住的规格并入 ``specs``、处理说明记入 ``repairs``，``errors`` 只留下
+    仍然渲染不了的表格。保住的表格还没有逐格核验记录，调用方随后须运行 ``review_tables``。
+    """
+    lines = markdown.splitlines(keepends=True)
+    tokens = [
+        token
+        for token in _parser().parse(markdown)
+        if token.type == "fence" and token.info.strip() == "evidence-table" and token.map
+    ]
+    if not tokens:
+        return markdown, 0
+    findings = admitted_findings(results, mapping, corroboration)
+    known = {spec.get("id") for spec in record.get("specs", []) if isinstance(spec, dict)}
+    errors: list[str] = []
+    replacements: list[tuple[int, int, str]] = []
+    for token in tokens:
+        assert token.map is not None
+        try:
+            spec, notes = lenient_spec(token.content, findings)
+            if spec.id in known:
+                raise ValueError("表格规格编号重复")
+            table = render_table(
+                spec, results, mapping, corroboration=corroboration,
+                comparison_context=(
+                    record.get("comparison_context_version") == COMPARISON_CONTEXT_VERSION
+                ),
+                statement_citations=int(record.get("statement_citations_version") or 0),
+                ledger_columns=record.get("ledger_columns_version") == LEDGER_COLUMNS_VERSION,
+            )
+        except ValueError as exc:
+            errors.append(str(exc))
+            continue
+        known.add(spec.id)
+        record.setdefault("specs", []).append(spec.model_dump(mode="json"))
+        record.setdefault("repairs", []).extend(f"表格 {spec.id}：{note}" for note in notes)
+        replacements.append((token.map[0], token.map[1], table.markdown + "\n"))
+    record["errors"] = errors
+    for start, end, text in reversed(replacements):
+        lines[start:end] = [text]
+    return "".join(lines), len(replacements)
+
+
+def omitted_table_notes(record: Any) -> list[str]:
+    """交付说明：哪些表格没能生成、哪些表格放弃了个别单元格。不是待处理问题。"""
+    if not isinstance(record, dict):
+        return []
+    notes: list[str] = []
+    errors = [str(item) for item in record.get("errors") or []]
+    if errors:
+        notes.append(
+            f"{len(errors)} 张表格未能由已核验发现生成，已从正文省略：" + "；".join(
+                error.splitlines()[0][:120] for error in errors[:2]
+            )
+        )
+    repairs = [str(item) for item in record.get("repairs") or []]
+    if repairs:
+        notes.append(
+            f"表格有 {len(repairs)} 处单元格引用无效，已按未列出处理：" + "；".join(repairs[:3])
+        )
+    return notes
 
 
 def drop_unrendered_tables(markdown: str) -> tuple[str, int]:

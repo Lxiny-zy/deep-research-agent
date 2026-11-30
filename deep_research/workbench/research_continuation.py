@@ -7,6 +7,7 @@ from dataclasses import replace
 from typing import Any
 
 from ..config import Settings
+from ..domain_profile import DOMAIN_PROFILE_KEY
 from ..orchestration import WorkflowRun
 from ..persistence.repository import RunDetail
 from .content_revision import REVISION_SOURCES_KEY, effective_question, source_version
@@ -101,7 +102,9 @@ async def prepare_continuation(
         name=name, description="复用已验证材料补足研究缺口", steps=workflow.steps
     ).model_dump(mode="json")
     scratch = execution.checkpoint["scratch"]
-    for key in ("attachments", "project_id", "project_owner_id"):
+    # 领域档案随任务带走：补充研究会重新规划和检索，规划器要继续按同一学科口径取证，
+    # 新任务的报告也继续附同一套固定表。
+    for key in ("attachments", "project_id", "project_owner_id", DOMAIN_PROFILE_KEY):
         if key in previous:
             scratch[key] = deepcopy(previous[key])
     scratch[CONTRACT_SCRATCH_KEY] = contract.model_copy(update={

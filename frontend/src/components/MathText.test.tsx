@@ -1,6 +1,12 @@
 import { render } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import MathText from './MathText'
+import { preloadKatex } from '../lib/katexLoader'
+
+// 公式与报告渲染器按需加载；先就绪，断言与线上预取后的同步渲染一致
+beforeAll(async () => {
+  await preloadKatex()
+})
 
 describe('MathText', () => {
   it('typesets formulas and drops LaTeX text commands instead of showing source', () => {

@@ -8,6 +8,16 @@ afterEach(() => {
 })
 
 describe('QA stream deadline', () => {
+  it('includes a reader binding only when explicitly supplied', async () => {
+    const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(
+      'event: complete\ndata: {"status":"done"}\n\n', { headers: { 'Content-Type': 'text/event-stream' } },
+    ))
+    const context = { document_id: 'paper-0', source_sha256: 'b'.repeat(64), page: 5, paragraph_index: 0, selected_translation: '关键一句' }
+    await askQuestion('c', '解释', undefined, { sources: [], readerContext: context })
+    await askQuestion('c', '解释', undefined, { sources: [] })
+    expect(JSON.parse(String(fetch.mock.calls[0][1]?.body)).reader_context).toEqual(context)
+    expect(JSON.parse(String(fetch.mock.calls[1][1]?.body))).not.toHaveProperty('reader_context')
+  })
   it('sends explicit recovery through the message stream with original scope and a new request id', async () => {
     const fetch = vi
       .spyOn(globalThis, 'fetch')

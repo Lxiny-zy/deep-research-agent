@@ -30,9 +30,6 @@ class _DefaultProfileCatalog:
     async def get_profile_full(self, profile_id):  # type: ignore[no-untyped-def]
         return None
 
-    async def get_workflow_def(self, name):  # type: ignore[no-untyped-def]
-        return None
-
 
 def test_initial_execution_snapshots_corroboration_policy() -> None:
     execution = create_initial_execution(

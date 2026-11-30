@@ -1,17 +1,16 @@
 /* ============================================================================
-   CELESTIAL STAGE V2 · 星轨蓝图画布、折射玻璃专家铭牌、胶囊校准台与诊断扉页
-   覆盖视图：WorkflowBuilderPage · WorkflowEditor · WorkflowFlowCanvas ·
-             AgentSquarePage · SettingsPage · QualitySettings · ErrorPage
-   排版准则：衬线眉题与节号走 --font-editorial；数值、副标与画布提示走 --font-sans + tabular-nums；
-             --font-mono 严格限于真实代码标识、API Key、端点 URL 与条件表达式。
+   CELESTIAL STAGE V2 · 折射玻璃专家铭牌、胶囊校准台与诊断扉页
+   覆盖视图：AgentSquarePage · SettingsPage · QualitySettings · ErrorPage
+   排版准则：衬线眉题与节号走 --font-editorial；数值与副标走 --font-sans + tabular-nums；
+             --font-mono 严格限于真实代码标识、API Key 与端点 URL。
    ========================================================================== */
 
+@layer views {
 /* ============================================================================
-   1. 专家模块与策略铭牌库（AgentSquarePage & WorkflowBuilderPage 共用）
+   1. 专家模块铭牌库（AgentSquarePage）
    ========================================================================== */
 
 .catalog-page,
-.workflow-page,
 .settings-page {
   background: transparent;
   min-width: 0;
@@ -176,7 +175,8 @@
 .builtin-card-grid {
   display: grid;
   gap: var(--space-4);
-  grid-template-columns: repeat(auto-fill, minmax(268px, 1fr));
+  /* 窄屏（≤ 320px 版心）时单列铺满，不横向溢出 */
+  grid-template-columns: repeat(auto-fill, minmax(min(268px, 100%), 1fr));
 }
 
 /* Z2 雕塑感折射玻璃专家与策略铭牌（border-radius: 20px + 高光顶缘与微悬浮） */
@@ -280,17 +280,10 @@
   padding: 0 8px;
 }
 
-.builtin-badge.default,
 .builtin-badge.report {
   background: var(--primary-soft);
   border-color: color-mix(in srgb, var(--primary) 28%, transparent);
   color: var(--primary-text);
-}
-
-.builtin-badge.dynamic {
-  background: var(--brass-soft);
-  border-color: var(--brass-border);
-  color: var(--warning-text);
 }
 
 .catalog-card-title,
@@ -343,7 +336,6 @@
 }
 
 .catalog-card-code,
-.builtin-card-code,
 .builtin-card-name code {
   background: none;
   border: 0;
@@ -408,59 +400,8 @@
   white-space: nowrap;
 }
 
-/* 透镜级联流程链（Optical Lens Sequence Chain） */
-.catalog-card-chain,
-.builtin-chain {
-  align-items: center;
-  background: var(--z1-well);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  box-shadow: var(--z1-shadow-inset);
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  padding: 6px 8px;
-}
-
-.catalog-card-chain-piece,
-.builtin-chain-piece {
-  align-items: center;
-  display: inline-flex;
-  gap: 4px;
-}
-
-.catalog-card-chain-arrow,
-.builtin-chain-arrow {
-  color: var(--brass);
-  flex-shrink: 0;
-}
-
-.catalog-card-chain-node,
-.builtin-chain-node {
-  align-items: center;
-  background: var(--z2-sheet);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-xs);
-  color: var(--text);
-  display: inline-flex;
-  font-family: var(--font-sans);
-  font-size: var(--text-xs);
-  font-weight: 520;
-  gap: 4px;
-  height: 23px;
-  padding: 0 8px;
-}
-
-.catalog-card-chain-node.loop,
-.builtin-chain-node.loop {
-  background: var(--brass-soft);
-  border-color: var(--brass-border);
-  color: var(--warning-text);
-}
-
 /* 铭牌底槽操作栏 */
 .catalog-card-foot,
-.builtin-card-foot,
 .role-card-foot {
   align-items: center;
   background: var(--z2-sheet-2);
@@ -477,43 +418,11 @@
   justify-content: space-between;
 }
 
-.builtin-card-foot {
-  justify-content: flex-start;
-}
-
 /* 内置陈列栏 */
 .builtin-rail {
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
-}
-
-.builtin-rail-head {
-  align-items: center;
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2) var(--space-4);
-  justify-content: space-between;
-}
-
-.builtin-rail-hint {
-  color: var(--text-3);
-  font-size: var(--text-sm);
-}
-
-.builtin-rail-policy {
-  align-items: center;
-  background: var(--success-soft);
-  border: 1px solid color-mix(in srgb, var(--success) 26%, transparent);
-  border-radius: var(--radius-xs);
-  color: var(--success-text);
-  display: inline-flex;
-  font-family: var(--font-sans);
-  font-size: var(--text-xs);
-  font-weight: 540;
-  gap: 5px;
-  height: 24px;
-  padding: 0 9px;
 }
 
 .builtin-role-card {
@@ -937,919 +846,7 @@
 }
 
 /* ============================================================================
-   3. 精密光学蓝图画布（WorkflowBuilderPage · WorkflowEditor · WorkflowFlowCanvas）
-   ========================================================================== */
-
-.workflow-page {
-  gap: var(--space-5);
-}
-
-.workflow-templates {
-  border-radius: 22px;
-  overflow: hidden;
-  padding: 0;
-}
-
-.workflow-templates > summary {
-  align-items: center;
-  background: var(--z2-sheet-2);
-  cursor: pointer;
-  display: flex;
-  gap: var(--space-3);
-  list-style: none;
-  padding: var(--space-4) var(--space-5);
-  transition: background var(--duration) var(--ease);
-}
-
-.workflow-templates > summary:hover {
-  background: var(--surface-hover);
-}
-
-.workflow-templates > summary:focus-visible {
-  border-radius: 22px 22px 0 0;
-  box-shadow: inset 0 0 0 2px var(--primary);
-}
-
-.workflow-templates > summary::-webkit-details-marker {
-  display: none;
-}
-
-.workflow-template-icon {
-  align-items: center;
-  background: var(--z1-well);
-  border: 1px solid var(--brass-border);
-  border-radius: var(--radius-md);
-  box-shadow: var(--z1-shadow-inset);
-  color: var(--primary-text);
-  display: flex;
-  flex-shrink: 0;
-  height: 40px;
-  justify-content: center;
-  width: 40px;
-}
-
-.workflow-template-copy {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.workflow-template-copy strong {
-  color: var(--text);
-  font-family: var(--font-display);
-  font-size: var(--text-md);
-  font-synthesis-weight: none;
-  font-weight: 600;
-  letter-spacing: 0.012em;
-}
-
-.workflow-template-copy > span:last-child {
-  color: var(--text-3);
-  font-size: var(--text-sm);
-}
-
-.workflow-template-chevron {
-  color: var(--text-3);
-  flex-shrink: 0;
-  transition: transform var(--duration) var(--ease);
-}
-
-.workflow-templates[open] .workflow-template-chevron {
-  transform: rotate(180deg);
-}
-
-.workflow-template-content {
-  border-top: 1px solid var(--border);
-  padding: var(--space-5);
-}
-
-.workspace-load-error {
-  align-items: center;
-  background: var(--danger-soft);
-  border: 1px solid color-mix(in srgb, var(--danger) 28%, transparent);
-  border-radius: var(--radius-md);
-  color: var(--danger-text);
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-3);
-  justify-content: space-between;
-  padding: var(--space-3) var(--space-4);
-}
-
-.workflow-custom-rail {
-  border-radius: 22px;
-}
-
-.workflow-custom-rail > .panel-header {
-  margin-bottom: var(--space-4);
-}
-
-/* 全屏光学台蓝图弹窗 */
-.workflow-studio-backdrop {
-  padding: var(--space-4);
-}
-
-.workflow-studio {
-  background: var(--z0-desk);
-  background-image: var(--z0-canvas);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-xl);
-  box-shadow: var(--z3-shadow);
-  display: flex;
-  flex-direction: column;
-  height: min(920px, calc(100vh - 32px));
-  overflow: hidden;
-  width: min(1480px, calc(100vw - 32px));
-}
-
-.workflow-studio-head {
-  align-items: center;
-  background: var(--z2-sheet);
-  border-bottom: 1px solid var(--border);
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-3);
-  justify-content: space-between;
-  padding: var(--space-3) var(--space-5);
-}
-
-.workflow-studio-head > div:first-child {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.workflow-kicker {
-  color: var(--mark-text);
-  font-family: var(--font-editorial);
-  font-size: var(--text-xs);
-  font-synthesis-weight: none;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-}
-
-.workflow-studio-head strong {
-  color: var(--text);
-  font-family: var(--font-display);
-  font-size: var(--text-lg);
-  font-synthesis-weight: none;
-  font-weight: 600;
-  letter-spacing: 0.012em;
-}
-
-.workflow-studio-head .row.gap {
-  gap: var(--space-2);
-}
-
-.pipeline-health {
-  align-items: center;
-  border-radius: var(--radius-xs);
-  display: inline-flex;
-  font-family: var(--font-sans);
-  font-size: var(--text-xs);
-  font-weight: 560;
-  height: 26px;
-  letter-spacing: 0.01em;
-  max-width: 360px;
-  overflow: hidden;
-  padding: 0 10px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.pipeline-health.ready {
-  background: var(--success-soft);
-  border: 1px solid color-mix(in srgb, var(--success) 28%, transparent);
-  color: var(--success-text);
-}
-
-.pipeline-health.warning {
-  background: var(--warning-soft);
-  border: 1px solid color-mix(in srgb, var(--warning) 28%, transparent);
-  color: var(--warning-text);
-}
-
-.workflow-notices {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
-.workflow-notices:not(:empty) {
-  background: var(--z2-sheet-2);
-  border-bottom: 1px solid var(--border);
-  padding: var(--space-3) var(--space-5);
-}
-
-.workflow-notice {
-  color: var(--text-2);
-  font-size: var(--text-sm);
-}
-
-.workflow-conflict {
-  background: var(--warning-soft);
-  border: 1px solid color-mix(in srgb, var(--warning) 32%, transparent);
-  border-radius: var(--radius-md);
-  color: var(--warning-text);
-  display: flex;
-  flex-direction: column;
-  font-size: var(--text-sm);
-  gap: 6px;
-  padding: var(--space-3) var(--space-4);
-}
-
-.workflow-mobile-tabs {
-  display: none;
-}
-
-.workflow-studio-body {
-  display: grid;
-  flex: 1;
-  grid-template-columns: 264px minmax(0, 1fr) 324px;
-  min-height: 0;
-}
-
-.workflow-library,
-.workflow-inspector {
-  background: var(--z2-sheet);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  min-height: 0;
-  overflow-y: auto;
-  padding: var(--space-4);
-}
-
-.workflow-library {
-  border-right: 1px solid var(--border);
-}
-
-.workflow-inspector {
-  border-left: 1px solid var(--border);
-}
-
-.workflow-pane-title {
-  align-items: baseline;
-  border-bottom: 1px solid var(--hairline);
-  display: flex;
-  gap: var(--space-2);
-  justify-content: space-between;
-  padding-bottom: 8px;
-}
-
-.workflow-pane-title strong {
-  color: var(--text);
-  font-family: var(--font-display);
-  font-size: var(--text-md);
-  font-synthesis-weight: none;
-  font-weight: 600;
-  letter-spacing: 0.012em;
-}
-
-.workflow-pane-title span {
-  color: var(--text-muted);
-  font-family: var(--font-sans);
-  font-size: var(--text-xs);
-  font-variant-numeric: tabular-nums;
-}
-
-.workflow-role-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.workflow-role-item {
-  align-items: center;
-  background: var(--z2-sheet);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow-xs);
-  color: var(--text);
-  cursor: grab;
-  display: grid;
-  gap: var(--space-3);
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  padding: 8px 10px;
-  text-align: left;
-  transition:
-    border-color var(--duration) var(--ease),
-    background var(--duration) var(--ease);
-  width: 100%;
-}
-
-.workflow-role-item:hover {
-  background: var(--surface-hover);
-  border-color: var(--primary);
-}
-
-.workflow-role-item > span:nth-child(2) {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  min-width: 0;
-}
-
-.workflow-role-item strong {
-  font-family: var(--font-sans);
-  font-size: var(--text-sm);
-  font-weight: 600;
-}
-
-.workflow-role-item small {
-  color: var(--text-3);
-  font-family: var(--font-sans);
-  font-size: var(--text-xs);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.workflow-role-item .role-item-desc {
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  display: -webkit-box;
-  font-family: var(--font-sans);
-  white-space: normal;
-}
-
-.role-monogram {
-  align-items: center;
-  background: var(--z1-well);
-  border: 1px solid var(--brass-border);
-  border-radius: var(--radius-sm);
-  box-shadow: var(--z1-shadow-inset);
-  color: var(--primary-text);
-  display: flex;
-  height: 30px;
-  justify-content: center;
-  width: 30px;
-}
-
-.workflow-role-item.control .role-monogram {
-  background: var(--brass-soft);
-  color: var(--warning-text);
-}
-
-.role-add {
-  color: var(--text-muted);
-}
-
-.workflow-role-item:hover .role-add {
-  color: var(--primary-text);
-}
-
-.workflow-library-divider,
-.inspector-divider {
-  border-top: 1px solid var(--border);
-  margin: var(--space-1) 0;
-}
-
-/* CAD / 光学游标蓝图画布井（Z1 Recessed Vernier Blueprint Well） */
-.workflow-canvas {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  min-width: 0;
-  position: relative;
-}
-
-.canvas-toolbar {
-  align-items: center;
-  background: var(--z2-sheet-2);
-  border-bottom: 1px solid var(--border);
-  color: var(--text-3);
-  display: flex;
-  flex-wrap: wrap;
-  font-family: var(--font-sans);
-  font-size: var(--text-xs);
-  gap: var(--space-2) var(--space-4);
-  padding: 8px var(--space-4);
-}
-
-.canvas-toolbar strong {
-  color: var(--text);
-  font-family: var(--font-sans);
-  font-variant-numeric: tabular-nums;
-  font-weight: 600;
-}
-
-.canvas-mode {
-  background: var(--z1-well);
-  border: 1px solid var(--brass-border);
-  border-radius: var(--radius-xs);
-  color: var(--primary-text);
-  font-family: var(--font-editorial);
-  font-size: var(--text-xs);
-  font-synthesis-weight: none;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  margin-left: auto;
-  padding: 2px 9px;
-}
-
-.flow-canvas-shell {
-  background-color: var(--z1-well);
-  background-image:
-    linear-gradient(to right, var(--z0-grid-major) 1px, transparent 1px),
-    linear-gradient(to bottom, var(--z0-grid-major) 1px, transparent 1px),
-    radial-gradient(circle at 1.2px 1.2px, var(--z0-grid-dot) 1.2px, transparent 0);
-  background-size:
-    96px 96px,
-    96px 96px,
-    24px 24px;
-  border: 1px solid var(--border);
-  border-radius: 22px;
-  box-shadow: var(--z1-shadow-inset);
-  flex: 1;
-  margin: var(--space-3);
-  min-height: 360px;
-  overflow: hidden;
-  position: relative;
-}
-
-.canvas-empty {
-  background: var(--z2-sheet);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  border: 1px dashed var(--border-strong);
-  border-radius: var(--radius-full);
-  color: var(--text-3);
-  font-family: var(--font-sans);
-  font-size: var(--text-xs);
-  left: 50%;
-  padding: 8px 18px;
-  pointer-events: none;
-  position: absolute;
-  top: 55%;
-  transform: translate(-50%, -50%);
-}
-
-.canvas-graph-error {
-  align-items: center;
-  background: var(--danger-soft);
-  border: 1px solid color-mix(in srgb, var(--danger) 32%, transparent);
-  border-radius: var(--radius-full);
-  bottom: var(--space-4);
-  box-shadow: var(--z2-shadow);
-  color: var(--danger-text);
-  display: flex;
-  font-size: var(--text-sm);
-  gap: var(--space-2);
-  left: 50%;
-  padding: 6px 8px 6px 16px;
-  position: absolute;
-  transform: translateX(-50%);
-  z-index: 6;
-}
-
-/* 关键修复：防止 0 宽 SVG 边容器被压缩导致连线箭头消失 */
-.react-flow svg {
-  max-width: none;
-}
-
-/* ReactFlow 明暗双主题天体星轨接线（群青/蓝宝石 · 琥珀 · 翡翠） */
-.flow-canvas-shell .react-flow {
-  --flow-edge: #365296;
-  --flow-edge-cond: #a85d0a;
-  --flow-edge-hot: #1d3b8b;
-  --flow-edge-soft: color-mix(in srgb, var(--flow-edge) 62%, transparent);
-  --xy-background-color: transparent;
-  --xy-edge-stroke: var(--flow-edge);
-  --xy-edge-stroke-selected: var(--flow-edge-hot);
-  --xy-connectionline-stroke: var(--flow-edge-hot);
-  --xy-connectionline-stroke-width: 2.5;
-  --xy-controls-button-background-color: var(--z2-sheet);
-  --xy-controls-button-background-color-hover: var(--surface-hover);
-  --xy-controls-button-color: var(--text-2);
-  --xy-controls-button-border-color: var(--border);
-  --xy-minimap-background-color: var(--z2-sheet);
-  --xy-handle-background-color: var(--surface);
-  --xy-handle-border-color: var(--primary);
-  background: transparent;
-}
-
-:root[data-theme='dark'] .flow-canvas-shell .react-flow {
-  --flow-edge: #7aa2ff;
-  --flow-edge-cond: #f0ad4e;
-  --flow-edge-hot: #3dd69c;
-  --flow-edge-soft: color-mix(in srgb, var(--flow-edge) 64%, transparent);
-}
-
-.flow-canvas-shell .react-flow__controls,
-.flow-canvas-shell .react-flow__minimap {
-  background: var(--z3-loupe);
-  backdrop-filter: blur(18px) saturate(1.35);
-  -webkit-backdrop-filter: blur(18px) saturate(1.35);
-  border: 1px solid var(--border-strong);
-  border-radius: 14px;
-  box-shadow: var(--shadow-sm);
-  overflow: hidden;
-}
-
-/* Z2 折射玻璃节点卡（Sculpted Stage Node Plate） */
-.flow-agent-node {
-  background: var(--z2-sheet);
-  backdrop-filter: blur(20px) saturate(1.35);
-  -webkit-backdrop-filter: blur(20px) saturate(1.35);
-  border: 1px solid var(--border-strong);
-  border-radius: 16px;
-  box-shadow: var(--z2-shadow);
-  color: var(--text);
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  min-width: 184px;
-  padding: 11px 15px 12px;
-  position: relative;
-  transition:
-    border-color var(--duration) var(--ease),
-    box-shadow var(--duration) var(--ease);
-}
-
-.flow-agent-node::before {
-  background: var(--primary);
-  border-radius: 16px 16px 0 0;
-  content: '';
-  height: 2px;
-  left: 0;
-  opacity: 0.84;
-  position: absolute;
-  right: 0;
-  top: 0;
-}
-
-.flow-agent-node:hover {
-  border-color: var(--primary);
-}
-
-.flow-agent-node.selected {
-  border-color: var(--primary);
-  box-shadow: var(--focus-ring), var(--z2-shadow);
-}
-
-.flow-agent-node.selected::before {
-  background: var(--mark);
-  opacity: 1;
-}
-
-.flow-agent-node.reflect_loop {
-  border-color: var(--warning);
-  border-style: dashed;
-}
-
-.flow-agent-node.reflect_loop::before {
-  background: var(--warning);
-}
-
-.flow-agent-node.input,
-.flow-agent-node.output {
-  background: var(--z2-sheet-2);
-  border-color: color-mix(in srgb, var(--success) 38%, var(--border-strong));
-  border-style: solid;
-  min-width: 138px;
-}
-
-.flow-agent-node.input::before,
-.flow-agent-node.output::before {
-  background: var(--success);
-}
-
-.flow-agent-node.orphan {
-  border-color: var(--warning);
-}
-
-.flow-agent-node.muted {
-  opacity: 0.44;
-}
-
-.flow-node-kind {
-  color: var(--primary-text);
-  font-family: var(--font-editorial);
-  font-size: 11px;
-  font-synthesis-weight: none;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-}
-
-.flow-agent-node strong {
-  font-family: var(--font-display);
-  font-size: var(--text-base);
-  font-synthesis-weight: none;
-  font-weight: 600;
-  letter-spacing: 0.012em;
-}
-
-.flow-agent-node small {
-  color: var(--text-3);
-  font-family: var(--font-sans);
-  font-size: var(--text-xs);
-}
-
-.flow-node-index {
-  align-items: center;
-  background: var(--primary);
-  border: 1.5px solid var(--surface);
-  border-radius: var(--radius-full);
-  color: var(--on-primary);
-  display: flex;
-  font-family: var(--font-editorial);
-  font-size: 11px;
-  font-synthesis-weight: none;
-  font-variant-numeric: tabular-nums;
-  font-weight: 600;
-  height: 20px;
-  justify-content: center;
-  min-width: 22px;
-  padding: 0 6px;
-  position: absolute;
-  right: 9px;
-  top: 9px;
-}
-
-.flow-node-warning {
-  color: var(--warning-text);
-  font-family: var(--font-sans);
-  font-size: 11px;
-  font-weight: 560;
-}
-
-/* 发光蓝宝石 / 琥珀 / 翡翠同轴连接端子（Luminous Node Ports） */
-.flow-canvas-shell .flow-agent-node .react-flow__handle {
-  background: var(--surface);
-  border: 2px solid var(--primary);
-  border-radius: 50%;
-  box-shadow:
-    0 0 0 2px var(--z2-sheet),
-    0 0 10px color-mix(in srgb, var(--primary) 48%, transparent);
-  height: 11px;
-  transition:
-    scale 180ms var(--ease-out),
-    background 180ms var(--ease),
-    border-color 180ms var(--ease),
-    box-shadow 180ms var(--ease);
-  width: 11px;
-}
-
-.flow-canvas-shell .flow-agent-node.reflect_loop .react-flow__handle {
-  border-color: var(--warning);
-  box-shadow:
-    0 0 0 2px var(--z2-sheet),
-    0 0 10px color-mix(in srgb, var(--warning) 52%, transparent);
-}
-
-.flow-canvas-shell .flow-agent-node.input .react-flow__handle,
-.flow-canvas-shell .flow-agent-node.output .react-flow__handle {
-  border-color: var(--success);
-  box-shadow:
-    0 0 0 2px var(--z2-sheet),
-    0 0 10px color-mix(in srgb, var(--success) 52%, transparent);
-}
-
-.flow-canvas-shell .flow-agent-node .react-flow__handle.port-interactive:hover {
-  background: var(--success);
-  border-color: var(--success);
-  box-shadow:
-    0 0 0 2px var(--z2-sheet),
-    0 0 14px color-mix(in srgb, var(--success) 68%, transparent);
-  scale: 1.36;
-}
-
-.flow-canvas-shell .flow-agent-node .react-flow__handle.port-disabled {
-  border-color: var(--border-strong);
-}
-
-/* 光路连线与箭头（固定像素线宽） */
-.flow-canvas-shell .react-flow__edge-path,
-.flow-canvas-shell .react-flow__connection-path,
-.flow-canvas-shell .flow-edge-halo {
-  vector-effect: non-scaling-stroke;
-}
-
-.flow-edge-halo {
-  fill: none;
-  stroke: transparent;
-  stroke-width: 12;
-}
-
-.flow-canvas-shell .react-flow__edge .react-flow__edge-path {
-  stroke: var(--flow-edge);
-  stroke-linecap: round;
-  stroke-width: 2.25;
-  transition:
-    stroke 180ms var(--ease),
-    stroke-width 180ms var(--ease);
-}
-
-.flow-canvas-shell .react-flow__edge.semantic-edge .react-flow__edge-path {
-  stroke: var(--flow-edge-soft);
-  stroke-dasharray: 5 5;
-}
-
-.flow-canvas-shell .react-flow__edge.conditional-edge .react-flow__edge-path {
-  stroke: var(--flow-edge-cond);
-}
-
-.flow-canvas-shell .react-flow__edge.selectable:hover .react-flow__edge-path,
-.flow-canvas-shell .react-flow__edge.selected .react-flow__edge-path {
-  animation: atelier-flow-edge 900ms linear infinite;
-  stroke: var(--flow-edge-hot);
-  stroke-dasharray: 10 6;
-  stroke-width: 3;
-}
-
-.flow-canvas-shell .react-flow__edge.selectable:hover .flow-edge-halo,
-.flow-canvas-shell .react-flow__edge.selected .flow-edge-halo {
-  stroke: color-mix(in srgb, var(--flow-edge-hot) 22%, transparent);
-  stroke-width: 12;
-}
-
-@keyframes atelier-flow-edge {
-  to {
-    stroke-dashoffset: -32;
-  }
-}
-
-.flow-canvas-shell .react-flow__edge.workflow-edge-muted {
-  opacity: 0.42;
-}
-
-.flow-edge-delete {
-  background: var(--danger);
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  border-radius: var(--radius-xs);
-  box-shadow: var(--shadow-sm);
-  color: #fffefb;
-  font-family: var(--font-sans);
-  font-size: 11px;
-  font-weight: 560;
-  padding: 3px 8px;
-  pointer-events: all;
-  position: absolute;
-}
-
-/* Z3 悬浮画布图例与控制条 */
-.flow-canvas-legend,
-.flow-canvas-actions {
-  align-items: center;
-  background: var(--z3-loupe);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow-sm);
-  color: var(--text-2);
-  display: flex;
-  flex-wrap: wrap;
-  font-family: var(--font-sans);
-  font-size: var(--text-xs);
-  gap: var(--space-3);
-  padding: 6px 11px;
-}
-
-.flow-canvas-legend span {
-  align-items: center;
-  display: inline-flex;
-  gap: 6px;
-}
-
-.legend-line {
-  border-top: 2px solid var(--flow-edge);
-  display: inline-block;
-  width: 18px;
-}
-
-.legend-line.semantic {
-  border-top-color: var(--text-muted);
-  border-top-style: dashed;
-}
-
-.legend-node {
-  border: 1.5px solid var(--warning);
-  border-radius: 3px;
-  display: inline-block;
-  height: 10px;
-  width: 14px;
-}
-
-.flow-canvas-actions button {
-  background: var(--z2-sheet);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  color: var(--text);
-  font-family: var(--font-sans);
-  font-size: var(--text-xs);
-  font-weight: 540;
-  height: 26px;
-  padding: 0 10px;
-  transition: background var(--duration) var(--ease);
-}
-
-.flow-canvas-actions button:hover {
-  background: var(--surface-hover);
-}
-
-.flow-canvas-actions .delete-action {
-  border-color: var(--danger);
-  color: var(--danger-text);
-}
-
-/* 检查器内凹参数区 */
-.workflow-inspector .stack.compact {
-  gap: var(--space-3);
-}
-
-.selected-node-label {
-  background: var(--z1-well);
-  border: 1px solid var(--brass-border);
-  border-radius: var(--radius-md);
-  box-shadow: var(--z1-shadow-inset);
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 8px 12px;
-}
-
-.selected-node-label span {
-  color: var(--mark-text);
-  font-family: var(--font-editorial);
-  font-size: var(--text-xs);
-  font-synthesis-weight: none;
-  font-variant-numeric: tabular-nums;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-}
-
-.selected-node-label strong {
-  color: var(--text);
-  font-family: var(--font-display);
-  font-size: var(--text-md);
-  font-synthesis-weight: none;
-  font-weight: 600;
-  letter-spacing: 0.012em;
-}
-
-.dependency-picker {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.dependency-option {
-  background: var(--z1-well);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  box-shadow: var(--z1-shadow-inset);
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 7px 9px;
-}
-
-.dependency-option label {
-  align-items: center;
-  color: var(--text);
-  display: flex;
-  font-family: var(--font-sans);
-  font-variant-numeric: tabular-nums;
-  font-weight: 450;
-  gap: 8px;
-}
-
-.dependency-condition {
-  background: var(--z2-sheet);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-xs);
-  color: var(--text);
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  padding: 5px 8px;
-  width: 100%;
-}
-
-.dependency-condition:focus,
-.dependency-condition:focus-visible {
-  border-color: var(--primary);
-  box-shadow: var(--focus-ring);
-  outline: none;
-}
-
-.reliability-grid {
-  background: var(--z1-well);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  box-shadow: var(--z1-shadow-inset);
-  display: grid;
-  gap: var(--space-3);
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  padding: var(--space-3);
-}
-
-/* ============================================================================
-   4. 悬浮胶囊校准台（SettingsPage & QualitySettings）
+   3. 悬浮胶囊校准台（SettingsPage & QualitySettings）
    ========================================================================== */
 
 .settings-layout {
@@ -2272,7 +1269,7 @@
 .quality-numbers {
   display: grid;
   gap: var(--space-3);
-  grid-template-columns: repeat(auto-fill, minmax(206px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(206px, 100%), 1fr));
 }
 
 .quality-number {
@@ -2344,7 +1341,7 @@
   font-size: var(--text-base);
 }
 
-/* 高级编排入口铭牌 */
+/* 高级入口铭牌 */
 .settings-advanced-links {
   display: grid;
   gap: var(--space-3);
@@ -2475,7 +1472,7 @@
 }
 
 /* ============================================================================
-   5. 画廊级诊断扉页（ErrorPage & NotFoundPage · 56px Display Code）
+   4. 画廊级诊断扉页（ErrorPage & NotFoundPage · 56px Display Code）
    ========================================================================== */
 
 .route-state-page {
@@ -2588,14 +1585,10 @@
 }
 
 /* ============================================================================
-   6. 响应式断点与动态降级
+   5. 响应式断点与动态降级
    ========================================================================== */
 
 @media (max-width: 1100px) {
-  .workflow-studio-body {
-    grid-template-columns: 224px minmax(0, 1fr) 284px;
-  }
-
   .settings-grid-3 {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -2616,65 +1609,6 @@
 
   .catalog-page .search-profile-form .settings-grid {
     grid-template-columns: minmax(0, 1fr);
-  }
-
-  .workflow-studio-backdrop {
-    padding: 0;
-  }
-
-  .workflow-studio {
-    border-radius: 0;
-    height: 100vh;
-    width: 100vw;
-  }
-
-  .workflow-mobile-tabs {
-    background: var(--z2-sheet);
-    border-bottom: 1px solid var(--border);
-    display: flex;
-    gap: 4px;
-    padding: 6px var(--space-4);
-  }
-
-  .workflow-mobile-tabs button {
-    background: transparent;
-    border: 1px solid transparent;
-    border-radius: var(--radius-sm);
-    color: var(--text-2);
-    flex: 1;
-    font-family: var(--font-sans);
-    font-size: var(--text-sm);
-    font-weight: 540;
-    height: 32px;
-  }
-
-  .workflow-mobile-tabs button.active {
-    background: var(--primary-soft);
-    border-color: var(--primary);
-    color: var(--primary-text);
-  }
-
-  .workflow-studio-body {
-    display: block;
-    overflow: hidden;
-  }
-
-  .workflow-studio-body > .mobile-pane {
-    display: none;
-    height: 100%;
-  }
-
-  .workflow-studio-body > .mobile-pane.mobile-active {
-    display: flex;
-  }
-
-  .workflow-library,
-  .workflow-inspector {
-    border: 0;
-  }
-
-  .flow-canvas-shell {
-    margin: var(--space-2);
   }
 
   .settings-layout {
@@ -2773,12 +1707,9 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .flow-canvas-shell .react-flow__edge .react-flow__edge-path {
-    animation: none !important;
-  }
-
   .role-card:hover,
   .builtin-card:hover {
     transform: none;
   }
+}
 }

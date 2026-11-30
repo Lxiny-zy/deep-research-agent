@@ -2,10 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
-
-from ..models import Source
-from .model_search import ModelSearch, cited_sources
+from .model_search import ModelSearch
 
 _DEFAULT_ENDPOINT = "https://api.x.ai/v1/responses"
 
@@ -39,5 +36,3 @@ class XaiGrokSearch(ModelSearch):
         return "XaiGrokSearch"
 
 
-def _sources_from_response(payload: dict[str, Any], max_results: int) -> list[Source]:
-    return cited_sources(payload, max_results)

@@ -7,11 +7,11 @@ def test_digit_glued_math_becomes_renderable_without_model_revision() -> None:
         r"经一个 1$\times$1 卷积核得到；场景 S1$\sim$S10；"
         r"初始学习率为 4$\times$10$^{-4}$；窗口 $M\times M$ 不变。"
     )
-    assert markdown_gate(text).status == "fail"
+    assert markdown_gate(text).issues
     fixed = unglue_digit_math(text)
     assert "1×1" in fixed and "S1～S10" in fixed and "4×$10^{-4}$" in fixed
     assert r"$M\times M$" in fixed
-    assert markdown_gate(fixed).status != "fail"
+    assert markdown_gate(fixed).status == "pass"
 
 
 def test_real_formulas_untouched() -> None:

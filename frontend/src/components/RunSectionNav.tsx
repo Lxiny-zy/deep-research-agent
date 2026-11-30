@@ -23,6 +23,31 @@ const SECTIONS = [
 
 type SectionKey = (typeof SECTIONS)[number]['key']
 
+const SECTION_SELECTOR = SECTIONS.map((s) => s.selector).join(', ')
+
+function touchesSection(records: MutationRecord[]): boolean {
+  if (records.length === 0) return true
+  for (const record of records) {
+    for (const node of record.addedNodes) {
+      if (node.nodeType === Node.ELEMENT_NODE) {
+        const el = node as Element
+        if (el.matches(SECTION_SELECTOR) || el.querySelector(SECTION_SELECTOR) !== null) {
+          return true
+        }
+      }
+    }
+    for (const node of record.removedNodes) {
+      if (node.nodeType === Node.ELEMENT_NODE) {
+        const el = node as Element
+        if (el.matches(SECTION_SELECTOR) || el.querySelector(SECTION_SELECTOR) !== null) {
+          return true
+        }
+      }
+    }
+  }
+  return false
+}
+
 /**
  * 目录吸附后其下沿所在的位置，再留一点间距；区块顶部越过这条线才算读到它。
  * 页面在顶部时目录还没吸附，位置比这低：按当时的位置算，跳转会多滚或少滚一截。
@@ -48,6 +73,18 @@ export default function RunSectionNav({ scope }: { scope: RefObject<HTMLElement 
   // 点选后的平滑滚动途中会经过别的区块，页面末尾的区块也滚不到目录下方：
   // 这段时间以点选的为准，之后用户自己滚动再按位置判断。
   const pinned = useRef<{ key: SectionKey; until: number } | null>(null)
+  const stickyOffsetRef = useRef(0)
+
+  const measureStickyOffset = useCallback(() => {
+    const measured = stickyOffset(navRef.current)
+    stickyOffsetRef.current = measured
+    return measured
+  }, [])
+
+  const getStickyOffset = useCallback(
+    () => stickyOffsetRef.current || measureStickyOffset(),
+    [measureStickyOffset],
+  )
 
   const find = useCallback(
     (key: SectionKey) => {
@@ -79,8 +116,8 @@ export default function RunSectionNav({ scope }: { scope: RefObject<HTMLElement 
     resolve()
     if (typeof MutationObserver === 'undefined') return
     let frame = 0
-    const observer = new MutationObserver(() => {
-      if (frame) return
+    const observer = new MutationObserver((records) => {
+      if (frame || !touchesSection(records)) return
       frame = requestAnimationFrame(() => {
         frame = 0
         resolve()
@@ -99,6 +136,7 @@ export default function RunSectionNav({ scope }: { scope: RefObject<HTMLElement 
   // 当前位置：顶部已越过目录下沿的最后一个区块；滚到页面末尾时就是最后一个区块。
   useEffect(() => {
     if (present.length === 0) return
+    measureStickyOffset()
     let frame = 0
     const update = () => {
       frame = 0
@@ -108,7 +146,7 @@ export default function RunSectionNav({ scope }: { scope: RefObject<HTMLElement 
         return
       }
       pinned.current = null
-      const line = stickyOffset(navRef.current) + 4
+      const line = getStickyOffset() + 4
       const page = document.documentElement
       let current: SectionKey | null = present[0] ?? null
       if (window.scrollY > 0 && window.scrollY + window.innerHeight >= page.scrollHeight - 2) {
@@ -124,13 +162,17 @@ export default function RunSectionNav({ scope }: { scope: RefObject<HTMLElement 
     const schedule = () => {
       if (!frame) frame = requestAnimationFrame(update)
     }
+    const handleResize = () => {
+      measureStickyOffset()
+      schedule()
+    }
     // 用户自己滚动（滚轮、触摸、键盘）时立刻交还给位置判断，不等点选的保持时间过完。
     const release = () => {
       pinned.current = null
     }
     update()
     window.addEventListener('scroll', schedule, { passive: true })
-    window.addEventListener('resize', schedule)
+    window.addEventListener('resize', handleResize)
     window.addEventListener('wheel', release, { passive: true })
     window.addEventListener('touchmove', release, { passive: true })
     window.addEventListener('keydown', release)
@@ -138,14 +180,14 @@ export default function RunSectionNav({ scope }: { scope: RefObject<HTMLElement 
     window.addEventListener('scrollend', release)
     return () => {
       window.removeEventListener('scroll', schedule)
-      window.removeEventListener('resize', schedule)
+      window.removeEventListener('resize', handleResize)
       window.removeEventListener('wheel', release)
       window.removeEventListener('touchmove', release)
       window.removeEventListener('keydown', release)
       window.removeEventListener('scrollend', release)
       if (frame) cancelAnimationFrame(frame)
     }
-  }, [present, find])
+  }, [present, find, getStickyOffset, measureStickyOffset])
 
   // 窄屏下目录横向滚动，当前项要保持在可见范围内。
   useEffect(() => {
@@ -163,7 +205,7 @@ export default function RunSectionNav({ scope }: { scope: RefObject<HTMLElement 
     const reduced =
       typeof window.matchMedia === 'function' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    const top = window.scrollY + node.getBoundingClientRect().top - stickyOffset(navRef.current)
+    const top = window.scrollY + node.getBoundingClientRect().top - getStickyOffset()
     pinned.current = { key, until: performance.now() + (reduced ? 150 : 1200) }
     window.scrollTo({ top: Math.max(0, top), behavior: reduced ? 'auto' : 'smooth' })
     setActive(key)

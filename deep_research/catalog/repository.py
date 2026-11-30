@@ -23,14 +23,7 @@ from .dto import (
     SearchKeyView,
     SearchProfileInput,
     SearchProfileView,
-    WorkflowDefCreate,
-    WorkflowDefUpdate,
-    WorkflowDefView,
 )
-
-
-class WorkflowVersionConflictError(RuntimeError):
-    """Raised when a workflow update is based on a stale version."""
 
 
 async def _lock_search_resources(session: AsyncSession) -> None:
@@ -118,21 +111,6 @@ def _key_view(r: orm.SearchKeyRow, cipher: SecretCipher) -> SearchKeyView:
         priority=r.priority,
         enabled=bool(r.enabled),
         api_key_hint=mask(cipher.decrypt(r.api_key)),
-    )
-
-
-def _workflow_view(r: orm.WorkflowDefRow) -> WorkflowDefView:
-    return WorkflowDefView(
-        id=r.id,
-        name=r.name,
-        display_name=r.display_name,
-        description=r.description,
-        steps=list(r.steps or []),
-        nodes=list(r.nodes or []),
-        edges=list(r.edges or []),
-        viewport=dict(r.viewport or {}),
-        version=r.version,
-        enabled=bool(r.enabled),
     )
 
 
@@ -477,79 +455,5 @@ class CatalogRepository:
             profiles = (await s.scalars(select(orm.SearchProfileRow))).all()
             if any(key_id in profile.key_ids for profile in profiles):
                 raise ValueError("此 Key 被检索档案引用，请先解除绑定，或停用该 Key")
-            await s.delete(row)
-            return True
-
-    # ── 自定义工作流 ────────────────────────────────────────────────────
-    async def list_workflow_defs(self) -> list[WorkflowDefView]:
-        async with self._sm() as s:
-            rows = (
-                await s.scalars(select(orm.WorkflowDefRow).order_by(orm.WorkflowDefRow.name))
-            ).all()
-            return [_workflow_view(r) for r in rows]
-
-    async def get_workflow_def(self, name: str) -> WorkflowDefView | None:
-        async with self._sm() as s:
-            row = await s.scalar(select(orm.WorkflowDefRow).where(orm.WorkflowDefRow.name == name))
-            return _workflow_view(row) if row else None
-
-    async def get_workflow_def_by_id(self, workflow_id: str) -> WorkflowDefView | None:
-        async with self._sm() as s:
-            row = await s.get(orm.WorkflowDefRow, workflow_id)
-            return _workflow_view(row) if row else None
-
-    async def create_workflow_def(self, payload: WorkflowDefCreate) -> WorkflowDefView:
-        async with self._sm() as s, s.begin():
-            row = orm.WorkflowDefRow(
-                name=payload.name,
-                display_name=payload.display_name,
-                description=payload.description,
-                steps=payload.steps,
-                nodes=payload.nodes,
-                edges=payload.edges,
-                viewport=payload.viewport,
-                version=payload.version,
-                enabled=1 if payload.enabled else 0,
-            )
-            s.add(row)
-            await s.flush()
-            return _workflow_view(row)
-
-    async def update_workflow_def(
-        self, workflow_id: str, payload: WorkflowDefUpdate
-    ) -> WorkflowDefView | None:
-        fields = payload.model_dump(exclude_unset=True)
-        async with self._sm() as s, s.begin():
-            row = await s.get(orm.WorkflowDefRow, workflow_id)
-            if row is None:
-                return None
-            expected_version = fields.pop("version", None)
-            if expected_version is None:
-                expected_version = row.version
-            values = {
-                key: (bool(value) if key == "enabled" else value) for key, value in fields.items()
-            }
-            values["version"] = expected_version + 1
-            result = await s.execute(
-                update(orm.WorkflowDefRow)
-                .where(
-                    orm.WorkflowDefRow.id == workflow_id,
-                    orm.WorkflowDefRow.version == expected_version,
-                )
-                .values(**values)
-            )
-            if not getattr(result, "rowcount", 0):
-                raise WorkflowVersionConflictError(
-                    f"workflow {workflow_id} changed since version {expected_version}"
-                )
-            await s.flush()
-            await s.refresh(row)
-            return _workflow_view(row)
-
-    async def delete_workflow_def(self, workflow_id: str) -> bool:
-        async with self._sm() as s, s.begin():
-            row = await s.get(orm.WorkflowDefRow, workflow_id)
-            if row is None:
-                return False
             await s.delete(row)
             return True

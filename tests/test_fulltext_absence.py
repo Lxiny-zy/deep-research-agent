@@ -8,6 +8,7 @@ from deep_research.document_corpus import FullTextCorpus, mark_complete_sources
 from deep_research.models import Source
 from deep_research.workbench.fulltext_review import (
     FullTextChecks,
+    FullTextMultiChecks,
     FullTextReviewer,
     FullTextTarget,
     FullTextTargets,
@@ -130,6 +131,154 @@ class FullTextJudge:
         )
 
 
+class SharedFullTextJudge:
+    """Deterministic protocol fixture for shared source-segment checks."""
+
+    def __init__(self, *, behavior=None, extra_unrequested_pair=False):
+        self.behavior = behavior
+        self.extra_unrequested_pair = extra_unrequested_pair
+        self.multi_payloads = []
+        self.single_payloads = []
+        self.multi_inputs = []
+        self.schemas = []
+
+    async def parse(self, system, user, schema, **kwargs):
+        self.schemas.append(schema)
+        data = json.loads(user)
+        if schema is FullTextTargets:
+            return FullTextTargets.model_validate(
+                {
+                    "targets": [
+                        {
+                            "unit_id": item["unit"]["id"],
+                            "target": {
+                                "kind": "absence",
+                                "document_ids": [doc["id"] for doc in item["documents"]],
+                                "keywords": ["T", "dropout"],
+                                "reason": "fixed target",
+                            },
+                        }
+                        for item in data["units"]
+                    ]
+                }
+            )
+        if schema is FullTextMultiChecks:
+            self.multi_inputs.append(user)
+            self.multi_payloads.append(data)
+            if self.behavior == "truncate_once" and len(self.multi_payloads) == 1:
+                from deep_research.llm import ModelOutputTruncated
+
+                raise ModelOutputTruncated(1024)
+            parts = {part["id"]: part for part in data["parts"]}
+            checks = []
+            for task in data["units"]:
+                unit_id = task["unit_id"]
+                text = task["unit"]["text"]
+                for part_id in task["part_ids"]:
+                    part = parts[part_id]
+                    counter = "T 的具体取值" in text and "T = 4" in part["text"]
+                    quote = "T = 4" if counter else ""
+                    checks.append(
+                        {
+                            "unit_id": unit_id,
+                            "part_id": part_id,
+                            "verdict": "refutes" if counter else "not_relevant",
+                            "quote": quote,
+                            "reason": "原文已给出该信息" if counter else "本分段没有所查信息",
+                        }
+                    )
+            first = len(self.multi_payloads) == 1
+            if first and self.behavior == "omit_once":
+                checks = [row for row in checks if row["unit_id"] != "absence"]
+            elif self.behavior == "omit_always":
+                checks = [row for row in checks if row["unit_id"] != "absence"]
+            elif first and self.behavior == "duplicate_once":
+                duplicates = [row.copy() for row in checks if row["unit_id"] == "absence"]
+                checks.extend(duplicates)
+            elif first and self.behavior == "wrong_unit_once":
+                moved = [row for row in checks if row["unit_id"] == "absence"]
+                checks = [row for row in checks if row["unit_id"] != "absence"]
+                checks.extend({**row, "unit_id": "not-requested"} for row in moved)
+            elif first and self.behavior == "forged_quote_once":
+                for row in checks:
+                    if row["unit_id"] == "counter" and row["verdict"] == "refutes":
+                        row["quote"] = "fabricated quote"
+            if self.extra_unrequested_pair and data["parts"]:
+                part = data["parts"][0]
+                checks.append(
+                    {
+                        "unit_id": "not-requested",
+                        "part_id": part["id"],
+                        "verdict": "not_relevant",
+                        "quote": "",
+                        "reason": "unrequested fixture pair",
+                    }
+                )
+            return FullTextMultiChecks.model_validate({"checks": checks})
+        if schema is FullTextChecks:
+            self.single_payloads.append(data)
+            return FullTextChecks(
+                checks=[
+                    {
+                        "part_id": part["id"],
+                        "verdict": "not_relevant",
+                        "quote": "",
+                        "reason": "本分段没有所查信息",
+                    }
+                    for part in data["parts"]
+                ]
+            )
+        assert schema is SupportDecisions
+        return SupportDecisions(
+            decisions=[
+                SupportDecision(
+                    unit_id=unit["id"],
+                    verdict="supported",
+                    evidence_ids=[],
+                    reason="fixture: full-text status is program-bound",
+                )
+                for unit in data["units"]
+            ]
+        )
+
+
+def shared_review_fixture(
+    texts, *, citations=None, behavior=None, extra_unrequested_pair=False
+):
+    sources = [
+        mark_complete_sources(
+            [
+                Source(
+                    url=f"https://example.org/{name.lower()}.pdf",
+                    title=name,
+                    content=content,
+                )
+            ]
+        )[0]
+        for name, content in texts
+    ]
+    citations = citations or {index + 1: source for index, source in enumerate(sources)}
+    corpus = FullTextCorpus(
+        sources,
+        {source.url: citation for citation, source in citations.items()},
+    )
+    evidence = [
+        {
+            "id": f"evidence-{citation}",
+            "citation": citation,
+            "source": source.url,
+            "statement": f"Frozen evidence for {source.title}",
+            "quote": source.content[: min(80, len(source.content))],
+        }
+        for citation, source in citations.items()
+    ]
+    llm = SharedFullTextJudge(
+        behavior=behavior, extra_unrequested_pair=extra_unrequested_pair
+    )
+    reviewer = SupportReviewer(llm, evidence, 20000, fulltext_corpus=corpus)
+    return sources, corpus, llm, reviewer
+
+
 def make_corpus(first="Method overview.", second="Implementation details.", *, complete=False):
     sources = [
         Source(
@@ -192,6 +341,208 @@ async def test_absence_requires_every_original_part_and_explicit_fulltext_wordin
     assert llm.calls == count
     vague = SupportUnit("v", "论文未给出 dropout 设置。", kind="prose")
     assert (await reviewer.review([vague]))[0].verdict == "unsupported"
+
+
+@pytest.mark.asyncio
+async def test_shared_fulltext_source_text_is_sent_once_but_each_claim_keeps_its_own_verdict():
+    source_text = (
+        "Frozen-source-sentinel: The implementation uses T = 4. "
+        + "Dropout settings are not discussed."
+    )
+    sources, corpus, llm, reviewer = shared_review_fixture(
+        [("Alpha", source_text)], extra_unrequested_pair=True
+    )
+    units = [
+        SupportUnit("counter", "论文全文未给出 T 的具体取值。", kind="prose", citations=[1]),
+        SupportUnit(
+            "absence",
+            "本次取得的全文文本中未见 dropout 的设置。",
+            kind="prose",
+            citations=[1],
+        ),
+    ]
+
+    decisions = await reviewer.review(units)
+
+    assert [decision.verdict for decision in decisions] == ["unsupported", "supported"]
+    assert decisions[0].fulltext_review["status"] == "refuted"
+    assert decisions[1].fulltext_review["status"] == "absence_confirmed"
+    assert all(
+        validate_fulltext_record(unit, decision.fulltext_review, corpus) is None
+        for unit, decision in zip(units, decisions, strict=True)
+    )
+    assert len(llm.multi_payloads) == 1
+    assert sum(prompt.count(source_text) for prompt in llm.multi_inputs) == 1
+    assert len(llm.multi_payloads[0]["parts"]) == 1
+    assert len(llm.multi_payloads[0]["units"]) == 2
+    # The counterexample terminates only its own unit. The other claim still
+    # receives its own complete-coverage result from the same source segment.
+    assert all(row["verdict"] == "refutes" for row in decisions[0].fulltext_review["scanned"])
+    assert all(row["verdict"] != "refutes" for row in decisions[1].fulltext_review["scanned"])
+    assert sources[0].url in {row["source"] for row in decisions[1].fulltext_review["scanned"]}
+
+
+@pytest.mark.asyncio
+async def test_different_fulltext_scopes_keep_the_original_per_unit_path():
+    sources, corpus, llm, reviewer = shared_review_fixture(
+        [
+            ("Alpha", "Alpha-source-sentinel: no additional parameter is described."),
+            ("Beta", "Beta-source-sentinel: no additional parameter is described."),
+        ]
+    )
+    units = [
+        SupportUnit(
+            "narrow", "本次取得的全文文本中未见 Alpha 的额外设置。", kind="prose", citations=[1]
+        ),
+        SupportUnit(
+            "wide",
+            "本次取得的全文文本中未见 Alpha 与 Beta 的额外设置。",
+            kind="prose",
+            citations=[1, 2],
+        ),
+    ]
+
+    decisions = await reviewer.review(units)
+
+    assert [decision.verdict for decision in decisions] == ["supported", "supported"]
+    # Different complete target scopes are not merged. Both claims use the
+    # original per-unit protocol, which preserves the narrow claim's whitelist.
+    assert not llm.multi_payloads
+    assert {payload["unit"]["id"] for payload in llm.single_payloads} == {"narrow", "wide"}
+    single_scopes = {
+        payload["unit"]["id"]: {part["source"] for part in payload["parts"]}
+        for payload in llm.single_payloads
+    }
+    assert single_scopes == {
+        "narrow": {sources[0].url},
+        "wide": {sources[0].url, sources[1].url},
+    }
+    narrow_sources = {row["source"] for row in decisions[0].fulltext_review["scanned"]}
+    wide_sources = {row["source"] for row in decisions[1].fulltext_review["scanned"]}
+    assert narrow_sources == {sources[0].url}
+    assert wide_sources == {sources[0].url, sources[1].url}
+    assert all(
+        validate_fulltext_record(unit, decision.fulltext_review, corpus) is None
+        for unit, decision in zip(units, decisions, strict=True)
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "behavior,retry_unit",
+    [
+        ("omit_once", "absence"),
+        ("duplicate_once", "absence"),
+        ("wrong_unit_once", "absence"),
+        ("forged_quote_once", "counter"),
+    ],
+)
+async def test_shared_fulltext_repairs_only_missing_duplicate_mismatched_or_unlocatable_pairs(
+    behavior, retry_unit
+):
+    _, corpus, llm, reviewer = shared_review_fixture(
+        [("Alpha", "Frozen-source-sentinel: the implementation uses T = 4.")],
+        behavior=behavior,
+    )
+    units = [
+        SupportUnit("counter", "论文全文未给出 T 的具体取值。", kind="prose", citations=[1]),
+        SupportUnit(
+            "absence",
+            "本次取得的全文文本中未见 dropout 的设置。",
+            kind="prose",
+            citations=[1],
+        ),
+    ]
+
+    decisions = await reviewer.review(units)
+
+    assert [decision.verdict for decision in decisions] == ["unsupported", "supported"]
+    assert len(llm.multi_payloads) == 2
+    assert [item["unit_id"] for item in llm.multi_payloads[1]["units"]] == [retry_unit]
+    assert all(
+        validate_fulltext_record(unit, decision.fulltext_review, corpus) is None
+        for unit, decision in zip(units, decisions, strict=True)
+    )
+
+
+@pytest.mark.asyncio
+async def test_unresolved_shared_pair_remains_uncertain_without_borrowing_another_claims_result():
+    _, corpus, llm, reviewer = shared_review_fixture(
+        [("Alpha", "Frozen-source-sentinel: the implementation uses T = 4.")],
+        behavior="omit_always",
+    )
+    units = [
+        SupportUnit("counter", "论文全文未给出 T 的具体取值。", kind="prose", citations=[1]),
+        SupportUnit(
+            "absence",
+            "本次取得的全文文本中未见 dropout 的设置。",
+            kind="prose",
+            citations=[1],
+        ),
+    ]
+
+    decisions = await reviewer.review(units)
+
+    assert decisions[0].verdict == "unsupported"
+    assert decisions[1].verdict == "uncertain"
+    assert decisions[0].fulltext_review["status"] == "refuted"
+    assert decisions[1].fulltext_review["status"] == "uncertain"
+    assert decisions[1].fulltext_review["scanned"][-1]["verdict"] == "uncertain"
+    assert len(llm.multi_payloads) == 2
+    assert [item["unit_id"] for item in llm.multi_payloads[-1]["units"]] == ["absence"]
+    assert validate_fulltext_record(units[0], decisions[0].fulltext_review, corpus) is None
+    assert validate_fulltext_record(units[1], decisions[1].fulltext_review, corpus)
+
+
+@pytest.mark.asyncio
+async def test_truncated_shared_check_splits_unit_part_pairs_and_preserves_independent_results():
+    _, corpus, llm, reviewer = shared_review_fixture(
+        [("Alpha", "Frozen-source-sentinel: the implementation uses T = 4.")],
+        behavior="truncate_once",
+    )
+    units = [
+        SupportUnit("counter", "论文全文未给出 T 的具体取值。", kind="prose", citations=[1]),
+        SupportUnit(
+            "absence",
+            "本次取得的全文文本中未见 dropout 的设置。",
+            kind="prose",
+            citations=[1],
+        ),
+    ]
+
+    decisions = await reviewer.review(units)
+
+    assert [decision.verdict for decision in decisions] == ["unsupported", "supported"]
+    assert len(llm.multi_payloads) == 3  # failed joint response + two pair-local retries
+    assert all(len(payload["units"]) == 1 for payload in llm.multi_payloads[1:])
+    assert all(
+        validate_fulltext_record(unit, decision.fulltext_review, corpus) is None
+        for unit, decision in zip(units, decisions, strict=True)
+    )
+
+
+@pytest.mark.asyncio
+async def test_conflicting_source_snapshots_are_not_shared_or_used_as_fulltext_proof():
+    source = Source(url="https://example.org/alpha.pdf", content="Version one.")
+    corpus = FullTextCorpus(
+        [source, source.model_copy(update={"content": "A conflicting version."})],
+        {source.url: 1},
+    )
+    llm = SharedFullTextJudge()
+    checker = FullTextReviewer(llm, corpus, 20000)
+    units = [
+        SupportUnit("one", "全文未见某项设置。", citations=[1]),
+        SupportUnit("two", "全文未见另一项设置。", citations=[1]),
+    ]
+    await checker.prepare(units)
+
+    shared = await checker.review_shared(units)
+    records = [await checker.review(unit) for unit in units]
+
+    assert shared == {}
+    assert all(record["status"] == "uncertain" for record in records)
+    assert all(record["failure_kind"] == "source_snapshot_conflict" for record in records)
+    assert not llm.multi_payloads
 
 
 @pytest.mark.asyncio

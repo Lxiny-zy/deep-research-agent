@@ -18,13 +18,12 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Cm, Pt, RGBColor
 
-from .markdown import Block, Inline, parse_blocks, plain
+from .markdown import Block, Inline, parse_blocks, plain, xml_text
 from .math import office_math
 
 _BODY_FONT = "Microsoft YaHei"
 _ACCENT = RGBColor(0x1F, 0x5F, 0x8B)
 _MUTED = RGBColor(0x5B, 0x66, 0x75)
-_XML_ILLEGAL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
 
 
 def _set_east_asian(run_or_style, name: str) -> None:  # type: ignore[no-untyped-def]
@@ -169,7 +168,7 @@ def render_docx(
 ) -> bytes:
     images = images or {}
     # python-docx 拒收 XML 1.0 不允许的控制字符（网页快照里常见），整份 Word 会丢
-    markdown, title, meta = (_XML_ILLEGAL.sub("", value) for value in (markdown, title, meta))
+    markdown, title, meta = (xml_text(value) for value in (markdown, title, meta))
     blocks = parse_blocks(markdown)
     document = _base_document()
     title_inlines = [Inline(title)]

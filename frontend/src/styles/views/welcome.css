@@ -10,6 +10,7 @@
   initial-value: -120px;
 }
 
+@layer views {
 .intro {
   background-color: var(--z0-desk);
   background-image:
@@ -34,7 +35,7 @@
   isolation: isolate;
   overflow: hidden;
   position: fixed;
-  z-index: 90;
+  z-index: var(--z-welcome);
 }
 
 :root[data-theme='dark'] .intro {
@@ -966,4 +967,5 @@
   .intro-figure-hint {
     display: none;
   }
+}
 }

@@ -2,6 +2,7 @@
    ATELIER OPTIQUE · 基础重置、全局排版、主题虹膜揭幕与无障碍
    ========================================================================== */
 
+@layer base {
 *,
 *::before,
 *::after {
@@ -180,6 +181,13 @@ table {
   outline: none;
 }
 
+/* 切页后承接焦点的主标题 / 主区域不是可操作控件，不画焦点框，避免每次切页闪一下 */
+[data-route-focus]:focus,
+[data-route-focus]:focus-visible {
+  box-shadow: none;
+  outline: none;
+}
+
 /* ---- 精密细滚动条 ---- */
 ::-webkit-scrollbar {
   height: 8px;
@@ -229,7 +237,7 @@ table {
   position: fixed;
   top: -64px;
   transition: top var(--duration) var(--ease);
-  z-index: 200;
+  z-index: var(--z-skip);
 }
 
 .skip-link:focus {
@@ -327,4 +335,5 @@ html.theme-fading *::after {
   ::view-transition-new(root) {
     animation: none !important;
   }
+}
 }

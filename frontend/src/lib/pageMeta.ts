@@ -19,9 +19,8 @@ export const PAGE_META = {
   reader: { stage: '研读', section: '04', note: '对照 PDF 原文与引文定位，逐段核查论文方法、图表与核心论据。' },
   history: { stage: '归档', section: '05', note: '检索与回溯历史研究记录、核验指标及交付文件，支持随时续问。' },
   library: { stage: '文献', section: '06', note: '按课题归集与审核私有文献资料，在研究与问答中同权参与核验。' },
-  workflows: { stage: '编排', section: '07', note: '选用预设研究链路，或可视化编排多智能体协作与反思流程。' },
-  agents: { stage: '协同', section: '08', note: '管理规划、检索、复核与写作角色的提示词、模型档案及检索凭据。' },
-  tools: { stage: '准则', section: '09', note: '配置全局默认模型、并发阈值、双源门禁与学术交付验收标准。' },
+  agents: { stage: '协同', section: '07', note: '管理规划、检索、复核与写作角色的提示词、模型档案及检索凭据。' },
+  tools: { stage: '准则', section: '08', note: '配置全局默认模型、并发阈值、双源门禁与学术交付验收标准。' },
 } satisfies Record<string, PageMeta>
 
 export type PageKey = keyof typeof PAGE_META
@@ -33,7 +32,6 @@ export function pageKey(pathname: string): PageKey {
   if (pathname.startsWith('/library')) return 'library'
   if (/^\/runs\/[^/]+\/read/.test(pathname)) return 'reader'
   if (pathname.startsWith('/runs/')) return 'run'
-  if (pathname.startsWith('/workflows')) return 'workflows'
   if (pathname.startsWith('/agents')) return 'agents'
   return 'tools'
 }

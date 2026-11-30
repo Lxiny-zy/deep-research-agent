@@ -327,6 +327,10 @@ class ProviderCoordinator:
             raise
         except asyncio.CancelledError:
             if lost:
+                # 只撤销心跳发出的那一次取消；否则外层 asyncio.timeout 到期时
+                # 会漏出 CancelledError 而不是 TimeoutError，被误当成进程关闭。
+                if owner is not None:
+                    owner.uncancel()
                 raise ProviderBusyError(self.lease_seconds) from None
             raise
         finally:

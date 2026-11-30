@@ -54,6 +54,9 @@ class QualityPolicy(BaseModel):
     # ---- 返工与收敛 ----
     max_revisions: int = Field(4, ge=0, le=6)
     adaptive_review: bool = True
+    progressive_revisions: bool = True
+    withdraw_unresolved: bool = True
+    accept_analysis: bool = True
     qa_claim_max_revisions: int = Field(3, ge=0, le=6)
     qa_max_revisions: int = Field(2, ge=0, le=6)
     extraction_max_revisions: int = Field(2, ge=0, le=6)
@@ -76,8 +79,18 @@ QUALITY_FIELDS: tuple[QualityField, ...] = (
         "按任务调整修订强度",
         "返工与收敛",
         "bool",
-        "轻量或快速交付最多自动修订一次，仍执行必要的事实、数值与引用检查。"
+        "轻量或快速交付保底自动修订一次，仍执行必要的事实、数值与引用检查；"
+        "开启「按进展继续修订」时，修订有明显进展才继续，否则最多一次。"
         "精读和审稿沿用完整修订额度；关闭后所有任务使用设定的总额度。",
+    ),
+    QualityField(
+        "progressive_revisions",
+        "按进展继续修订",
+        "返工与收敛",
+        "bool",
+        "保底轮数（轻量任务 1 轮，其余 2 轮）之后，上一轮修订让问题数下降三分之一以上才继续，"
+        "直到「最多返工次数」；进展不明显就停下，保留问题最少的一版，剩余问题交给交付前修复。"
+        "关闭后轻量任务固定修订一次，其余任务用满设定次数。只对开启之后新建的任务生效。",
     ),
     QualityField(
         "max_evidence_quote_chars",
@@ -175,13 +188,34 @@ QUALITY_FIELDS: tuple[QualityField, ...] = (
         "最多返工次数",
         "返工与收敛",
         "int",
-        "报告自动修订的总次数上限，写作阶段与交付前修复共用。0 表示不自动返工、"
-        "只标注问题。问答中仅计引用和数值等机械问题，断言问题另计轮数，"
-        "两者还受问答自动修订总次数约束。"
+        "写作阶段自动修订的次数上限。修订后仍有问题时，交付前还会再做一轮定向修复，"
+        "不占这里的次数；设为 0 则两者都不做，只按下一项处理剩余问题。"
+        "问答中仅计引用和数值等机械问题，断言问题另计轮数，两者还受问答自动修订总次数约束。"
         "每次返工都会消耗额外 token；相同问题没有改善时提前停止，保留问题最少的一版。",
         0,
         6,
         "次",
+    ),
+    QualityField(
+        "withdraw_unresolved",
+        "撤回修不好的段落",
+        "返工与收敛",
+        "bool",
+        "修订用尽后仍未获证据支持的段落整段撤回，交付物只保留核验通过的内容，"
+        "撤回的段落与原因列在任务页的质量说明里。不清空章节，不动表格、公式和摘要译文；"
+        "核验服务自身失败造成的未核验段落不撤回。"
+        "关闭后这些段落原文保留，在交付物里标「待核」。",
+    ),
+    QualityField(
+        "accept_analysis",
+        "接受报告自己的分析",
+        "返工与收敛",
+        "bool",
+        "正文里对已引用事实所作的归纳、衔接、比较边界提醒和解释性推论，只要能由同段引用的证据"
+        "合理推出、不带来新的数值、方法名、实验结果或作者归属，就不要求来源里有同样的原话。"
+        "写成来源结论的句子、全称与数量判断（「多数」「最优」）以及数值和专名照常逐项核对。"
+        "关闭后回到逐句都须有摘录直接支持的口径，综述类报告的待核与撤回会明显增多。"
+        "只对开启之后新建的任务生效。",
     ),
     QualityField(
         "qa_max_revisions",
@@ -286,25 +320,63 @@ def policy_from(settings: Any) -> QualityPolicy:
     return coerce_policy(getattr(settings, "quality", None))
 
 
+def _declared(value: Any, key: str) -> bool:
+    """任务创建时冻结的策略是否声明并开启了这一项；旧记录没有的项一律视为关闭。"""
+    if isinstance(value, dict):
+        return bool(value.get(key, False))
+    return isinstance(value, QualityPolicy) and bool(getattr(value, key))
+
+
+def _light_task(scratch: dict[str, Any]) -> bool:
+    from .contract import contract_from_scratch
+
+    contract = contract_from_scratch(scratch)
+    return (
+        contract is not None
+        and contract.template not in {"paperRead", "peerReview"}
+        and contract.tier == "light"
+    )
+
+
+# 按进展继续修订的保底轮数：轻量任务 1 轮，其余任务 2 轮。
+LIGHT_REVISION_FLOOR = 1
+FULL_REVISION_FLOOR = 2
+# 保底轮数之后，上一轮修订让问题数至少下降这个比例才继续下一轮。
+REVISION_PROGRESS_RATIO = 1 / 3
+
+
+def revision_floor(value: Any, scratch: dict[str, Any]) -> int | None:
+    """写作返工的保底轮数；None 表示固定轮数（用满 ``max_revisions``，旧行为）。
+
+    线上轻量档一轮修订后的问题数是 29→16、34→18、20→17、28→28：前两份还有明显进展，
+    固定只修一轮把它们截断在半路；后两份再修也收效甚微。保底轮数之后按上一轮的进展
+    决定是否继续（``revision.write_with_revisions``），上限仍是 ``max_revisions``。
+    只对创建时声明了 ``progressive_revisions`` 的任务生效：旧任务恢复时轮数口径不变。
+    """
+    if not _declared(value, "progressive_revisions"):
+        return None
+    if _declared(value, "adaptive_review") and _light_task(scratch):
+        return LIGHT_REVISION_FLOOR
+    return FULL_REVISION_FLOOR
+
+
 def writer_policy(value: Any, scratch: dict[str, Any]) -> QualityPolicy:
     policy = coerce_policy(value)
     # Old checkpoints did not declare adaptive behavior. Keep their frozen
     # revision limit and writing-progress identity when resuming paid work.
-    declared = (
-        value.get("adaptive_review", False)
-        if isinstance(value, dict)
-        else (isinstance(value, QualityPolicy) and value.adaptive_review)
-    )
-    if declared:
-        from .contract import contract_from_scratch
-
-        contract = contract_from_scratch(scratch)
-        if (
-            contract is not None
-            and contract.template not in {"paperRead", "peerReview"}
-            and contract.tier == "light"
-        ):
-            policy = policy.model_copy(update={"max_revisions": min(1, policy.max_revisions)})
+    if (
+        _declared(value, "adaptive_review")
+        and not _declared(value, "progressive_revisions")
+        and _light_task(scratch)
+    ):
+        # 未声明按进展继续修订的任务沿用旧口径：轻量任务固定修订一次。声明了的任务
+        # 保留设定的上限，由 ``revision_floor`` 给出保底轮数、按进展决定是否继续。
+        policy = policy.model_copy(update={"max_revisions": min(1, policy.max_revisions)})
+    if isinstance(value, dict) and "withdraw_unresolved" not in value:
+        # 任务创建时冻结的策略里没有这一项：按当时的口径保留并标注，不中途改变交付方式。
+        policy = policy.model_copy(update={"withdraw_unresolved": False})
+    if isinstance(value, dict) and "accept_analysis" not in value:
+        policy = policy.model_copy(update={"accept_analysis": False})
     metadata = scratch.get("_active_step_metadata")
     if isinstance(metadata, dict) and metadata.get("completion_repair") is True:
         # The original draft is the seed; its first correction is the one
@@ -320,6 +392,16 @@ def completion_feedback(scratch: dict[str, Any]) -> list[str]:
     return [item for item in metadata.get("completion_repair_issues", []) if isinstance(item, str)]
 
 
+def completion_blocking(scratch: dict[str, Any]) -> list[str]:
+    """交付前修复要解决的问题里，阻断正式交付的那一部分。"""
+    metadata = scratch.get("_active_step_metadata")
+    if not isinstance(metadata, dict) or metadata.get("completion_repair") is not True:
+        return []
+    return [
+        item for item in metadata.get("completion_repair_blocking", []) if isinstance(item, str)
+    ]
+
+
 __all__ = [
     "QUALITY_FIELDS",
     "QualityField",
@@ -327,4 +409,6 @@ __all__ = [
     "coerce_policy",
     "policy_from",
     "quality_schema",
+    "revision_floor",
+    "writer_policy",
 ]

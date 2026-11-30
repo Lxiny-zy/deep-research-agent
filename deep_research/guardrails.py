@@ -946,9 +946,15 @@ async def verify_claim_consistency(
     )
 
 
+def _fold_char(char: str) -> str:
+    # 逐字符 NFKD：预组合的 é 与 PDF 常见的 e+U+0301 得到同一序列，
+    # 且每个输出字符都能映射回唯一的原文位置。
+    return unicodedata.normalize("NFKD", unicodedata.normalize("NFKD", char).casefold())
+
+
 def _normalize_text(value: str) -> str:
-    normalized = unicodedata.normalize("NFKC", value).casefold()
-    return " ".join(normalized.split())
+    """Canonical comparison form; identical to the text of ``_normalize_with_offsets``."""
+    return _normalize_with_offsets(value)[0]
 
 
 def _normalized_span(content: str, quote: str) -> tuple[int, int] | None:
@@ -970,8 +976,7 @@ def _normalize_with_offsets(value: str) -> tuple[str, list[int]]:
     chars: list[str] = []
     offsets: list[int] = []
     for raw_index, raw_char in enumerate(value):
-        normalized_char = unicodedata.normalize("NFKC", raw_char).casefold()
-        for char in normalized_char:
+        for char in _fold_char(raw_char):
             if char.isspace():
                 if chars and chars[-1] != " ":
                     chars.append(" ")
@@ -1060,10 +1065,6 @@ def publisher_identity(url: str) -> str:
         pass
     extracted = _TLD_EXTRACT(hostname)
     return extracted.top_domain_under_public_suffix or hostname
-
-
-def _registrable_domain(url: str) -> str:
-    return publisher_identity(url)
 
 
 def _source_identity(source: Source) -> SourceIdentity:

@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { createHash, webcrypto } from 'node:crypto'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import PdfViewer, { PDF_PARSE_TIMEOUT_MS } from './PdfViewer'
 
@@ -378,4 +379,154 @@ it('jumps to preferredPage with a clear status note when the snippet cannot be m
   )
   await screen.findByText('已跳转至引文所在第 4 页')
   expect(scrollTo).toHaveBeenCalledWith({ top: 2388, behavior: 'smooth' })
+})
+
+it('fast-paths quote location on preferredPage without scanning later pages text', async () => {
+  const scannedPages: number[] = []
+  mocks.getDocument.mockReturnValue({
+    promise: Promise.resolve({
+      numPages: 8,
+      getPage: async (number: number) => ({
+        ...firstPage,
+        getTextContent: async () => {
+          scannedPages.push(number)
+          return {
+            items: [{ str: number === 2 ? 'Hinted target quotation on page 2' : `Page ${number}` }],
+          }
+        },
+      }),
+    }),
+    destroy: vi.fn().mockResolvedValue(undefined),
+  })
+  render(
+    <PdfViewer
+      runId="r"
+      documentId="d"
+      highlight={{ quote: 'Hinted target quotation on page 2', preferredPage: 2, token: 1 }}
+    />,
+  )
+  await screen.findByText('已定位完整引文 · 第 2 页')
+  expect(scannedPages).toEqual([2])
+})
+
+function installPdf(numPages: number, getData: () => Promise<Uint8Array>) {
+  mocks.getDocument.mockReturnValueOnce({
+    promise: Promise.resolve({ numPages, getPage: async () => firstPage, getData }),
+    destroy: vi.fn().mockResolvedValue(undefined),
+  })
+}
+
+it('reports the visible physical page and exact source bytes on demand without disturbing the PDF', async () => {
+  vi.stubGlobal('crypto', webcrypto)
+  const bytes = new Uint8Array([1, 2, 3, 4]).subarray(1, 3)
+  const sha = createHash('sha256').update(bytes).digest('hex')
+  const getData = vi.fn(async () => bytes)
+  installPdf(3, getData)
+  const onLocation = vi.fn()
+  const pdf = <PdfViewer runId="r" documentId="d" />
+  const optedIn = <PdfViewer runId="r" documentId="d" onTranslationLocation={onLocation} />
+  const { container, rerender } = render(pdf)
+  await screen.findByText('共 3 页')
+  expect(getData).not.toHaveBeenCalled()
+  const scroller = container.querySelector<HTMLDivElement>('.pdf-scroller')!
+  Object.defineProperty(scroller, 'clientHeight', { value: 300 })
+  Object.defineProperty(scroller, 'scrollHeight', { value: 2400 })
+  let visible = true
+  vi.spyOn(scroller, 'getBoundingClientRect').mockImplementation(() =>
+    new DOMRect(0, 50, visible ? 400 : 0, visible ? 300 : 0),
+  )
+  container.querySelectorAll('.pdf-page').forEach((page, i) => {
+    vi.spyOn(page, 'getBoundingClientRect').mockImplementation(() =>
+      new DOMRect(0, 50 + i * 800 - scroller.scrollTop, 400, 800),
+    )
+  })
+  scroller.scrollTop = 1200
+  scroller.scrollTo = vi.fn()
+  rerender(optedIn)
+  await waitFor(() => expect(onLocation).toHaveBeenLastCalledWith({ page: 2, total: 3, sourceSha256: sha }))
+  const currentCount = onLocation.mock.calls.length
+  visible = false
+  scroller.scrollTop = 0
+  fireEvent.scroll(scroller)
+  await act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())) })
+  expect(onLocation).toHaveBeenCalledTimes(currentCount)
+  visible = true
+  scroller.scrollTop = 2100
+  fireEvent.scroll(scroller)
+  await waitFor(() => expect(onLocation).toHaveBeenLastCalledWith({ page: 3, total: 3, sourceSha256: sha }))
+  rerender(pdf)
+  scroller.scrollTop = 0
+  rerender(optedIn)
+  await waitFor(() => expect(onLocation).toHaveBeenLastCalledWith({ page: 1, total: 3, sourceSha256: sha }))
+  expect(getData).toHaveBeenCalledTimes(1)
+  expect(mocks.fetchReaderPdf).toHaveBeenCalledTimes(1)
+  expect(mocks.getDocument).toHaveBeenCalledTimes(1)
+  expect(scroller.scrollTo).not.toHaveBeenCalled()
+})
+
+it('drops a late digest for the previous document and never rebinds it to the new one', async () => {
+  vi.stubGlobal('crypto', webcrypto)
+  let resolveData!: (v: Uint8Array) => void
+  const oldData = vi.fn(() => new Promise<Uint8Array>(resolve => { resolveData = resolve }))
+  installPdf(4, oldData)
+  const { container, rerender } = render(<PdfViewer runId="r" documentId="a" />)
+  await screen.findByText('共 4 页')
+  const scroller = container.querySelector<HTMLDivElement>('.pdf-scroller')!
+  vi.spyOn(scroller, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 600))
+  const onLocation = vi.fn()
+  rerender(<PdfViewer runId="r" documentId="a" onTranslationLocation={onLocation} />)
+  expect(oldData).toHaveBeenCalledTimes(1)
+  const bytes = new Uint8Array([9, 5])
+  installPdf(2, async () => bytes)
+  rerender(<PdfViewer runId="r" documentId="b" onTranslationLocation={onLocation} />)
+  const newLocation = { page: 1, total: 2, sourceSha256: createHash('sha256').update(bytes).digest('hex') }
+  await waitFor(() => expect(onLocation).toHaveBeenLastCalledWith(newLocation))
+  await act(async () => {
+    resolveData(new Uint8Array([11]))
+    await new Promise<void>(resolve => setTimeout(resolve, 20))
+  })
+  expect(onLocation.mock.calls.flat().filter(Boolean)).toEqual([newLocation])
+})
+
+it('keeps the original readable without Web Crypto and does not offer an unbound translation', async () => {
+  vi.stubGlobal('crypto', {})
+  const onError = vi.fn()
+  const onLocation = vi.fn()
+  const getData = vi.fn(async () => new Uint8Array([1]))
+  installPdf(2, getData)
+  render(<PdfViewer runId="r" documentId="d" onTranslationLocation={onLocation} onTranslationLocationError={onError} />)
+  await screen.findByText('共 2 页')
+  await waitFor(() => expect(onError).toHaveBeenLastCalledWith(expect.stringContaining('HTTPS')))
+  expect(getData).not.toHaveBeenCalled()
+  expect(onLocation.mock.calls.flat().filter(Boolean)).toEqual([])
+  expect(screen.getByRole('button', { name: '放大' })).toBeEnabled()
+})
+
+it('lets the user reopen comparison after the first digest read fails, without reloading the PDF', async () => {
+  vi.stubGlobal('crypto', webcrypto)
+  const bytes = new Uint8Array([7])
+  const getData = vi.fn<() => Promise<Uint8Array>>()
+    .mockRejectedValueOnce(new Error('worker read unavailable'))
+    .mockResolvedValueOnce(bytes)
+  installPdf(1, getData)
+  const pdf = <PdfViewer runId="r" documentId="d" />
+  const onError = vi.fn()
+  const onLocation = vi.fn()
+  const optedIn = (
+    <PdfViewer runId="r" documentId="d" onTranslationLocation={onLocation} onTranslationLocationError={onError} />
+  )
+  const { container, rerender } = render(pdf)
+  await screen.findByText('共 1 页')
+  const scroller = container.querySelector<HTMLDivElement>('.pdf-scroller')!
+  vi.spyOn(scroller, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 600))
+  rerender(optedIn)
+  await waitFor(() => expect(onError).toHaveBeenLastCalledWith(expect.stringContaining('重新校验')))
+  expect(onLocation.mock.calls.flat().filter(Boolean)).toEqual([])
+  rerender(pdf)
+  rerender(optedIn)
+  await waitFor(() => expect(onLocation).toHaveBeenLastCalledWith({
+    page: 1, total: 1, sourceSha256: createHash('sha256').update(bytes).digest('hex'),
+  }))
+  expect(onError).toHaveBeenLastCalledWith(null)
+  expect(mocks.fetchReaderPdf).toHaveBeenCalledTimes(1)
 })

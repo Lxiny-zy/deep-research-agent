@@ -1,18 +1,27 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { GlobalWorkerOptions, getDocument } from 'pdfjs-dist'
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist'
 import type { TextContent } from 'pdfjs-dist/types/src/display/api'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
+import '../styles/views/dialogue.css'
 import { fetchReaderPdf } from '../api/client'
-import { findQuote } from '../lib/pdfMatch'
+import { findQuote, normalizeForMatch } from '../lib/pdfMatch'
 import { quoteRects, type PdfRect as Rect } from '../lib/pdfHighlight'
+import {
+  usePdfTranslationLocation,
+  type PdfTranslationLocation,
+} from '../hooks/usePdfTranslationLocation'
 import { AppIcon } from './AppIcon'
+
+export type { PdfTranslationLocation } from '../hooks/usePdfTranslationLocation'
 
 GlobalWorkerOptions.workerSrc = workerUrl
 
 // 中文论文常用 CID 字体，需要 cMap；构建时由 vite 插件复制到 /assets/pdfjs/
 const ASSET_BASE = import.meta.env.DEV ? '/node_modules/pdfjs-dist/' : '/assets/pdfjs/'
 const ZOOM_STEPS = [0.6, 0.8, 1, 1.25, 1.5, 2]
+const TEXT_SCAN_BATCH_SIZE = 4
+const EMPTY_RECTS: Rect[] = []
 export const PDF_PARSE_TIMEOUT_MS = 45_000
 
 interface PageSize {
@@ -40,20 +49,20 @@ function textRuns(items: unknown[]): TextRun[] {
   )
 }
 
-function PdfPage({
+const PdfPage = memo(function PdfPage({
   doc,
   number,
   size,
   scale,
   rects,
-  pageRef,
+  registerPageRef,
 }: {
   doc: PDFDocumentProxy
   number: number
   size: PageSize
   scale: number
   rects: Rect[]
-  pageRef: (element: HTMLDivElement | null) => void
+  registerPageRef: (number: number, element: HTMLDivElement | null) => void
 }) {
   const holder = useRef<HTMLDivElement | null>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
@@ -61,6 +70,14 @@ function PdfPage({
   const [actualSize, setActualSize] = useState<PageSize | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
+
+  const setHolderRef = useCallback(
+    (element: HTMLDivElement | null) => {
+      holder.current = element
+      registerPageRef(number, element)
+    },
+    [number, registerPageRef],
+  )
 
   useEffect(() => {
     const element = holder.current
@@ -145,10 +162,7 @@ function PdfPage({
 
   return (
     <div
-      ref={(element) => {
-        holder.current = element
-        pageRef(element)
-      }}
+      ref={setHolderRef}
       className="pdf-page"
       style={{
         width: (actualSize ?? size).width * scale,
@@ -179,21 +193,30 @@ function PdfPage({
       ))}
     </div>
   )
-}
+})
 
 export default function PdfViewer({
   runId,
   documentId,
   highlight,
+  onTranslationLocation,
+  onTranslationLocationError,
 }: {
   runId: string
   documentId: string
   highlight?: PdfHighlight | null
+  onTranslationLocation?: (value: PdfTranslationLocation | null) => void
+  onTranslationLocationError?: (message: string | null) => void
 }) {
   const scroller = useRef<HTMLDivElement>(null)
   const pageRefs = useRef<(HTMLDivElement | null)[]>([])
   const texts = useRef(new Map<number, TextContent>())
-  const [doc, setDoc] = useState<PDFDocumentProxy | null>(null)
+  const [loaded, setLoaded] = useState<{
+    runId: string
+    documentId: string
+    attempt: number
+    pdf: PDFDocumentProxy
+  } | null>(null)
   const [sizes, setSizes] = useState<PageSize[]>([])
   const [error, setError] = useState<string | null>(null)
   const [zoom, setZoom] = useState<number | 'fit'>('fit')
@@ -207,12 +230,19 @@ export default function PdfViewer({
   const [attempt, setAttempt] = useState(0)
   const [phase, setPhase] = useState<'download' | 'parse'>('download')
   const [download, setDownload] = useState({ loaded: 0, total: null as number | null })
+  const doc =
+    loaded?.runId === runId && loaded.documentId === documentId && loaded.attempt === attempt
+      ? loaded.pdf
+      : null
+  usePdfTranslationLocation(
+    doc, error, scroller, pageRefs, onTranslationLocation, onTranslationLocationError,
+  )
 
   useEffect(() => {
     const controller = new AbortController()
     let task: ReturnType<typeof getDocument> | null = null
     let parseTimer: ReturnType<typeof setTimeout> | undefined
-    setDoc(null)
+    setLoaded(null)
     setSizes([])
     setError(null)
     setMarks(null)
@@ -252,7 +282,7 @@ export default function PdfViewer({
         if (controller.signal.aborted) return
         clearTimeout(parseTimer)
         setSizes(list)
-        setDoc(pdf)
+        setLoaded({ runId, documentId, attempt, pdf })
       })
       .catch((reason: unknown) => {
         if (controller.signal.aborted) return
@@ -306,21 +336,51 @@ export default function PdfViewer({
     }, PDF_PARSE_TIMEOUT_MS)
     const textCache = texts.current
     void (async () => {
-      const pages: string[][] = []
-      const measuredSizes: PageSize[] = []
-      for (let number = 1; number <= doc.numPages; number += 1) {
+      const pages: string[][] = Array.from({ length: doc.numPages }, () => [])
+      const measuredSizes: (PageSize | undefined)[] = Array.from(
+        { length: doc.numPages },
+        () => undefined,
+      )
+      const scannedTextPages = new Set<number>()
+
+      const loadPage = async (number: number, withText: boolean) => {
         signal.throwIfAborted()
         const page = await doc.getPage(number)
         signal.throwIfAborted()
-        const viewport = page.getViewport({ scale: 1 })
-        measuredSizes.push({ width: viewport.width, height: viewport.height })
-        if (!textCache.has(number)) {
-          const content = await page.getTextContent()
-          signal.throwIfAborted()
-          textCache.set(number, content)
+        if (!measuredSizes[number - 1]) {
+          const viewport = page.getViewport({ scale: 1 })
+          measuredSizes[number - 1] = { width: viewport.width, height: viewport.height }
         }
-        pages.push(textRuns(textCache.get(number)!.items).map((run) => run.str))
+        if (withText && !scannedTextPages.has(number)) {
+          if (!textCache.has(number)) {
+            const content = await page.getTextContent()
+            signal.throwIfAborted()
+            textCache.set(number, content)
+          }
+          pages[number - 1] = textRuns(textCache.get(number)!.items).map((run) => run.str)
+          scannedTextPages.add(number)
+        }
       }
+
+      const loadPagesInBatches = async (pageNumbers: number[], withText: boolean) => {
+        for (let index = 0; index < pageNumbers.length; index += TEXT_SCAN_BATCH_SIZE) {
+          signal.throwIfAborted()
+          const batch = pageNumbers.slice(index, index + TEXT_SCAN_BATCH_SIZE)
+          await Promise.all(batch.map((number) => loadPage(number, withText)))
+        }
+      }
+
+      const ensureSizesThrough = async (maxPageNumber: number) => {
+        const missingSizes: number[] = []
+        const limit = Math.min(doc.numPages, Math.max(1, maxPageNumber))
+        for (let number = 1; number <= limit; number += 1) {
+          if (!measuredSizes[number - 1]) missingSizes.push(number)
+        }
+        if (missingSizes.length > 0) {
+          await loadPagesInBatches(missingSizes, false)
+        }
+      }
+
       const preferredIndex =
         typeof preferredPage === 'number' &&
         Number.isInteger(preferredPage) &&
@@ -328,11 +388,56 @@ export default function PdfViewer({
         preferredPage <= doc.numPages
           ? preferredPage - 1
           : null
-      const match = quote ? findQuote(pages, quote, preferredIndex) : null
+
+      let match = null
+      if (quote && preferredIndex !== null) {
+        const windowCandidates = [preferredPage!, preferredPage! - 1, preferredPage! + 1].filter(
+          (pageNumber, idx, arr) =>
+            pageNumber >= 1 && pageNumber <= doc.numPages && arr.indexOf(pageNumber) === idx,
+        )
+        if (normalizeForMatch(quote).length <= 160) {
+          await loadPage(preferredPage!, true)
+          match = findQuote(pages, quote, preferredIndex)
+        }
+        if (!match) {
+          const remainingWindow = windowCandidates.filter(
+            (pageNumber) => !scannedTextPages.has(pageNumber),
+          )
+          if (remainingWindow.length > 0) {
+            await loadPagesInBatches(remainingWindow, true)
+          }
+          match = findQuote(pages, quote, preferredIndex)
+        }
+      }
+
+      if (!match && quote) {
+        const remainingPages: number[] = []
+        for (let number = 1; number <= doc.numPages; number += 1) {
+          if (!scannedTextPages.has(number)) remainingPages.push(number)
+        }
+        await loadPagesInBatches(remainingPages, true)
+        match = findQuote(pages, quote, preferredIndex)
+      }
+
+      if (match) {
+        const maxMatchedPage = Math.max(...match.ranges.map((range) => range.page + 1))
+        await ensureSizesThrough(maxMatchedPage)
+      } else if (preferredIndex !== null) {
+        await ensureSizesThrough(preferredIndex + 1)
+      } else {
+        await ensureSizesThrough(doc.numPages)
+      }
+
       signal.throwIfAborted()
       // Offscreen pages initially use the first page's dimensions. Resolve all
       // preceding page sizes before measuring a distant quote's scroll offset.
-      setSizes(measuredSizes)
+      const defaultSize = measuredSizes[0] ?? { width: 600, height: 800 }
+      setSizes((previous) =>
+        Array.from(
+          { length: doc.numPages },
+          (_, index) => measuredSizes[index] ?? previous[index] ?? defaultSize,
+        ),
+      )
       if (!match) {
         if (preferredIndex !== null) {
           setFallbackPage(preferredIndex)
@@ -418,6 +523,9 @@ export default function PdfViewer({
   }, [marks, scale, height])
 
   const pages = useMemo(() => sizes.map((size, index) => ({ size, number: index + 1 })), [sizes])
+  const registerPageRef = useCallback((number: number, element: HTMLDivElement | null) => {
+    pageRefs.current[number - 1] = element
+  }, [])
   const zoomIn = () => setZoom(ZOOM_STEPS.find((step) => step > scale + 0.01) ?? scale)
   const zoomOut = () =>
     setZoom([...ZOOM_STEPS].reverse().find((step) => step < scale - 0.01) ?? scale)
@@ -491,10 +599,8 @@ export default function PdfViewer({
               number={number}
               size={size}
               scale={scale}
-              rects={marks?.get(number - 1) ?? []}
-              pageRef={(element) => {
-                pageRefs.current[number - 1] = element
-              }}
+              rects={marks?.get(number - 1) ?? EMPTY_RECTS}
+              registerPageRef={registerPageRef}
             />
           ))
         )}

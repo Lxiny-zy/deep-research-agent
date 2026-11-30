@@ -1,4 +1,5 @@
-import QaAnswerBody from './QaAnswerBody'
+import { memo, useMemo } from 'react'
+import QaAnswerBody from './LazyQaAnswerBody'
 import QaAvatar from './QaAvatar'
 import { verificationText } from '../lib/verificationText'
 import { AppIcon } from './AppIcon'
@@ -133,7 +134,7 @@ function summarizeThoughtTelemetry(thoughts: QaMessage['thoughts']): string | nu
  * 一轮学术研讨问答。提问栏以研讨命题眉题排印，回答区以典藏手稿与实验札记呈现；
  * 正文引用可直接定位论文原版版面，外部引用打开原始文献链接。
  */
-export default function QaMessageView({
+export default memo(function QaMessageView({
   message,
   onLocate,
   onReconnect,
@@ -143,6 +144,7 @@ export default function QaMessageView({
   onResume,
   stopping = false,
   continuationStatus,
+  readerReference,
 }: {
   message: QaMessage
   onLocate?: (evidence: QaEvidence) => void
@@ -153,6 +155,7 @@ export default function QaMessageView({
   onResume?: () => void
   stopping?: boolean
   continuationStatus?: QaMessage['status']
+  readerReference?: string
 }) {
   const direct =
     message.request_payload?.answer_mode === 'direct' ||
@@ -160,25 +163,40 @@ export default function QaMessageView({
   const searchNotice = message.thoughts.find(
     (thought) => thought.tool === 'search_status',
   )?.observation
-  const unresolved = message.thoughts
-    .filter((thought) => thought.tool === 'evidence_coverage')
-    .flatMap((thought) => thought.unresolved_topics ?? [])
-  const steps = message.thoughts.filter(
-    (thought) =>
-      ![
-        'model_reasoning',
-        'model_usage',
-        'model_call',
-        'model_queue',
-        'paper_cache',
-        'citation_binding',
-        'extraction_audit',
-      ].includes(thought.tool),
+  const unresolved = useMemo(
+    () =>
+      message.thoughts
+        .filter((thought) => thought.tool === 'evidence_coverage')
+        .flatMap((thought) => thought.unresolved_topics ?? []),
+    [message.thoughts],
+  )
+  const steps = useMemo(
+    () =>
+      message.thoughts.filter(
+        (thought) =>
+          ![
+            'model_reasoning',
+            'model_usage',
+            'model_call',
+            'model_queue',
+            'paper_cache',
+            'citation_binding',
+            'extraction_audit',
+          ].includes(thought.tool),
+      ),
+    [message.thoughts],
+  )
+  const binding = useMemo(
+    () => message.thoughts.find((thought) => thought.tool === 'citation_binding')?.binding,
+    [message.thoughts],
   )
   const turnCode = String(message.position + 1).padStart(2, '0')
   const timestamp = formatTurnTimestamp(message.created_at)
   const isSettled = message.status === 'done' || message.status === 'fallback'
-  const telemetrySummary = isSettled ? summarizeThoughtTelemetry(message.thoughts) : null
+  const telemetrySummary = useMemo(
+    () => (isSettled ? summarizeThoughtTelemetry(message.thoughts) : null),
+    [isSettled, message.thoughts],
+  )
 
   return (
     <article className="qa-turn" aria-label={`第 ${message.position + 1} 轮问答`}>
@@ -190,6 +208,7 @@ export default function QaMessageView({
           </span>
           {timestamp && <span className="qa-question-time">{timestamp}</span>}
         </div>
+        {readerReference && <p className="reader-answer-reference">本轮参考：{readerReference}</p>}
         <p className="qa-question-text">{message.query}</p>
       </div>
 
@@ -290,9 +309,7 @@ export default function QaMessageView({
               referenceOnly={direct}
               citations={message.citations}
               evidence={message.evidence}
-              binding={
-                message.thoughts.find((thought) => thought.tool === 'citation_binding')?.binding
-              }
+              binding={binding}
               onLocate={onLocate}
             />
           </div>
@@ -363,4 +380,4 @@ export default function QaMessageView({
       </div>
     </article>
   )
-}
+})

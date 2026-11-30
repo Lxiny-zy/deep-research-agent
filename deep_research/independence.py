@@ -70,7 +70,13 @@ from .models import SourceIdentity
 # 一簇，独立来源数塌成 1，整个指标失去意义（严格门禁下报告会没有素材）。
 _MIN_TITLE_KEY_CHARS = 12
 
-_DOI_PREFIXES = ("https://doi.org/", "http://doi.org/", "https://dx.doi.org/", "doi:")
+_DOI_PREFIXES = (
+    "https://doi.org/",
+    "http://doi.org/",
+    "https://dx.doi.org/",
+    "http://dx.doi.org/",
+    "doi:",
+)
 _OPENALEX_PREFIXES = ("https://openalex.org/", "http://openalex.org/")
 _ARXIV_VERSION_RE = re.compile(r"v\d+$")
 

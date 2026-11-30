@@ -4,6 +4,8 @@ import { createRoot } from 'react-dom/client'
 import { createBrowserRouter, RouterProvider } from 'react-router-dom'
 import App from './App'
 import RouteFallback from './components/RouteFallback'
+import RouteProgress from './components/RouteProgress'
+import { lazyPage } from './lib/routeModules'
 import './styles/index.css'
 
 // 思源宋体的分片索引不进首屏样式：单独成块，首屏之后再取
@@ -41,46 +43,47 @@ const router = createBrowserRouter([
     : []),
   {
     path: '/',
-    element: <App />,
+    element: (
+      <>
+        <RouteProgress />
+        <App />
+      </>
+    ),
     errorElement: <ErrorPage />,
     hydrateFallbackElement: <RouteFallback />,
     children: [
       {
         index: true,
-        lazy: async () => ({ Component: (await import('./pages/NewResearchPage')).default }),
+        lazy: lazyPage('home'),
       },
       { path: 'welcome', element: null },
       {
         path: 'runs/:id',
-        lazy: async () => ({ Component: (await import('./pages/RunPage')).default }),
+        lazy: lazyPage('run'),
       },
       {
         path: 'runs/:id/read',
-        lazy: async () => ({ Component: (await import('./pages/ReaderPage')).default }),
+        lazy: lazyPage('reader'),
       },
       {
         path: 'history',
-        lazy: async () => ({ Component: (await import('./pages/HistoryPage')).default }),
+        lazy: lazyPage('history'),
       },
       {
         path: 'qa/:id?',
-        lazy: async () => ({ Component: (await import('./pages/QaPage')).default }),
+        lazy: lazyPage('qa'),
       },
       {
         path: 'library',
-        lazy: async () => ({ Component: (await import('./pages/LibraryPage')).default }),
-      },
-      {
-        path: 'workflows',
-        lazy: async () => ({ Component: (await import('./pages/WorkflowBuilderPage')).default }),
+        lazy: lazyPage('library'),
       },
       {
         path: 'agents',
-        lazy: async () => ({ Component: (await import('./pages/AgentSquarePage')).default }),
+        lazy: lazyPage('agents'),
       },
       {
         path: 'settings',
-        lazy: async () => ({ Component: (await import('./pages/SettingsPage')).default }),
+        lazy: lazyPage('settings'),
       },
       { path: '*', element: <NotFoundPage /> },
     ],

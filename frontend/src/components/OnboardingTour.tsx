@@ -9,7 +9,7 @@ const steps: { icon: AppIconName; code: string; title: string; text: string }[] 
     icon: 'flask',
     code: '§ 01 · 立题与选型',
     title: '选定科研任务与命题',
-    text: '覆盖课题调研、文献综述、论文精读、同行评审、数据分析、汇报幻灯片与思维导图，可按需搭配私有文献库与检索策略。',
+    text: '覆盖课题调研、文献综述、论文精读与同行评审，可按需搭配私有文献库与检索策略；完成后可用结果继续生成汇报幻灯片与思维导图。',
   },
   {
     icon: 'shield',

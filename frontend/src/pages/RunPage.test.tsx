@@ -1,11 +1,26 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { useResearchStream, type ResearchStreamState } from '../hooks/useResearchStream'
 import { useRunDetail, useRunDocument } from '../hooks/useRuns'
-import { useDeliverables } from '../hooks/useWorkbench'
+import { useDeliverables, useRunTemplate } from '../hooks/useWorkbench'
 import { loadThread } from '../lib/conversation'
-import type { ReportDocument, RunDetail, RunStatus } from '../types'
+import type {
+  DeliverableRegistry,
+  ReportDocument,
+  RunDetail,
+  RunStatus,
+  RunTemplateInfo,
+  TaskTemplate,
+} from '../types'
 import RunPage from './RunPage'
+import { preloadRunFinishedPanels } from '../components/runFinishedPanels'
+import { preloadReportRenderers } from '../components/reportRenderers'
+import { preloadKatex } from '../lib/katexLoader'
+
+// 懒加载的面板 / 正文渲染器先就绪，断言与生产环境预取后的同步渲染一致
+beforeAll(async () => {
+  await Promise.all([preloadRunFinishedPanels(), preloadReportRenderers(), preloadKatex()])
+})
 import StructuredDocumentPreview from '../components/StructuredDocumentPreview'
 
 const navigateMock = vi.hoisted(() => vi.fn())
@@ -26,13 +41,26 @@ vi.mock('../components/DagView', () => ({ default: () => null }))
 vi.mock('../components/FileTree', () => ({ default: () => null }))
 vi.mock('../hooks/useWorkbench', () => ({
   useDeliverables: vi.fn(() => ({ data: undefined, isLoading: false, error: null })),
-  useRunTemplate: () => ({ data: undefined }),
+  useRunTemplate: vi.fn(() => ({ data: undefined })),
   useNarrative: () => ({ data: undefined }),
   useWorkspace: () => ({ data: undefined }),
 }))
 vi.mock('../components/EventTimeline', () => ({ default: () => null }))
 vi.mock('../components/OrchestrationPipeline', () => ({ default: () => null }))
-vi.mock('../components/ReportActions', () => ({ default: () => null }))
+vi.mock('../components/ReportActions', () => ({
+  default: ({ onBeforePrint }: { onBeforePrint?: () => void }) => (
+    <button
+      type="button"
+      data-testid="mock-print-button"
+      onClick={() => {
+        onBeforePrint?.()
+        window.print()
+      }}
+    >
+      打印 · 存为 PDF
+    </button>
+  ),
+}))
 vi.mock('../components/StatsBar', () => ({ default: () => null }))
 vi.mock('../components/StatusBadge', () => ({
   default: ({ status }: { status: string }) => <div data-testid="status">{status}</div>,
@@ -70,6 +98,7 @@ const useResearchStreamMock = vi.mocked(useResearchStream)
 const useRunDetailMock = vi.mocked(useRunDetail)
 const useRunDocumentMock = vi.mocked(useRunDocument)
 const useDeliverablesMock = vi.mocked(useDeliverables)
+const useRunTemplateMock = vi.mocked(useRunTemplate)
 
 beforeEach(() => {
   useDeliverablesMock.mockReturnValue({
@@ -77,7 +106,73 @@ beforeEach(() => {
     isLoading: false,
     error: null,
   } as ReturnType<typeof useDeliverables>)
+  useRunTemplateMock.mockReturnValue({ data: undefined } as ReturnType<typeof useRunTemplate>)
 })
+
+function makeTemplateInfo(
+  key: TaskTemplate['key'],
+  overrides: Partial<RunTemplateInfo> & { entry?: TaskTemplate['entry'] } = {},
+): RunTemplateInfo {
+  const { entry = 'primary', ...info } = overrides
+  return {
+    template: {
+      key,
+      entry,
+      title: key,
+      tagline: '',
+      description: '',
+      icon: 'book',
+      workflow: key,
+      input_kind: key === 'paperRead' || key === 'peerReview' ? 'paper' : 'topic',
+      input_label: '',
+      input_placeholder: '',
+      sections: [],
+      deliverables: ['md'],
+      examples: [],
+      accepts_attachments: true,
+      tier_default: 'standard',
+      min_citations: 1,
+      tags: [],
+    },
+    contract: null,
+    extras: {},
+    analysis: null,
+    intake: null,
+    ...info,
+  }
+}
+
+function mockTemplate(info: RunTemplateInfo | undefined, isPending = false) {
+  useRunTemplateMock.mockReturnValue({ data: info, isPending } as ReturnType<
+    typeof useRunTemplate
+  >)
+}
+
+function makeRegistry(overrides: Partial<DeliverableRegistry> = {}): DeliverableRegistry {
+  return {
+    version: 1,
+    run_id: 'run-1',
+    template: 'paperRead',
+    title: '交付',
+    status: 'pass',
+    generated_at: '',
+    primary: null,
+    items: [],
+    gates: [],
+    content_version: 'a'.repeat(64),
+    can_retry: true,
+    ...overrides,
+  }
+}
+
+function mockRegistry(registry: DeliverableRegistry) {
+  useDeliverablesMock.mockReturnValue({
+    data: registry,
+    isLoading: false,
+    error: null,
+    setRegistry: vi.fn(),
+  } as unknown as ReturnType<typeof useDeliverables>)
+}
 
 function makeStream(
   status: ResearchStreamState['status'],
@@ -360,12 +455,53 @@ describe('RunPage database synchronization', () => {
     renderRunPage()
 
     expect(screen.getByTestId('report-markdown')).toHaveTextContent('structured report')
-    expect(screen.getAllByTestId('structured-document-preview')).toHaveLength(2)
-    expect(screen.getAllByTestId('structured-table-hsi_reconstruction')).toHaveLength(2)
+    expect(screen.getAllByTestId('structured-document-preview')).toHaveLength(1)
+    expect(screen.getAllByTestId('structured-table-hsi_reconstruction')).toHaveLength(1)
     expect(screen.getAllByTestId('structured-table-hsi_reconstruction')[0]).toHaveTextContent(
       '38.36',
     )
     expect(screen.getAllByTestId('structured-table-hsi_reconstruction')[0]).toHaveTextContent('†')
+  })
+
+  it('defers mounting hidden PrintableReport until beforeprint or print button click', () => {
+    useResearchStreamMock.mockReturnValue(makeStream('done', 'legacy report'))
+    useRunDetailMock.mockReturnValue({
+      data: makeDetail('done', 'legacy report'),
+      isError: false,
+      error: null,
+      refetch: vi.fn(),
+    } as unknown as ReturnType<typeof useRunDetail>)
+    useRunDocumentMock.mockReturnValue({
+      data: makeDocument(),
+      isError: false,
+      error: null,
+    } as unknown as ReturnType<typeof useRunDocument>)
+
+    const { unmount } = renderRunPage()
+    expect(screen.queryByTestId('printable-report')).not.toBeInTheDocument()
+
+    // Triggering beforeprint synchronously mounts the hidden PrintableReport.
+    act(() => {
+      window.dispatchEvent(new Event('beforeprint'))
+    })
+    expect(screen.getByTestId('printable-report')).toBeInTheDocument()
+    expect(screen.getAllByTestId('structured-document-preview')).toHaveLength(2)
+
+    unmount()
+
+    // Clicking the print button synchronously mounts PrintableReport before window.print().
+    const printSpy = vi.spyOn(window, 'print').mockImplementation(() => {
+      expect(screen.getByTestId('printable-report')).toBeInTheDocument()
+    })
+    try {
+      renderRunPage()
+      expect(screen.queryByTestId('printable-report')).not.toBeInTheDocument()
+      fireEvent.click(screen.getByTestId('mock-print-button'))
+      expect(printSpy).toHaveBeenCalledTimes(1)
+      expect(screen.getByTestId('printable-report')).toBeInTheDocument()
+    } finally {
+      printSpy.mockRestore()
+    }
   })
 
   it('passes structured evidence and references to the report view', () => {
@@ -448,6 +584,72 @@ describe('RunPage database synchronization', () => {
       enabled: true,
       includeHsiTables: true,
     })
+  })
+
+  it('opts into HSI tables when the run carries the hsi domain profile', () => {
+    // 领域档案在建任务时冻结：模板自己的工作流（lit_review）按旧规则不附表，档案说了算。
+    useResearchStreamMock.mockReturnValue(makeStream('done'))
+    useRunDetailMock.mockReturnValue({
+      data: makeDetail('done', 'complete', 'lit_review', makeIntent('literature_review')),
+      isError: false,
+      error: null,
+      refetch: vi.fn(),
+    } as unknown as ReturnType<typeof useRunDetail>)
+    mockTemplate(makeTemplateInfo('litReview', { domain_profile: 'hsi' }))
+
+    renderRunPage()
+
+    expect(useRunDocumentMock).toHaveBeenCalledWith('run-1', {
+      enabled: true,
+      includeHsiTables: true,
+    })
+    expect(useRunDocumentMock).not.toHaveBeenCalledWith('run-1', {
+      enabled: true,
+      includeHsiTables: false,
+    })
+    expect(screen.getByText('领域取证')).toBeInTheDocument()
+  })
+
+  it('keeps the legacy rules for runs without a domain profile', () => {
+    useResearchStreamMock.mockReturnValue(makeStream('done'))
+    useRunDetailMock.mockReturnValue({
+      data: makeDetail('done', 'complete', 'lit_review', makeIntent('literature_review')),
+      isError: false,
+      error: null,
+      refetch: vi.fn(),
+    } as unknown as ReturnType<typeof useRunDetail>)
+    mockTemplate(makeTemplateInfo('litReview', { domain_profile: null }))
+
+    renderRunPage()
+
+    expect(useRunDocumentMock).toHaveBeenCalledWith('run-1', {
+      enabled: true,
+      includeHsiTables: false,
+    })
+    expect(screen.queryByText('领域取证')).not.toBeInTheDocument()
+  })
+
+  it('waits for the domain profile before requesting the structured document', () => {
+    // 先按「不附表」取一份、档案到达后再换一份，会让验收与导览拿到对不上的版本。
+    useResearchStreamMock.mockReturnValue(makeStream('done'))
+    useRunDetailMock.mockReturnValue({
+      data: makeDetail('done', 'complete'),
+      isError: false,
+      error: null,
+      refetch: vi.fn(),
+    } as unknown as ReturnType<typeof useRunDetail>)
+    mockTemplate(undefined, true)
+
+    renderRunPage()
+
+    expect(useRunDocumentMock).toHaveBeenCalledWith('run-1', {
+      enabled: false,
+      includeHsiTables: false,
+    })
+    expect(useRunDocumentMock).not.toHaveBeenCalledWith(
+      'run-1',
+      expect.objectContaining({ enabled: true }),
+    )
   })
 
   it('explains source-processing failures without claiming the material lacks evidence', () => {
@@ -804,6 +1006,127 @@ describe('RunPage follow-up', () => {
     expect(screen.queryByRole('button', { name: '继续追问' })).not.toBeInTheDocument()
     // 按钮不在时那条网格轨道也不该留着，否则标题与状态之间凭空多出一段空白。
     expect(container.querySelector('.run-head')).not.toHaveClass('has-followup')
+  })
+})
+
+// --- 用本结果继续：幻灯片与思维导图没有首页入口，只能从已完成的结果派生 ---
+
+describe('RunPage derivation entry', () => {
+  afterEach(() => vi.clearAllMocks())
+
+  function renderFinished() {
+    useResearchStreamMock.mockReturnValue(makeStream('done'))
+    useRunDetailMock.mockReturnValue({
+      data: makeDetail('done', 'complete'),
+      isError: false,
+      error: null,
+      refetch: vi.fn(),
+    } as unknown as ReturnType<typeof useRunDetail>)
+    return renderRunPage()
+  }
+
+  const offered = {
+    available: true,
+    reason: '',
+    source_version: 'c'.repeat(64),
+    targets: ['slides' as const, 'mindmap' as const],
+  }
+
+  it.each(['paperRead', 'litReview', 'autoResearch'] as const)(
+    'offers the server-listed targets on a finished %s result and leads to them from the header',
+    (key) => {
+      mockTemplate(makeTemplateInfo(key))
+      mockRegistry(makeRegistry({ template: key, derivation: offered }))
+
+      renderFinished()
+
+      const group = screen.getByRole('group', { name: '用本结果继续' })
+      expect(within(group).getByRole('button', { name: '生成幻灯片' })).toBeEnabled()
+      expect(within(group).getByRole('button', { name: '生成思维导图' })).toBeEnabled()
+      // 页头入口直达交付物区的这组动作，焦点落在第一个动作上。
+      fireEvent.click(screen.getByRole('button', { name: '用本结果继续' }))
+      expect(within(group).getByRole('button', { name: '生成幻灯片' })).toHaveFocus()
+    },
+  )
+
+  it('shows only what the server offers, even for a template that used to be derivable', () => {
+    mockTemplate(makeTemplateInfo('autoResearch'))
+    mockRegistry(
+      makeRegistry({
+        template: 'autoResearch',
+        derivation: { ...offered, targets: ['mindmap'] },
+      }),
+    )
+
+    renderFinished()
+
+    expect(screen.getByRole('button', { name: '生成思维导图' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '生成幻灯片' })).not.toBeInTheDocument()
+  })
+
+  it('gives the server reason instead of an entry when the result cannot be continued', () => {
+    const reason = '同行评审的结果不能直接生成幻灯片或思维导图。'
+    mockTemplate(makeTemplateInfo('peerReview'))
+    mockRegistry(
+      makeRegistry({
+        template: 'peerReview',
+        derivation: { available: false, reason, source_version: 'c'.repeat(64), targets: [] },
+      }),
+    )
+
+    renderFinished()
+
+    expect(screen.getByText(`用本结果继续暂不可用：${reason}`)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '用本结果继续' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^生成/ })).not.toBeInTheDocument()
+  })
+
+  it.each(['slides', 'mindmap'] as const)(
+    'does not explain derivation on a %s task that is itself a derived product',
+    (key) => {
+      mockTemplate(makeTemplateInfo(key, { entry: 'derived' }))
+      mockRegistry(
+        makeRegistry({
+          template: key,
+          derivation: {
+            available: false,
+            reason: '只有课题调研、文献综述和论文精读可以直接生成幻灯片或思维导图。',
+            source_version: 'c'.repeat(64),
+            targets: [],
+          },
+        }),
+      )
+
+      renderFinished()
+
+      expect(screen.getByRole('heading', { name: '交付物' })).toBeInTheDocument()
+      expect(screen.queryByText(/用本结果继续/)).not.toBeInTheDocument()
+    },
+  )
+
+  it('still gives the server reason on a historical task whose entry is retired', () => {
+    const reason = '数据分析的结论来自统计计算，没有可供幻灯片或思维导图复用的已核验文献证据。'
+    mockTemplate(makeTemplateInfo('dataAnalysis', { entry: 'retired' }))
+    mockRegistry(
+      makeRegistry({
+        template: 'dataAnalysis',
+        derivation: { available: false, reason, source_version: 'c'.repeat(64), targets: [] },
+      }),
+    )
+
+    renderFinished()
+
+    expect(screen.getByText(`用本结果继续暂不可用：${reason}`)).toBeInTheDocument()
+  })
+
+  it('hides the entry from a read-only user', () => {
+    mockTemplate(makeTemplateInfo('litReview'))
+    mockRegistry(makeRegistry({ template: 'litReview', can_retry: false, derivation: offered }))
+
+    renderFinished()
+
+    expect(screen.queryByText(/用本结果继续/)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^生成/ })).not.toBeInTheDocument()
   })
 })
 

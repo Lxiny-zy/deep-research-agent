@@ -9,48 +9,76 @@ from pydantic import BaseModel, Field, field_validator
 
 from ..access import Principal
 from ..http.auth import principal_for
+from ..http.user_text import clean_user_text
 from ..upload_limits import DOCUMENT_MAX_BASE64_CHARS
 from .ingestion import SourceImportError, prepare_source
-from .models import Corpus, LibrarySource, Project, ProjectSummary, SourceChunk
+from .models import Corpus, LibrarySource, Project, ProjectSummary, SourceChunk, SourceKind
 from .repository import LibraryConflictError, LibraryRepository
 
 router = APIRouter(prefix="/api/projects", tags=["research-library"])
 
 
-class CreateProjectRequest(BaseModel):
+class _ProjectName(BaseModel):
     name: str = Field(min_length=1, max_length=120)
-    description: str = Field(default="", max_length=2000)
 
     @field_validator("name")
     @classmethod
     def clean_name(cls, value: str) -> str:
-        cleaned = value.strip()
+        cleaned = clean_user_text(value)
         if not cleaned:
             raise ValueError("项目名称不能为空")
         return cleaned
 
 
-class CreateCorpusRequest(BaseModel):
+class _CorpusName(BaseModel):
     name: str = Field(min_length=1, max_length=120)
-    description: str = Field(default="", max_length=2000)
 
     @field_validator("name")
     @classmethod
     def clean_name(cls, value: str) -> str:
-        cleaned = value.strip()
+        cleaned = clean_user_text(value)
         if not cleaned:
             raise ValueError("资料库名称不能为空")
         return cleaned
 
 
+class _CleanDescription(BaseModel):
+    @field_validator("description", check_fields=False)
+    @classmethod
+    def clean_description(cls, value: str | None) -> str | None:
+        return None if value is None else clean_user_text(value)
+
+
+class CreateProjectRequest(_ProjectName, _CleanDescription):
+    description: str = Field(default="", max_length=2000)
+
+
+class CreateCorpusRequest(_CorpusName, _CleanDescription):
+    description: str = Field(default="", max_length=2000)
+
+
+class UpdateProjectRequest(_ProjectName, _CleanDescription):
+    description: str | None = Field(default=None, max_length=2000)
+
+
+class UpdateCorpusRequest(_CorpusName, _CleanDescription):
+    description: str | None = Field(default=None, max_length=2000)
+
+
 class ImportSourceRequest(BaseModel):
     corpus_id: str = Field(min_length=1, max_length=36)
     title: str = Field(default="", max_length=300)
-    kind: Literal["text", "markdown", "url", "doi", "pdf"]
+    kind: SourceKind
     text: str = Field(default="", max_length=1_000_000)
     data_base64: str = Field(default="", max_length=DOCUMENT_MAX_BASE64_CHARS)
     origin_url: str = Field(default="", max_length=4000)
     mime_type: str = Field(default="", max_length=100)
+
+    @field_validator("title", "text")
+    @classmethod
+    def clean_text(cls, value: str) -> str:
+        # 粘贴的正文与标题里的 NUL、垂直制表符等控制字符：写库报 500、导出 DOCX/PPTX 报非法 XML
+        return clean_user_text(value)
 
 
 class UpdateSourceRequest(BaseModel):
@@ -119,6 +147,8 @@ async def create_corpus(project_id: str, req: CreateCorpusRequest, request: Requ
         return await _library(request).create_corpus(project_id, req.name, req.description)
     except LibraryConflictError as exc:
         raise HTTPException(409, str(exc)) from exc
+    except KeyError as exc:
+        raise HTTPException(404, "project not found") from exc
 
 
 @router.get("/{project_id}/sources", response_model=list[LibrarySource])
@@ -191,6 +221,50 @@ async def update_source(
     if updated is None:
         raise HTTPException(404, "source not found")
     return updated
+
+
+@router.patch("/{project_id}", response_model=Project)
+async def update_project(
+    project_id: str, req: UpdateProjectRequest, request: Request
+) -> Project:
+    await _owned_project(request, project_id)
+    try:
+        return await _library(request).update_project(project_id, req.name, req.description)
+    except LibraryConflictError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except KeyError as exc:
+        raise HTTPException(404, "project not found") from exc
+
+
+@router.delete("/{project_id}", status_code=204)
+async def delete_project(project_id: str, request: Request) -> Response:
+    await _owned_project(request, project_id)
+    if not await _library(request).delete_project(project_id):
+        raise HTTPException(404, "project not found")
+    return Response(status_code=204)
+
+
+@router.patch("/{project_id}/corpora/{corpus_id}", response_model=Corpus)
+async def update_corpus(
+    project_id: str, corpus_id: str, req: UpdateCorpusRequest, request: Request
+) -> Corpus:
+    await _owned_project(request, project_id)
+    try:
+        return await _library(request).update_corpus(
+            project_id, corpus_id, req.name, req.description
+        )
+    except LibraryConflictError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except KeyError as exc:
+        raise HTTPException(404, "corpus not found") from exc
+
+
+@router.delete("/{project_id}/corpora/{corpus_id}", status_code=204)
+async def delete_corpus(project_id: str, corpus_id: str, request: Request) -> Response:
+    await _owned_project(request, project_id)
+    if not await _library(request).delete_corpus(project_id, corpus_id):
+        raise HTTPException(404, "corpus not found")
+    return Response(status_code=204)
 
 
 @router.delete("/{project_id}/sources/{source_id}", status_code=204)

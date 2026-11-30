@@ -5,6 +5,8 @@ tavily-python>=0.5,<1
 pydantic>=2.7,<3
 tldextract>=5,<6
 fastapi>=0.110,<1
+# GZipMiddleware 自 0.46 起不压缩 SSE；更早版本会把流式事件攒在 zlib 缓冲里
+starlette>=0.46
 anyio>=4,<5
 uvicorn[standard]>=0.29,<1
 

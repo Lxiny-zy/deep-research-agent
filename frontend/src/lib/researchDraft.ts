@@ -3,7 +3,6 @@ import type { ResearchParams } from '../types'
 export interface DraftContent {
   query: string
   params: ResearchParams
-  workflow: string
   project_id: string
 }
 
@@ -55,10 +54,10 @@ export function loadResearchDraft(context = ''): ResearchDraft | null {
     }
     if (typeof value.params?.require_corroboration === 'boolean')
       params.require_corroboration = value.params.require_corroboration
+    // 只取当前认识的字段：旧草稿里多出的内容（如已取消的 workflow）直接忽略。
     return {
       query: value.query,
       params,
-      workflow: typeof value.workflow === 'string' ? value.workflow : '',
       project_id: typeof value.project_id === 'string' ? value.project_id : '',
       savedAt: value.savedAt,
       context,

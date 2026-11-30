@@ -30,6 +30,7 @@ beforeEach(() => {
 function template(overrides: Partial<TaskTemplate> = {}): TaskTemplate {
   return {
     key: 'peerReview',
+    entry: 'primary',
     title: '同行评审',
     tagline: '五段式评审',
     description: '',
@@ -79,6 +80,66 @@ describe('TaskTemplatePicker', () => {
     fireEvent.click(screen.getByLabelText(/同行评审/))
     expect(onChange).toHaveBeenCalledWith('peerReview')
     expect(screen.getAllByText('PDF').length).toBeGreaterThan(0)
+  })
+
+  const tiers: TaskTemplate[] = [
+    template({ key: 'autoResearch', title: '课题调研' }),
+    // 旧后端没有 entry 字段：按 primary 处理
+    template({ key: 'litReview', title: '文献综述', entry: undefined }),
+    template({ key: 'slides', title: '幻灯片', entry: 'derived' }),
+    template({ key: 'mindmap', title: '思维导图', entry: 'derived' }),
+    template({ key: 'dataAnalysis', title: '数据分析', entry: 'retired' }),
+  ]
+
+  it('lists only primary templates and treats a missing entry as primary', () => {
+    render(<TaskTemplatePicker templates={tiers} value="autoResearch" onChange={vi.fn()} />)
+    expect(screen.getAllByRole('radio').map((radio) => radio.getAttribute('value'))).toEqual([
+      'autoResearch',
+      'litReview',
+    ])
+    for (const title of ['幻灯片', '思维导图', '数据分析'])
+      expect(screen.queryByText(title)).not.toBeInTheDocument()
+  })
+
+  it('never describes a template that is not offered, even when it is the value', () => {
+    render(
+      <TaskTemplatePicker
+        templates={tiers.map((item) =>
+          item.key === 'slides' ? { ...item, tagline: '幻灯片说明' } : item,
+        )}
+        value="slides"
+        onChange={vi.fn()}
+      />,
+    )
+    expect(screen.queryByText('幻灯片说明')).not.toBeInTheDocument()
+    expect(screen.getAllByRole('radio').every((radio) => !(radio as HTMLInputElement).checked)).toBe(
+      true,
+    )
+  })
+
+  it('shows a template again once the server marks it primary', () => {
+    render(
+      <TaskTemplatePicker
+        templates={tiers.map((item) =>
+          item.key === 'slides' ? { ...item, entry: 'primary' as const } : item,
+        )}
+        value="autoResearch"
+        onChange={vi.fn()}
+      />,
+    )
+    expect(screen.getByLabelText(/幻灯片/)).toBeInTheDocument()
+    expect(screen.queryByLabelText(/思维导图/)).not.toBeInTheDocument()
+  })
+
+  it('renders nothing when no template can be started from the home page', () => {
+    const { container } = render(
+      <TaskTemplatePicker
+        templates={tiers.filter((item) => item.entry === 'derived')}
+        value="slides"
+        onChange={vi.fn()}
+      />,
+    )
+    expect(container).toBeEmptyDOMElement()
   })
 })
 
@@ -279,10 +340,97 @@ describe('DeliverablesPanel', () => {
         onRevisionCreated={created}
       />,
     )
+    expect(screen.getByRole('group', { name: '用本结果继续' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '生成思维导图' })).toBeEnabled()
     fireEvent.click(screen.getByRole('button', { name: '生成幻灯片' }))
     await waitFor(() => expect(created).toHaveBeenCalledWith('slides-child'))
     expect(mocks.reviseRunContent).toHaveBeenCalledWith('survey', 'c'.repeat(64), 'slides')
+  })
+
+  it.each(['paperRead', 'litReview', 'peerReview'] as const)(
+    'offers exactly the targets the server lists for a %s result',
+    async (parent) => {
+      // 面板不按任务类型判断能否继续生成：服务端给了哪些 target，就出现哪些动作。
+      const created = vi.fn()
+      mocks.reviseRunContent.mockResolvedValue({ run_id: 'mindmap-child' })
+      render(
+        <DeliverablesPanel
+          runId="parent"
+          registry={{
+            ...registry,
+            template: parent,
+            derivation: {
+              available: true,
+              reason: '',
+              source_version: 'd'.repeat(64),
+              targets: ['mindmap'],
+            },
+          }}
+          loading={false}
+          error={null}
+          onRevisionCreated={created}
+        />,
+      )
+      expect(screen.queryByRole('button', { name: '生成幻灯片' })).not.toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: '生成思维导图' }))
+      await waitFor(() => expect(created).toHaveBeenCalledWith('mindmap-child'))
+      expect(mocks.reviseRunContent).toHaveBeenCalledWith('parent', 'd'.repeat(64), 'mindmap')
+    },
+  )
+
+  it('gives the server reason when the result cannot be continued', () => {
+    const reason = '材料处理尚未完成，请先处理检索或抽取错误。'
+    const unavailable = {
+      ...registry,
+      template: 'autoResearch' as const,
+      derivation: { available: false, reason, source_version: 'c'.repeat(64), targets: [] },
+    }
+    const { rerender } = render(
+      <DeliverablesPanel
+        runId="survey"
+        registry={unavailable}
+        loading={false}
+        error={null}
+        onRevisionCreated={vi.fn()}
+      />,
+    )
+    expect(screen.getByText(`用本结果继续暂不可用：${reason}`)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^生成/ })).not.toBeInTheDocument()
+
+    // 本身就是派生产物的任务（幻灯片、导图）：任务页关掉这句说明。
+    rerender(
+      <DeliverablesPanel
+        runId="survey"
+        registry={unavailable}
+        loading={false}
+        error={null}
+        onRevisionCreated={vi.fn()}
+        explainDerivation={false}
+      />,
+    )
+    expect(screen.queryByText(/用本结果继续/)).not.toBeInTheDocument()
+  })
+
+  it('ignores targets on an offer the server marks unavailable', () => {
+    render(
+      <DeliverablesPanel
+        runId="survey"
+        registry={{
+          ...registry,
+          derivation: {
+            available: false,
+            reason: '',
+            source_version: 'c'.repeat(64),
+            targets: ['slides', 'mindmap'],
+          },
+        }}
+        loading={false}
+        error={null}
+        onRevisionCreated={vi.fn()}
+      />,
+    )
+    expect(screen.queryByRole('button', { name: /^生成/ })).not.toBeInTheDocument()
+    expect(screen.queryByText(/用本结果继续/)).not.toBeInTheDocument()
   })
 
   it('does not offer derived tasks to a read-only user', () => {
@@ -305,6 +453,28 @@ describe('DeliverablesPanel', () => {
       />,
     )
     expect(screen.queryByRole('button', { name: '生成幻灯片' })).not.toBeInTheDocument()
+  })
+
+  it('does not explain an unavailable derivation to a read-only user', () => {
+    render(
+      <DeliverablesPanel
+        runId="original"
+        registry={{
+          ...registry,
+          can_retry: false,
+          derivation: {
+            available: false,
+            reason: '没有已通过核验的研究证据。',
+            source_version: 'c'.repeat(64),
+            targets: [],
+          },
+        }}
+        loading={false}
+        error={null}
+        onRevisionCreated={vi.fn()}
+      />,
+    )
+    expect(screen.queryByText(/用本结果继续/)).not.toBeInTheDocument()
   })
 
   it('refreshes the offered source version after a derivation conflict', async () => {
@@ -403,6 +573,40 @@ describe('DeliverablesPanel', () => {
     )
     expect(screen.getByText('content review failed')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '重新生成 PDF' })).not.toBeInTheDocument()
+  })
+
+  it('says what was withdrawn from the deliverable and why', () => {
+    const note = '已撤回未获证据支持的段落「变量已经证明因果关系 [1]。」：引用只支持相关，没有因果证据'
+    render(
+      <DeliverablesPanel
+        runId="r1"
+        loading={false}
+        error={null}
+        registry={{
+          ...registry,
+          gates: [
+            {
+              name: 'revision',
+              status: 'pass',
+              issues: [note],
+              blocking_issues: [],
+              flagged: [],
+              advisories: [note],
+              metrics: { revisions: 1, withdrawn: 1 },
+            },
+          ],
+        }}
+      />,
+    )
+    // 撤回的段落不在交付稿里，也不算待处理问题：概览给出数量，明细作为说明列出。
+    expect(screen.getByLabelText('质量概览')).toHaveTextContent('撤回段落')
+    expect(screen.getByLabelText('质量概览')).toHaveTextContent('1 段')
+    expect(screen.getByLabelText('写作返工改进建议')).toHaveTextContent('引用只支持相关')
+  })
+
+  it('omits the withdrawn count when nothing was withdrawn', () => {
+    render(<DeliverablesPanel runId="r1" registry={registry} loading={false} error={null} />)
+    expect(screen.getByLabelText('质量概览')).not.toHaveTextContent('撤回段落')
   })
 
   it('shows the primary deliverable, gate verdicts and downloads with auth', async () => {
@@ -508,6 +712,27 @@ describe('RunTaskSummary', () => {
     )
     expect(screen.getByLabelText('评审评分 7 分（满分 10 分）')).toBeInTheDocument()
     expect(screen.getByText(/网络不可达/)).toBeInTheDocument()
+  })
+
+  it('states the hyperspectral domain profile and stays quiet without one', () => {
+    const info = {
+      template: template({ key: 'litReview', title: '文献综述' }),
+      contract: { ...contract, template: 'litReview' as const, focus: '' },
+      extras: {},
+      analysis: null,
+      intake: null,
+    }
+    const { container, rerender } = render(
+      <RunTaskSummary info={{ ...info, domain_profile: 'hsi' }} />,
+    )
+    expect(screen.getByText('领域取证')).toBeInTheDocument()
+    expect(
+      screen.getByText('高光谱计算成像（规划按该学科口径取证，报告附代码渲染的对照表）'),
+    ).toBeInTheDocument()
+
+    // 没有档案的任务不出现这一行；也没有其他可补充的事实时整张卡不渲染。
+    rerender(<RunTaskSummary info={{ ...info, domain_profile: null }} />)
+    expect(container).toBeEmptyDOMElement()
   })
 
   it('renders nothing for legacy deep-research runs without a contract', () => {

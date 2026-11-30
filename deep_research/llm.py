@@ -22,7 +22,7 @@ from openai import APIConnectionError, APIStatusError, AsyncOpenAI
 from pydantic import BaseModel
 
 from .config import Settings
-from .context_budget import ContextBudget, TokenEstimator, estimate_tokens, observe_context_usage
+from .context_budget import ContextBudget, TokenEstimator, observe_context_usage
 from .model_calls import (
     ModelCall,
     ModelOperation,
@@ -127,16 +127,164 @@ def _repair_backslashes(text: str) -> str:
     return _BACKSLASH.sub(fix, text)
 
 
-def extract_json(text: str) -> dict:
-    """从模型输出稳健抽取 JSON：兼容 ```json 代码块与前后多余文本。"""
-    text = (text or "").strip()
+_THINK_TAGS = (("<think>", "</think>"), ("<thinking>", "</thinking>"))
+_LEADING_THINK = re.compile(r"^\s*<(think|thinking)>.*?</\1>\s*", re.S | re.I)
+_FENCED_JSON = re.compile(r"```(?:json|JSON)?\s*\n?(.*?)```", re.S)
+_TRAILING_COMMA = re.compile(r",\s*([}\]])")
+
+
+class _InlineReasoning:
+    """把部分网关写进正文的开头思考块（<think>…</think>）分流为思考内容。
+
+    DeepSeek-R1、Qwen3、MiniMax 等模型经某些 OpenAI 兼容网关时，思考不走
+    reasoning_content，而是以 <think> 开头写进 content：结构化输出因此解析失败、
+    重新生成，流式正文则把整段思考拼进交付物。只认输出开头的思考块，正文中间
+    提到这个标签的文字原样保留。
+    """
+
+    def __init__(self) -> None:
+        self._state = "probe"  # probe → think → after → content
+        self._buffer = ""
+        self._close = ""
+
+    def feed(self, delta: str) -> tuple[str, str]:
+        """Return (content, reasoning) for one content delta."""
+        if self._state == "content":
+            return delta, ""
+        self._buffer += delta
+        reasoning = ""
+        if self._state == "probe":
+            head = self._buffer.lstrip()
+            if not head:
+                return "", ""
+            for opening, closing in _THINK_TAGS:
+                if head[: len(opening)].lower() == opening:
+                    self._state, self._close = "think", closing
+                    self._buffer = head[len(opening) :]
+                    break
+            else:
+                if any(opening.startswith(head.lower()) for opening, _ in _THINK_TAGS):
+                    return "", ""  # 可能还在 <think 之中，等下一段再判断
+                self._state = "content"
+                content, self._buffer = self._buffer, ""
+                return content, ""
+        if self._state == "think":
+            index = self._buffer.lower().find(self._close)
+            if index == -1:
+                keep = next(
+                    (
+                        size
+                        for size in range(min(len(self._close) - 1, len(self._buffer)), 0, -1)
+                        if self._close.startswith(self._buffer[-size:].lower())
+                    ),
+                    0,
+                )
+                cut = len(self._buffer) - keep
+                reasoning, self._buffer = self._buffer[:cut], self._buffer[cut:]
+                return "", reasoning
+            reasoning = self._buffer[:index]
+            self._buffer = self._buffer[index + len(self._close) :]
+            self._state = "after"
+        # after: 去掉思考块与正文之间的空白
+        rest = self._buffer.lstrip()
+        if not rest:
+            self._buffer = ""
+            return "", reasoning
+        self._state, self._buffer = "content", ""
+        return rest, reasoning
+
+    def finish(self) -> tuple[str, str]:
+        """Flush what is still buffered when the stream ends."""
+        buffered, self._buffer = self._buffer, ""
+        if self._state == "think":
+            return "", buffered  # 思考没有闭合：没有正文
+        if self._state == "probe":
+            return buffered, ""
+        return "", ""
+
+
+def _strip_reasoning(text: str) -> str:
+    text = _LEADING_THINK.sub("", text, count=1)
+    lowered = text.lower()
+    for opening, closing in _THINK_TAGS:
+        # 网关吞掉了开头标签、只剩结尾标签：结尾标签之前都是思考
+        if closing in lowered and opening not in lowered:
+            text = text[lowered.rfind(closing) + len(closing) :]
+            break
+    return text.strip()
+
+
+def _json_candidates(text: str) -> list[str]:
+    candidates: list[str] = []
     if text.startswith("```"):
-        text = re.sub(r"^```(?:json)?\s*", "", text)
-        text = re.sub(r"\s*```$", "", text).strip()
-    start, end = text.find("{"), text.rfind("}")
-    if start != -1 and end != -1 and end > start:
-        text = text[start : end + 1]
-    return json.loads(_repair_backslashes(text))
+        inner = re.sub(r"^```(?:json|JSON)?\s*", "", text)
+        candidates.append(re.sub(r"\s*```$", "", inner).strip())
+    candidates.extend(match.strip() for match in _FENCED_JSON.findall(text))
+    candidates.append(text)
+    return list(dict.fromkeys(candidate for candidate in candidates if candidate))
+
+
+def _first_object(text: str) -> dict | None:
+    """Decode the first complete JSON object in text, ignoring prose around it."""
+    decoder = json.JSONDecoder()
+    position = text.find("{")
+    tries = 0
+    while position != -1 and tries < 32:
+        try:
+            value, _end = decoder.raw_decode(text, position)
+        except json.JSONDecodeError:
+            value = None
+        if isinstance(value, dict):
+            return value
+        position = text.find("{", position + 1)
+        tries += 1
+    return None
+
+
+def extract_json(text: str) -> dict:
+    """从模型输出稳健抽取 JSON。
+
+    兼容 ```json 代码块（含夹在说明文字中间的）、前后多余文本、开头混入的思考块、
+    对象后面又跟一段带花括号的说明，以及末尾多余逗号。都解析不出来时抛
+    ``json.JSONDecodeError``，调用方据此把错误回灌给模型重试。
+    """
+    text = _strip_reasoning(text or "")
+    if not text:
+        raise json.JSONDecodeError("模型返回了空回复，没有 JSON 内容", "", 0)
+    first_error: json.JSONDecodeError | None = None
+    for candidate in _json_candidates(text):
+        if candidate.startswith("["):
+            try:
+                json.loads(_repair_backslashes(candidate))
+            except json.JSONDecodeError:
+                pass
+            else:
+                continue  # 整段是合法数组：不拿第一个元素冒充结果
+        start, end = candidate.find("{"), candidate.rfind("}")
+        sliced = candidate[start : end + 1] if start != -1 and end > start else candidate
+        repaired = _repair_backslashes(sliced)
+        try:
+            value = json.loads(repaired)
+        except json.JSONDecodeError as exc:
+            first_error = first_error or exc
+        else:
+            if isinstance(value, dict):
+                return value
+            continue
+        found = _first_object(repaired)
+        if found is None:
+            uncomma = _TRAILING_COMMA.sub(r"\1", repaired)
+            if uncomma != repaired:
+                try:
+                    loaded = json.loads(uncomma)
+                except json.JSONDecodeError:
+                    loaded = None
+                found = loaded if isinstance(loaded, dict) else _first_object(uncomma)
+        if found is not None:
+            return found
+    if first_error is not None:
+        raise first_error
+    raise json.JSONDecodeError("模型输出中没有 JSON 对象", text[:200], 0)
 
 
 class InputCapacityError(ValueError):
@@ -256,17 +404,26 @@ class LLM:
         await self.client.close()
 
     async def complete(self, system: str, user: str, *, temperature: float = 0.3) -> str:
+        return await self._complete_transport(system, user, temperature, attempts=3)
+
+    async def complete_no_replay(self, system: str, user: str, *, temperature: float = 0.0) -> str:
+        """Submit once, even if billing after a transport interruption is unknowable."""
+        return await self._complete_transport(system, user, temperature, attempts=1)
+
+    async def _complete_transport(
+        self, system: str, user: str, temperature: float, *, attempts: int
+    ) -> str:
         with model_operation(
             "complete",
             role=self._call_role,
             reasoning_effort=self.reasoning_effort if self.parameter_mode == "reasoning" else None,
             reasoning_source="profile",
         ) as operation:
-            for attempt in range(3):
+            for attempt in range(attempts):
                 try:
                     return await self._complete_once(system, user, temperature)
                 except Exception as exc:
-                    if not _retryable(exc) or attempt == 2:
+                    if not _retryable(exc) or attempt == attempts - 1:
                         raise
                     operation.retry_reason = "transport_retry"
                     await asyncio.sleep(min(2**attempt, 8))
@@ -627,6 +784,7 @@ class LLM:
 
         estimated_added = 0
         output_started = False
+        inline_reasoning = _InlineReasoning()
         try:
             include_usage = self._transport_capabilities["stream_usage"]
             protocol_retry: str | None = None
@@ -699,11 +857,15 @@ class LLM:
                     fragment, "reasoning_content", None
                 )
                 reasoning = reasoning if isinstance(reasoning, str) else ""
+                raw_delta = delta
+                if delta:
+                    delta, inline = inline_reasoning.feed(delta)
+                    reasoning += inline
                 if reasoning:
                     reasoning_parts.append(reasoning)
                     if time.monotonic() - last_reasoning_emit >= 0.15:
                         flush_reasoning()
-                if delta or reasoning:
+                if raw_delta or reasoning:
                     output_started = True
                     output_estimator.feed(reasoning)
                     output_estimate = output_estimator.feed(delta or "")
@@ -714,6 +876,11 @@ class LLM:
                         accounted_output = output_estimate
                     if delta:
                         yield delta
+            tail, tail_reasoning = inline_reasoning.finish()
+            if tail_reasoning:
+                reasoning_parts.append(tail_reasoning)
+            if tail:
+                yield tail
             if exact_usage > 0:
                 self.tracer.reconcile_tokens(estimated_added, exact_usage)
             if usage_report is not None:
@@ -859,6 +1026,3 @@ def _header_usage(stream: object) -> dict[str, int | None] | None:
     }
 
 
-def _estimate_tokens(*parts: str) -> int:
-    """兼容中英文的保守观测估算；只用于实时 UI，绝不宣称为账单值。"""
-    return max(1, estimate_tokens(*parts))

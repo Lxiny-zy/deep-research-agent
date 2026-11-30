@@ -188,7 +188,6 @@ research_plan = {"question": "如何提高研究的可复核性？", "stages": s
             ("models-empty", "/agents?tab=models", "[role=tabpanel]"),
             ("search", "/agents?tab=keys", ".search-profile-manager"),
             ("settings", "/settings", ".settings-fields"),
-            ("workflows-empty", "/workflows", ".workflow-custom-rail"),
             ("report-long", f"/runs/{report_id}", ".report-view-body"),
             ("run-live", f"/runs/{live_id}", ".research-live-overview"),
             ("not-found", "/missing-page", ".route-state"),
@@ -203,23 +202,8 @@ research_plan = {"question": "如何提高研究的可复核性？", "stages": s
         await page.get_by_role("button", name="清除全部筛选").click()
         await expect(page.locator(".history-run-row").first).to_be_visible()
 
-        await visit("/workflows", ".workflow-custom-rail")
-        await page.get_by_role("button", name="浏览内置模板").click()
-        await expect(page.locator(".workflow-templates")).to_have_attribute("open", "")
-        template_position = await page.locator(".workflow-templates > summary").evaluate(
-            """el => ({
-                top: el.getBoundingClientRect().top,
-                headerBottom: document.querySelector('.global-header')
-                    .getBoundingClientRect().bottom
-            })"""
-        )
-        assert template_position["top"] >= template_position["headerBottom"], template_position
-        await capture(f"{width}-workflow-templates", axe=width == 390, full=False)
-        await page.get_by_role("button", name="新建工作流", exact=True).click()
-        await check_dialog(f"{width}-workflow-editor")
-
         await visit("/agents", ".builtin-card")
-        await page.get_by_role("button", name="新建角色", exact=True).click()
+        await page.get_by_role("button", name="配置研究员", exact=True).click()
         await check_dialog(f"{width}-role-editor")
         await page.get_by_role("tab", name="模型档案").click()
         await expect(page).to_have_url(origin + "/agents?tab=models")
@@ -238,10 +222,7 @@ research_plan = {"question": "如何提高研究的可复核性？", "stages": s
                 await expect(toggle).to_be_focused()
                 await expect(toggle).to_have_attribute("aria-expanded", "false")
 
-    result["interactions"].append(
-        "catalog tabs survive reload; empty history filters reset; "
-        "template scroll clears navigation"
-    )
+    result["interactions"].append("catalog tabs survive reload; empty history filters reset")
     # Additional stateful checks are kept separate from the viewport sweep.
     await inspect_states(
         page, origin, output, repo, original_run, report_id, result, visit, capture, check_dialog
@@ -299,24 +280,11 @@ async def inspect_states(
             "model_profile_id": model["id"],
         },
     )
-    await create(
-        "/api/workflows/custom",
-        {
-            "name": "evidence-workflow",
-            "display_name": "循证研究流程",
-            "description": "从问题规划开始，经并行检索与反思，再形成带引用的研究报告。",
-            "steps": [
-                {"kind": "agent", "agent": name}
-                for name in ("planner", "researcher", "synthesizer")
-            ],
-        },
-    )
     for width, height in ((1440, 1000), (390, 844)):
         await page.set_viewport_size({"width": width, "height": height})
         for name, path in (
             ("models", "/agents?tab=models"),
             ("roles-populated", "/agents"),
-            ("workflows", "/workflows"),
         ):
             await visit(path)
             await capture(f"{width}-{name}-populated")

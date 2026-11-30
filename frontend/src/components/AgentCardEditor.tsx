@@ -101,7 +101,7 @@ export default function AgentCardEditor({
           <div>
             <span className="eyebrow">角色配置</span>
             <h3 className="panel-title" id="agent-editor-title">
-              {editing ? '编辑角色' : '新建角色'}
+              {editing ? '编辑角色' : preset ? '配置角色' : '新建角色'}
             </h3>
           </div>
           <button
@@ -149,7 +149,7 @@ export default function AgentCardEditor({
 
           {!editing && (
             <label className="field-label">
-              角色标识（英文，工作流按此引用，创建后不可改）
+              角色标识（英文，与内置角色同名时生效，创建后不可改）
               <input
                 className="input"
                 value={name}
@@ -178,7 +178,7 @@ export default function AgentCardEditor({
           </label>
           <p className="hint">
             {preset ? '保存后会应用于新任务中的这个内置角色，保留原有执行流程。'
-              : '工作流按角色标识选用卡片；新建独立卡片后，需要在工作流中引用它。'}
+              : '只有角色标识与内置角色同名的卡片会被任务使用。'}
             已开始的任务继续使用启动时的配置。
           </p>
 

@@ -81,20 +81,12 @@ for (const theme of ['light', 'dark']) {
           }
           await expect(configPanel).toBeVisible()
 
-          const disclosureSummary = page.locator('.home-disclosure > summary')
-          if ((await disclosureSummary.count()) > 0 && (await disclosureSummary.isVisible())) {
-            const isOpen = await page
-              .locator('.home-disclosure')
-              .evaluate((el) => (el as HTMLDetailsElement).open === true)
-            if (!isOpen) await disclosureSummary.click()
-          }
-
-          await expect(page.locator('#workflow')).toBeVisible()
+          // 高级调校里只剩研究参数与运行前配置检查；编排流程不再由用户选择。
+          await expect(page.locator('#workflow')).toHaveCount(0)
           await page.locator('.run-params-toggle').click()
           await page.locator('.preflight-button').click()
           await expect(page.locator('.preflight-result')).toBeVisible()
 
-          await verifyHitTarget('#workflow')
           await verifyHitTarget('.preflight-button')
         }
 

@@ -470,10 +470,14 @@ def match_risk_hints(text: str) -> list[IntentSignal]:
 
 
 def has_hsi_domain_qualifier(text: str, context: str = "") -> bool:
-    """判断问题或对话上下文是否包含高光谱 / 计算光学领域限定词。"""
-    if _HSI_DOMAIN_QUALIFIER.search(normalize(text)):
-        return True
-    return bool(context and _HSI_DOMAIN_QUALIFIER.search(normalize(context)))
+    """查询或对话上下文是否显式限定在高光谱 / 光谱成像 / 计算光学领域。
+
+    这是「是否属于本项目主攻学科」的唯一判据：意图规则用它决定能否命中 ``hsi_*``，
+    领域档案（``deep_research.domain_profile``）用它决定是否启用高光谱取证约定与固定表。
+    """
+    return bool(_HSI_DOMAIN_QUALIFIER.search(normalize(text))) or bool(
+        context and _HSI_DOMAIN_QUALIFIER.search(normalize(context))
+    )
 
 
 def match_query_intent(
@@ -486,9 +490,7 @@ def match_query_intent(
     for intent, code, pattern in _QUERY_RULES:
         if code in _HSI_RULE_CODES:
             if hsi_qualified is None:
-                hsi_qualified = bool(_HSI_DOMAIN_QUALIFIER.search(normalized)) or bool(
-                    context and _HSI_DOMAIN_QUALIFIER.search(normalize(context))
-                )
+                hsi_qualified = has_hsi_domain_qualifier(text, context)
             if not hsi_qualified:
                 continue
         match = pattern.search(normalized)

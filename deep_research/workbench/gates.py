@@ -6,6 +6,7 @@
 
 * ``citation``   —— 正文引用编号必须全部落在已核验来源内；至少满足模板的最少引用数；
 * ``markdown``   —— 交付 Markdown 不含裸 HTML 标签、页内锚点链接与未闭合代码块；
+                    没有数学标记的公式写法只标注待核（排版问题，交付出口已规整）；
 * ``structure``  —— 模板承诺的章节都在（按标题或别名匹配），导图结构完整且不重复；
 * ``length``     —— 正文不短于模板下限；
 * ``consistency``—— 同源多格式交叉计数：DOCX 内嵌图 = HTML 内联图 = Markdown 图数，
@@ -22,6 +23,7 @@ from typing import Any, Literal
 
 from .delivery.markdown import parse_blocks, plain
 from .delivery.math_markdown import citation_text
+from .issue_tiers import MATH_MARKUP, MATH_RESIDUAL
 from .templates import TaskTemplate
 
 Status = Literal["pass", "warn", "fail"]
@@ -122,25 +124,32 @@ def citation_gate(
 def markdown_gate(markdown: str) -> GateResult:
     from .delivery.math_residual import raw_tex_fragments, tex_issue_messages
 
-    issues: list[str] = []
+    findings: list[dict[str, str]] = []
+
+    def note(code: str, message: str) -> None:
+        findings.append({"code": code, "message": message})
+
     raw = _RAW_TAG.findall(markdown)
     if raw:
-        issues.append(f"含裸 HTML 标签 {len(raw)} 处（如 {raw[0][:40]}）")
+        note("raw_html", f"含裸 HTML 标签 {len(raw)} 处（如 {raw[0][:40]}）")
     if _ANCHOR_LINK.search(markdown):
-        issues.append("含页内锚点链接（跨格式交付后失效）")
+        note("anchor_link", "含页内锚点链接（跨格式交付后失效）")
     if markdown.count("```") % 2:
-        issues.append("存在未闭合的代码块")
+        note("unclosed_code", "存在未闭合的代码块")
     bare_math = raw_tex_fragments(citation_text(markdown, mask_escapes=False))
     if bare_math:
-        issues.extend(
-            tex_issue_messages(
-                [fragment[:60] for fragment in bare_math], formula_prefix="公式缺少数学标记"
-            )
-        )
+        # 公式写法是排版问题：交付出口会把它排成公式或按原文字符显示（见
+        # ``math_residual.settle_prose_math``），到这里还剩下的只标注，不拦截整份交付。
+        for message in tex_issue_messages(
+            [fragment[:60] for fragment in bare_math], formula_prefix="公式缺少数学标记"
+        ):
+            note(MATH_MARKUP, message)
+    issues = [item["message"] for item in findings]
     return GateResult(
         "markdown",
-        "fail" if raw or bare_math else ("warn" if issues else "pass"),
+        "fail" if raw else ("warn" if issues else "pass"),
         issues,
+        {"findings": findings} if findings else {},
     )
 
 
@@ -289,9 +298,13 @@ def consistency_gate(markdown: str, files: dict[str, bytes]) -> GateResult:
     """同源多格式交叉计数。只比对实际生成了的格式。"""
     from .delivery.math_residual import residual_math_issues
 
-    issues: list[str] = []
+    findings: list[dict[str, str]] = []
     metrics: dict[str, Any] = {}
     failed: set[str] = set()
+
+    def note(code: str, message: str) -> None:
+        findings.append({"code": code, "message": message})
+
     md_images = sum(1 for block in parse_blocks(markdown) if block.kind == "image")
     metrics["markdown_images"] = md_images
     docx = next((data for name, data in files.items() if name.endswith(".docx")), None)
@@ -307,19 +320,22 @@ def consistency_gate(markdown: str, files: dict[str, bytes]) -> GateResult:
             stats = docx_stats(docx)
             metrics["docx_images"] = stats["images"]
             if stats["images"] != md_images:
-                issues.append(f"DOCX 内嵌图 {stats['images']} 张 ≠ Markdown 图 {md_images} 张")
+                note(
+                    "image_count",
+                    f"DOCX 内嵌图 {stats['images']} 张 ≠ Markdown 图 {md_images} 张",
+                )
                 failed.add("docx")
         except Exception as exc:
-            issues.append(f"DOCX 自检失败：{type(exc).__name__}")
+            note("format_check", f"DOCX 自检失败：{type(exc).__name__}")
             failed.add("docx")
     if html is not None:
         inline = html.count(b'src="data:image')
         metrics["html_images"] = inline
         if inline != md_images:
-            issues.append(f"HTML 内联图 {inline} 张 ≠ Markdown 图 {md_images} 张")
+            note("image_count", f"HTML 内联图 {inline} 张 ≠ Markdown 图 {md_images} 张")
             failed.add("html")
         if b"<script" in html.lower():
-            issues.append("自包含 HTML 含脚本")
+            note("html_script", "自包含 HTML 含脚本")
             failed.add("html")
     advisories: list[str] = []
     if pdf is not None:
@@ -329,7 +345,7 @@ def consistency_gate(markdown: str, files: dict[str, bytes]) -> GateResult:
             verify_pdf(pdf, markdown)
             metrics["pdf"] = "ok"
         except Exception as exc:
-            issues.append(f"PDF 自检失败：{exc}")
+            note("format_check", f"PDF 自检失败：{exc}")
             failed.add("pdf")
         else:
             try:
@@ -337,21 +353,34 @@ def consistency_gate(markdown: str, files: dict[str, bytes]) -> GateResult:
             except Exception as exc:
                 # 建议级检查没跑成也要说出来，不能显示成「已检查、无问题」
                 advisories = [f"PDF 版面建议检查未完成：{type(exc).__name__}"]
+    # 公式残留是排版问题，不是文件损坏：文件照常交付并标注，不计入失败格式。
+    residual: set[str] = set()
     for fmt, data in (("html", html), ("docx", docx), ("pdf", pdf)):
         if data is None:
             continue
         try:
             residue = residual_math_issues(fmt, data)
         except Exception as exc:
-            residue = [f"{fmt.upper()} 公式检查失败：{type(exc).__name__}"]
-        if residue:
-            issues.extend(residue)
+            # 文件读不出正文不是排版问题，仍按该格式失败处理
+            note("format_check", f"{fmt.upper()} 公式检查失败：{type(exc).__name__}")
             failed.add(fmt)
+            continue
+        for message in residue:
+            note(MATH_RESIDUAL, message)
+            residual.add(fmt)
     metrics["failed_formats"] = sorted(failed)
+    if residual:
+        metrics["math_residual_formats"] = sorted(residual)
     if advisories:
         metrics["pdf_layout"] = advisories
-    if issues:
-        return GateResult("consistency", "fail", issues, metrics)
+    if findings:
+        metrics["findings"] = findings
+        return GateResult(
+            "consistency",
+            "fail" if failed else "warn",
+            [item["message"] for item in findings],
+            metrics,
+        )
     return GateResult("consistency", "pass", [f"（建议）{item}" for item in advisories], metrics)
 
 
@@ -455,6 +484,19 @@ def scholarly_gate(
     )
 
 
+def withdrawn_notes(value: Any) -> list[str]:
+    """把修订记录里撤回的段落写成一行说明：开头摘录 + 撤回原因。"""
+    notes: list[str] = []
+    for item in value if isinstance(value, list) else []:
+        if not isinstance(item, dict) or not isinstance(item.get("text"), str):
+            continue
+        excerpt = " ".join(item["text"].split())
+        excerpt = excerpt[:60] + ("…" if len(excerpt) > 60 else "")
+        reason = " ".join(str(item.get("reason") or "未获证据支持").split())[:120]
+        notes.append(f"已撤回未获证据支持的段落「{excerpt}」：{reason}")
+    return notes
+
+
 def revision_gate(extras: dict[str, Any]) -> GateResult | None:
     """写作返工结果：用尽返工次数后仍存在的问题。"""
     log = extras.get("revision") if isinstance(extras, dict) else None
@@ -463,16 +505,65 @@ def revision_gate(extras: dict[str, Any]) -> GateResult | None:
     remaining = [str(item) for item in log.get("remaining") or []]
     attempts = int(log.get("attempts") or 1)
     advisories = [str(item) for item in log.get("advisories") or []]
+    withdrawn = withdrawn_notes(log.get("withdrawn"))
+    # 撤回的段落不在交付稿里，不是待处理问题；作为说明列出，用户能看到删了什么、为什么。
+    advisories = list(dict.fromkeys([*withdrawn, *advisories]))
     metrics = {
         "attempts": attempts,
         "revisions": max(0, attempts - 1),
         "remaining": len(remaining),
         "remaining_issues": remaining,
         "advisory_issues": advisories,
+        **({"withdrawn": len(withdrawn)} if withdrawn else {}),
     }
     if remaining:
         return GateResult("revision", "warn", remaining[:12], metrics)
     return GateResult("revision", "pass", advisories[:12], metrics)
+
+
+def processing_coverage(results: list[Any]) -> tuple[list[str], int, int, bool]:
+    """（失败说明, 抽取或检索未完成的子问题数, 子问题总数, 其余子问题是否还有发现）。"""
+    from .extraction import processing_failures
+
+    failures = processing_failures(results)
+    questions = list(dict.fromkeys(result.sub_question for result in results))
+    failed = {result.sub_question for result in results if processing_failures([result])}
+    usable = any(result.findings for result in results if result.sub_question not in failed)
+    return failures, len(failed), len(questions), usable
+
+
+def blocking_processing_failures(results: list[Any]) -> list[str]:
+    """抽取失败拦下整份交付的情形：全部或过半子问题失败、或其余子问题没有任何发现。
+
+    10 月有 9 个任务因个别子问题的抽取调用失败（输出被截断、接口错误）被整份拦下，
+    其余子问题的已核验素材一句都没交付（F32）。模型调用失败不是论文缺少信息的证据，
+    但也不该株连其余子问题：少数失败时用其余素材继续，缺口作为待核说明列出
+    （``source_processing_gate``）。返回空列表表示不拦截。
+    """
+    failures, failed, total, usable = processing_coverage(results)
+    if not failures:
+        return []
+    return failures if failed * 2 > total or not usable else []
+
+
+def source_processing_gate(results: list[Any]) -> GateResult | None:
+    """子问题抽取/检索未完成：过半或无其余素材时是硬门，少数失败时标注缺口后交付。"""
+    failures, failed, total, usable = processing_coverage(results)
+    if not failures:
+        return None
+    metrics = {"failed_subquestions": failed, "subquestions": total}
+    if failed * 2 > total or not usable:
+        return GateResult("source_processing", "fail", failures, metrics)
+    return GateResult(
+        "source_processing",
+        "warn",
+        [
+            f"{failure}；交付内容只用了其余 {total - failed} 个子问题的素材，"
+            "这一子问题的结论缺失，可在任务页继续研究补齐"
+            for failure in failures
+        ],
+        {**metrics, "partial": True},
+    )
 
 
 HARD_GATES = frozenset(
@@ -508,15 +599,18 @@ def overall(results: list[GateResult]) -> Status:
 
 __all__ = [
     "GateResult",
+    "blocking_processing_failures",
     "body_length",
     "citation_gate",
     "consistency_gate",
     "length_gate",
     "markdown_gate",
     "overall",
+    "processing_coverage",
     "review_gate",
     "revision_gate",
     "scholarly_gate",
     "slides_gate",
+    "source_processing_gate",
     "structure_gate",
 ]

@@ -1,10 +1,9 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import type { TaskTemplate } from '../types'
 import NewResearchPage from './NewResearchPage'
 
 const mocks = vi.hoisted(() => ({
-  listWorkflows: vi.fn(),
   createRun: vi.fn(),
   assessIntent: vi.fn(),
   parseDatasetFile: vi.fn(),
@@ -29,9 +28,18 @@ vi.mock('../hooks/useLibrary', () => ({
 }))
 vi.mock('../components/ResourcePreflightPanel', () => ({ default: () => null }))
 
+// 入口层级与服务端一致：核心场景可直接新建，幻灯片、思维导图从结果继续生成，
+// 数据分析不再提供入口。
+const ENTRY: Partial<Record<TaskTemplate['key'], TaskTemplate['entry']>> = {
+  dataAnalysis: 'retired',
+  slides: 'derived',
+  mindmap: 'derived',
+}
+
 function template(key: TaskTemplate['key'], title: string, workflow: string): TaskTemplate {
   return {
     key,
+    entry: ENTRY[key] ?? 'primary',
     title,
     tagline: `${title}说明`,
     description: '',
@@ -60,7 +68,7 @@ const RESEARCH = {
   ],
 }
 
-const TEMPLATES = [
+const TEMPLATES: TaskTemplate[] = [
   RESEARCH,
   {
     ...template('litReview', '文献综述', 'lit_review'),
@@ -95,8 +103,20 @@ const TEMPLATES = [
   })),
 ]
 
+let servedTemplates = TEMPLATES
+
+/**
+ * 入口层级是数据驱动的：把指定模板标回 primary，它就重新出现在首页。
+ * 页面里保留的数据分析、幻灯片、思维导图输入分支靠这个继续覆盖。
+ */
+function restoreEntry(...keys: TaskTemplate['key'][]) {
+  servedTemplates = TEMPLATES.map((item) =>
+    keys.includes(item.key) ? { ...item, entry: 'primary' as const } : item,
+  )
+}
+
 vi.mock('../hooks/useWorkbench', () => ({
-  useTemplates: () => ({ data: TEMPLATES }),
+  useTemplates: () => ({ data: servedTemplates }),
   useContractPreview: () => ({ data: undefined, isFetching: false, error: null }),
   useTiers: () => ({
     data: [
@@ -144,16 +164,92 @@ describe('NewResearchPage task templates', () => {
   beforeEach(() => {
     localStorage.clear()
     sessionStorage.clear()
-    mocks.listWorkflows.mockResolvedValue([
-      { name: 'deep', description: '', default: 'True', custom: 'False' },
-    ])
+    servedTemplates = TEMPLATES
     mocks.createRun.mockReset()
     mocks.createRun.mockResolvedValue({ run_id: 'r1' })
     mocks.assessIntent.mockReset()
     mocks.parseDatasetFile.mockReset()
   })
 
+  it('lists only the primary templates and leaves derived or retired ones out', async () => {
+    render(
+      <MemoryRouter>
+        <NewResearchPage />
+      </MemoryRouter>,
+    )
+    await screen.findByLabelText(/资料库项目/)
+    const group = screen.getByRole('radiogroup', { name: '科研任务' })
+    expect(
+      within(group)
+        .getAllByRole('radio')
+        .map((radio) => radio.getAttribute('value')),
+    ).toEqual(['autoResearch', 'litReview', 'peerReview'])
+    for (const title of ['数据分析', '幻灯片', '思维导图'])
+      expect(within(group).queryByLabelText(new RegExp(title))).not.toBeInTheDocument()
+    // 幻灯片与思维导图改为从结果继续生成：首页用一句话说明去向，名称取自服务端模板。
+    expect(
+      screen.getByText(
+        /幻灯片与思维导图不单独新建：任务完成后，可在结果页的交付物区用本结果继续生成/,
+      ),
+    ).toBeInTheDocument()
+  })
+
+  it.each([
+    ['slides', '幻灯片'],
+    ['mindmap', '思维导图'],
+    ['dataAnalysis', '数据分析'],
+  ])(
+    'falls back to the default template when ?template=%s is not a home entry',
+    async (key, title) => {
+      render(
+        <MemoryRouter initialEntries={[`/?template=${key}`]}>
+          <NewResearchPage />
+        </MemoryRouter>,
+      )
+      await screen.findByLabelText(/资料库项目/)
+      expect(screen.getByLabelText('深度研究输入')).toHaveValue('')
+      expect(screen.queryByLabelText(`${title}输入`)).not.toBeInTheDocument()
+      expect(screen.getByRole('radio', { name: /深度研究/ })).toBeChecked()
+      expect(screen.getByLabelText('上传附件')).toBeInTheDocument()
+      expect(screen.queryByLabelText(/上传 CSV/)).not.toBeInTheDocument()
+      expect(document.documentElement.dataset.researchMode).toBe('autoResearch')
+
+      mocks.assessIntent.mockResolvedValue({
+        ready: true,
+        resolved_query: '一个问题',
+        question: '',
+        options: [],
+        gap: 'none',
+        blocked: false,
+        intent: 'x',
+        reason: '',
+      })
+      fireEvent.change(screen.getByLabelText('深度研究输入'), { target: { value: '一个问题' } })
+      fireEvent.click(screen.getByRole('button', { name: '开始研究' }))
+      await waitFor(() => expect(mocks.createRun).toHaveBeenCalled())
+      expect(mocks.createRun.mock.calls[0][0]).toMatchObject({
+        template: 'autoResearch',
+        strategy: 'deep',
+      })
+    },
+  )
+
+  it('keeps a primary deep link and shows the domain note only for topic tasks', async () => {
+    render(
+      <MemoryRouter initialEntries={['/?template=peerReview']}>
+        <NewResearchPage />
+      </MemoryRouter>,
+    )
+    expect(screen.getByLabelText('同行评审输入')).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: /同行评审/ })).toBeChecked()
+    // 领域档案只作用于按主题取证的课题调研与文献综述。
+    expect(screen.queryByText(/会自动按该学科口径取证/)).not.toBeInTheDocument()
+    fireEvent.click(screen.getByLabelText(/文献综述/))
+    expect(screen.getByText(/会自动按该学科口径取证/)).toBeInTheDocument()
+  })
+
   it('only offers a library project to templates that consume library search', async () => {
+    restoreEntry('dataAnalysis')
     render(
       <MemoryRouter>
         <NewResearchPage />
@@ -204,10 +300,10 @@ describe('NewResearchPage task templates', () => {
     expect(body).toMatchObject({
       query: 'https://arxiv.org/abs/2205.10102',
       template: 'peerReview',
-      workflow: null,
       project_id: null,
       clarified: true,
     })
+    expect(body).not.toHaveProperty('workflow')
     // 专项任务不经意图澄清；档位默认取模板的 tier_default
     expect(mocks.assessIntent).not.toHaveBeenCalled()
     expect(body.tier).toBe('standard')
@@ -232,9 +328,9 @@ describe('NewResearchPage task templates', () => {
     expect(mocks.createRun.mock.calls[0][0]).toMatchObject({
       template: 'litReview',
       strategy: 'none',
-      workflow: null,
       project_id: null,
     })
+    expect(mocks.createRun.mock.calls[0][0]).not.toHaveProperty('workflow')
     expect(mocks.assessIntent).not.toHaveBeenCalled()
   })
 
@@ -303,6 +399,7 @@ describe('NewResearchPage task templates', () => {
     ['slides', '幻灯片'],
     ['mindmap', '思维导图'],
   ])('submits %s with closed materials and restores open-search choices', async (key, title) => {
+    restoreEntry('slides', 'mindmap')
     render(
       <MemoryRouter>
         <NewResearchPage />
@@ -324,9 +421,9 @@ describe('NewResearchPage task templates', () => {
     expect(mocks.createRun.mock.calls[0][0]).toMatchObject({
       template: key,
       strategy: 'none',
-      workflow: null,
       project_id: null,
     })
+    expect(mocks.createRun.mock.calls[0][0]).not.toHaveProperty('workflow')
     expect(mocks.assessIntent).not.toHaveBeenCalled()
   })
 
@@ -384,11 +481,12 @@ describe('NewResearchPage task templates', () => {
     expect(mocks.createRun.mock.calls[0][0]).toMatchObject({
       template: 'autoResearch',
       strategy: 'quick',
-      workflow: null,
     })
+    expect(mocks.createRun.mock.calls[0][0]).not.toHaveProperty('workflow')
   })
 
   it('attaches an uploaded CSV as the dataset field with its source', async () => {
+    restoreEntry('dataAnalysis')
     const csv = 'method,psnr\nA,30\nB,31\n'
     mocks.parseDatasetFile.mockResolvedValue({
       filename: 'psnr.csv',
@@ -421,6 +519,7 @@ describe('NewResearchPage task templates', () => {
   })
 
   it('changes submission identity when a same-name file is replaced after a failed request', async () => {
+    restoreEntry('dataAnalysis')
     mocks.createRun.mockRejectedValueOnce(new Error('temporary failure'))
     const csv = 'method,psnr\nA,30\nB,31\n'
     mocks.parseDatasetFile.mockResolvedValueOnce({
@@ -453,6 +552,7 @@ describe('NewResearchPage task templates', () => {
   })
 
   it('requires a sheet choice for multi-sheet workbooks', async () => {
+    restoreEntry('dataAnalysis')
     mocks.parseDatasetFile.mockResolvedValue({
       filename: 'runs.xlsx',
       sheets: [sheet('CAVE', 'method,psnr\nA,30\n', 1), sheet('KAIST', 'method,psnr\nB,31\n', 1)],
@@ -482,6 +582,7 @@ describe('NewResearchPage task templates', () => {
   })
 
   it('only sends demo data when the user opts in', async () => {
+    restoreEntry('dataAnalysis')
     render(
       <MemoryRouter>
         <NewResearchPage />
@@ -496,6 +597,7 @@ describe('NewResearchPage task templates', () => {
   })
 
   it('submits the source tables and join plan instead of trusting the preview CSV', async () => {
+    restoreEntry('dataAnalysis')
     const tables = [sheet('Left', 'method,psnr\nA,30\nB,31', 2),
       sheet('Right', 'method,psnr\nA,32\nB,33', 2)]
     mocks.parseDatasetFile.mockResolvedValue({ filename: 'joined.xlsx', sheets: tables, skipped: [],
@@ -533,6 +635,7 @@ describe('NewResearchPage task templates', () => {
   })
 
   it('isolates manual tier choices per template and hides dead tier radios on closed tasks while keeping quota', async () => {
+    restoreEntry('mindmap')
     render(
       <MemoryRouter>
         <NewResearchPage />
@@ -558,6 +661,7 @@ describe('NewResearchPage task templates', () => {
   })
 
   it('clears default optics query on ?template=dataAnalysis, hides attachment dropzone, and auto-enables demo data on example click', async () => {
+    restoreEntry('dataAnalysis')
     render(
       <MemoryRouter initialEntries={['/?template=dataAnalysis']}>
         <NewResearchPage />

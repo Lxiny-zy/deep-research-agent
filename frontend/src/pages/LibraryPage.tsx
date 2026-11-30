@@ -1,3 +1,4 @@
+import '../styles/views/archive.css'
 import { useEffect, useMemo, useState } from 'react'
 import { AppIcon, type AppIconName } from '../components/AppIcon'
 import EmptyState from '../components/EmptyState'
@@ -27,7 +28,7 @@ const SOURCE_MODES: Array<{ value: LibrarySourceKind; label: string; icon: AppIc
   { value: 'pdf', label: 'PDF', icon: 'file-search' },
 ]
 
-const KIND_ICON: Record<LibrarySourceKind, AppIconName> = {
+const KIND_ICON: Partial<Record<string, AppIconName>> = {
   pdf: 'file-search',
   doi: 'book',
   url: 'external',

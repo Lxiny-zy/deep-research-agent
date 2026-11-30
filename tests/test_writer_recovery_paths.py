@@ -176,7 +176,7 @@ async def test_critical_score_conflict_converges_through_local_rating_edit(setti
 
     edits = []
 
-    async def edit(llm, reviewer, body, audit, *, local_problems):
+    async def edit(llm, reviewer, body, audit, *, local_problems, **_):
         assert local_problems and all("评分" in issue for _, issue in local_problems)
         edits.append(body)
         return body.replace("评分：7/10", "评分：5/10")

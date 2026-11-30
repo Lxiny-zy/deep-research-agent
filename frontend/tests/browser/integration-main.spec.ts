@@ -24,6 +24,23 @@ async function login(page: Page, role: keyof typeof keys, route = '/history') {
   await expect(page.locator('.app-shell')).toBeVisible()
 }
 
+/**
+ * 数据分析不再是首页入口，但页面保留了它的输入分支；入口层级由服务端模板的 entry 字段
+ * 决定。这里不伪造接口：取真实的模板列表，只把指定模板的 entry 标回 primary，
+ * 用来继续覆盖「浏览器上传 → 真实后端解析表格」这条链路。
+ */
+async function restoreHomeEntry(page: Page, key: string) {
+  await page.route('**/api/templates', async (route) => {
+    const response = await route.fetch()
+    if (!response.ok()) return route.fulfill({ response })
+    const templates = (await response.json()) as { key: string; entry?: string }[]
+    await route.fulfill({
+      response,
+      json: templates.map((item) => (item.key === key ? { ...item, entry: 'primary' } : item)),
+    })
+  })
+}
+
 test.beforeEach(async ({ page, baseURL }) => {
   const faults: string[] = []
   browserFaults.set(page, faults)
@@ -111,7 +128,24 @@ test('real browser uploads parse a PDF attachment and CSV without starting a mod
     { headers: headers('alice') },
   )
   expect(original.status()).toBe(200)
+  // 真实后端的入口层级：数据分析、幻灯片、思维导图不在首页。
+  const served = (await (
+    await request.get('/api/templates', { headers: headers('alice') })
+  ).json()) as { key: string; entry?: string }[]
+  expect(
+    served
+      .filter((item) => (item.entry ?? 'primary') === 'primary')
+      .map((item) => item.key)
+      .sort(),
+  ).toEqual(['autoResearch', 'litReview', 'paperRead', 'peerReview'])
   await login(page, 'alice', '/')
+  await expect(page.locator('.task-card')).toHaveCount(4)
+  await expect(page.locator('.task-card[data-template="dataAnalysis"]')).toHaveCount(0)
+
+  // 表格上传的输入分支仍在页面里：把入口标回 primary 后，真实后端照常解析。
+  await restoreHomeEntry(page, 'dataAnalysis')
+  await page.reload()
+  await expect(page.locator('.task-card')).toHaveCount(5)
   await page.locator('.task-card[data-template="paperRead"]').click()
   const uploaded = page.waitForResponse(
     (response) =>
@@ -135,6 +169,8 @@ test('real browser uploads parse a PDF attachment and CSV without starting a mod
     buffer: Buffer.from('method,psnr\nA,30\nB,32\n'),
   })
   await expect(page.locator('.home-dataset-file')).toContainText('2 行 × 2 列')
+  // 数据任务只显示表格入口，不显示附件区；切回论文精读，已上传的附件仍在。
+  await page.locator('.task-card[data-template="paperRead"]').click()
   await expect(page.locator('.attach-item.is-ready')).toContainText('browser-upload.pdf')
 })
 
@@ -150,6 +186,7 @@ for (const width of [1440, 390]) {
     await login(page, 'alice', `/runs/${metadata.run_id}/read`)
     await expect(page.locator('.pdf-toolbar-count')).toHaveText('共 2 页')
     await expect(page.locator('.pdf-highlight')).toHaveCount(0)
+    await page.getByRole('button', { name: '展开对话' }).click()
     await page.getByRole('button', { name: '浏览引用 1 的来源记录' }).click()
     const drawer = page.getByRole('dialog', { name: '浏览来源记录' })
     await expect(drawer).toContainText(metadata.quote)
@@ -163,6 +200,7 @@ for (const width of [1440, 390]) {
     await page.reload()
     await expect(page.locator('.pdf-toolbar-count')).toHaveText('共 2 页')
     await expect(page.locator('.pdf-highlight')).toHaveCount(0)
+    await page.getByRole('button', { name: '展开对话' }).click()
     await expect(page.getByRole('article', { name: '第 1 轮问答' })).toContainText('38.4 dB')
   })
 }

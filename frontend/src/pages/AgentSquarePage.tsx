@@ -1,5 +1,6 @@
 import { useId, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
+import '../styles/views/studio.css'
 import AgentCardEditor, { type RolePreset } from '../components/AgentCardEditor'
 import BuiltinRoleGallery from '../components/BuiltinRoleGallery'
 import PageHeader from '../components/PageHeader'
@@ -36,7 +37,7 @@ function errMsg(e: unknown): string {
 
 type Tab = 'agents' | 'models' | 'keys'
 
-// 每次打开弹窗都是一个独立的编辑会话（同 WorkflowBuilderPage）：
+// 每次打开弹窗都是一个独立的编辑会话：
 // 错误与保存中状态按会话 key 隔离，避免上一次失败的提示残留到新弹窗。
 type EditSession<T> = {
   key: number
@@ -236,12 +237,10 @@ export default function AgentSquarePage() {
                 § 01 · 研究角色目录
               </span>
               <h2 className="panel-title">研究角色</h2>
-              <p className="hint">内置角色始终可用；自定义角色可以绑定专属提示词与模型。</p>
+              <p className="hint">
+                内置角色始终可用；可为每个角色单独设置提示词、模型与检索档案。
+              </p>
             </div>
-            <button className="btn btn-primary" onClick={() => openAgentEditor(null)}>
-              <AppIcon name="plus" size={15} aria-hidden="true" />
-              新建角色
-            </button>
           </div>
           <div className="catalog-panel-body">
             {roles.isLoading && <Skeleton rows={2} />}
@@ -252,6 +251,7 @@ export default function AgentSquarePage() {
             )}
             <BuiltinRoleGallery
               roles={roles.data ?? []}
+              overrides={new Map((agents.data ?? []).filter(a => BUILTIN_BEHAVIORS[a.name]).map(a => [a.name, a]))}
               onConfigure={(role) => {
                 const existing = agents.data?.find((card) => card.name === role.name)
                 if (existing) openAgentEditor(existing)
@@ -269,9 +269,9 @@ export default function AgentSquarePage() {
             />
 
             <div className="catalog-section-head custom-follow">
-              <h3 className="builtin-rail-title">自定义角色</h3>
+              <h3 className="builtin-rail-title">已保存的角色配置</h3>
               <span className="hint">
-                选一种行为模板，自定义提示词与绑定模型；启用后可被工作流引用。
+                在上方为内置角色设置提示词或模型后，会列在这里；停用即恢复内置配置。
               </span>
             </div>
 
@@ -290,13 +290,9 @@ export default function AgentSquarePage() {
             {!agents.isLoading && !agents.isError && agents.data?.length === 0 && (
               <EmptyState
                 icon="user-cog"
-                title="尚未创建自定义研究角色"
-                description="可基于规划、检索、反思或综合行为模板，定制领域专属提示词、模型与检索档案。"
-              >
-                <button className="btn btn-secondary" onClick={() => openAgentEditor(null)}>
-                  创建自定义角色
-                </button>
-              </EmptyState>
+                title="尚未定制任何角色"
+                description="在上方选择一个内置角色，单独设置领域专属的提示词、模型与检索档案。"
+              />
             )}
 
             {agents.data && agents.data.length > 0 && (
@@ -327,14 +323,17 @@ export default function AgentSquarePage() {
                         </div>
                       </div>
                       <p className="catalog-card-desc">
-                        {a.description?.trim() || '自定义角色，可在工作流中复用。'}
+                        {a.description?.trim() ||
+                          (BUILTIN_BEHAVIORS[a.name]
+                            ? '内置角色的专属配置。'
+                            : '未绑定内置角色的独立卡片。')}
                       </p>
                       <p className="hint catalog-card-scope">
                         {BUILTIN_BEHAVIORS[a.name]
                           ? a.enabled
                             ? '已绑定同名内置角色，新任务自动使用'
                             : '已停用，任务使用内置配置'
-                          : '需在工作流中按此标识引用'}
+                          : '未绑定内置角色，当前任务流程不会使用'}
                       </p>
                       <div
                         className="catalog-card-detail"

@@ -3,6 +3,7 @@
    设计范式：45%+ 无界天光留白 + 无框巨幅标题 + 悬浮星轨模式胶囊 + 一体式折射玻璃创作舱
    ========================================================================== */
 
+@layer views {
 html:has(.home-page) {
   scroll-padding-top: calc(var(--topbar-height) + var(--space-5));
 }
@@ -209,8 +210,8 @@ html:has(.home-page) {
 
 .task-card input:focus,
 .task-card input:focus-visible {
-  box-shadow: none !important;
-  outline: none !important;
+  box-shadow: none;
+  outline: none;
 }
 
 .task-picker:disabled .task-card {
@@ -445,14 +446,14 @@ html:has(.home-page) {
   appearance: none;
   background: transparent;
   border: 0;
-  box-shadow: none !important;
+  box-shadow: none;
   color: var(--text);
   display: block;
   font-family: var(--font-sans);
   font-size: 17px;
   line-height: 1.65;
   min-height: 92px;
-  outline: none !important;
+  outline: none;
   padding: 4px 0;
   resize: vertical;
   width: 100%;
@@ -477,8 +478,8 @@ html:has(.home-page) {
 .composer-query:focus-visible {
   background: transparent;
   border: 0;
-  box-shadow: none !important;
-  outline: none !important;
+  box-shadow: none;
+  outline: none;
 }
 
 /* ---- 5. 创作舱内嵌附件与数据托盘（零大虚线框） ---- */
@@ -1004,8 +1005,8 @@ html:has(.home-page) {
 
 .monolith-segmented input:focus,
 .monolith-segmented input:focus-visible {
-  box-shadow: none !important;
-  outline: none !important;
+  box-shadow: none;
+  outline: none;
 }
 
 .home-quota {
@@ -1078,7 +1079,7 @@ html:has(.home-page) {
     4.5px 4.5px;
   border: 0;
   border-radius: var(--radius-full);
-  box-shadow: none !important;
+  box-shadow: none;
   color: var(--text);
   cursor: pointer;
   font-family: var(--font-sans);
@@ -1087,7 +1088,7 @@ html:has(.home-page) {
   max-width: 152px;
   min-height: 32px;
   min-width: 0;
-  outline: none !important;
+  outline: none;
   overflow: hidden;
   padding: 0 18px 0 0;
   text-overflow: ellipsis;
@@ -1096,8 +1097,8 @@ html:has(.home-page) {
 
 .monolith-select-pill select:focus,
 .monolith-select-pill select:focus-visible {
-  box-shadow: none !important;
-  outline: none !important;
+  box-shadow: none;
+  outline: none;
 }
 
 .monolith-select-pill select option {
@@ -1175,8 +1176,7 @@ html:has(.home-page) {
   z-index: 50;
 }
 
-.home-config .input,
-#workflow {
+.home-config .input {
   background: var(--surface-2);
   min-height: 38px;
 }
@@ -1944,4 +1944,5 @@ html:has(.home-page) {
   .home-actionbar .btn-primary:hover:not(:disabled) .app-icon {
     transform: none;
   }
+}
 }

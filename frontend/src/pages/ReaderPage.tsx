@@ -1,13 +1,18 @@
-import { Suspense, lazy, useEffect, useRef, useState } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
-import { createConversation, getConversation, getReader } from '../api/client'
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { Link, useLocation, useNavigate, useOutletContext, useParams } from 'react-router-dom'
+import '../styles/views/dialogue.css'
+import '../styles/views/reader-translation.css'
+import '../styles/views/run-stage.css'
+import { getConversation, getReader } from '../api/client'
 import { AppIcon } from '../components/AppIcon'
 import { OpticalMark } from '../components/OpticalMark'
 import QaMessageView from '../components/QaMessage'
 import QaStreamingAnswer from '../components/QaStreamingAnswer'
 import ReportView from '../components/ReportView'
 import ReaderTextView from '../components/ReaderTextView'
+import ReaderTranslationPanel from '../components/ReaderTranslationPanel'
+import ReaderDockBar from '../components/ReaderDockBar'
 import PanelErrorBoundary from '../components/PanelErrorBoundary'
 import ReadingMapPanel from '../components/ReadingMapPanel'
 import {
@@ -15,31 +20,27 @@ import {
   readingNavigation,
   type ReadingNavigation,
 } from '../api/readingMap'
-import type { PdfHighlight } from '../components/PdfViewer'
+import type { PdfHighlight, PdfTranslationLocation } from '../components/PdfViewer'
 import { useProjects } from '../hooks/useLibrary'
 import { useThreadScroll } from '../hooks/useThreadScroll'
-import { useQaDraft } from '../hooks/useQaDraft'
 import { useConversations } from '../hooks/useConversations'
+import { useQaStreamSession } from '../hooks/useQaStreamSession'
 import { useRunDetail, useRunDocument } from '../hooks/useRuns'
+import { useRunTemplate } from '../hooks/useWorkbench'
 import { flattenFindings, reportEvidenceToFindings } from '../lib/evidence'
 import { parsePageHint } from '../lib/pdfMatch'
 import { documentForEvidence } from '../lib/readerDocuments'
-import {
-  latestQaContinuation,
-  pendingQaId,
-  reconcileQaRequests,
-  runQaRequest,
-  savedQaScope,
-  type QaScope,
-} from '../lib/qaRequest'
-import type { QaActivity, QaEvidence, QaMessage, QaSourceOption } from '../types'
-import { appendQaActivity } from '../lib/qaActivity'
-import { useCancelQaRequest } from '../hooks/useCancelQaRequest'
+import { latestQaContinuation } from '../lib/qaRequest'
+import type { QaEvidence, QaSourceOption, ReaderQuestionContext } from '../types'
 import { PAGE_VOICE } from '../lib/pageVoice'
 import { finalProseReview } from '../lib/workbench'
 
 // PDF.js 体积较大，只在打开原文时加载
 const PdfViewer = lazy(() => import('../components/PdfViewer'))
+
+function readerReference(context: ReaderQuestionContext) {
+  return `第 ${context.page} 页${context.paragraph_index != null ? ` · 第 ${context.paragraph_index + 1} 段` : ''}`
+}
 
 function isActive(status: string | undefined): boolean {
   return status === 'pending' || status === 'running' || status === 'cancelling'
@@ -60,16 +61,24 @@ function anchorPreferredPage(
 
 export default function ReaderPage() {
   const { id = '' } = useParams<{ id: string }>()
+  return <ReaderWorkspace key={id} id={id} />
+}
+
+function ReaderWorkspace({ id }: { id: string }) {
   const location = useLocation()
   const navigate = useNavigate()
+  const access = useOutletContext<{ role: string } | null>()
   const navigation = readingNavigation(
     (location.state as { readingAnchor?: unknown } | null)?.readingAnchor,
   )
-  const [includeHsiTables] = useState(navigation?.includeHsiTables ?? false)
+  const [navigatedHsiTables] = useState(navigation?.includeHsiTables ?? false)
+  // 与任务页同一口径：任务带高光谱领域档案时，报告文档附固定对照表；
+  // 其余情况沿用任务页跳转时带来的开关（直接打开本页的历史任务仍为不附表）。
+  const runTemplate = useRunTemplate(id)
+  const includeHsiTables = runTemplate.data?.domain_profile === 'hsi' || navigatedHsiTables
   const [mapInitialUnit] = useState(navigation?.unitId || '')
   const [mapOpened, setMapOpened] = useState(false)
   const [mapNotice, setMapNotice] = useState('')
-  const queryClient = useQueryClient()
   const reader = useQuery({
     queryKey: ['reader', id],
     queryFn: ({ signal }) => getReader(id, signal),
@@ -80,7 +89,8 @@ export default function ReaderPage() {
   const running = isActive(reader.data?.status)
   const detail = useRunDetail(id, { refetchInterval: running ? 5000 : false })
   const reportDocument = useRunDocument(id, {
-    enabled: !running && Boolean(detail.data?.report),
+    // 等领域档案有了结论再取文档，免得先按「不附表」取到另一个版本。
+    enabled: !running && Boolean(detail.data?.report) && !runTemplate.isPending,
     includeHsiTables,
   })
   const projects = useProjects()
@@ -102,40 +112,10 @@ export default function ReaderPage() {
         : false,
   })
 
-  const { draft, setDraft, capture, restore, moveTo } = useQaDraft(
-    conversationId ? `conversation:${conversationId}` : `new:${id}`,
-  )
-  const [pending, setPending] = useState<string | null>(null)
-  const [streamingAnswer, setStreamingAnswer] = useState('')
-  const [activity, setActivity] = useState<QaActivity[]>([])
-  const [activeRequestId, setActiveRequestId] = useState<string | null>(null)
-  const activeRequestRef = useRef<string | null>(null)
-  const resumeRef = useRef<QaMessage | null>(null)
-  const revisionRef = useRef<QaMessage | null>(null)
-  const recoveryRef = useRef<QaMessage | null>(null)
-  const cancelledByUser = useRef(false)
-  const targetRef = useRef<string>()
-  const attemptedResume = useRef(new Set<string>())
-  const connection = useRef<AbortController | null>(null)
-  const stop = useCancelQaRequest((message, requestId) => {
-    if (message.status === 'cancelled' && requestId === activeRequestRef.current) {
-      cancelledByUser.current = true
-      connection.current?.abort()
-    }
-  })
-  const mounted = useRef(true)
-  useEffect(() => {
-    mounted.current = true
-    return () => {
-      mounted.current = false
-      connection.current?.abort()
-    }
-  }, [])
   const [withLibrary, setWithLibrary] = useState(false)
   const [projectId, setProjectId] = useState('')
   const [withWeb, setWithWeb] = useState(false)
   const [strictVerification, setStrictVerification] = useState(false)
-  const [activeVerification, setActiveVerification] = useState(false)
   const [pane, setPane] = useState<'pdf' | 'report' | 'map'>('pdf')
   useEffect(() => {
     if (pane === 'map' && !reportDocument.data?.content_version) setPane('pdf')
@@ -143,18 +123,95 @@ export default function ReaderPage() {
   const [documentId, setDocumentId] = useState<string>()
   const [highlight, setHighlight] = useState<PdfHighlight | null>(null)
 
-  const documents = reader.data?.documents ?? []
-  const current =
-    documents.find((item) => item.id === documentId) ??
-    documents.find((item) => item.pdf) ??
-    documents[0]
+  const {
+    draft,
+    setDraft,
+    pending,
+    streamingAnswer,
+    activity,
+    activeRequestId,
+    activeVerification,
+    activeReaderContext,
+    ask,
+    stop,
+    resumeRef,
+    revisionRef,
+    recoveryRef,
+    targetRef,
+    cancelledByUser,
+    resetSession,
+  } = useQaStreamSession({
+    conversationId,
+    draftKey: conversationId ? `conversation:${conversationId}` : `new:${id}`,
+    runId: id,
+    messages: conversation.data?.messages,
+    resolveScope: () => {
+      const sources: QaSourceOption[] = []
+      if (withLibrary) sources.push('library')
+      if (withWeb) sources.push('web')
+      return {
+        sources,
+        projectId: withLibrary ? projectId : undefined,
+        answerMode: strictVerification ? 'verified' : 'direct',
+      }
+    },
+    onConversationCreated: (target, { moveTo }) => {
+      moveTo(`conversation:${target}`)
+      setChosen(target)
+    },
+  })
+
+  const documents = useMemo(() => reader.data?.documents ?? [], [reader.data?.documents])
+  const current = useMemo(
+    () =>
+      documents.find((item) => item.id === documentId) ??
+      documents.find((item) => item.pdf) ??
+      documents[0],
+    [documents, documentId],
+  )
+  const documentsRef = useRef(documents)
+  documentsRef.current = documents
+  const currentRef = useRef(current)
+  currentRef.current = current
+  const [translationSide, setTranslationSide] = useState<'original' | 'translation'>('original')
+  const sourceId = current?.id
+  const [visiblePage, setVisiblePage] = useState<{ id: string; location: PdfTranslationLocation } | null>(null)
+  const pdfLocation = visiblePage && visiblePage.id === sourceId ? visiblePage.location : null
+  const receivePage = useCallback((location: PdfTranslationLocation | null) => {
+    if (sourceId && currentRef.current?.id === sourceId) setVisiblePage(location ? { id: sourceId, location } : null)
+  }, [sourceId])
+  const [pdfLocationError, setPdfLocationError] = useState<string | null>(null)
+  const [dockOpen, setDockOpen] = useState(false)
+  const [dockShare, setDockShare] = useState<number | null>(null)
+  const [optionsOpen, setOptionsOpen] = useState(false)
+  const [wholePaper, setWholePaper] = useState(false)
+  const [selection, setSelection] = useState<ReaderQuestionContext | null>(null)
+  const questionInput = useRef<HTMLTextAreaElement>(null)
+  const bilingual = Boolean(current?.pdf) && pane === 'pdf' && access?.role !== 'reader'
+  const pageContext: ReaderQuestionContext | null = bilingual && current && pdfLocation && !pdfLocationError
+    ? { document_id: current.id, source_sha256: pdfLocation.sourceSha256, page: pdfLocation.page } : null
+  const pinned = selection && pageContext?.document_id === selection.document_id &&
+    pageContext.source_sha256 === selection.source_sha256 ? selection : null
+  const questionContext = bilingual && !wholePaper ? (pinned ?? pageContext) : null
+  const contextReady = !bilingual || wholePaper || Boolean(questionContext)
+  const reference = questionContext ? readerReference(questionContext) : wholePaper || !bilingual ? '本论文' : '本页尚未定位'
+  function resetReaderReference() {
+    setSelection(null)
+    setWholePaper(false)
+    setVisiblePage(null)
+    setPdfLocationError(null)
+  }
+  useEffect(() => {
+    window.addEventListener('dr:credentials-cleared', resetReaderReference)
+    return () => window.removeEventListener('dr:credentials-cleared', resetReaderReference)
+  }, [])
   const projectList = projects.data ?? []
   const libraryReady = !withLibrary || Boolean(projectId)
   const paperReady = reader.data?.status === 'done' || reader.data?.status === 'needs_review'
   const historyReady = conversationId
     ? Boolean(conversation.data) && !conversation.isError
     : !conversations.isError && !conversations.isLoading
-  const canAsk = paperReady && reader.data?.can_ask === true && historyReady
+  const canAsk = access?.role !== 'reader' && paperReady && reader.data?.can_ask === true && historyReady
   const consumedNavigation = useRef('')
   useEffect(() => {
     if (!navigation || consumedNavigation.current === location.key || !reader.data || !detail.data)
@@ -175,6 +232,7 @@ export default function ReaderPage() {
       setMapNotice('这条依据没有可确认的原版 PDF，请查看来源记录。')
     } else {
       setDocumentId(target.id)
+      setTranslationSide('original')
       setPane('pdf')
       setMapNotice('')
       const preferredPage = anchorPreferredPage(navigation.anchor)
@@ -199,104 +257,13 @@ export default function ReaderPage() {
     navigate,
   ])
 
-  const ask = useMutation({
-    mutationFn: async (text: string) => {
-      const controller = new AbortController()
-      connection.current = controller
-      let target = conversationId
-      const resume = resumeRef.current
-      resumeRef.current = null
-      const revision = revisionRef.current
-      revisionRef.current = null
-      const recovery = recoveryRef.current
-      recoveryRef.current = null
-      if (!target) {
-        target = (await createConversation(text.slice(0, 60), id)).id
-        controller.signal.throwIfAborted()
-        moveTo(`conversation:${target}`)
-        setChosen(target)
-      }
-      targetRef.current = target
-      const sources: QaSourceOption[] = []
-      if (withLibrary) sources.push('library')
-      if (withWeb) sources.push('web')
-      const revisionMessageId = revision?.id ?? resume?.request_payload?.revision_message_id
-      const scope: QaScope = recovery
-        ? { ...savedQaScope(recovery), resumeMessageId: recovery.id }
-        : resume
-          ? savedQaScope(resume)
-          : revisionMessageId
-            ? { sources: [], projectId: undefined, revisionMessageId, answerMode: 'verified' }
-            : {
-                sources,
-                projectId: withLibrary ? projectId : undefined,
-                answerMode: strictVerification ? 'verified' : 'direct',
-              }
-      setActiveVerification(scope.answerMode === 'verified')
-      const requestId = pendingQaId(target, text, scope, resume?.request_id ?? undefined)
-      attemptedResume.current.add(requestId)
-      activeRequestRef.current = requestId
-      setActiveRequestId(requestId)
-      await runQaRequest(
-        target,
-        text,
-        scope,
-        requestId,
-        (delta) => setStreamingAnswer((current) => current + delta),
-        (event) => {
-          if (event.type === 'reset') setStreamingAnswer('')
-          if (event.type === 'reset' && event.replay) setActivity([])
-          setActivity((current) => appendQaActivity(current, event))
-        },
-        controller.signal,
-      )
-      return target
-    },
-    onMutate: (text) => {
-      cancelledByUser.current = false
-      setPending(text)
-      setStreamingAnswer('')
-      setActivity([])
-      return capture()
-    },
-    onError: (_error, text, snapshot) => {
-      if (mounted.current && !cancelledByUser.current) restore(text, snapshot)
-    },
-    onSettled: async (target) => {
-      await queryClient.invalidateQueries({ queryKey: ['qa-conversations'] })
-      if (target ?? targetRef.current)
-        await queryClient.invalidateQueries({
-          queryKey: ['qa-conversation', target ?? targetRef.current],
-        })
-      if (!mounted.current) return
-      setPending(null)
-      setActiveRequestId(null)
-      activeRequestRef.current = null
-      setStreamingAnswer('')
-    },
-  })
-
-  const messages = (conversation.data?.messages ?? []).filter(
-    (m) => !activeRequestId || m.request_id !== activeRequestId,
+  const messages = useMemo(
+    () =>
+      (conversation.data?.messages ?? []).filter(
+        (m) => !activeRequestId || m.request_id !== activeRequestId,
+      ),
+    [conversation.data?.messages, activeRequestId],
   )
-  const asking = ask.isPending
-  const mutateQuestion = ask.mutate
-  useEffect(() => {
-    if (conversationId && conversation.data)
-      reconcileQaRequests(conversationId, conversation.data.messages)
-    if (asking) return
-    const unfinished = conversation.data?.messages.find(
-      (m) =>
-        m.request_id &&
-        ['pending', 'running'].includes(m.status) &&
-        !attemptedResume.current.has(m.request_id),
-    )
-    if (unfinished?.request_id) {
-      attemptedResume.current.add(unfinished.request_id)
-      resumeRef.current = unfinished
-      mutateQuestion(unfinished.query)
-    }
-  }, [conversationId, conversation.data, asking, mutateQuestion])
   const thread = useThreadScroll(
     conversationId ?? id,
     `${messages.length}:${streamingAnswer.length}:${pending ?? ''}`,
@@ -304,15 +271,28 @@ export default function ReaderPage() {
 
   function submit() {
     const value = draft.trim()
-    if (!value || ask.isPending || !libraryReady || !canAsk) return
+    if (!value || ask.isPending || !libraryReady || !canAsk || !contextReady) return
+    setDockOpen(true)
+    setOptionsOpen(false)
     setDraft('')
+    setSelection(null)
     thread.jumpToLatest()
-    ask.mutate(value)
+    ask.mutate(questionContext ? { text: value, readerContext: questionContext } : value)
   }
 
-  function locate(evidence: QaEvidence) {
-    const target = documentForEvidence(evidence.source_url, documents) ?? current
+  function askAboutSelection(ctx: ReaderQuestionContext) {
+    if (!pageContext || ctx.document_id !== pageContext.document_id || ctx.page !== pageContext.page ||
+        ctx.source_sha256 !== pageContext.source_sha256) return
+    setSelection(ctx)
+    setWholePaper(false)
+    questionInput.current?.focus({ preventScroll: true })
+  }
+
+  const locate = useCallback((evidence: QaEvidence) => {
+    const target =
+      documentForEvidence(evidence.source_url, documentsRef.current) ?? currentRef.current
     if (target) setDocumentId(target.id)
+    setTranslationSide('original')
     setPane('pdf')
     const preferredPage = parsePageHint(
       (evidence as { locator?: string }).locator,
@@ -325,16 +305,17 @@ export default function ReaderPage() {
       ...(preferredPage ? { preferredPage } : {}),
       token: (previous?.token ?? 0) + 1,
     }))
-  }
+  }, [])
 
-  function locateReading(anchor: ReadingNavigation['anchor']) {
-    const target = documents.find((item) => item.id === anchor.document_id && item.pdf)
+  const locateReading = useCallback((anchor: ReadingNavigation['anchor']) => {
+    const target = documentsRef.current.find((item) => item.id === anchor.document_id && item.pdf)
     if (!target || !canLocateReadingAnchor(anchor)) {
       setHighlight(null)
       setMapNotice('这条依据不能可靠定位到原版 PDF，请查看来源记录。')
       return
     }
     setDocumentId(target.id)
+    setTranslationSide('original')
     setPane('pdf')
     setMapNotice('')
     const preferredPage = anchorPreferredPage(anchor)
@@ -343,7 +324,17 @@ export default function ReaderPage() {
       ...(preferredPage ? { preferredPage } : {}),
       token: (previous?.token ?? 0) + 1,
     }))
-  }
+  }, [])
+
+  const report = detail.data?.report
+  const evidenceFindings = useMemo(
+    () =>
+      reportDocument.data?.evidence?.length
+        ? reportEvidenceToFindings(reportDocument.data.evidence)
+        : flattenFindings(detail.data?.results),
+    [reportDocument.data?.evidence, detail.data?.results],
+  )
+  const citations = useMemo(() => report?.citations ?? [], [report?.citations])
 
   if (reader.isError) {
     return (
@@ -356,10 +347,20 @@ export default function ReaderPage() {
       </section>
     )
   }
-
-  const report = detail.data?.report
   return (
-    <div className="reader-layout">
+    <div className="reader-layout" data-translation-view={bilingual ? translationSide : undefined}
+      data-dock-open={bilingual && dockOpen ? 'true' : undefined}
+      style={bilingual && dockShare !== null ? { '--reader-dock-size': `${dockShare}%` } as CSSProperties : undefined}>
+      {bilingual && (
+        <div className="reader-translation-mobile" role="group" aria-label="对照阅读视图">
+          {(['original', 'translation'] as const).map(side => (
+            <button type="button" key={side} className={`reader-tab${translationSide === side ? ' is-active' : ''}`}
+              aria-pressed={translationSide === side} onClick={() => setTranslationSide(side)}>
+              {side === 'original' ? '查看原文' : '查看译文'}
+            </button>
+          ))}
+        </div>
+      )}
       <section className="reader-pane" aria-label="原文与精读报告">
         <div
           className="reader-tabs"
@@ -411,7 +412,7 @@ export default function ReaderPage() {
             aria-controls="reader-panel-report"
             tabIndex={pane === 'report' ? 0 : -1}
             className={`reader-tab${pane === 'report' ? ' is-active' : ''}`}
-            onClick={() => setPane('report')}
+            onClick={() => { resetReaderReference(); setPane('report') }}
           >
             <AppIcon name="book" size={14} aria-hidden="true" />
             精读报告
@@ -426,6 +427,7 @@ export default function ReaderPage() {
               tabIndex={pane === 'map' ? 0 : -1}
               className={`reader-tab reader-tab-map${pane === 'map' ? ' is-active' : ''}`}
               onClick={() => {
+                resetReaderReference()
                 setPane('map')
                 setMapOpened(true)
                 setHighlight(null)
@@ -442,6 +444,7 @@ export default function ReaderPage() {
               aria-label="选择论文"
               value={current?.id ?? ''}
               onChange={(event) => {
+                resetReaderReference()
                 setDocumentId(event.target.value)
                 setHighlight(null)
               }}
@@ -488,6 +491,8 @@ export default function ReaderPage() {
                   runId={id}
                   documentId={current.id}
                   highlight={highlight}
+                  onTranslationLocation={bilingual ? receivePage : undefined}
+                  onTranslationLocationError={bilingual ? setPdfLocationError : undefined}
                 />
               </Suspense>
             </PanelErrorBoundary>
@@ -533,12 +538,8 @@ export default function ReaderPage() {
                   bibliography={reportDocument.data?.bibliography}
                   markdown={report.markdown}
                   streaming={false}
-                  findings={
-                    reportDocument.data?.evidence?.length
-                      ? reportEvidenceToFindings(reportDocument.data.evidence)
-                      : flattenFindings(detail.data?.results)
-                  }
-                  citations={report.citations ?? []}
+                  findings={evidenceFindings}
+                  citations={citations}
                   finalReview={finalProseReview(detail.data)}
                 />
               </div>
@@ -565,7 +566,7 @@ export default function ReaderPage() {
               embedded
               active={pane === 'map'}
               initialUnitId={mapInitialUnit}
-              onLocate={(anchor) => locateReading(anchor)}
+              onLocate={locateReading}
               onClearLocate={() => {
                 setHighlight(null)
                 setMapNotice('')
@@ -578,7 +579,8 @@ export default function ReaderPage() {
         </div>
       </section>
 
-      <section className="reader-chat" aria-label="论文对话">
+      <section className="reader-chat" aria-label={bilingual ? '译文与论文对话' : '论文对话'}>
+        <div className="reader-translation-surface">
         <header className="reader-head">
           <div className="reader-head-bar">
             <Link className="reader-back" to={`/runs/${encodeURIComponent(id)}`}>
@@ -591,12 +593,28 @@ export default function ReaderPage() {
           </div>
           <h1 className="reader-title">{current?.title || detail.data?.query || '论文精读'}</h1>
           <p className="reader-verse">{PAGE_VOICE.reader.verse}</p>
-          <p className="hint">
-            左侧对照 PDF 原文与引文定位，右侧围绕方法机制、实验设计与结论边界提问；默认仅依据当前论文作答，可按需叠加资料库或联网来源。
-          </p>
+          {!bilingual && <p className="hint">围绕当前论文提问，或按需加入资料库与联网来源。</p>}
         </header>
 
-        <div className="reader-conversations">
+        <ReaderTranslationPanel active={bilingual} runId={id} documentId={current?.id}
+          location={pdfLocation} locationError={pdfLocationError} onAskSelection={canAsk ? askAboutSelection : undefined} />
+        </div>
+
+        <section className="reader-ai-dock" aria-label="论文问答" onKeyDown={event => {
+          if (event.key !== 'Escape' || !bilingual || (!dockOpen && !optionsOpen) || event.defaultPrevented) return
+          event.preventDefault()
+          setOptionsOpen(false)
+          setDockOpen(false)
+          questionInput.current?.focus({ preventScroll: true })
+        }}>
+          {bilingual && <ReaderDockBar open={dockOpen} onOpen={open => { setDockOpen(open); setOptionsOpen(false) }}
+            share={dockShare} onShare={setDockShare} options={optionsOpen} onOptions={() => {
+              setOptionsOpen(!optionsOpen)
+              if (!optionsOpen) setDockOpen(true)
+            }} reference={reference} onUnpin={pinned ? () => setSelection(null) : undefined} />}
+          {bilingual && pinned?.selected_translation && <p className="reader-pinned-text" title={pinned.selected_translation}>「{pinned.selected_translation}」</p>}
+
+        <div className="reader-conversations" hidden={bilingual && !optionsOpen}>
           <label htmlFor="reader-conversation">论文对话</label>
           <select
             id="reader-conversation"
@@ -604,9 +622,8 @@ export default function ReaderPage() {
             value={conversationId ?? ''}
             disabled={ask.isPending || conversations.isLoading}
             onChange={(event) => {
-              ask.reset()
-              stop.reset()
-              targetRef.current = undefined
+              resetSession()
+              setSelection(null)
               setChosen(event.target.value || null)
             }}
           >
@@ -632,7 +649,7 @@ export default function ReaderPage() {
           )}
         </div>
 
-        <div className="reader-thread" ref={thread.threadRef} onScroll={thread.onScroll}>
+        <div className="reader-thread" id="reader-question-history" ref={thread.threadRef} onScroll={thread.onScroll} hidden={bilingual && !dockOpen}>
           <div className="thread-content" ref={thread.contentRef}>
             {conversation.isLoading && conversationId && <p role="status">正在加载对话…</p>}
             {(conversation.isError || conversations.isError) && (
@@ -668,6 +685,7 @@ export default function ReaderPage() {
               <QaMessageView
                 key={message.id}
                 message={message}
+                readerReference={message.request_payload?.reader_context ? readerReference(message.request_payload.reader_context) : undefined}
                 continuationStatus={
                   latestQaContinuation(message.id, conversation.data?.messages ?? [])?.status
                 }
@@ -736,6 +754,7 @@ export default function ReaderPage() {
                       </button>
                     )}
                   </div>
+                  {activeReaderContext && <p className="reader-answer-reference">本轮参考：{readerReference(activeReaderContext)}</p>}
                   <p className="qa-question-text">{pending}</p>
                 </div>
                 <QaStreamingAnswer
@@ -759,7 +778,7 @@ export default function ReaderPage() {
             )}
           </div>
         </div>
-        {thread.showLatest && (
+        {thread.showLatest && (!bilingual || dockOpen) && (
           <button
             type="button"
             className="btn btn-secondary btn-sm thread-latest"
@@ -779,14 +798,16 @@ export default function ReaderPage() {
           <label className="visually-hidden" htmlFor="reader-input">
             向这篇论文提问
           </label>
+          <div className="reader-prompt-line">
           <textarea
             id="reader-input"
+            ref={questionInput}
             className="qa-input"
-            rows={2}
+            rows={bilingual ? 1 : 2}
             maxLength={2000}
             value={draft}
             disabled={!canAsk}
-            placeholder="向这篇论文提问…"
+            placeholder="问这篇论文…"
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -795,13 +816,28 @@ export default function ReaderPage() {
               }
             }}
           />
-          <div className="reader-capsule-dock">
+          <button type="submit" className="btn btn-primary btn-sm qa-shutter-btn"
+            disabled={ask.isPending || !draft.trim() || !libraryReady || !canAsk || !contextReady}>
+            <AppIcon name={ask.isPending ? 'loader' : 'arrow-right'} size={15}
+              className={ask.isPending ? 'spin' : ''} aria-hidden="true" />提问
+          </button>
+          </div>
+          {bilingual && !contextReady && <p className="hint reader-context-status">
+            {pdfLocationError ? '无法核对原页。' : '正在定位原页。'}
+            <button type="button" className="reader-back" onClick={() => setWholePaper(true)}>改问整篇论文</button>
+          </p>}
+          <div className="reader-capsule-dock" hidden={bilingual && !optionsOpen}>
             <fieldset className="reader-scope">
               <legend>本轮参考</legend>
               <label className="reader-scope-item is-fixed">
                 <input className="visually-hidden" type="checkbox" checked disabled />
                 <span>本论文</span>
               </label>
+              {bilingual && <label className={`reader-scope-item${wholePaper ? '' : ' is-checked'}`}>
+                <input className="visually-hidden" type="checkbox" checked={!wholePaper}
+                  disabled={ask.isPending} onChange={event => { setWholePaper(!event.target.checked); setSelection(null) }} />
+                <span>引用当前页</span>
+              </label>}
               <label className={`reader-scope-item${withLibrary ? ' is-checked' : ''}`}>
                 <input
                   className="visually-hidden"
@@ -853,26 +889,13 @@ export default function ReaderPage() {
               </label>
             </fieldset>
             <div className="qa-composer-foot">
-              {!canAsk ? (
-                <span className="hint">
-                  {!historyReady
-                    ? '正在读取对话，加载失败时请点击重新加载'
-                    : running
-                      ? '论文正在导入，完成后可提问'
-                      : paperReady
-                        ? '没有可用的论文原文材料，暂时不可提问'
-                        : '论文导入未完成，暂时不可提问'}
-                </span>
-              ) : !libraryReady ? (
-                <span className="hint">勾选了资料库，请先选一个项目</span>
-              ) : (
+              {canAsk && libraryReady && (
                 <button
                   type="button"
                   className="btn btn-ghost btn-sm"
                   onClick={() => {
-                    ask.reset()
-                    stop.reset()
-                    targetRef.current = undefined
+                    resetSession()
+                    setSelection(null)
                     setChosen(null)
                   }}
                   disabled={!conversationId || ask.isPending || !canAsk}
@@ -881,22 +904,15 @@ export default function ReaderPage() {
                   新对话
                 </button>
               )}
-              <button
-                type="submit"
-                className="btn btn-primary btn-sm qa-shutter-btn"
-                disabled={ask.isPending || !draft.trim() || !libraryReady || !canAsk}
-              >
-                <AppIcon
-                  name={ask.isPending ? 'loader' : 'arrow-right'}
-                  size={15}
-                  className={ask.isPending ? 'spin' : ''}
-                  aria-hidden="true"
-                />
-                提问
-              </button>
             </div>
           </div>
+          {!canAsk ? <span className="hint reader-context-status">{access?.role === 'reader' ? '当前身份只读'
+            : !historyReady ? '正在读取对话，加载失败时请点击重新加载'
+            : running ? '论文正在导入，完成后可提问' : paperReady ? '没有可用的论文原文材料，暂时不可提问'
+            : '论文导入未完成，暂时不可提问'}</span>
+            : !libraryReady && <span className="hint reader-context-status">勾选了资料库，请先选一个项目</span>}
         </form>
+        </section>
       </section>
     </div>
   )

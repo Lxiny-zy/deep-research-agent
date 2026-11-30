@@ -64,15 +64,6 @@ _MIME = {
     "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     "json": "application/json",
 }
-ROLE_BY_FORMAT = {
-    "pdf": "report",
-    "docx": "report",
-    "html": "reading",
-    "md": "source",
-    "pptx": "slides",
-    "png": "figure",
-    "xlsx": "data",
-}
 
 
 @dataclass
@@ -265,7 +256,7 @@ def delivery_fingerprint(detail: RunDetail) -> str:
     from .support import SUPPORT_POLICY_VERSION
 
     payload = {
-        "format_version": 72,
+        "format_version": 74,
         "support_policy": SUPPORT_POLICY_VERSION,
         "mindmap_policy": MINDMAP_POLICY_VERSION,
         "query": detail.query,
@@ -702,26 +693,68 @@ def build_bundle(detail: RunDetail) -> DeliveryBundle:
         if contract is not None and (contract.min_citations or provided_review(contract))
         else policy.min_citations_for(template.key, template.min_citations)
     )
+    # 公式写法在交付出口统一规整（见下方 settle_prose_math）：门检查的是规整后的正文，
+    # 排不成公式、按原文字符显示的片段数作为说明列出。幻灯片标题与要点、导图节点由结构化
+    # 内容渲染，按同一规则单独规整（演讲备注是纯文本，不规整）；交付文件与门检查用的都是
+    # 规整后的展示稿，定稿原文、节点核验与待核定位仍按原文进行。
+    from .delivery.math_residual import settle_deck_math, settle_mindmap_math, settle_prose_math
+
+    checked_markdown, math_literals = settle_prose_math(markdown)
+    settled_structure: tuple[str, dict[str, Any]] | None = None
+    structure_literals = 0
+    if template.key == "slides" and isinstance(extras.get("deck"), dict):
+        settled_deck, structure_literals = settle_deck_math(extras["deck"])
+        settled_structure = ("deck", settled_deck)
+    elif template.key == "mindmap" and isinstance(extras.get("mindmap"), dict):
+        settled_map, structure_literals = settle_mindmap_math(extras["mindmap"])
+        settled_structure = ("mindmap", settled_map)
+    markdown_check = markdown_gate(checked_markdown)
+    if math_literals and markdown_check.status == "pass":
+        markdown_check.issues.append(
+            f"（建议）{math_literals} 处公式写法未能排成公式，交付文件中按原文字符显示"
+        )
+    if structure_literals and markdown_check.status == "pass":
+        part = "幻灯片标题或要点" if template.key == "slides" else "导图节点"
+        markdown_check.issues.append(
+            f"（建议）{structure_literals} 处{part}的公式无法按版面排成公式，"
+            "交付文件中按原文字符显示"
+        )
     gates: list[GateResult] = [
         *input_gates,
-        markdown_gate(markdown),
+        markdown_check,
         length_gate(markdown, template),
     ]
     if scratch.get("task_contract") is not None and contract is None:
         gates.append(
             GateResult("user_requirements", "fail", ["研究任务契约无法解析，不能跳过用户要求"])
         )
-    from .quote_recovery import quote_length_issues
+    from .quote_recovery import QUOTE_CITED, quote_length_findings
+    from .revision import _used_indices
 
-    quote_issues = quote_length_issues(detail.results, policy.max_evidence_quote_chars)
+    # 引文超长不是事实安全硬门：没进入交付物的超长摘录（重新核验未成功、或来源未被正文
+    # 引用）只标注，证据附录里也略去；被正文引用的仍拦截正式导出（见 quote_length_findings）。
+    quote_limit = policy.max_evidence_quote_chars
+    cited_urls = {
+        citations[index - 1] for index in _used_indices(markdown) if 0 < index <= len(citations)
+    }
+    quote_findings = quote_length_findings(detail.results, quote_limit, cited_urls)
+    quote_issues = [item["message"] for item in quote_findings]
     gates.append(
-        GateResult("evidence_quote_length", "fail" if quote_issues else "pass", quote_issues)
+        GateResult(
+            "evidence_quote_length",
+            "fail"
+            if any(item["code"] == QUOTE_CITED for item in quote_findings)
+            else "warn"
+            if quote_findings
+            else "pass",
+            quote_issues,
+            {"findings": quote_findings, "limit": quote_limit},
+        )
     )
-    from .extraction import processing_failures
+    from .gates import source_processing_gate
 
-    incomplete = processing_failures(detail.results)
-    if incomplete:
-        gates.append(GateResult("source_processing", "fail", incomplete))
+    if (processing_gate := source_processing_gate(detail.results)) is not None:
+        gates.append(processing_gate)
     research_incomplete = scratch.get("_research_incomplete")
     if isinstance(research_incomplete, list) and research_incomplete:
         gates.append(GateResult("research_progress", "warn", research_incomplete))
@@ -742,13 +775,15 @@ def build_bundle(detail: RunDetail) -> DeliveryBundle:
         corroboration=requires_corroboration(detail),
         ledger=scratch.get("analysis"),
     )
-    from .tables import cell_support_issue
+    from .tables import cell_support_issue, omitted_table_notes
 
     gates.append(
         GateResult(
             "table_evidence",
             "fail" if rendered_issues else "pass",
-            rendered_issues,
+            # 没能生成而省略的表格、放弃了个别单元格的表格只作说明，不是其余表格的问题
+            rendered_issues
+            or [f"（建议）{note}" for note in omitted_table_notes(scratch.get(TABLES_KEY))],
             {
                 "findings": [
                     {
@@ -1023,11 +1058,17 @@ def build_bundle(detail: RunDetail) -> DeliveryBundle:
     flagged = flagged_items(preview)
     if flagged:
         markdown = markdown.rstrip() + "\n\n" + flagged_appendix(flagged)
+    # 交付出口：正文、附录与待核清单里没有数学标记的公式写法，能排的排成公式，
+    # 排不了的按原文字符显示。只改展示稿，定稿原文（canonical_markdown）与核验记录不动。
+    markdown, _ = settle_prose_math(markdown)
+    # 待核页按原文要点定位（待核段落是定稿原文），定位后再换成规整后的结构交给渲染
     flagged_slides = (
         slide_targets(extras["deck"], flag_targets)
         if template.key == "slides" and isinstance(extras.get("deck"), dict)
         else {}
     )
+    if settled_structure is not None:
+        extras = {**extras, settled_structure[0]: settled_structure[1]}
 
     context = {
         "markdown": markdown,
@@ -1048,11 +1089,16 @@ def build_bundle(detail: RunDetail) -> DeliveryBundle:
         "extras": extras,
         "citations": citations,
         "references": _references(detail),
-        "evidence": evidence_records(
-            detail.results,
-            {url: i for i, url in enumerate(citations, 1)},
-            corroboration=requires_corroboration(detail),
-        ),
+        # 超长摘录不进交付物（evidence_quote_length 门里已标注）
+        "evidence": [
+            record
+            for record in evidence_records(
+                detail.results,
+                {url: i for i, url in enumerate(citations, 1)},
+                corroboration=requires_corroboration(detail),
+            )
+            if len(str(record.get("quote", "")).strip()) <= quote_limit
+        ],
         "statistics": statistics,
         "base_gates": [gate.to_dict() for gate in gates],
         "blocked": citation_failed,

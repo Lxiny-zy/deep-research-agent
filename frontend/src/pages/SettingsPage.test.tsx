@@ -117,21 +117,17 @@ describe('SettingsPage 严格双源门禁默认值', () => {
     )
   })
 
-  it('在「高级」里提供工作流构建与角色广场入口', () => {
+  it('在「高级」里只提供角色广场入口，不再指向已下线的工作流构建页', () => {
     render(
       <MemoryRouter>
         <SettingsPage />
       </MemoryRouter>,
     )
     const advanced = screen.getByRole('region', { name: '高级' })
-    expect(within(advanced).getByRole('link', { name: /工作流构建/ })).toHaveAttribute(
-      'href',
-      '/workflows',
-    )
-    expect(within(advanced).getByRole('link', { name: /角色广场/ })).toHaveAttribute(
-      'href',
-      '/agents',
-    )
+    const links = within(advanced).getAllByRole('link')
+    expect(links).toHaveLength(1)
+    expect(links[0]).toHaveAccessibleName(/角色广场/)
+    expect(links[0]).toHaveAttribute('href', '/agents')
   })
 
   it('交付质量字段可编辑并随全局配置保存，悬浮说明可被读屏读到', async () => {

@@ -14,6 +14,7 @@ from typing import Any
 
 from ..document_corpus import FullTextCorpus, corpus_from_inputs
 from ..models import ResearchResult, Source
+from ..prompting import accepts_report_analysis
 from .delivery.markdown import _parser, framing_paragraphs, parse_blocks
 from .delivery.math_markdown import citation_text, equation_prose_spans, only_math
 from .gates import _body_without_references
@@ -26,12 +27,12 @@ from .support import (
     digest,
     evidence_records,
 )
-from .support_alignment import numeric_fact
+from .support_alignment import mismatched_sentences, numeric_fact, reselectable
 
 PROSE_REVIEW_KEY = "prose_review"
 _CITE = re.compile(r"\[(\d+(?:\s*[,，]\s*\d+)*)\]")
 _TABLE_REF = re.compile(
-    r"(?<![A-Za-z])(?:Table|Tab\.?|表)\s*(\d+[a-z]?|[A-Z]\d*|[一二三四五六七八九十百]+)"
+    r"(?<![A-Za-z])(?:Tables?|Tab\.?|表)\s*(\d+[a-z]?|(?-i:[A-Z])\d*|[一二三四五六七八九十百]+)"
     r"(?![A-Za-z0-9])",
     re.I,
 )
@@ -242,20 +243,135 @@ def prose_units(
     return units, locations
 
 
-def can_revise(decisions: list[SupportDecision]) -> bool:
-    return not any(
-        d.reason.startswith(
-            (
-                "核验调用失败",
-                "完整证据超过核验模型输入容量",
-                "核验节点缺失或重复",
-                "核验未提供本节点可用的证据映射",
-                "缺少完整摘要原文",
-                "公式专门核验未完成",
-                "全文核查未完成",
-            )
+# 核验自身没有跑完（服务失败、容量不足、专门核验中断）时给出的原因开头。
+# 这类单元不是内容有问题：改写或撤回正文都无济于事，只能重新核验。
+VERIFICATION_INCOMPLETE = (
+    "核验调用失败",
+    "完整证据超过核验模型输入容量",
+    "核验节点缺失或重复",
+    "核验未提供本节点可用的证据映射",
+    "缺少完整摘要原文",
+    "公式专门核验未完成",
+    "全文核查未完成",
+)
+
+
+def verification_incomplete(reason: str) -> bool:
+    return reason.startswith(VERIFICATION_INCOMPLETE)
+
+
+def pointed_reason(reason: str, fragments: list[str]) -> str:
+    """核验者把问题定位到了个别句子时，把原句附在理由后面交给修订者。
+
+    线上被判不支持的段落里四成是「其余事实有据，只有一句无据」；修订者只拿到一段话的理由时
+    往往整段换说法，把原本有据的内容也改掉。没有定位时原样返回理由。
+    """
+    if not fragments:
+        return reason
+    quoted = "；".join(f"「{fragment}」" for fragment in fragments)
+    return f"{reason}（无依据的原句：{quoted}；段内其余内容已获支持，只改或删这些句子）"
+
+
+# 问题条目括注里的原文上限：与此前「段首 100 字」同长，返工清单不因定位到句子而变长。
+_EXCERPT_CHARS = 100
+_QUOTED = re.compile(r"[「“\"]([^」”\"]{4,})[」”\"]")
+_LATIN_TOKEN = re.compile(r"[A-Za-z][A-Za-z0-9\-]+|\d+(?:\.\d+)?")
+_CJK_RUN = re.compile(r"[一-鿿]{4,}")
+_ABSENCE_WORDS = re.compile(
+    r"未报告|未见|未给出|未提供|未涉及|缺乏|缺少|没有|尚无|不存在|\black\b|\babsent\b|not report",
+    re.I,
+)
+
+
+def _compact(text: str) -> str:
+    return "".join(_CITE.sub("", text).split())
+
+
+def _matching_segment(text: str, reason: str, decision: SupportDecision) -> str:
+    """按程序逐句复核时切出的句子，找出理由所说的那一句；找不到返回空串。
+
+    依次看：理由里引号括起的原文、公式核验未通过时带公式的句子、缺失判断未通过时带缺失
+    措辞的句子、与理由共享专名/数字/四字词最多且唯一领先的句子。都对不上时不猜。
+    """
+    from .support_alignment import _segments
+
+    segments = [segment.strip() for segment in _segments(text) if segment.strip()]
+    if len(segments) < 2:
+        return ""
+    for quote in _QUOTED.findall(reason):
+        needle = _compact(quote)
+        for segment in segments:
+            if needle and needle in _compact(segment):
+                return segment
+    if decision.formula_review and decision.formula_review.get("status") != "pass":
+        for segment in segments:
+            if "$" in segment or "\\(" in segment or "\\[" in segment:
+                return segment
+    if decision.fulltext_review or re.search(r"缺失|未见|全称否定", reason):
+        flagged = [segment for segment in segments if _ABSENCE_WORDS.search(segment)]
+        if len(flagged) == 1:
+            return flagged[0]
+    tokens = {token.casefold() for token in _LATIN_TOKEN.findall(reason) if len(token) >= 2}
+    grams = {
+        run[index : index + 4] for run in _CJK_RUN.findall(reason) for index in range(len(run) - 3)
+    }
+    scores = []
+    for segment in segments:
+        folded = segment.casefold()
+        scores.append(
+            2 * sum(token in folded for token in tokens) + sum(gram in segment for gram in grams)
         )
-        for d in decisions
+    best = max(scores)
+    if best >= 2 and scores.count(best) == 1:
+        return segments[scores.index(best)]
+    return ""
+
+
+def problem_excerpt(unit: SupportUnit, decision: SupportDecision) -> str:
+    """问题条目括注里给修订者的原文：出问题的那一句；定位不到时退回段首截断。
+
+    此前一律截段落前 100 字，长段落里出问题的句子常不在其中，整篇重写的写作者只好整段换说法。
+    句子来源依次是核验者逐字指出的原句、程序比对对不上的句子、按理由定位的句子。
+    括号换成尖括号：条目末尾的括注须不含括号，返工清单与待核标注才能把它与原因分开。
+    """
+    sentence = ""
+    if decision.unsupported_text:
+        sentence = decision.unsupported_text[0]
+    elif rows := mismatched_sentences(decision.alignment_review or {}):
+        sentence = str(rows[0].get("excerpt") or "")
+    if not sentence:
+        sentence = _matching_segment(unit.text, decision.reason, decision) or unit.text
+    flat = " ".join(sentence.split())
+    flat = flat.translate(str.maketrans("（）()", "〈〉〈〉"))
+    return flat if len(flat) <= _EXCERPT_CHARS else flat[: _EXCERPT_CHARS - 1] + "…"
+
+
+def issue_line(position: int, unit: SupportUnit, decision: SupportDecision) -> str:
+    """逐段核验问题条目：「第 N 行：理由（出问题的原文）」。
+
+    ``issues`` 与 ``unverified_issues`` 共用本函数，两者逐字相同，修订循环才能把没跑完的
+    条目从写作者的清单里剔除。
+    """
+    reason = pointed_reason(decision.reason, decision.unsupported_text)
+    return f"第 {position} 行：{reason}（{problem_excerpt(unit, decision)}）"
+
+
+def can_revise(decisions: list[SupportDecision]) -> bool:
+    return not any(verification_incomplete(d.reason) for d in decisions)
+
+
+def revisable(decisions: list[SupportDecision]) -> bool:
+    """个别段落的核验没跑完时，其余有结论的段落照常修订。
+
+    线上以「核验未完成」结束修订的任务里，有 10 个真正没有核验结论的只有 1–15 个段落
+    （每份 31–101 个），其余有明确结论的问题段落因此一轮都没有再改，最近一份综述是 101 段里
+    1 段没跑完。只有全部问题都是核验没跑完、或过半段落都没有结论（核验服务整体不可用）时，
+    改写才无济于事；没跑完的段落不交给写作者（``unverified_issues``），只重新核验。
+    """
+    problems = [d for d in decisions if d.verdict not in {"supported", "non_factual"}]
+    incomplete = sum(verification_incomplete(d.reason) for d in problems)
+    return not incomplete or (
+        incomplete < len(problems) and incomplete * 2 <= len(decisions)
     )
 
 
@@ -306,6 +422,9 @@ class ProseReviewer:
             check_fulltext=statistics is None,
             check_formulas=statistics is None,
             open_evidence=open_evidence(self.contract),
+            # 任务创建时冻结的策略里有这一项才启用：旧任务续写时口径不中途改变。
+            # 写作者与局部修订者按同一个判定取分析句的写法（prompting.accepts_report_analysis）。
+            accept_analysis=statistics is None and accepts_report_analysis(self.contract),
         )
         self.records: dict[str, dict[str, Any]] = {}
         self.peer = None
@@ -396,11 +515,9 @@ class ProseReviewer:
                         self.reviewer.formula_records[unit.id] = decision.formula_review
                 continue
             prior_alignment = decision.alignment_review or {}
-            if (
-                decision.verdict == "unsupported"
-                and prior_alignment.get("status") == "fail"
-                and prior_alignment.get("code") == "selected_excerpt_missing_anchor"
-            ):
+            # 摘录缺专名与缺数值都按同一办法处理：专名比对规则放宽后（实体写法、缩写全称、
+            # 方法名里的数字），旧记录里因此被拒的段落重新判定，不带着旧结论继续修订。
+            if decision.verdict == "unsupported" and reselectable(prior_alignment):
                 previous_ids = prior_alignment.get("selected_evidence_ids")
                 if (
                     isinstance(previous_ids, list)
@@ -532,6 +649,21 @@ class ProseReviewer:
             translation_citations=self.translation_citations,
         )
 
+    def forget(self, markdown: str) -> None:
+        """丢弃这份正文的整篇核验备忘，下次 ``review`` 只重判没有结论的单元。
+
+        逐单元的确定结论仍留在 ``SupportReviewer.cache`` 里（存疑的从不入缓存），
+        所以核验服务偶发失败后重试一次，不会把已判定的段落重新抽签。
+        """
+        self.records.pop(
+            self.signature(body_text(markdown, strip_references=not self.implicit)), None
+        )
+        if self.coverage is not None:
+            # 要求覆盖核验的失败记录同样只是「没跑完」，不是结论。
+            for signature, record in list(self.coverage.records.items()):
+                if record.get("error"):
+                    del self.coverage.records[signature]
+
     def cached_review(self, markdown: str) -> dict[str, Any] | None:
         key = self.signature(body_text(markdown, strip_references=not self.implicit))
         cached = self.records.get(key)
@@ -647,13 +779,24 @@ class ProseReviewer:
             "units": locations,
             "decisions": [d.model_dump(mode="json") for d in decisions],
             "issues": [
-                f"第 {positions[d.unit_id]} 行：{d.reason}（{by_id[d.unit_id].text[:100]}）"
-                for d in problems
+                issue_line(positions[d.unit_id], by_id[d.unit_id], d) for d in problems
             ],
-            "can_revise": can_revise(decisions),
+            "can_revise": revisable(decisions),
             "require_corroboration": self.corroboration,
             "uncited_sections": list(self.uncited_sections),
             "protocol_repairs": list(self.reviewer.protocol_repairs),
+            # 核验自身没跑完的段落：不是内容问题，不进入写作者的修订清单
+            **(
+                {
+                    "unverified_issues": [
+                        issue_line(positions[d.unit_id], by_id[d.unit_id], d)
+                        for d in problems
+                        if verification_incomplete(d.reason)
+                    ]
+                }
+                if any(verification_incomplete(d.reason) for d in problems)
+                else {}
+            ),
             **({"deferred_units": list(deferred)} if deferred else {}),
         }
         if not units:
@@ -770,7 +913,13 @@ class ProseReviewer:
                 e["id"] for e in self.evidence if e["citation"] in expected[d.unit_id].citations
             }
             if d.verdict not in {"supported", "non_factual"}:
-                problems.append(finding("unsupported", line + d.reason, d.unit_id))
+                problems.append(
+                    finding(
+                        "unsupported",
+                        line + pointed_reason(d.reason, d.unsupported_text),
+                        d.unit_id,
+                    )
+                )
             elif d.verdict == "non_factual" and expected[d.unit_id].kind == "translation":
                 problems.append(
                     finding(

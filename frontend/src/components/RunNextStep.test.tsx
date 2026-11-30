@@ -1,7 +1,13 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
-import { expect, it, vi } from 'vitest'
+import { beforeAll, expect, it, vi } from 'vitest'
 import type { DeliverableRegistry, WorkflowState } from '../types'
 import RunNextStep from './RunNextStep'
+import { preloadKatex } from '../lib/katexLoader'
+
+// 公式渲染器按需加载；先就绪，断言与线上预取后的同步渲染一致
+beforeAll(async () => {
+  await preloadKatex()
+})
 
 const version = 'a'.repeat(64)
 

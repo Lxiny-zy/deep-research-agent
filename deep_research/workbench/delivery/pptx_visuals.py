@@ -34,14 +34,46 @@ class LiteralCategoryChartData(CategoryChartData):
         return output.getvalue()
 
 
-def draw_visual(slide: Any, data: dict[str, Any], images: dict[str, bytes], *, top: int) -> None:
-    from .pptx import _INK, _MUTED, _SOFT, _estimated_lines, _text
+_CAPTION_LINES = 5
+SCOPE_IN_NOTES = "口径说明较长，见本页备注。"
 
+
+def _caption(data: dict[str, Any]) -> str:
     caption = "\n".join(filter(None, [data.get("caption", ""), *data.get("scope_notes", [])]))
     if data["kind"] == "image":
         caption += "\n图片可移动/缩放，底层内容不可编辑。"
-    caption_lines = _estimated_lines(caption, width=160, reference=True) if caption else 0
-    if caption_lines > 5:
+    return caption
+
+
+def _caption_lines(data: dict[str, Any]) -> int:
+    from .pptx import _estimated_lines
+
+    caption = _caption(data)
+    return _estimated_lines(caption, width=160, reference=True) if caption else 0
+
+
+def fit_caption(data: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+    """口径说明在页面上排不下时，移到该页备注，页面上留一句指引。
+
+    返回（页面上使用的图表数据，移入备注的口径说明）。说明一条不删、一字不改；此前这种情况
+    整份演示文稿生成失败，线上有幻灯片任务正文已核验完却没有 PPTX。图题本身就排不下时
+    不处理，仍由 ``draw_visual`` 报错。
+    """
+    notes = [str(item) for item in data.get("scope_notes") or []]
+    if not notes or _caption_lines(data) <= _CAPTION_LINES:
+        return data, []
+    shown = {**data, "scope_notes": [SCOPE_IN_NOTES]}
+    if _caption_lines(shown) > _CAPTION_LINES:
+        return data, []
+    return shown, notes
+
+
+def draw_visual(slide: Any, data: dict[str, Any], images: dict[str, bytes], *, top: int) -> None:
+    from .pptx import _INK, _MUTED, _SOFT, _estimated_lines, _text
+
+    caption = _caption(data)
+    caption_lines = _caption_lines(data)
+    if caption_lines > _CAPTION_LINES:
         raise ValueError("图表口径说明超过可读页高，请拆分内容，不能截去必要条件")
     caption_height = max(300000, int(Pt(caption_lines * 14)))
     bottom = 6100000 - caption_height

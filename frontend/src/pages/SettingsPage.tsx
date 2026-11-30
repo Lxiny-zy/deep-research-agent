@@ -1,3 +1,4 @@
+import '../styles/views/studio.css'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import Skeleton from '../components/Skeleton'
@@ -711,27 +712,15 @@ export default function SettingsPage() {
             <div className="settings-card-head">
               <div>
                 <span className="atelier-kicker" aria-hidden="true">
-                  § 05 · 编排工作流与专家角色
+                  § 05 · 专家角色
                 </span>
                 <h2 id="settings-advanced-title">高级</h2>
                 <p className="hint">
-                  自定义研究流程与智能体角色。日常任务直接在工作台选择任务类型即可，不需要改这里。
+                  自定义智能体角色。日常任务直接在工作台选择任务类型即可，不需要改这里。
                 </p>
               </div>
             </div>
             <ul className="settings-advanced-links">
-              <li>
-                <Link to="/workflows">
-                  <span className="settings-advanced-icon" aria-hidden="true">
-                    <AppIcon name="workflow" size={18} />
-                  </span>
-                  <span className="settings-advanced-text">
-                    <strong>研究策略（工作流构建）</strong>
-                    <small>管理策略与高级编排</small>
-                  </span>
-                  <AppIcon name="chevron-right" size={16} aria-hidden="true" />
-                </Link>
-              </li>
               <li>
                 <Link to="/agents">
                   <span className="settings-advanced-icon" aria-hidden="true">

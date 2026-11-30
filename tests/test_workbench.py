@@ -1888,7 +1888,13 @@ def test_revision_feedback_points_at_paragraph_text_not_line_numbers() -> None:
         "第 22 行：公式未能与所引原文对上：公式写法不同；按所引原文的写法给出公式"
         "（CASSI 使用编码孔径与色散器对不同波长处的 HSI 信号进行调制）"
     )
-    prompt = revision_prompt("上一版", Assessment(hard=[issue, "缺少章节：结论"]))
+    previous = (
+        "## 方法\n\n首段 [1]。\n\nCASSI 使用编码孔径与色散器对不同波长处的 HSI 信号进行调制 [1]。\n"
+    )
+    prompt = revision_prompt(previous, Assessment(hard=[issue, "缺少章节：结论"]))
     assert "第 22 行" not in prompt
-    assert "以「CASSI 使用编码孔径与色散器对不同波长处的 HSI 信号进行调制」开头的段落：" in prompt
+    assert "- 位置：「方法」一节第 2 段" in prompt
+    assert "原文：「CASSI 使用编码孔径与色散器对不同波长处的 HSI 信号进行调制」" in prompt
+    assert "问题：公式未能与所引原文对上：公式写法不同" in prompt
+    assert "改法：按所引原文的写法给出公式" in prompt
     assert "- 缺少章节：结论" in prompt  # 没有段落摘录的问题原样保留

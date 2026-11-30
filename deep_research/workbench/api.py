@@ -16,14 +16,16 @@ from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from ..artifacts import ArtifactError
 from ..blocking import run_blocking
+from ..http.user_text import clean_question, clean_user_text
 from ..upload_limits import DOCUMENT_LIMIT_LABEL, DOCUMENT_MAX_BASE64_CHARS, DOCUMENT_MAX_BYTES
 from .contract import build_contract, pasted_paper_text
 from .delivery_store import DeliveryConflict, current_version, load_version, version_registry
 from .publish import DeliveryBundle, delivery_fingerprint, resolve_template
+from .reader_translation import ReaderPageTranslation, ReaderTranslationRequest
 from .render_operations import RenderOperationRequest
 from .templates import get_template, public_templates
 
@@ -39,6 +41,12 @@ class ContractPreviewRequest(BaseModel):
     template: str = Field(min_length=1, max_length=40)
     query: str = Field(min_length=1, max_length=200_000)
     strategy: Literal["none", "quick", "deep"] | None = None
+
+    @field_validator("query")
+    @classmethod
+    def _clean_query(cls, value: str) -> str:
+        # 粘贴的论文全文常带 NUL、垂直制表符等控制字符：写库报 500、导出 DOCX/PPTX 报非法 XML
+        return clean_question(value)
 
 
 class ContentRevisionRequest(BaseModel):
@@ -741,6 +749,47 @@ async def get_reader_passages(run_id: str, document_id: str, request: Request) -
         raise HTTPException(404, {"code": "passages_unavailable", "message": str(exc)}) from exc
 
 
+@router.post("/runs/{run_id}/reader/{document_id}/translation")
+async def translate_reader_page(
+    run_id: str, document_id: str, body: ReaderTranslationRequest, request: Request,
+) -> ReaderPageTranslation:
+    """按需翻译当前原版的一页。沿用 run 属主与研究权限，不接受上传的任意文本。"""
+    from ..http.auth import principal_for
+    from .qa_admission import QaLimits
+    from .reader import ReaderError, load_pdf
+    from .reader_translation import TranslationPages, translate_blocks
+    from .translation_page import TranslationError, check_source, page_blocks
+
+    state = request.app.state
+    detail = await state.repo.get_run(run_id)
+    if detail is None:
+        raise HTTPException(404, "run not found")
+    settings = state.settings
+    catalog = getattr(state, "catalog", None)
+    try:
+        data = await load_pdf(detail, document_id, settings)
+        # Validate even a cache hit against the bytes currently served for this document.
+        await run_blocking(check_source, data, body.source_sha256)
+
+        async def translate() -> ReaderPageTranslation:
+            await state.admit_reader_translation(request)
+            blocks = await run_blocking(page_blocks, data, body.page)
+            return await translate_blocks(blocks, body, settings, catalog)
+
+        pages = getattr(state, "reader_translation_pages", None)
+        if not isinstance(pages, TranslationPages):
+            pages = state.reader_translation_pages = TranslationPages()
+        key = (principal_for(request).id, run_id, document_id, body.source_sha256, body.page)
+        limits = QaLimits.from_settings(settings)
+        return await pages.get(
+            key, translate, active=limits.active, per_owner=limits.active_per_owner,
+        )
+    except ReaderError as exc:
+        raise HTTPException(404, {"code": "pdf_unavailable", "message": str(exc)}) from exc
+    except TranslationError as exc:
+        raise HTTPException(exc.status, {"code": exc.code, "message": str(exc)}) from exc
+
+
 @router.get("/runs/{run_id}/narrative")
 async def get_narrative(run_id: str, request: Request) -> dict[str, Any]:
     """人话进度叙述：按阶段聚合的一句话进展，事件的纯函数（不调用模型）。"""
@@ -757,6 +806,7 @@ async def get_narrative(run_id: str, request: Request) -> dict[str, Any]:
 @router.get("/runs/{run_id}/template")
 async def get_run_template(run_id: str, request: Request) -> dict[str, Any]:
     """本次运行使用的任务模板与任务契约（详情页展示「系统理解了什么」）。"""
+    from ..domain_profile import stored_domain_profile
     from .contract import contract_from_scratch
     from .writers import WORKBENCH_SCRATCH_KEY
 
@@ -787,6 +837,7 @@ async def get_run_template(run_id: str, request: Request) -> dict[str, Any]:
         "intake": intake if isinstance(intake, dict) else None,
         "revision_source": scratch.get("content_revision") if isinstance(scratch, dict) else None,
         "derived_source": scratch.get("derived_from") if isinstance(scratch, dict) else None,
+        "domain_profile": stored_domain_profile(scratch),
         "continuation_source": (
             scratch.get("research_continuation") if isinstance(scratch, dict) else None
         ),
@@ -802,6 +853,14 @@ class AttachmentUpload(BaseModel):
     filename: str = Field(min_length=1, max_length=300)
     mime_type: str = Field(default="", max_length=120)
     data_base64: str = Field(min_length=1, max_length=DOCUMENT_MAX_BASE64_CHARS)
+
+    @field_validator("filename")
+    @classmethod
+    def _clean_filename(cls, value: str) -> str:
+        cleaned = clean_user_text(value)
+        if not cleaned:
+            raise ValueError("文件名不能为空")
+        return cleaned
 
 
 @router.post("/attachments", status_code=201)
@@ -889,6 +948,14 @@ class DatasetUpload(BaseModel):
 
     filename: str = Field(min_length=1, max_length=300)
     data_base64: str = Field(min_length=1, max_length=22_500_000)
+
+    @field_validator("filename")
+    @classmethod
+    def _clean_filename(cls, value: str) -> str:
+        cleaned = clean_user_text(value)
+        if not cleaned:
+            raise ValueError("文件名不能为空")
+        return cleaned
 
 
 @router.post("/datasets")

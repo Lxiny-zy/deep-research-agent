@@ -19,7 +19,6 @@ export const PAGE_VOICE: Record<PageKey, PageVoice> = {
   reader: { verse: '披文相质，逐句对勘。' },
   history: { verse: '前案可稽，新知可续。' },
   library: { verse: '蓄积一手文献，自成私域证库。' },
-  workflows: { verse: '博学之，审问之，慎思之，明辨之，笃行之。', source: '《中庸》' },
   agents: { verse: '专司其职，交叉核验。' },
   tools: { verse: '先立规矩，而后求真。' },
 }

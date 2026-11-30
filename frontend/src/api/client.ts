@@ -35,9 +35,6 @@ import type {
   PromptPreview,
   TagCount,
   TestResult,
-  WorkflowDef,
-  WorkflowDefInput,
-  WorkflowInfo,
   TaskTemplate,
   TaskContract,
   DeliverableRegistry,
@@ -49,6 +46,7 @@ import type {
   QaMessage,
   QaActivity,
   QaSourceOption,
+  ReaderQuestionContext,
   RunNarrative,
   ReaderPassages,
   RunReader,
@@ -76,6 +74,7 @@ import {
   readerPdfCacheGeneration,
 } from '../lib/readerPdfCache'
 import { QaStreamInterruptedError, RequestTimeoutError } from './transport'
+import type { components } from './schema'
 
 export class ApiError extends Error {
   qaTerminal = false
@@ -118,6 +117,20 @@ function formatDetail(detail: unknown, fallback: string): string {
     if (combined) return combined
   }
   return fallback
+}
+
+/**
+ * 错误响应体 → 给用户看的一句话。
+ * 422 校验失败时后端在顶层给出整理好的中文 message，优先用它，
+ * 免得把「query: …」这类内部字段名露给用户；其余情况按 detail 格式化。
+ */
+export function formatErrorBody(body: unknown, fallback: string): string {
+  if (!body || typeof body !== 'object') return fallback
+  const { code, message, detail } = body as { code?: unknown; message?: unknown; detail?: unknown }
+  const topMessage = typeof message === 'string' ? message.trim() : ''
+  if (code === 'validation_error' && topMessage) return topMessage
+  if (detail != null) return formatDetail(detail, fallback)
+  return topMessage || fallback
 }
 
 const API_KEY_STORAGE = 'dr_api_key'
@@ -232,8 +245,7 @@ async function request<T>(url: string, init?: RequestInit, timeoutMs = 30_000): 
         let payload: Record<string, unknown> = {}
         try {
           const body = (await res.json()) as Record<string, unknown>
-          if (body.detail != null) detail = formatDetail(body.detail, detail)
-          else if (typeof body.message === 'string') detail = body.message
+          detail = formatErrorBody(body, detail)
           payload = body.detail && typeof body.detail === 'object' && !Array.isArray(body.detail)
             ? { ...body, ...body.detail as Record<string, unknown> } : body
         } catch {
@@ -340,9 +352,6 @@ export function assessIntent(body: AssessRequest, signal?: AbortSignal): Promise
   })
 }
 
-export function listWorkflows(): Promise<WorkflowInfo[]> {
-  return request<WorkflowInfo[]>('/api/workflows')
-}
 
 export function listProjects(signal?: AbortSignal): Promise<ResearchProject[]> {
   return request<ResearchProject[]>('/api/projects', { signal })
@@ -358,6 +367,22 @@ export function createProject(body: {
   })
 }
 
+export function updateProject(
+  projectId: string,
+  body: { name: string; description?: string },
+): Promise<ResearchProject> {
+  return request<ResearchProject>(`/api/projects/${encodeURIComponent(projectId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(body),
+  })
+}
+
+export function deleteProject(projectId: string): Promise<void> {
+  return requestVoid(`/api/projects/${encodeURIComponent(projectId)}`, {
+    method: 'DELETE',
+  })
+}
+
 export function listCorpora(projectId: string, signal?: AbortSignal): Promise<Corpus[]> {
   return request<Corpus[]>(`/api/projects/${encodeURIComponent(projectId)}/corpora`, { signal })
 }
@@ -370,6 +395,27 @@ export function createCorpus(
     method: 'POST',
     body: JSON.stringify(body),
   })
+}
+
+export function updateCorpus(
+  projectId: string,
+  corpusId: string,
+  body: { name: string; description?: string },
+): Promise<Corpus> {
+  return request<Corpus>(
+    `/api/projects/${encodeURIComponent(projectId)}/corpora/${encodeURIComponent(corpusId)}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    },
+  )
+}
+
+export function deleteCorpus(projectId: string, corpusId: string): Promise<void> {
+  return requestVoid(
+    `/api/projects/${encodeURIComponent(projectId)}/corpora/${encodeURIComponent(corpusId)}`,
+    { method: 'DELETE' },
+  )
 }
 
 export function listLibrarySources(
@@ -424,31 +470,9 @@ export function deleteLibrarySource(projectId: string, sourceId: string): Promis
   )
 }
 
-// ── 自定义工作流（构建器）──────────────────────────────────────────────
+// ── 角色目录（角色广场的内置角色陈列）────────────────────────────────
 export function listRoles(): Promise<RoleInfo[]> {
   return request<RoleInfo[]>('/api/roles')
-}
-
-export function listCustomWorkflows(): Promise<WorkflowDef[]> {
-  return request<WorkflowDef[]>('/api/workflows/custom')
-}
-
-export function createCustomWorkflow(body: WorkflowDefInput): Promise<WorkflowDef> {
-  return request<WorkflowDef>('/api/workflows/custom', {
-    method: 'POST',
-    body: JSON.stringify(body),
-  })
-}
-
-export function updateCustomWorkflow(id: string, body: WorkflowDefInput): Promise<WorkflowDef> {
-  return request<WorkflowDef>(`/api/workflows/custom/${encodeURIComponent(id)}`, {
-    method: 'PUT',
-    body: JSON.stringify(body),
-  })
-}
-
-export function deleteCustomWorkflow(id: string): Promise<void> {
-  return requestVoid(`/api/workflows/custom/${encodeURIComponent(id)}`, { method: 'DELETE' })
 }
 
 export function listRuns(
@@ -605,8 +629,8 @@ export async function downloadRunDocument(
         if (res.status === 401) signalUnauthorized(key)
         let detail = res.statusText
         try {
-          const body = (await res.json()) as { detail?: unknown }
-          if (body.detail != null) detail = formatDetail(body.detail, res.statusText)
+          const body = (await res.json()) as unknown
+          detail = formatErrorBody(body, res.statusText)
         } catch {
           // Error responses are allowed to be non-JSON; retain statusText.
         }
@@ -1062,22 +1086,6 @@ export function reviseRunContent(
   )
 }
 
-export function retryDeliverable(
-  id: string,
-  version: string,
-  format: string,
-  requestId: string,
-): Promise<DeliverableRegistry> {
-  return request<DeliverableRegistry>(
-    `/api/runs/${encodeURIComponent(id)}/deliverables/retry`,
-    {
-      method: 'POST',
-      body: JSON.stringify({ version, format, request_id: requestId }),
-    },
-    300_000,
-  )
-}
-
 export function getRunTemplate(id: string, signal?: AbortSignal): Promise<RunTemplateInfo> {
   return request<RunTemplateInfo>(`/api/runs/${encodeURIComponent(id)}/template`, { signal })
 }
@@ -1105,8 +1113,8 @@ export async function fetchDeliverable(
         if (res.status === 401) signalUnauthorized(key)
         let detail = res.statusText
         try {
-          const body = (await res.json()) as { detail?: unknown }
-          if (body.detail != null) detail = formatDetail(body.detail, res.statusText)
+          const body = (await res.json()) as unknown
+          detail = formatErrorBody(body, res.statusText)
         } catch {
           // Error responses are allowed to be non-JSON.
         }
@@ -1183,6 +1191,7 @@ export function askQuestion(
     requestId?: string
     revisionMessageId?: string
     resumeMessageId?: string
+    readerContext?: ReaderQuestionContext
   },
   onDelta?: (delta: string) => void,
   onActivity?: (activity: QaActivity) => void,
@@ -1196,6 +1205,7 @@ export function askQuestion(
         ...(scope.requestId ? { request_id: scope.requestId } : {}),
         ...(scope.revisionMessageId ? { revision_message_id: scope.revisionMessageId } : {}),
         ...(scope.resumeMessageId ? { resume_message_id: scope.resumeMessageId } : {}),
+        ...(scope.readerContext ? { reader_context: scope.readerContext } : {}),
       }
     : { query }
   return askQuestionStream(id, body, signal, onDelta, onActivity)
@@ -1210,6 +1220,7 @@ async function askQuestionStream(
     request_id?: string
     revision_message_id?: string
     resume_message_id?: string
+    reader_context?: ReaderQuestionContext
   },
   signal?: AbortSignal,
   onDelta?: (delta: string) => void,
@@ -1266,8 +1277,8 @@ async function askQuestionStream(
       if (response.status === 401) signalUnauthorized(key)
       let detail = response.statusText || `请求失败（HTTP ${response.status}）`
       try {
-        const payload = (await response.json()) as { detail?: unknown }
-        if (payload.detail != null) detail = formatDetail(payload.detail, detail)
+        const payload = (await response.json()) as unknown
+        detail = formatErrorBody(payload, detail)
       } catch {
         // Keep status text when the error body is not JSON.
       }
@@ -1323,7 +1334,7 @@ async function askQuestionStream(
             const payload = JSON.parse(data) as { status?: number; detail?: unknown }
             const failure = new ApiError(
               payload.status ?? 502,
-              formatDetail(payload.detail, '问答失败'),
+              formatErrorBody(payload, '问答失败'),
             )
             failure.qaTerminal = true
             throw failure
@@ -1349,6 +1360,20 @@ async function askQuestionStream(
 
 export function getReader(runId: string, signal?: AbortSignal): Promise<RunReader> {
   return request<RunReader>(`/api/runs/${encodeURIComponent(runId)}/reader`, { signal })
+}
+
+/** Explicit, single-page model call; never send QA history or PDF contents from the browser. */
+export function translateReaderPage(
+  runId: string,
+  documentId: string,
+  page: components['schemas']['ReaderTranslationRequest'],
+  signal: AbortSignal,
+): Promise<components['schemas']['ReaderPageTranslation']> {
+  return request(
+    `/api/runs/${encodeURIComponent(runId)}/reader/${encodeURIComponent(documentId)}/translation`,
+    { method: 'POST', body: JSON.stringify(page), signal },
+    180_000,
+  )
 }
 
 /** 没有原版 PDF 的文档：取回任务里冻结的正文片段（只读，不联网）。 */

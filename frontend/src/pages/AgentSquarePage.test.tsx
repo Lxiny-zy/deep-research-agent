@@ -187,7 +187,7 @@ describe('AgentSquarePage edit sessions', () => {
   it('does not leak an agent save failure into the next editor session', () => {
     renderPage()
 
-    fireEvent.click(screen.getByRole('button', { name: /新建角色/ }))
+    fireEvent.click(screen.getByRole('button', { name: '配置研究员' }))
     fireEvent.click(screen.getByTestId('agent-save'))
     expect(screen.getByTestId('agent-pending')).toHaveTextContent('true')
 
@@ -200,7 +200,7 @@ describe('AgentSquarePage edit sessions', () => {
     expect(screen.getByTestId('agent-pending')).toHaveTextContent('false')
 
     fireEvent.click(screen.getByTestId('agent-close'))
-    fireEvent.click(screen.getByRole('button', { name: /新建角色/ }))
+    fireEvent.click(screen.getByRole('button', { name: '配置研究员' }))
     expect(screen.queryByTestId('agent-error')).not.toBeInTheDocument()
     expect(screen.getByTestId('agent-pending')).toHaveTextContent('false')
   })
@@ -214,15 +214,15 @@ describe('AgentSquarePage edit sessions', () => {
     const oldCallbacks = mocks.agentUpdate.mock.calls[0][1]
 
     fireEvent.click(screen.getByTestId('agent-close'))
-    fireEvent.click(screen.getByRole('button', { name: /新建角色/ }))
-    expect(screen.getByTestId('agent-editor')).toHaveAttribute('data-agent', 'new')
+    fireEvent.click(screen.getByRole('button', { name: '配置研究员' }))
+    expect(screen.getByTestId('agent-editor')).toHaveAttribute('data-agent', 'researcher')
 
     act(() => {
       oldCallbacks.onError(new Error('stale failure'))
       oldCallbacks.onSettled()
     })
     expect(screen.queryByTestId('agent-error')).not.toBeInTheDocument()
-    expect(screen.getByTestId('agent-editor')).toHaveAttribute('data-agent', 'new')
+    expect(screen.getByTestId('agent-editor')).toHaveAttribute('data-agent', 'researcher')
   })
 
   it('does not leak a model save failure into the next editor session', () => {
@@ -249,7 +249,7 @@ describe('AgentSquarePage edit sessions', () => {
   it('closes the editor only after a successful save', () => {
     renderPage()
 
-    fireEvent.click(screen.getByRole('button', { name: /新建角色/ }))
+    fireEvent.click(screen.getByRole('button', { name: '配置研究员' }))
     fireEvent.click(screen.getByTestId('agent-save'))
     const callbacks = mocks.agentCreate.mock.calls[0][1]
     act(() => {

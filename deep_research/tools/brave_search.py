@@ -10,14 +10,24 @@
 
 from __future__ import annotations
 
+import html
+import re
+
 import httpx
 
 from ..models import Source
 from ..provider_limits import provider_request
-from .base import SearchTool
+from .base import SearchTool, bounded_query
 
 _ENDPOINT = "https://api.search.brave.com/res/v1/web/search"
 _MAX_RESULTS = 20
+# Brave 用 <strong> 标出命中词，标题与摘要里还有 &#x27; 这类实体。原样进入证据后，
+# 模型逐字摘录的句子与带标签的摘要对不上，逐字核验失败、证据被丢弃。
+_HIGHLIGHT = re.compile(r"</?(?:strong|b|em)>", re.I)
+
+
+def _plain(value: object) -> str:
+    return html.unescape(_HIGHLIGHT.sub("", str(value or "")))
 
 
 class BraveSearch(SearchTool):
@@ -38,7 +48,8 @@ class BraveSearch(SearchTool):
         return "BraveSearch"
 
     async def search(self, query: str, *, max_results: int = 5) -> list[Source]:
-        if max_results <= 0:
+        query = bounded_query(query)
+        if max_results <= 0 or not query:
             return []
         requested = min(max_results, _MAX_RESULTS)
         async with provider_request(_ENDPOINT, self._api_key):
@@ -63,9 +74,9 @@ class BraveSearch(SearchTool):
             # 这里保持与 Tavily 实现相同的截断口径。
             sources.append(
                 Source(
-                    title=(item.get("title") or "")[:200],
+                    title=_plain(item.get("title"))[:200],
                     url=url,
-                    content=(item.get("description") or "")[:2000],
+                    content=_plain(item.get("description"))[:2000],
                 )
             )
             if len(sources) >= requested:

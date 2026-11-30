@@ -1,8 +1,14 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import QaPage from './QaPage'
+import { preloadQaAnswerBody } from '../components/qaAnswerBodyLoader'
+
+// 懒加载的面板 / 正文渲染器先就绪，断言与生产环境预取后的同步渲染一致
+beforeAll(async () => {
+  await preloadQaAnswerBody()
+})
 import { RequestTimeoutError } from '../api/transport'
 import type { QaConversation } from '../types'
 

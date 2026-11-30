@@ -79,13 +79,14 @@ const registry = {
   failures: [{ format: 'pdf', title: 'PDF', issues: ['渲染失败'], retryable: true }],
 }
 
-/** 个别用例替换默认应答。 */
-const overrides: { detail?: unknown; registry?: unknown } = {}
+/** 个别用例替换默认应答；template 未给出时模板接口照旧返回 404。 */
+const overrides: { detail?: unknown; registry?: unknown; template?: unknown } = {}
 
 const test = base.extend<{ posts: { path: string; body: unknown }[] }>({
   posts: async ({ page }, provide) => {
     overrides.detail = undefined
     overrides.registry = undefined
+    overrides.template = undefined
     const posts: { path: string; body: unknown }[] = []
     const errors: string[] = []
     page.on('pageerror', (error) => errors.push(error.message))
@@ -122,6 +123,8 @@ const test = base.extend<{ posts: { path: string; body: unknown }[] }>({
       if (path === '/api/runs/review-run') return reply(overrides.detail ?? detail)
       if (path === '/api/runs/review-run/deliverables')
         return reply(overrides.registry ?? registry)
+      if (path === '/api/runs/review-run/template' && overrides.template)
+        return reply(overrides.template)
       if (path === '/api/runs' || path === '/api/tags') return reply([])
       return reply({ detail: 'not handled' }, 404)
     })
@@ -243,6 +246,78 @@ test('a file-only failure sends the reader to the deliverables', async ({ page, 
   await open(page, 390, 844, 'light')
   await page.getByRole('button', { name: '去重新生成文件' }).click()
   await expect(page.getByRole('button', { name: '重新生成 PDF' })).toBeInViewport()
+})
+
+// 幻灯片与思维导图没有首页入口：只能从已完成任务的结果继续生成，是否可用由服务端的 offer 决定。
+const finished = { ...detail, status: 'done', completion: { status: 'done', issues: [], flagged: [] } }
+const delivered = { ...registry, status: 'pass', failures: [] }
+
+test('a finished paper reading leads from the header to the server-offered slides and mind map', async ({
+  page,
+  posts,
+}) => {
+  overrides.detail = finished
+  overrides.template = {
+    template: {
+      key: 'paperRead',
+      entry: 'primary',
+      title: '论文精读',
+      tagline: '',
+      description: '',
+      icon: 'book',
+      workflow: 'paper_read',
+      input_kind: 'paper',
+      input_label: '待精读论文',
+      input_placeholder: '',
+      sections: [],
+      deliverables: ['md'],
+      examples: [],
+      accepts_attachments: true,
+      tier_default: 'standard',
+      min_citations: 1,
+      tags: [],
+    },
+    contract: null,
+    extras: {},
+    analysis: null,
+    intake: null,
+    domain_profile: null,
+  }
+  overrides.registry = {
+    ...delivered,
+    template: 'paperRead',
+    derivation: { ...offer, targets: ['slides', 'mindmap'] },
+  }
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/runs/review-run')
+  const entry = page.getByRole('group', { name: '用本结果继续' })
+  await expect(entry).toBeAttached()
+  await expect(entry).not.toBeInViewport()
+  await page.getByRole('button', { name: '用本结果继续' }).click()
+  await expect(entry.getByRole('button', { name: '生成幻灯片' })).toBeInViewport()
+  await expect(entry.getByRole('button', { name: '生成幻灯片' })).toBeFocused()
+  await assertNoPageOverflow(page)
+  await entry.getByRole('button', { name: '生成思维导图' }).click()
+  await page.waitForURL('**/runs/next-run')
+  const sent = posts.find((post) => post.path.endsWith('/revise'))
+  expect(sent?.body).toMatchObject({ source_version: version, mode: 'mindmap' })
+})
+
+test('a result that cannot be continued gives the server reason and no entry', async ({ page, posts }) => {
+  const reason = '同行评审的结果不能直接生成幻灯片或思维导图。'
+  overrides.detail = finished
+  overrides.registry = {
+    ...delivered,
+    template: 'peerReview',
+    derivation: { ...offer, available: false, reason, targets: [] },
+  }
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/runs/review-run')
+  await expect(page.getByText(`用本结果继续暂不可用：${reason}`)).toBeAttached()
+  await expect(page.getByRole('button', { name: '用本结果继续' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /^生成(幻灯片|思维导图)$/ })).toHaveCount(0)
+  await assertNoPageOverflow(page)
+  expect(posts).toHaveLength(0)
 })
 
 test('formula issues retain math delimiters and collapse the same line with a locator', async ({ page, posts }) => {

@@ -346,6 +346,69 @@ def test_delivery_blocks_legacy_long_quotes_before_rendering_formal_formats():
     gate = next(g for g in bundle.gates if g.name == "evidence_quote_length")
     assert gate.status == "fail"
     assert {file.format for file in bundle.files} == {"md"}
+    # 被正文引用的超长引文仍是硬门：正文的支持判定可能正依赖它
+    assert gate.blocking_issues and not gate.flagged
+
+
+OTHER = "https://example.org/other"
+
+
+def _quote_gate(results, markdown, citations):
+    from deep_research.models import Report
+    from deep_research.persistence.repository import RunDetail
+    from deep_research.workbench.publish import build_bundle
+
+    detail = RunDetail(
+        id="quote-gate",
+        query="Research Alpha",
+        status="done",
+        results=results,
+        sources=[],
+        report=Report(query="Research Alpha", markdown=markdown, citations=citations),
+    )
+    bundle = build_bundle(detail)
+    return bundle, next(g for g in bundle.gates if g.name == "evidence_quote_length")
+
+
+def test_uncited_overlong_quote_is_annotated_and_left_out_of_the_evidence_appendix(monkeypatch):
+    """超长摘录的来源未被正文引用：从证据附录略去并标注，不再整份拦截。"""
+    from deep_research.workbench import delivery_render
+
+    seen = {}
+    original = delivery_render.render_bundle
+
+    def capture(context, files):
+        seen["evidence"] = context["evidence"]
+        return original(context, files)
+
+    monkeypatch.setattr(delivery_render, "render_bundle", capture)
+    result, _ = legacy_result()
+    result.findings.append(verified_finding("Alpha is evaluated", OTHER, TARGET))
+    _, gate = _quote_gate([result], "Alpha is evaluated [1].", [OTHER, URL])
+    assert gate.status == "warn"
+    assert gate.flagged and not gate.blocking_issues
+    assert "正文未引用该来源" in gate.flagged[0]
+    assert seen["evidence"] and all(len(item["quote"]) <= 800 for item in seen["evidence"])
+    assert {item["source"] for item in seen["evidence"]} == {OTHER}
+
+
+def test_unresolved_historical_quote_is_annotated_because_it_is_already_excluded():
+    """重新核验未成功的历史引文已改记未核验、不在交付素材里：只标注缺口，不拦截。"""
+    from deep_research.workbench.quote_recovery import _UNRESOLVED, _unavailable
+
+    result, _ = legacy_result()
+    result.findings = [
+        _unavailable(result.findings[0]),
+        verified_finding("Alpha is evaluated", OTHER, TARGET),
+    ]
+    result.extraction_audit.issues.append(_UNRESOLVED + URL)
+    assert not report_eligible(result.findings[0])
+    bundle, gate = _quote_gate([result], "Alpha is evaluated [1].", [OTHER])
+    assert gate.status == "warn" and not gate.blocking_issues
+    assert gate.flagged == ["历史超长引文未能重新核验，该发现未进入交付物：" + URL]
+    from deep_research.workbench.gate_classification import blocks_formal_export
+
+    assert not blocks_formal_export(gate, "autoResearch")
 
 
 @pytest.mark.asyncio

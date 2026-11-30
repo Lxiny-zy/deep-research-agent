@@ -9,8 +9,7 @@ import {
 export function useResearchDraft(defaultQuery: string, context: string, initialProjectId = '') {
   const [initial] = useState(() => loadResearchDraft(context))
   const [draft, setDraft] = useState<DraftContent>(
-    () =>
-      initial ?? { query: defaultQuery, workflow: '', project_id: initialProjectId, params: {} },
+    () => initial ?? { query: defaultQuery, project_id: initialProjectId, params: {} },
   )
   const [status, setStatus] = useState<
     'idle' | 'restored' | 'saving' | 'saved' | 'unavailable' | 'cleared'

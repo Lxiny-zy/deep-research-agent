@@ -102,6 +102,9 @@ class Attachment(BaseModel):
     size: int = Field(ge=0)
     char_count: int = Field(ge=0)
     truncated: bool = False
+    # 已知范围的降级解析说明（超长 PDF 只解析前 N 页）。与 ``truncated``（未完整导入、不能
+    # 用于任务）不同：任务照常进行，片段来源标题带上这句说明，取证与交付都看得到。
+    notice: str = Field(default="", max_length=200)
     # 原文件是否已保存（目前仅 PDF），精读工作区据此决定能否显示原版版面
     stored: bool = False
     title: str = Field(default="", max_length=300)
@@ -137,6 +140,7 @@ class Attachment(BaseModel):
             "char_count": self.char_count,
             "chunk_count": len(self.chunks),
             "truncated": self.truncated,
+            "notice": self.notice,
             "stored": self.stored,
             "preview": self.preview(),
             "sections": list(dict.fromkeys(c.locator.split(" / ")[0] for c in self.chunks))[:12],
@@ -145,9 +149,12 @@ class Attachment(BaseModel):
     def sources(self) -> list[Source]:
         from ..document_corpus import mark_complete_sources
 
+        title = self.title or self.filename
+        if self.notice:
+            title = f"{title}（{self.notice}）"
         sources = [
             Source(
-                title=self.title or self.filename,
+                title=title,
                 url=attachment_url(self.id, chunk.ordinal),
                 content=chunk.content,
                 locator=chunk.locator,
@@ -159,7 +166,8 @@ class Attachment(BaseModel):
             )
             for chunk in self.chunks
         ]
-        return sources if self.truncated else mark_complete_sources(sources)
+        # 只读了一部分（未完整导入或按页截断）的文件不能当作完整读过
+        return sources if self.truncated or self.notice else mark_complete_sources(sources)
 
 
 ATTACHMENT_URL_PREFIX = "https://workspace.invalid/attachments/"
@@ -241,6 +249,7 @@ async def parse_attachment(raw: bytes, filename: str, mime_type: str = "") -> At
         title=str(prepared.metadata.get("document_title") or ""),
         authors=authors if isinstance(authors, list) else [],
         scholarly=prepared.metadata.get("scholarly"),
+        notice=str(prepared.metadata.get("parse_notice") or "")[:200],
         chunks=chunks,
     )
 

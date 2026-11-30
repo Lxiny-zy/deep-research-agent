@@ -14,6 +14,8 @@ interface Props {
   mode?: string
   /** 非首页路由降低存在感，保持阅读宁静 */
   ambient?: boolean
+  /** 全屏遮挡态（如欢迎页）下暂停 rAF 绘制，保持画布节点在 DOM 中 */
+  paused?: boolean
 }
 
 interface TopologyTarget {
@@ -142,12 +144,15 @@ function readRgbVar(style: CSSStyleDeclaration, name: string, fallback: string):
  * 2. 贯穿左右留白区的柔焦丝绸干涉光带、地平线游标弧与微光浑天星轨
  * 3. 三层轻微视差星丛与四角画廊光学对位准星
  */
-export default function CelestialCanvas({ mode, ambient = false }: Props) {
+export default function CelestialCanvas({ mode, ambient = false, paused = false }: Props) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const modeRef = useRef<string | undefined>(mode)
   const ambientRef = useRef<boolean>(ambient)
+  const pausedRef = useRef<boolean>(paused)
+  const syncLoopRef = useRef<(() => void) | null>(null)
   modeRef.current = mode
   ambientRef.current = ambient
+  pausedRef.current = paused
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -156,7 +161,8 @@ export default function CelestialCanvas({ mode, ambient = false }: Props) {
     if (!ctx) return
 
     const root = document.documentElement
-    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
+    const motionMedia = window.matchMedia?.('(prefers-reduced-motion: reduce)')
+    let reduced = motionMedia?.matches ?? false
 
     let width = window.innerWidth
     let height = window.innerHeight
@@ -187,6 +193,7 @@ export default function CelestialCanvas({ mode, ambient = false }: Props) {
         tone: i % 9 === 0 ? 'accent' : i % 5 === 0 ? 'secondary' : i % 3 === 0 ? 'violet' : 'primary',
       }
     })
+    const starPositions = fieldStars.map((star) => ({ x: 0, y: 0, star }))
 
     // 2) 轨道星体（长周期静谧巡航）
     const orbitNodes = Array.from({ length: 22 }, (_, i) => ({
@@ -536,23 +543,28 @@ export default function CelestialCanvas({ mode, ambient = false }: Props) {
       }
 
       // LAYER 4: 静谧视差星点与柔焦 Bokeh
-      const starPositions = fieldStars.map((star) => {
+      for (let i = 0; i < fieldStars.length; i++) {
+        const star = fieldStars[i]
+        const pos = starPositions[i]
         const driftX = Math.sin(time * star.driftSpeed + star.driftPhase) * 7 * star.depth
         const driftY = Math.cos(time * star.driftSpeed * 0.85 + star.driftPhase) * 5.5 * star.depth
-        const px = star.u * width + driftX + smoothX * 15 * star.depth
-        const py = star.v * height + driftY + smoothY * 10 * star.depth
-        return { x: px, y: py, star }
-      })
+        pos.x = star.u * width + driftX + smoothX * 15 * star.depth
+        pos.y = star.v * height + driftY + smoothY * 10 * star.depth
+      }
 
       const linkDist = Math.min(width, height) * 0.18
+      const linkDistSq = linkDist * linkDist
       ctx.lineWidth = 0.65
       for (let i = 0; i < starPositions.length; i++) {
+        const a = starPositions[i]
         for (let j = i + 1; j < starPositions.length; j++) {
-          const a = starPositions[i]
           const b = starPositions[j]
           if (Math.abs(a.star.depth - b.star.depth) > 0.4) continue
-          const d = Math.hypot(a.x - b.x, a.y - b.y)
-          if (d < linkDist) {
+          const dx = a.x - b.x
+          const dy = a.y - b.y
+          const distSq = dx * dx + dy * dy
+          if (distSq < linkDistSq) {
+            const d = Math.sqrt(distSq)
             const alpha = (1 - d / linkDist) * 0.095 * boost
             ctx.strokeStyle = `rgba(${primaryRgb}, ${alpha})`
             ctx.beginPath()
@@ -586,39 +598,81 @@ export default function CelestialCanvas({ mode, ambient = false }: Props) {
       drawCornerReticles(0.18 * boost)
     }
 
+    let raf = 0
+    let lastDraw = 0
+
+    const tick = (now: number) => {
+      raf = 0
+      if (document.hidden || pausedRef.current || reduced) return
+      const minInterval = ambientRef.current ? 66 : 33
+      if (lastDraw === 0 || now - lastDraw >= minInterval) {
+        lastDraw = now
+        drawFrame(now + 4200)
+      }
+      raf = requestAnimationFrame(tick)
+    }
+
+    const syncLoop = () => {
+      if (document.hidden || pausedRef.current || reduced) {
+        if (raf) {
+          cancelAnimationFrame(raf)
+          raf = 0
+        }
+        if (reduced && !document.hidden) drawFrame(4200)
+        return
+      }
+      if (!raf) {
+        lastDraw = 0
+        raf = requestAnimationFrame(tick)
+      }
+    }
+
+    const onMotionChange = (event: MediaQueryListEvent) => {
+      reduced = event.matches
+      syncLoop()
+    }
+
+    const onResize = () => {
+      resize()
+      if (reduced || pausedRef.current) drawFrame(4200)
+    }
+
+    syncLoopRef.current = syncLoop
+
     const themeObserver = new MutationObserver(() => {
       syncColors()
-      if (reduced) drawFrame(4200)
+      if (reduced || pausedRef.current) drawFrame(4200)
     })
     themeObserver.observe(root, {
       attributes: true,
       attributeFilter: ['data-theme', 'data-research-mode'],
     })
 
-    window.addEventListener('resize', resize)
+    window.addEventListener('resize', onResize)
+    window.addEventListener('pointermove', onPointer, { passive: true })
+    document.addEventListener('visibilitychange', syncLoop)
+    motionMedia?.addEventListener?.('change', onMotionChange)
+
     if (reduced) {
       drawFrame(4200)
-      return () => {
-        themeObserver.disconnect()
-        window.removeEventListener('resize', resize)
-      }
+    } else {
+      syncLoop()
     }
-
-    window.addEventListener('pointermove', onPointer, { passive: true })
-    let raf = 0
-    const tick = (now: number) => {
-      drawFrame(now + 4200)
-      raf = requestAnimationFrame(tick)
-    }
-    raf = requestAnimationFrame(tick)
 
     return () => {
+      syncLoopRef.current = null
       cancelAnimationFrame(raf)
       themeObserver.disconnect()
-      window.removeEventListener('resize', resize)
+      window.removeEventListener('resize', onResize)
       window.removeEventListener('pointermove', onPointer)
+      document.removeEventListener('visibilitychange', syncLoop)
+      motionMedia?.removeEventListener?.('change', onMotionChange)
     }
   }, [])
+
+  useEffect(() => {
+    syncLoopRef.current?.()
+  }, [paused])
 
   return (
     <canvas

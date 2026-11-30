@@ -1,4 +1,5 @@
 import { beforeEach, afterEach, expect, it, vi } from 'vitest'
+import { webcrypto } from 'node:crypto'
 import { RequestTimeoutError } from '../api/transport'
 import { pendingQaId, reconcileQaRequests, runQaRequest } from './qaRequest'
 import { ApiError } from '../api/client'
@@ -24,21 +25,21 @@ beforeEach(() => {
   sessionStorage.clear()
   window.dispatchEvent(new Event('dr:credentials-cleared'))
 })
-afterEach(() => vi.useRealTimers())
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
 
-it('retains an unresolved request id and creates a new one after known completion', () => {
-  const first = pendingQaId('cid', message.query, { sources: [] })
-  expect(pendingQaId('cid', message.query, { sources: [] })).toBe(first)
+it('retains an unresolved request id and creates a new one after known completion', async () => {
+  const first = await pendingQaId('cid', message.query, { sources: [] })
+  expect(await pendingQaId('cid', message.query, { sources: [] })).toBe(first)
   reconcileQaRequests('cid', [{ ...message, request_id: first }])
-  expect(pendingQaId('cid', message.query, { sources: [] })).not.toBe(first)
+  expect(await pendingQaId('cid', message.query, { sources: [] })).not.toBe(first)
 })
 
-it('keeps revision identity separate from a new question and from another parent answer', () => {
-  const plain = pendingQaId('cid', message.query, { sources: [] })
-  const first = pendingQaId('cid', message.query, { sources: [], revisionMessageId: 'm1' })
+it('keeps revision identity separate from a new question and from another parent answer', async () => {
+  const plain = await pendingQaId('cid', message.query, { sources: [] })
+  const first = await pendingQaId('cid', message.query, { sources: [], revisionMessageId: 'm1' })
   expect(first).not.toBe(plain)
-  expect(pendingQaId('cid', message.query, { sources: [], revisionMessageId: 'm1' })).toBe(first)
-  expect(pendingQaId('cid', message.query, { sources: [], revisionMessageId: 'm2' })).not.toBe(
+  expect(await pendingQaId('cid', message.query, { sources: [], revisionMessageId: 'm1' })).toBe(first)
+  expect(await pendingQaId('cid', message.query, { sources: [], revisionMessageId: 'm2' })).not.toBe(
     first,
   )
 })
@@ -118,16 +119,16 @@ it('does not automatically retry an invalid saved recovery scope', async () => {
 })
 
 it('does not discard another pending request when an older one finishes', async () => {
-  pendingQaId('cid', 'first', { sources: [] }, 'first-request')
-  pendingQaId('cid', 'second', { sources: [] }, 'second-request')
+  await pendingQaId('cid', 'first', { sources: [] }, 'first-request')
+  await pendingQaId('cid', 'second', { sources: [] }, 'second-request')
   mocks.askQuestion.mockResolvedValue(message)
   await runQaRequest('cid', 'first', { sources: [] }, 'first-request', vi.fn(), vi.fn())
-  expect(pendingQaId('cid', 'second', { sources: [] })).toBe('second-request')
+  expect(await pendingQaId('cid', 'second', { sources: [] })).toBe('second-request')
 })
 
 it('retains the request and stops recovery when the connection is aborted during lookup', async () => {
   const controller = new AbortController()
-  pendingQaId('cid', 'question', { sources: [] }, 'request-one')
+  await pendingQaId('cid', 'question', { sources: [] }, 'request-one')
   mocks.askQuestion.mockRejectedValueOnce(new RequestTimeoutError())
   mocks.getQaRequest.mockImplementationOnce(() => {
     controller.abort()
@@ -145,5 +146,32 @@ it('retains the request and stops recovery when the connection is aborted during
     ),
   ).rejects.toMatchObject({ name: 'AbortError' })
   expect(mocks.askQuestion).toHaveBeenCalledTimes(1)
-  expect(pendingQaId('cid', 'question', { sources: [] })).toBe('request-one')
+  expect(await pendingQaId('cid', 'question', { sources: [] })).toBe('request-one')
+})
+
+it('binds unresolved reader questions to the version, page, paragraph, and selected words', async () => {
+  vi.stubGlobal('crypto', webcrypto)
+  const context = { document_id: 'paper-0', source_sha256: '1'.repeat(64), page: 2,
+    paragraph_index: 1, selected_translation: '只在选区显示的文本' }
+  for (const changed of [{ document_id: 'paper-1' }, { source_sha256: 'a'.repeat(64) },
+    { page: 3 }, { paragraph_index: 0 }, { selected_translation: '另一句' }]) {
+    const scope = { sources: [], readerContext: context }
+    const first = await pendingQaId('cid', '相同问题', scope)
+    expect(await pendingQaId('cid', '相同问题', scope)).toBe(first)
+    expect(sessionStorage.getItem('dr_pending_qa_cid')).not.toContain(context.selected_translation)
+    expect(await pendingQaId('cid', '相同问题', { ...scope, readerContext: { ...context, ...changed } })).not.toBe(first)
+  }
+})
+
+it.each(['identity', 'abort'])('does not persist a late selection digest after %s changes', async reason => {
+  let finish!: (data: ArrayBuffer) => void
+  vi.stubGlobal('crypto', { subtle: { digest: () => new Promise<ArrayBuffer>(resolve => { finish = resolve }) } })
+  const controller = new AbortController()
+  const context = { document_id: 'paper-0', source_sha256: 'a'.repeat(64), page: 2, paragraph_index: 0, selected_translation: '片段' }
+  const result = pendingQaId('late', 'question', { sources: [], readerContext: context }, 'request-one', controller.signal)
+  if (reason === 'identity') window.dispatchEvent(new Event('dr:credentials-cleared'))
+  else controller.abort()
+  finish(new ArrayBuffer(32))
+  await expect(result).rejects.toMatchObject({ name: 'AbortError' })
+  expect(sessionStorage.getItem('dr_pending_qa_late')).toBeNull()
 })

@@ -1,21 +1,24 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import '../styles/views/run-stage.css'
+import '../styles/print.css'
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { useNavigate, useParams } from 'react-router-dom'
 import { ApiError, getDeliverables, reviseRunContent } from '../api/client'
 import DagView from '../components/DagView'
 import EventTimeline from '../components/EventTimeline'
 import IntentPanel from '../components/IntentPanel'
 import OrchestrationPipeline from '../components/OrchestrationPipeline'
-import PrintableReport from '../components/PrintableReport'
 import ReportActions from '../components/ReportActions'
-import ReportView from '../components/ReportView'
-import AcceptancePanel from '../components/AcceptancePanel'
-import ReadingMapPanel from '../components/ReadingMapPanel'
+import DeferredReportView from '../components/DeferredReportView'
+import {
+  PreloadablePrintableReport as PrintableReport,
+  preloadReportRenderers,
+} from '../components/reportRenderers'
 import StatsBar from '../components/StatsBar'
 import ModelReasoningPanel from '../components/ModelReasoningPanel'
 import RoleBindingSummary from '../components/RoleBindingSummary'
 import StatusBadge from '../components/StatusBadge'
 import TagEditor from '../components/TagEditor'
-import DeliverablesPanel from '../components/DeliverablesPanel'
 import FileTree from '../components/FileTree'
 import RunNarrative from '../components/RunNarrative'
 import StepRail from '../components/StepRail'
@@ -25,7 +28,14 @@ import ObservationDeck from '../components/ObservationDeck'
 import RunSectionNav from '../components/RunSectionNav'
 import RunNextStep, { type ReviseMode } from '../components/RunNextStep'
 import { revealIssue } from '../lib/locateIssue'
+import { prefetchPage } from '../lib/routeModules'
 import WorkflowStatePanel from '../components/WorkflowStatePanel'
+import {
+  AcceptancePanel,
+  DeliverablesPanel,
+  preloadRunFinishedPanels,
+  ReadingMapPanel,
+} from '../components/runFinishedPanels'
 import { useDeliverables, useNarrative, useRunTemplate, useWorkspace } from '../hooks/useWorkbench'
 import { AppIcon } from '../components/AppIcon'
 import { useResearchStream } from '../hooks/useResearchStream'
@@ -36,17 +46,32 @@ import { deriveResearchProgress } from '../lib/runProgress'
 import { isTerminalRunStatus } from '../lib/runStatus'
 import { deriveThoughtLines } from '../lib/thoughtLines'
 import { finalProseReview } from '../lib/workbench'
-import type { ReportDocument, RunDetail, RunStatus } from '../types'
+import type { ReportDocument, RunDetail, RunStatus, RunTemplateInfo } from '../types'
+
+// 任务页分包一经加载就开始在后台下载报告渲染器（不阻塞任务页首屏）：
+// 悬停预取任务页时也会顺带取到，数据回来之前通常已就绪。
+void preloadReportRenderers().catch(() => undefined)
+
+/** 任务结束后才出现的面板在分包到达前的占位，告诉读者这里还有内容 */
+function FinishedPanelFallback({ label }: { label: string }) {
+  return (
+    <section className="panel run-panels-loading" role="status">
+      <AppIcon name="loader" size={15} className="spin" aria-hidden="true" />
+      <span>正在载入{label}…</span>
+    </section>
+  )
+}
 
 /**
  * 触发 HSI 领域表的意图名单。
  *
  * 这份名单是 `deep_research/intent/routing.py` 里 `_WORKFLOW_BY_INTENT` 的副本，
- * 属于已知的重复。之所以还留着：它只是**旧数据的回退路径**。新的 run 会在
- * `execution_policy.workflow` 或 `orchestration.workflow_name` 上直接带出
- * `hsi_review`，那两个信号由后端给出，优先级更高（见下方 includeHsiTables）。
- * 只有那两处都没有的历史 run 才会落到这份名单上，所以它漂移的代价有界——
- * 不是"新意图会漏判"，而是"某个历史 run 的表可能不出现"。
+ * 属于已知的重复。之所以还留着：它只是**旧数据的回退路径**。新的 run 由后端在任务
+ * 模板信息里给出领域档案（`domain_profile: 'hsi'`）；更早一批 run 会在
+ * `execution_policy.workflow` 或 `orchestration.workflow_name` 上带出 `hsi_review`。
+ * 这些信号优先级更高（见下方 runIncludesHsiTables）。只有它们都没有的历史 run 才会
+ * 落到这份名单上，所以它漂移的代价有界——不是"新意图会漏判"，而是"某个历史 run
+ * 的表可能不出现"。
  */
 const HSI_INTENTS = new Set([
   'literature_review',
@@ -60,7 +85,10 @@ function runIncludesHsiTables(
   intent: RunDetail['intent'] | undefined,
   workflowName?: string | null,
   templateKey?: string | null,
+  domainProfile?: RunTemplateInfo['domain_profile'],
 ) {
+  // 领域档案在建任务时判定并冻结，是当前唯一的产品入口；其余规则只为历史任务保留。
+  if (domainProfile === 'hsi') return true
   const effectiveWorkflow = intent?.execution_policy?.workflow || workflowName || ''
   if (effectiveWorkflow === 'hsi_review') return true
   if (templateKey && templateKey !== 'autoResearch') return false
@@ -114,10 +142,37 @@ const INTENT_TIER_LABEL: Record<string, string> = {
 
 export default function RunPage() {
   const { id } = useParams<{ id: string }>()
+  // 外壳不再按路径整页重挂载；切到另一任务（派生、修订）时重置页内状态
+  return <RunWorkspace key={id ?? ''} id={id} />
+}
+
+function RunWorkspace({ id }: { id?: string }) {
   const navigate = useNavigate()
   // 打印预览：在屏幕上按 A4 版心呈现打印布局，替换掉交互视图。
   const [printPreview, setPrintPreview] = useState(false)
+  const [printMounted, setPrintMounted] = useState(false)
   const workbenchRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    if (import.meta.env.MODE === 'test') return
+    const timer = window.setTimeout(
+      () => void preloadRunFinishedPanels().catch(() => undefined),
+      800,
+    )
+    return () => window.clearTimeout(timer)
+  }, [])
+
+  useEffect(() => {
+    const handleBeforePrint = () => {
+      // Ctrl+P 无法等待；打印版式通常已随页面预取，未到达时先补取，下次打印即可用
+      if (!PrintableReport.isLoaded()) void PrintableReport.preload().catch(() => undefined)
+      flushSync(() => setPrintMounted(true))
+    }
+    window.addEventListener('beforeprint', handleBeforePrint)
+    return () => {
+      window.removeEventListener('beforeprint', handleBeforePrint)
+    }
+  }, [])
   const [reviseBusy, setReviseBusy] = useState<ReviseMode | null>(null)
   const [reviseError, setReviseError] = useState<string | null>(null)
   const [streamRestartToken, setStreamRestartToken] = useState(0)
@@ -157,19 +212,22 @@ export default function RunPage() {
   const persistedIntent = detail.data?.intent
   const executionPolicy = persistedIntent?.execution_policy
   const runTemplate = useRunTemplate(id)
-  // 后端信号优先：execution_policy / workflow_name / 任务模板是本次运行真正走的编排。
-  // intent 名单只兜住上述信号都缺失的历史开放研究 run（见 HSI_INTENTS 的注释）。
+  // 后端信号优先：领域档案 / execution_policy / workflow_name / 任务模板是本次运行真正走的
+  // 编排。intent 名单只兜住上述信号都缺失的历史开放研究 run（见 HSI_INTENTS 的注释）。
   const includeHsiTables = runIncludesHsiTables(
     persistedIntent,
     executionPolicy?.workflow ?? detail.data?.orchestration?.workflow_name,
     runTemplate.data?.template.key,
+    runTemplate.data?.domain_profile,
   )
   // The structured document is fetched only after persistence reaches a
   // terminal state. Streaming and the legacy detail payload remain the
   // immediate source while a run is active or when this optional endpoint
   // is unavailable.
+  // 固定表开关取决于模板信息里的领域档案：等那次请求有了结论再取文档。否则会先按
+  // 「不附表」取一份，档案到达后再换一份，其间验收与导览拿到的版本和开关对不上。
   const structuredDocument = useRunDocument(id, {
-    enabled: dbFinished,
+    enabled: dbFinished && !runTemplate.isPending,
     includeHsiTables,
   })
   const deliverables = useDeliverables(id, dbFinished && Boolean(detail.data?.report))
@@ -211,11 +269,15 @@ export default function RunPage() {
   const liveActive =
     (stream.status === 'streaming' || stream.status === 'disconnected') && !dbFinished
   const connectionStatus = isTerminalRunStatus(status) ? status : stream.status
-  const progress = deriveResearchProgress({
-    execution: detail.data?.orchestration,
-    events: stream.events,
-    runStatus: status,
-  })
+  const progress = useMemo(
+    () =>
+      deriveResearchProgress({
+        execution: detail.data?.orchestration,
+        events: stream.events,
+        runStatus: status,
+      }),
+    [detail.data?.orchestration, stream.events, status],
+  )
   // 证据链数据：findings 来自详情（流式阶段可能为空，ReportView 会优雅降级）；
   // 来源拦截数解析事件流里的 source policy 审计事件（直播与历史回放都带）。
   const detailResults = detail.data?.results
@@ -309,6 +371,21 @@ export default function RunPage() {
     panel.focus({ preventScroll: true })
   }
 
+  // 幻灯片与思维导图没有首页入口，只能从这里的结果继续生成：页头给一个直达交付物区
+  // 那组动作的入口。能否生成、生成哪几种都以服务端的 derivation 为准。
+  const derivation = deliverables.data?.derivation
+  const canDerive =
+    !printPreview &&
+    deliverables.data?.can_retry !== false &&
+    Boolean(derivation?.available && derivation.targets.length > 0)
+
+  function showDerivation() {
+    const entry = workbenchRef.current?.querySelector<HTMLElement>('[data-run-derivation]')
+    if (!entry) return
+    entry.scrollIntoView?.({ block: 'center' })
+    entry.querySelector<HTMLElement>('button')?.focus({ preventScroll: true })
+  }
+
   function readReport() {
     const report = workbenchRef.current?.querySelector<HTMLElement>('.run-report-card')
     if (!report) return
@@ -399,9 +476,27 @@ export default function RunPage() {
             ? '运行不存在或已被删除，请回历史页确认。'
             : `加载运行详情失败：${detail.error instanceof Error ? detail.error.message : '未知错误'}`}
         </p>
-        <button type="button" className="btn btn-secondary" onClick={() => navigate('/history')}>
-          返回任务记录
-        </button>
+        <div className="run-missing-actions">
+          {!notFound && (
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={detail.isFetching}
+              onClick={() => void detail.refetch()}
+            >
+              <AppIcon
+                name={detail.isFetching ? 'loader' : 'refresh'}
+                size={15}
+                className={detail.isFetching ? 'spin' : undefined}
+                aria-hidden="true"
+              />
+              {detail.isFetching ? '正在重试…' : '重试'}
+            </button>
+          )}
+          <button type="button" className="btn btn-secondary" onClick={() => navigate('/history')}>
+            返回任务记录
+          </button>
+        </div>
       </section>
     )
   }
@@ -455,6 +550,8 @@ export default function RunPage() {
               type="button"
               className="btn btn-sm"
               onClick={() => navigate(`/runs/${encodeURIComponent(id)}/read`)}
+              onPointerEnter={() => prefetchPage('reader')}
+              onFocus={() => prefetchPage('reader')}
             >
               <AppIcon name="book" size={14} aria-hidden="true" />
               对照原文阅读
@@ -480,6 +577,12 @@ export default function RunPage() {
             >
               <AppIcon name="stop" size={14} aria-hidden="true" />
               {status === 'cancelling' || cancel.isPending ? '取消中' : '取消运行'}
+            </button>
+          )}
+          {canDerive && (
+            <button type="button" className="btn btn-sm" onClick={showDerivation}>
+              <AppIcon name="branch" size={14} aria-hidden="true" />
+              用本结果继续
             </button>
           )}
           {canFollowUp && (
@@ -604,23 +707,41 @@ export default function RunPage() {
                   }
                   previewing={printPreview}
                   onTogglePreview={() => setPrintPreview((value) => !value)}
+                  onBeforePrint={() => {
+                    // 打印版式未到达时先等它，再挂载打印 DOM 并打开打印对话框
+                    if (PrintableReport.isLoaded()) {
+                      flushSync(() => setPrintMounted(true))
+                      return
+                    }
+                    return PrintableReport.preload().then(() => {
+                      flushSync(() => setPrintMounted(true))
+                    })
+                  }}
                 />
               </div>
             </div>
             {printPreview ? (
-              <PrintableReport
-                markdown={markdown}
-                query={query}
-                runId={id}
-                findings={evidenceFindings}
-                citations={citations}
-                blockedSources={blockedSources}
-                createdAt={detail.data?.created_at}
-                preview
-                title={structuredDocument.data?.title}
-                document={structuredDocument.data}
-                supportFailed={finalProseReview(detail.data)?.status === 'fail'}
-              />
+              <Suspense
+                fallback={
+                  <p className="muted small" role="status">
+                    正在准备打印版式…
+                  </p>
+                }
+              >
+                <PrintableReport
+                  markdown={markdown}
+                  query={query}
+                  runId={id}
+                  findings={evidenceFindings}
+                  citations={citations}
+                  blockedSources={blockedSources}
+                  createdAt={detail.data?.created_at}
+                  preview
+                  title={structuredDocument.data?.title}
+                  document={structuredDocument.data}
+                  supportFailed={finalProseReview(detail.data)?.status === 'fail'}
+                />
+              </Suspense>
             ) : (
               <>
                 {!streaming &&
@@ -653,7 +774,7 @@ export default function RunPage() {
                       </span>
                     </p>
                   )}
-                <ReportView
+                <DeferredReportView
                   markdown={markdown}
                   streaming={streaming}
                   isLive={liveActive}
@@ -670,72 +791,90 @@ export default function RunPage() {
           {!printPreview && (
             <>
               {id && dbFinished && structuredDocument.data?.content_version && (
-                <ReadingMapPanel
-                  runId={id}
-                  documentVersion={structuredDocument.data.content_version}
-                  includeHsiTables={includeHsiTables}
-                  onRefreshVersion={() => {
-                    void structuredDocument.refetch()
-                  }}
-                  onLocate={(anchor, unitId) =>
-                    navigate(`/runs/${encodeURIComponent(id)}/read`, {
-                      state: {
-                        readingAnchor: {
-                          runId: id,
-                          documentVersion: structuredDocument.data!.content_version,
-                          includeHsiTables,
-                          unitId,
-                          anchor: {
-                            document_id: anchor.document_id,
-                            pdf_available: anchor.pdf_available,
-                            quote: anchor.quote,
-                            quote_truncated: anchor.quote_truncated,
-                            quote_redacted: anchor.quote_redacted,
+                <Suspense fallback={<FinishedPanelFallback label="阅读导览" />}>
+                  <ReadingMapPanel
+                    runId={id}
+                    documentVersion={structuredDocument.data.content_version}
+                    includeHsiTables={includeHsiTables}
+                    onRefreshVersion={() => {
+                      void structuredDocument.refetch()
+                    }}
+                    onLocate={(anchor, unitId) =>
+                      navigate(`/runs/${encodeURIComponent(id)}/read`, {
+                        state: {
+                          readingAnchor: {
+                            runId: id,
+                            documentVersion: structuredDocument.data!.content_version,
+                            includeHsiTables,
+                            unitId,
+                            anchor: {
+                              document_id: anchor.document_id,
+                              pdf_available: anchor.pdf_available,
+                              quote: anchor.quote,
+                              quote_truncated: anchor.quote_truncated,
+                              quote_redacted: anchor.quote_redacted,
+                            },
                           },
                         },
-                      },
-                    })
-                  }
-                />
+                      })
+                    }
+                  />
+                </Suspense>
               )}
               {id && dbFinished && structuredDocument.data?.content_version && (
-                <AcceptancePanel
-                  key={`acceptance-${id}`}
-                  runId={id}
-                  documentVersion={structuredDocument.data.content_version}
-                  deliveryVersion={deliverables.data?.content_version}
-                  includeHsiTables={includeHsiTables}
-                  onRefreshVersion={() => {
-                    void structuredDocument.refetch()
-                  }}
-                />
+                <Suspense fallback={<FinishedPanelFallback label="人工验收" />}>
+                  <AcceptancePanel
+                    key={`acceptance-${id}`}
+                    runId={id}
+                    documentVersion={structuredDocument.data.content_version}
+                    deliveryVersion={deliverables.data?.content_version}
+                    includeHsiTables={includeHsiTables}
+                    onRefreshVersion={() => {
+                      void structuredDocument.refetch()
+                    }}
+                  />
+                </Suspense>
               )}
               {id && dbFinished && detail.data?.report && (
-                <DeliverablesPanel
-                  key={`deliverables-${id}`}
-                  runId={id}
-                  registry={deliverables.data}
-                  sourceVersion={structuredDocument.data?.source_version}
-                  loading={deliverables.isLoading}
-                  error={deliverables.error}
-                  onUpdated={deliverables.setRegistry}
-                  onRevisionCreated={(runId) => navigate(`/runs/${encodeURIComponent(runId)}`)}
-                />
+                <Suspense fallback={<FinishedPanelFallback label="交付物" />}>
+                  <DeliverablesPanel
+                    key={`deliverables-${id}`}
+                    runId={id}
+                    registry={deliverables.data}
+                    sourceVersion={structuredDocument.data?.source_version}
+                    loading={deliverables.isLoading}
+                    error={deliverables.error}
+                    onUpdated={deliverables.setRegistry}
+                    onRevisionCreated={(runId) => navigate(`/runs/${encodeURIComponent(runId)}`)}
+                    // 本身就是派生产物的任务（幻灯片、导图）不解释「为什么不能继续生成」。
+                    explainDerivation={
+                      !runTemplate.isPending && runTemplate.data?.template.entry !== 'derived'
+                    }
+                  />
+                </Suspense>
               )}
-              {/* 常驻打印 DOM：屏幕上由 print.css 隐藏，Ctrl+P 与「打印」按钮走同一路径，
-                  不需要先切到预览再打印。 */}
-              <PrintableReport
-                markdown={markdown}
-                query={query}
-                runId={id}
-                findings={evidenceFindings}
-                citations={citations}
-                blockedSources={blockedSources}
-                createdAt={detail.data?.created_at}
-                document={structuredDocument.data}
-                title={structuredDocument.data?.title}
-                supportFailed={finalProseReview(detail.data)?.status === 'fail'}
-              />
+            </>
+          )}
+          {!printPreview && (
+            <>
+              {/* 按需挂载打印 DOM：屏幕上默认不挂载以减少首屏与交互期开销，
+                  Ctrl+P（beforeprint）与「打印」按钮触发前同步挂载。 */}
+              {printMounted && !streaming && Boolean(markdown) && (
+                <Suspense fallback={null}>
+                  <PrintableReport
+                    markdown={markdown}
+                    query={query}
+                    runId={id}
+                    findings={evidenceFindings}
+                    citations={citations}
+                    blockedSources={blockedSources}
+                    createdAt={detail.data?.created_at}
+                    document={structuredDocument.data}
+                    title={structuredDocument.data?.title}
+                    supportFailed={finalProseReview(detail.data)?.status === 'fail'}
+                  />
+                </Suspense>
+              )}
             </>
           )}
         </div>

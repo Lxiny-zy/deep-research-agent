@@ -209,9 +209,11 @@ class ArxivSearch(SearchTool):
         raise AssertionError("unreachable")
 
     async def aclose(self) -> None:
-        await self._client.aclose()
-        if self._eprint_fetcher is not None:
-            await self._eprint_fetcher.aclose()
+        try:
+            await self._client.aclose()
+        finally:
+            if self._eprint_fetcher is not None:
+                await self._eprint_fetcher.aclose()
 
     async def _fulltext_sources(self, source: Source, query: str) -> list[Source]:
         if source.scholarly is None or not source.scholarly.work_id:

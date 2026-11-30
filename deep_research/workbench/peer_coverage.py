@@ -196,7 +196,12 @@ async def check_methods(
             )
             for attempt in range(rounds + 1):
                 plan = await check(unit, entry, read)
-                if plan is None or entry["status"] == "pass" or attempt == rounds:
+                if (
+                    plan is None
+                    or entry["status"] == "pass"
+                    or plan.next_step == "answer_with_gaps"
+                    or attempt == rounds
+                ):
                     break
                 chosen = [s for s in unit.sources() if s.url not in read
                           and (not plan.source_urls or s.url in plan.source_urls)]

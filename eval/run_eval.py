@@ -5,7 +5,7 @@
 
 维度：
   - 质量：LLM-as-judge 四维打分（覆盖/可靠/深度/可读）
-  - 成本：单次研究累计 token（Tracer 真值）
+  - 成本：单次研究累计 token，附估算状态与逐请求安全用量记录
   - 耗时：agent.run 的墙钟时间（time.monotonic）
   - token 只统计消耗，不设置累计预算，不因用量缩减研究内容
 
@@ -33,6 +33,7 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from deep_research.config import Settings
+from deep_research.model_calls import capture_model_calls
 from deep_research.models import QualityMetrics, RunManifest, Source
 from deep_research.orchestrator import (
     DeepResearchAgent,
@@ -72,8 +73,8 @@ _AUTO_OUTPUT = "__auto__"
 class EvalRow:
     case_id: str
     workflow: str
-    score: EvalScore
-    tokens: int
+    score: EvalScore | None
+    tokens: int | None
     wall_seconds: float = 0.0  # agent.run 墙钟耗时（不含 judge 打分）
     budget: int | None = None  # 只保留旧评测记录兼容字段；新运行恒为 None
     run_id: str = ""
@@ -81,6 +82,17 @@ class EvalRow:
     metrics: QualityMetrics | None = None
     report_markdown: str = ""
     source_snapshots: list[Source] = field(default_factory=list)
+    repeat_index: int = 0
+    run_status: str = "complete"
+    judge_status: str = "complete"
+    failure_stage: str = ""
+    error_type: str = ""
+    cleanup_error_type: str = ""
+    metrics_error_type: str = ""
+    tokens_estimated: bool | None = None
+    source_snapshot_sha256: str = ""
+    research_model_calls: list[dict[str, Any]] = field(default_factory=list)
+    judge_model_calls: list[dict[str, Any]] = field(default_factory=list)
 
 
 def _default_agent_factory(settings: Settings, workflow: str) -> DeepResearchAgent:
@@ -115,83 +127,194 @@ async def run_comparison(
     agent_factory: AgentFactory = _default_agent_factory,
     progress: Callable[[EvalCase, str], None] | None = None,
     budget: int | None = None,
+    repetitions: int = 1,
     repository: ResearchRepository | None = None,
     persistent_agent_factory: PersistentAgentFactory = _default_persistent_agent_factory,
+    progress_detail: Callable[[EvalCase, str, int, int], None] | None = None,
 ) -> list[EvalRow]:
-    """对每个 workflow × case 跑研究 + 打分，捕获 token 与墙钟耗时，返回明细行。
+    """Run independent workflow × case × repetition cells and preserve failures.
 
     budget 参数仅为旧调用方兼容保留，不限制新运行或写入新的预算声明。
     """
+    if repetitions < 1:
+        raise ValueError("repetitions must be at least 1")
     run_settings = settings
     rows: list[EvalRow] = []
     for wf in workflow_names:
         for case in cases:
-            if progress is not None:
-                progress(case, wf)
-            run_id = ""
-            if repository is None:
-                agent = agent_factory(run_settings, wf)
-            else:
-                execution = create_initial_execution(case.query, wf, run_settings)
-                run_id = await repository.create_run(case.query, execution=execution)
-                agent = persistent_agent_factory(run_settings, wf, repository, run_id, execution)
-            snapshots: list[Source] = []
-            recorder = getattr(agent, "search_tool", None)
-            if repository is None and isinstance(recorder, RecordingSearchTool):
+            for repeat_index in range(repetitions):
+                if progress_detail is not None:
+                    progress_detail(case, wf, repeat_index + 1, repetitions)
+                elif progress is not None:
+                    progress(case, wf)
+                run_id = ""
+                agent: Any | None = None
+                report_markdown = ""
+                snapshots: list[Source] = []
+                score: EvalScore | None = None
+                metrics: QualityMetrics | None = None
+                manifest: RunManifest | None = None
+                wall = 0.0
+                started: float | None = None
+                run_status = "complete"
+                judge_status = "not_run"
+                failure_stage = ""
+                error_type = ""
+                cleanup_error_type = ""
+                metrics_error_type = ""
+                research_model_calls: list[dict[str, Any]] = []
+                judge_model_calls: list[dict[str, Any]] = []
 
-                async def collect(sources: list[Source], target: list[Source] = snapshots) -> None:
-                    target.extend(sources)
+                try:
+                    try:
+                        if repository is None:
+                            agent = agent_factory(run_settings, wf)
+                        else:
+                            execution = create_initial_execution(case.query, wf, run_settings)
+                            run_id = await repository.create_run(case.query, execution=execution)
+                            agent = persistent_agent_factory(
+                                run_settings, wf, repository, run_id, execution
+                            )
+                    except Exception as exc:
+                        run_status = "failed"
+                        failure_stage = "setup"
+                        error_type = type(exc).__name__
 
-                recorder.set_sink(collect)
-            try:
-                started = time.monotonic()
-                report = await agent.run(case.query)
-                wall = time.monotonic() - started
-                detail = await repository.get_run(run_id) if repository is not None else None
-                if repository is not None and detail is None:
-                    raise RuntimeError(f"persisted benchmark run disappeared: {run_id}")
-                if detail is not None:
-                    snapshots = detail.sources
-                score = await judge.score(  # type: ignore[attr-defined]
-                    case.query, report.markdown, case.notes, sources=snapshots
+                    if agent is not None:
+                        recorder = getattr(agent, "search_tool", None)
+                        if repository is None and isinstance(recorder, RecordingSearchTool):
+
+                            async def collect(
+                                sources: list[Source], target: list[Source] = snapshots
+                            ) -> None:
+                                target.extend(sources)
+
+                            recorder.set_sink(collect)
+
+                        started = time.monotonic()
+                        try:
+                            with capture_model_calls() as captured:
+                                try:
+                                    report = await agent.run(case.query)
+                                finally:
+                                    research_model_calls.extend(captured)
+                            report_markdown = getattr(report, "markdown", "")
+                            if not isinstance(report_markdown, str):
+                                raise TypeError("agent result has no markdown report")
+                        except Exception as exc:
+                            run_status = "failed"
+                            failure_stage = "run"
+                            error_type = type(exc).__name__
+                        finally:
+                            wall = time.monotonic() - started
+
+                        detail = None
+                        if repository is not None and run_id:
+                            try:
+                                detail = await repository.get_run(run_id)
+                            except Exception as exc:
+                                run_status = "failed"
+                                failure_stage = failure_stage or "load_run"
+                                error_type = error_type or type(exc).__name__
+                            if detail is None and run_status == "complete":
+                                run_status = "failed"
+                                failure_stage = "load_run"
+                                error_type = "MissingPersistedRun"
+                            if detail is not None:
+                                snapshots = detail.sources
+                                try:
+                                    detail.events = await repository.get_events(run_id)
+                                    scratch = (
+                                        detail.orchestration.checkpoint.get("scratch", {})
+                                        if detail.orchestration is not None
+                                        else {}
+                                    )
+                                    raw_manifest = (
+                                        scratch.get(RUN_MANIFEST_CHECKPOINT_KEY)
+                                        if isinstance(scratch, dict)
+                                        else None
+                                    )
+                                    if raw_manifest is not None:
+                                        manifest = RunManifest.model_validate(raw_manifest)
+                                    metrics = quality_metrics(
+                                        detail,
+                                        require_corroboration=run_settings.require_corroboration,
+                                    )
+                                except Exception as exc:
+                                    metrics_error_type = type(exc).__name__
+
+                        if run_status == "complete":
+                            judge_status = "complete"
+                            try:
+                                with capture_model_calls() as captured:
+                                    try:
+                                        score = await judge.score(  # type: ignore[attr-defined]
+                                            case.query,
+                                            report_markdown,
+                                            case.notes,
+                                            sources=snapshots,
+                                        )
+                                    finally:
+                                        judge_model_calls.extend(captured)
+                            except Exception as exc:
+                                judge_status = "failed"
+                                failure_stage = "judge"
+                                error_type = type(exc).__name__
+                finally:
+                    if agent is not None:
+                        try:
+                            await agent.aclose()
+                        except Exception as exc:
+                            cleanup_error_type = type(exc).__name__
+
+                tracer = getattr(agent, "tracer", None)
+                raw_tokens = getattr(tracer, "total_tokens", None)
+                tokens = raw_tokens if type(raw_tokens) is int and raw_tokens >= 0 else None
+                raw_tokens_estimated = getattr(tracer, "tokens_estimated", None)
+                tokens_estimated = (
+                    raw_tokens_estimated if isinstance(raw_tokens_estimated, bool) else None
                 )
-                row = EvalRow(
-                    case.id,
-                    wf,
-                    score,
-                    agent.tracer.total_tokens,
-                    wall_seconds=wall,
-                    budget=None,
-                    run_id=run_id,
-                    report_markdown=report.markdown,
-                    source_snapshots=snapshots,
+                rows.append(
+                    EvalRow(
+                        case.id,
+                        wf,
+                        score,
+                        tokens,
+                        wall_seconds=wall,
+                        budget=None,
+                        run_id=run_id,
+                        manifest=manifest,
+                        metrics=metrics,
+                        report_markdown=report_markdown,
+                        source_snapshots=snapshots,
+                        repeat_index=repeat_index,
+                        run_status=run_status,
+                        judge_status=judge_status,
+                        failure_stage=failure_stage,
+                        error_type=error_type,
+                        cleanup_error_type=cleanup_error_type,
+                        metrics_error_type=metrics_error_type,
+                        tokens_estimated=tokens_estimated,
+                        source_snapshot_sha256=_source_snapshot_sha256(snapshots),
+                        research_model_calls=research_model_calls,
+                        judge_model_calls=judge_model_calls,
+                    )
                 )
-                if repository is not None:
-                    assert detail is not None
-                    detail.events = await repository.get_events(run_id)
-                    scratch = (
-                        detail.orchestration.checkpoint.get("scratch", {})
-                        if detail.orchestration is not None
-                        else {}
-                    )
-                    raw_manifest = (
-                        scratch.get(RUN_MANIFEST_CHECKPOINT_KEY)
-                        if isinstance(scratch, dict)
-                        else None
-                    )
-                    if raw_manifest is not None:
-                        row.manifest = RunManifest.model_validate(raw_manifest)
-                    row.metrics = quality_metrics(
-                        detail,
-                        require_corroboration=run_settings.require_corroboration,
-                    )
-                rows.append(row)
-            finally:
-                await agent.aclose()
     return rows
 
 
-def _pct(value: float, base: float) -> str:
+def _source_snapshot_sha256(sources: list[Source]) -> str:
+    identities = sorted(
+        (source.url, hashlib.sha256(source.content.encode("utf-8")).hexdigest())
+        for source in sources
+    )
+    encoded = json.dumps(identities, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def _pct(value: float | None, base: float | None) -> str:
+    if value is None or base is None:
+        return "n/a"
     if base == 0:
         return "n/a"
     return f"{(value - base) / base * 100:+.0f}%"
@@ -199,18 +322,27 @@ def _pct(value: float, base: float) -> str:
 
 def _summarize(
     rows: list[EvalRow], workflow_names: list[str]
-) -> dict[str, tuple[float, float, float]]:
+) -> dict[str, tuple[float | None, float | None, float]]:
     """按工作流汇总：均分 / 均 token / 均耗时（秒）。"""
-    summary: dict[str, tuple[float, float, float]] = {}
+    summary: dict[str, tuple[float | None, float | None, float]] = {}
     for wf in workflow_names:
         wf_rows = [r for r in rows if r.workflow == wf]
         if not wf_rows:
             continue
-        n = len(wf_rows)
+        scored = [
+            row
+            for row in wf_rows
+            if row.run_status == "complete" and row.judge_status == "complete" and row.score
+        ]
+        token_values = [row.tokens for row in wf_rows if row.tokens is not None]
         summary[wf] = (
-            round(sum(r.score.average for r in wf_rows) / n, 2),
-            round(sum(r.tokens for r in wf_rows) / n, 1),
-            round(sum(r.wall_seconds for r in wf_rows) / n, 1),
+            round(sum(row.score.average for row in scored if row.score) / len(scored), 2)
+            if scored
+            else None,
+            round(sum(token_values) / len(token_values), 1)
+            if len(token_values) == len(wf_rows)
+            else None,
+            round(sum(r.wall_seconds for r in wf_rows) / len(wf_rows), 1),
         )
     return summary
 
@@ -232,7 +364,11 @@ def _quality_summary(rows: list[EvalRow], workflow_names: list[str]) -> dict[str
         "conflicted",
     )
     for workflow in workflow_names:
-        workflow_rows = [row for row in rows if row.workflow == workflow]
+        workflow_rows = [
+            row
+            for row in rows
+            if row.workflow == workflow and row.run_status == "complete" and row.metrics is not None
+        ]
         values = {
             field: value
             for field in fields
@@ -244,7 +380,7 @@ def _quality_summary(rows: list[EvalRow], workflow_names: list[str]) -> dict[str
 
 
 def _delta_lines(
-    summary: dict[str, tuple[float, float, float]], workflow_names: list[str]
+    summary: dict[str, tuple[float | None, float | None, float]], workflow_names: list[str]
 ) -> list[str]:
     """每个非基线工作流相对首个工作流（基线）的质量/token/耗时相对差。"""
     if not workflow_names or workflow_names[0] not in summary:
@@ -256,8 +392,10 @@ def _delta_lines(
         if wf not in summary:
             continue
         s, t, w = summary[wf]
+        quality_delta = _pct(s, bs)
         lines.append(
-            f"对照：{wf} 相对 {base} → 质量 {_pct(s, bs)}，token {_pct(t, bt)}，耗时 {_pct(w, bw)}"
+            f"对照：{wf} 相对 {base} → 质量 {quality_delta}，"
+            f"token {_pct(t, bt)}，耗时 {_pct(w, bw)}"
         )
     return lines
 
@@ -266,15 +404,26 @@ def format_comparison(rows: list[EvalRow], workflow_names: list[str]) -> str:
     """渲染逐用例明细 + 工作流汇总；两个以上工作流时给出相对基线的质量/成本/耗时差。"""
     lines: list[str] = ["=== 逐用例明细 ==="]
     header = (
-        f"{'用例':<22}{'流程':<10}{'覆盖':>5}{'可靠':>5}"
-        f"{'深度':>5}{'可读':>5}{'均分':>7}{'token':>9}{'耗时s':>8}"
+        f"{'用例':<22}{'流程':<10}{'轮次':>5}{'运行':>10}{'评分':>10}"
+        f"{'覆盖':>5}{'可靠':>5}{'深度':>5}{'可读':>5}{'均分':>7}{'token':>9}{'耗时s':>8}"
     )
     lines.append(header)
     for r in rows:
         s = r.score
+        case_name = f"{r.case_id}#{r.repeat_index + 1}"
+        score_fields = (
+            (s.coverage, str(s.groundedness or "n/a"), s.depth, s.coherence, s.average)
+            if s is not None
+            else ("n/a", "n/a", "n/a", "n/a", "n/a")
+        )
         lines.append(
-            f"{r.case_id:<22}{r.workflow:<10}{s.coverage:>5}{str(s.groundedness or 'n/a'):>5}"
-            f"{s.depth:>5}{s.coherence:>5}{s.average:>7}{r.tokens:>9}{r.wall_seconds:>8.1f}"
+            f"{case_name:<22}{r.workflow:<10}{r.repeat_index + 1:>5}"
+            f"{r.run_status:>10}{r.judge_status:>10}"
+            f"{score_fields[0]:>5}{score_fields[1]:>5}{score_fields[2]:>5}"
+            f"{score_fields[3]:>5}{score_fields[4]:>7}"
+            f"{str(r.tokens if r.tokens is not None else 'n/a'):>9}{r.wall_seconds:>8.1f}"
+            + (f"  {r.failure_stage}:{r.error_type}" if r.error_type else "")
+            + (f"  cleanup:{r.cleanup_error_type}" if r.cleanup_error_type else "")
         )
 
     lines += [
@@ -284,7 +433,9 @@ def format_comparison(rows: list[EvalRow], workflow_names: list[str]) -> str:
     ]
     summary = _summarize(rows, workflow_names)
     for wf, (avg_score, avg_tokens, avg_wall) in summary.items():
-        lines.append(f"{wf:<10}{avg_score:>8}{avg_tokens:>10}{avg_wall:>9}")
+        score_text = str(avg_score) if avg_score is not None else "n/a"
+        token_text = str(avg_tokens) if avg_tokens is not None else "n/a"
+        lines.append(f"{wf:<10}{score_text:>8}{token_text:>10}{avg_wall:>9}")
 
     deltas = _delta_lines(summary, workflow_names)
     if deltas:
@@ -316,26 +467,42 @@ def format_markdown(
         "",
         (
             "| 用例 | 流程 | Run ID | 覆盖 | 可靠 | 深度 | 可读 | 均分 | 验证率 | "
-            "支持率 | 准入率 | 引用快照覆盖 | token | 耗时(s) |"
+            "支持率 | 准入率 | 引用快照覆盖 | token | 耗时(s) | 重复索引 | 运行状态 | 评分状态 | "
+            "失败阶段 | 错误类型 | 清理错误 | token 来源 | 来源快照 SHA256 |"
         ),
         (
             "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | "
-            "---: | ---: | ---: | ---: |"
+            "---: | ---: | ---: | ---: | ---: | --- | --- | --- | --- | --- | ---: | --- |"
         ),
     ]
     for r in rows:
         s = r.score
         metrics = r.metrics
+        score_fields = (
+            (s.coverage, s.groundedness or "n/a", s.depth, s.coherence, s.average)
+            if s is not None
+            else ("n/a", "n/a", "n/a", "n/a", "n/a")
+        )
         verified_rate = f"{metrics.verified_finding_rate:.1%}" if metrics else "n/a"
         supported_rate = f"{metrics.supported_finding_rate:.1%}" if metrics else "n/a"
         eligible_rate = f"{metrics.eligible_finding_rate:.1%}" if metrics else "n/a"
         snapshot_coverage = f"{metrics.cited_source_snapshot_coverage:.1%}" if metrics else "n/a"
+        token_source = (
+            "estimated"
+            if r.tokens_estimated is True
+            else "reconciled_or_reported"
+            if r.tokens_estimated is False
+            else "unknown"
+        )
         md.append(
-            f"| {r.case_id} | {r.workflow} | {r.run_id or '-'} | {s.coverage} "
-            f"| {s.groundedness or 'n/a'} | {s.depth} | {s.coherence} | {s.average} "
+            f"| {r.case_id} | {r.workflow} | {r.run_id or '-'} | {score_fields[0]} "
+            f"| {score_fields[1]} | {score_fields[2]} | {score_fields[3]} | {score_fields[4]} "
             f"| {verified_rate} | {supported_rate} | {eligible_rate} | {snapshot_coverage} "
-            f"| {r.tokens} "
-            f"| {r.wall_seconds:.1f} |"
+            f"| {r.tokens if r.tokens is not None else 'n/a'} "
+            f"| {r.wall_seconds:.1f} | {r.repeat_index} | {r.run_status} | {r.judge_status} "
+            f"| {r.failure_stage or '-'} | {r.error_type or '-'} | {r.cleanup_error_type or '-'} "
+            f"| {token_source} "
+            f"| {r.source_snapshot_sha256 or '-'} |"
         )
 
     summary = _summarize(rows, workflow_names)
@@ -347,7 +514,10 @@ def format_markdown(
         "| --- | ---: | ---: | ---: |",
     ]
     for wf, (avg_score, avg_tokens, avg_wall) in summary.items():
-        md.append(f"| {wf} | {avg_score} | {avg_tokens} | {avg_wall} |")
+        md.append(
+            f"| {wf} | {avg_score if avg_score is not None else 'n/a'} "
+            f"| {avg_tokens if avg_tokens is not None else 'n/a'} | {avg_wall} |"
+        )
 
     deterministic = _quality_summary(rows, workflow_names)
     if deterministic:
@@ -396,6 +566,7 @@ def benchmark_payload(
     cases: list[EvalCase] | None = None,
     budget: int | None = None,
     run_date: str | None = None,
+    repetitions: int | None = None,
 ) -> dict[str, Any]:
     generated_at = run_date or datetime.now(UTC).isoformat()
     dataset_records = (
@@ -420,6 +591,7 @@ def benchmark_payload(
         "review_status": "unreviewed",
         "generated_at": generated_at,
         "workflows": workflow_names,
+        "repetitions": repetitions or (max((row.repeat_index for row in rows), default=0) + 1),
         "budget": None,
         "dataset": [record["id"] for record in dataset_records],
         "dataset_sha256": hashlib.sha256(dataset_encoded.encode("utf-8")).hexdigest(),
@@ -427,14 +599,25 @@ def benchmark_payload(
             {
                 "case_id": row.case_id,
                 "workflow": row.workflow,
+                "repeat_index": row.repeat_index,
+                "run_status": row.run_status,
+                "judge_status": row.judge_status,
+                "failure_stage": row.failure_stage,
+                "error_type": row.error_type,
+                "cleanup_error_type": row.cleanup_error_type,
+                "metrics_error_type": row.metrics_error_type,
                 "run_id": row.run_id,
-                "score": row.score.model_dump(mode="json"),
-                "score_average": row.score.average,
+                "score": row.score.model_dump(mode="json") if row.score else None,
+                "score_average": row.score.average if row.score else None,
                 "tokens": row.tokens,
+                "tokens_estimated": row.tokens_estimated,
                 "wall_seconds": round(row.wall_seconds, 3),
                 "budget": row.budget,
                 "manifest": row.manifest.model_dump(mode="json") if row.manifest else None,
                 "metrics": row.metrics.model_dump(mode="json") if row.metrics else None,
+                "source_snapshot_sha256": row.source_snapshot_sha256,
+                "research_model_calls": row.research_model_calls,
+                "judge_model_calls": row.judge_model_calls,
                 "report_markdown": row.report_markdown,
                 "source_snapshots": [
                     source.model_dump(mode="json") for source in row.source_snapshots
@@ -465,6 +648,17 @@ def write_json_results(path: Path | str, payload: dict[str, Any]) -> Path:
         encoding="utf-8",
     )
     return target
+
+
+def _has_failed_cells(rows: list[EvalRow]) -> bool:
+    return any(
+        row.run_status != "complete"
+        or row.judge_status != "complete"
+        or row.score is None
+        or bool(row.cleanup_error_type)
+        or bool(row.metrics_error_type)
+        for row in rows
+    )
 
 
 def _resolve_output_path(raw: str) -> Path:
@@ -505,14 +699,28 @@ async def _amain() -> None:
         default=True,
         help="把每个 benchmark cell 持久化并关联 run_id（默认开启）",
     )
+    parser.add_argument(
+        "--repetitions",
+        type=int,
+        default=1,
+        help="每个工作流与用例的独立重复样本数（默认 1）",
+    )
     parser.add_argument("--baseline", type=Path, help="与历史 benchmark JSON 比较并执行回归门禁")
     parser.add_argument("--min-citation-coverage", type=float, default=0.95, metavar="RATE")
     parser.add_argument("--max-unsupported-rate", type=float, default=0.05, metavar="RATE")
     parser.add_argument("--max-conflict-rate", type=float, default=0.10, metavar="RATE")
     parser.add_argument("--max-score-drop", type=float, default=0.25, metavar="POINTS")
     parser.add_argument("--max-token-increase", type=float, default=0.25, metavar="RATE")
+    parser.add_argument(
+        "--require-same-source-snapshots",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help="回归比较时要求每个配对用例的来源快照哈希完全一致",
+    )
     args = parser.parse_args()
     workflow_names = [w.strip() for w in args.workflows.split(",") if w.strip()]
+    if args.repetitions < 1:
+        parser.error("--repetitions 必须 >= 1")
     if args.budget is not None:
         parser.error("任务累计 token 预算已移除，请省略 --budget")
     rate_values = (
@@ -534,18 +742,30 @@ async def _amain() -> None:
     try:
         if args.persist_runs:
             repository, engine = await _open_benchmark_repository(settings)
-        print(f"▶ 对照工作流：{', '.join(workflow_names)}（{len(CASES)} 用例）…")
+        print(
+            f"▶ 对照工作流：{', '.join(workflow_names)}（{len(CASES)} 用例，"
+            f"每例 {args.repetitions} 次）…"
+        )
         rows = await run_comparison(
             settings,
             judge,
             CASES,
             workflow_names,
-            progress=lambda case, wf: print(f"  · [{wf}] {case.id}"),
+            progress_detail=lambda case, wf, repeat, total: print(
+                f"  · [{wf}] {case.id}（第 {repeat}/{total} 次）"
+            ),
+            repetitions=args.repetitions,
             budget=args.budget,
             repository=repository,
         )
         print("\n" + format_comparison(rows, workflow_names))
-        payload = benchmark_payload(rows, workflow_names, cases=CASES, budget=args.budget)
+        payload = benchmark_payload(
+            rows,
+            workflow_names,
+            cases=CASES,
+            budget=args.budget,
+            repetitions=args.repetitions,
+        )
         if args.output is not None:
             markdown = format_markdown(rows, workflow_names, cases=CASES, budget=args.budget)
             target = write_results(_resolve_output_path(args.output), markdown)
@@ -558,11 +778,14 @@ async def _amain() -> None:
                 max_conflict_rate=args.max_conflict_rate,
                 max_judge_score_drop=args.max_score_drop,
                 max_token_increase_rate=args.max_token_increase,
+                require_same_source_snapshots=args.require_same_source_snapshots,
             )
             regression = evaluate_regression(payload, load_benchmark(args.baseline), policy=policy)
             print("\n" + format_regression(regression))
             if not regression.passed:
                 raise SystemExit(2)
+        elif _has_failed_cells(rows):
+            raise SystemExit(3)
     finally:
         await judge.aclose()
         if engine is not None:

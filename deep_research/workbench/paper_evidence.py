@@ -165,16 +165,6 @@ async def current_findings(
     return admitted
 
 
-async def select_findings(
-    candidates: list[Finding],
-    question: str,
-    history: History,
-    researcher: Any,
-) -> list[Finding] | None:
-    plan = await plan_findings(candidates, question, history, researcher)
-    return plan.findings if plan.sufficient else None
-
-
 async def plan_findings(
     candidates: list[Finding],
     question: str,

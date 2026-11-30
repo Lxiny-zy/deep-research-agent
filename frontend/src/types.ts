@@ -306,7 +306,15 @@ export interface Corpus {
   updated_at: string | null
 }
 
-export type LibrarySourceKind = 'text' | 'markdown' | 'url' | 'doi' | 'pdf'
+export type LibrarySourceKind =
+  | 'text'
+  | 'markdown'
+  | 'url'
+  | 'doi'
+  | 'pdf'
+  | 'docx'
+  | 'pptx'
+  | 'xlsx'
 export type LibrarySourceStatus = 'included' | 'excluded'
 
 export interface LibrarySource {
@@ -520,78 +528,7 @@ export interface ResearchParams {
   require_corroboration?: boolean
 }
 
-// GET /api/workflows 行：可选研究流程（default 为后端 str(bool)，"True"/"False"）
-export interface WorkflowInfo {
-  name: string
-  description: string
-  default: string | boolean // 兼容后端 "True"/"False" 与原生布尔值
-  custom?: string | boolean // 兼容后端 "True"/"False" 与原生布尔值
-}
-
-// 自定义工作流的一个步骤（与后端 Step 对齐，顺序即数组序）
-export interface WorkflowStep {
-  kind: 'agent' | 'reflect_loop'
-  agent?: string // kind=agent 时：角色名
-  reflector?: string // kind=reflect_loop 时
-  researcher?: string // kind=reflect_loop 时
-  max_rounds?: number | null
-  timeout_seconds?: number | null
-  max_attempts?: number
-  retry_backoff?: number
-  failure_policy?: 'continue' | 'fail_fast'
-  fallback_agent?: string | null
-}
-
-export interface WorkflowNode {
-  id: string
-  type: string
-  position: { x: number; y: number }
-  step: WorkflowStep
-  join_mode?: 'any' | 'all' | 'success_all'
-}
-
-export interface WorkflowEdge {
-  id: string
-  source: string
-  target: string
-  condition?: string | null
-}
-
-export interface WorkflowViewport {
-  x: number
-  y: number
-  zoom: number
-  input_position?: { x: number; y: number }
-  output_position?: { x: number; y: number }
-}
-
-// 自定义工作流（GET /api/workflows/custom）
-export interface WorkflowDef {
-  id: string
-  name: string
-  display_name: string
-  description: string
-  steps: WorkflowStep[]
-  nodes: WorkflowNode[]
-  edges: WorkflowEdge[]
-  viewport: WorkflowViewport
-  version: number
-  enabled: boolean
-}
-
-export interface WorkflowDefInput {
-  name?: string
-  display_name?: string
-  description?: string
-  steps?: WorkflowStep[]
-  nodes?: WorkflowNode[]
-  edges?: WorkflowEdge[]
-  viewport?: WorkflowViewport
-  version?: number
-  enabled?: boolean
-}
-
-// GET /api/roles 行：可编排进自定义工作流的角色
+// GET /api/roles 行：角色广场展示的内置角色与已启用的角色卡
 export interface RoleInfo {
   name: string
   label: string
@@ -661,6 +598,7 @@ export interface QualityField {
 // 角色行为模板（决定该角色在引擎里的执行逻辑）
 export type Behavior = 'plan' | 'research' | 'reflect' | 'synthesize' | 'critique'
   | 'research_writer' | 'survey_writer' | 'paper_reader' | 'peer_reviewer' | 'slide_writer' | 'mindmap_writer'
+  | 'data_analyst'
 
 // 模型档案（GET /api/models，api_key 脱敏）
 export interface ModelProfile {
@@ -850,8 +788,16 @@ export interface TemplateStrategy {
   workflow: string
 }
 
+/**
+ * 模板的入口层级：primary 可在首页直接新建；derived 只能从已完成任务的结果继续生成；
+ * retired 不再提供入口。历史任务的详情仍会返回后两类模板的说明。
+ */
+export type TemplateEntry = 'primary' | 'derived' | 'retired'
+
 export interface TaskTemplate {
   key: TemplateKey
+  /** 旧后端没有这个字段，缺失时按 primary 处理。 */
+  entry?: TemplateEntry
   title: string
   tagline: string
   description: string
@@ -989,7 +935,7 @@ export interface DeliverableItem {
   issues: string[]
 }
 
-/** 已完成的调研 / 综述可以直接生成的交付形式。 */
+/** 已完成的核心任务可以继续生成的交付形式；某次任务能生成哪些，以服务端 derivation.targets 为准。 */
 export type DerivedTemplate = 'slides' | 'mindmap'
 
 export interface DeliverableRegistry {
@@ -1017,6 +963,8 @@ export interface RunTemplateInfo {
   revision_source?: { parent_run_id: string; source_version: string } | null
   continuation_source?: { parent_run_id: string; [key: string]: unknown } | null
   derived_source?: { parent_run_id: string; from_template: TemplateKey; template: DerivedTemplate } | null
+  /** 领域档案：hsi 表示按高光谱 / 计算光学口径取证，报告附代码渲染的固定对照表。 */
+  domain_profile?: 'hsi' | null
   template: TaskTemplate
   contract: TaskContract | null
   extras: { score?: number | null; stats?: Record<string, number>; figures?: number }
@@ -1075,6 +1023,8 @@ export interface QaEvidence {
 export type QaOrigin = 'paper' | 'research' | 'library' | 'web'
 export type QaSourceOption = 'web' | 'library'
 export type QaAnswerMode = 'direct' | 'verified'
+/** PDF page + optional passage, frozen when a reader question is submitted. */
+export type ReaderQuestionContext = Wire<'ReaderQuestionContext'>
 
 export interface QaMessage {
   id: string
@@ -1095,6 +1045,7 @@ export interface QaMessage {
     project_id?: string | null
     revision_message_id?: string | null
     resume_message_id?: string | null
+    reader_context?: ReaderQuestionContext | null
   }
   revision?: { available: boolean; reason?: string }
   recovery?: { available: boolean; stage?: 'evidence' | 'draft' | 'reviewed'; reason?: string }

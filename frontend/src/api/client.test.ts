@@ -232,6 +232,43 @@ describe('request error formatting', () => {
 
     await expect(createRun({ query: '' })).rejects.toThrow('query: 不能为空')
   })
+
+  it('prefers the top-level Chinese message of a validation error over field names', async () => {
+    const message = '研究问题只有标点或符号，请写出要研究的对象或问题'
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          detail: [{ loc: ['body', 'query'], msg: message, type: 'value_error' }],
+          message,
+          code: 'validation_error',
+          retryable: false,
+          request_id: 'req-1',
+        }),
+        { status: 422, statusText: 'Unprocessable Entity' },
+      ),
+    )
+
+    const error = await createRun({ query: '？？？' }).catch((cause: unknown) => cause)
+    expect(error).toBeInstanceOf(Error)
+    expect((error as Error).message).toBe(message)
+    expect((error as Error).message).not.toContain('query')
+  })
+
+  it('formats validation errors the same way when a QA request is rejected', async () => {
+    const message = '问题不能为空，请写出要问的内容'
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          detail: [{ loc: ['body', 'question'], msg: message }],
+          message,
+          code: 'validation_error',
+        }),
+        { status: 422, statusText: 'Unprocessable Entity' },
+      ),
+    )
+
+    await expect(askQuestion('conv-1', ' ')).rejects.toThrow(message)
+  })
 })
 
 describe('streamRun', () => {

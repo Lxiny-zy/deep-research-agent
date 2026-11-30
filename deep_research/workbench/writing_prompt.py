@@ -16,9 +16,9 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
-from ..prompting import SCIENTIFIC_MARKDOWN
+from ..prompting import SCIENTIFIC_MARKDOWN, VERBATIM_RULE, absence_rule, synthesis_rules
 from .templates import TaskTemplate
 
 
@@ -47,8 +47,7 @@ HARD_RULES: tuple[WritingRule, ...] = (
     ),
     WritingRule(
         "verbatim",
-        "句中的数字、单位与专有名词（方法、数据集、指标、器件名）要能在所引那条素材的「原文」"
-        "里逐字找到。一句话需要两条素材的事实时，拆成两句分别引用；保留原文专名的写法。",
+        VERBATIM_RULE,
         ("unsupported_number", "所选摘录缺少对应句中的数值或专名"),
     ),
     WritingRule(
@@ -75,10 +74,16 @@ HARD_RULES: tuple[WritingRule, ...] = (
         ("evidence_modality",),
     ),
     WritingRule(
+        "synthesis",
+        # 默认按核验接受报告自己的分析；策略关闭时见 ``hard_rules``
+        synthesis_rules(True),
+        ("unsupported", "prose_evidence"),
+    ),
+    # 默认是取得了论文全文的任务（精读、评审）的写法；开放检索的综合报告见 ``hard_rules``。
+    WritingRule(
         "absence",
-        "素材没有覆盖的内容，写成限定在证据范围内的表述（「现有证据未给出…」）或列为待核查建议，"
-        "不写成论文缺陷或「论文没有报告」。",
-        ("全文回查未见所查信息", "缺失类断言", "未经限定的缺失断言"),
+        absence_rule(False),
+        ("全文回查未见所查信息", "缺失类断言", "未经限定的缺失断言", "全文来源不完整"),
     ),
     WritingRule(
         "grounding",
@@ -87,6 +92,28 @@ HARD_RULES: tuple[WritingRule, ...] = (
         ("unsupported", "prose_evidence"),
     ),
 )
+
+def hard_rules(
+    *, open_evidence: bool = False, accept_analysis: bool = True
+) -> tuple[WritingRule, ...]:
+    """本次任务适用的硬性规则。
+
+    缺失类表述随任务类型不同：开放检索的综合报告无从逐篇回查全文，写法是交代本次
+    证据的范围。写法与核验退回的改法同源（``prompting.absence_rule``）。
+    分析句随任务冻结的质量策略不同：核验不接受报告自己的分析时，不邀请写作者写分析句
+    （``prompting.accepts_report_analysis``）。其余规则各任务相同。
+    """
+    if not open_evidence and accept_analysis:
+        return HARD_RULES
+    replaced = {
+        **({"absence": absence_rule(True)} if open_evidence else {}),
+        **({"synthesis": synthesis_rules(False)} if not accept_analysis else {}),
+    }
+    return tuple(
+        replace(rule, text=replaced[rule.id]) if rule.id in replaced else rule
+        for rule in HARD_RULES
+    )
+
 
 _METHOD = (
     "动笔前先在思考中完成对照：列出准备写的每个论点，为它找到支持它的素材编号，"
@@ -123,6 +150,8 @@ def compose_writer_prompt(
     task_rules: str = "",
     style_rules: str = "",
     table_instructions: str = "",
+    open_evidence: bool = False,
+    accept_analysis: bool = True,
 ) -> str:
     """按「任务 → 工作方法 → 硬性规则 → 文体 → 输出格式」组装写作者系统提示。"""
     task = f"你在为科研人员撰写一份{template.title}：{template.description}"
@@ -130,7 +159,8 @@ def compose_writer_prompt(
         task += "\n" + brief
     if task_rules:
         task += "\n" + task_rules
-    hard = "\n".join(f"{index}. {rule.text}" for index, rule in enumerate(HARD_RULES, 1))
+    rules = hard_rules(open_evidence=open_evidence, accept_analysis=accept_analysis)
+    hard = "\n".join(f"{index}. {rule.text}" for index, rule in enumerate(rules, 1))
     structured = template.key in {"slides", "mindmap"}
     output = (
         [_sections(template)]
@@ -156,4 +186,4 @@ def compose_writer_prompt(
     return "\n\n".join(f"# {title}\n{body}" for title, body in blocks if body)
 
 
-__all__ = ["HARD_RULES", "WritingRule", "compose_writer_prompt", "prompt_variant"]
+__all__ = ["HARD_RULES", "WritingRule", "compose_writer_prompt", "hard_rules", "prompt_variant"]

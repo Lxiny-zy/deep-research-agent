@@ -69,15 +69,33 @@ async def test_failed_revision_uses_a_slot_without_discarding_the_saved_draft(tm
 async def test_zero_automatic_revisions_also_disables_completion_repair(settings):
     from tests.test_completion_auto_repair import BAD, run_fixture
 
-    repo, run_id, model, _ = await run_fixture(settings, max_revisions=0)
+    repo, run_id, model, _ = await run_fixture(settings, max_revisions=0, withdraw=False)
     detail = await repo.get_run(run_id)
-    # 剩下的只有可修订问题（逐段支持判定不支持）：任务完成并附待核条目；
-    # 修订额度为 0，交付前修复轮不会启动，也不会多调用一次写作模型。
+    # 关闭撤回时，剩下的可修订问题（逐段支持判定不支持）原文保留并附待核条目；
+    # 自动修订设为 0，交付前修复轮不会启动，也不会多调用一次写作模型。
     assert model.stream_calls == 1 and detail.status == "done"
     completion = detail.orchestration.checkpoint["scratch"]["_completion"]
     assert completion["flagged"] and not completion["issues"]
     assert "_completion_repair" not in detail.orchestration.checkpoint["scratch"]
     assert BAD.rstrip("。") in detail.report.markdown
+
+
+async def test_zero_automatic_revisions_still_withdraws_what_stays_unsupported(settings):
+    from tests.test_completion_auto_repair import BAD, GOOD, run_fixture
+
+    repo, run_id, model, _ = await run_fixture(settings, max_revisions=0)
+    detail = await repo.get_run(run_id)
+    # 不自动返工也不把问题段落留在交付稿里：不调用写作模型，直接撤回未获支持的那一段。
+    assert model.stream_calls == 1 and detail.status == "done"
+    scratch = detail.orchestration.checkpoint["scratch"]
+    completion = scratch["_completion"]
+    assert not completion["flagged"] and not completion["issues"]
+    assert "_completion_repair" not in scratch
+    assert BAD.rstrip("。") not in detail.report.markdown and GOOD in detail.report.markdown
+    withdrawn = scratch["workbench"]["extras"]["revision"]["withdrawn"]
+    assert [item["text"] for item in withdrawn] == [BAD]
+    assert "因果" in withdrawn[0]["reason"]
+    assert any("已撤回未获证据支持的段落" in note for note in completion["advisories"])
 
 
 async def test_six_pure_suggestions_use_two_calls_then_reuse_the_same_records():
@@ -249,7 +267,10 @@ def test_light_tasks_adjust_revision_allowance_without_changing_old_checkpoints(
         get_template("mindmap"), "概念图", tier="light", quality={"max_revisions": 2}
     )
     scratch = {CONTRACT_SCRATCH_KEY: contract.model_dump(mode="json")}
-    assert writer_policy(contract.quality, scratch).max_revisions == 1
+    # 新任务声明了按进展继续修订：保留设定上限，保底一轮（见 test_revision_scheduling）。
+    assert writer_policy(contract.quality, scratch).max_revisions == 2
+    fixed = {**contract.quality, "progressive_revisions": False}
+    assert writer_policy(fixed, scratch).max_revisions == 1
     old_quality = {
         key: value for key, value in contract.quality.items() if key != "adaptive_review"
     }
@@ -295,8 +316,9 @@ async def test_new_quality_defaults_do_not_replay_frozen_writing_progress(settin
     assert first.path(2) == restored.path(2) and calls == 1
 
 
-async def test_partial_report_remains_marked_for_review_through_task_delivery(
-    settings, monkeypatch,
+@pytest.mark.parametrize("withdraw", [True, False])
+async def test_out_of_range_citation_is_removed_and_the_rest_is_delivered(
+    settings, monkeypatch, withdraw,
 ):
     from tests import test_completion_auto_repair as completion
 
@@ -306,10 +328,27 @@ async def test_partial_report_remains_marked_for_review_through_task_delivery(
             yield self.bodies[0] + "\n\n单独的错误段落 [99]。"
 
     monkeypatch.setattr(completion, "RepairModel", BadCitation)
-    repo, run_id, model, _ = await completion.run_fixture(settings, broken=False)
+    repo, run_id, model, _ = await completion.run_fixture(
+        settings, broken=False, withdraw=withdraw
+    )
     detail = await repo.get_run(run_id)
     scratch = detail.orchestration.checkpoint["scratch"]
-    assert model.stream_calls == 1 and detail.status == "needs_review"
+    # 引用越界的段落无论如何不进交付稿；其余正文通过复核，任务照常完成。
+    assert model.stream_calls == 1 and detail.status == "done", scratch["_completion"]
     assert "## 分析" in detail.report.markdown and "[99]" not in detail.report.markdown
-    assert scratch["_report_validation"]["partial"]
-    assert "[99]" in scratch["workbench"]["extras"]["unapproved_draft"]
+    assert not scratch["_completion"]["flagged"]
+    revision = scratch["workbench"]["extras"]["revision"]
+    assert not revision["remaining"]
+    assert ["单独的错误段落" in item["text"] for item in revision["withdrawn"]] == [True]
+    validation = scratch["_report_validation"]
+    assert validation["fallback"] is False
+    if withdraw:
+        # 写作者收尾时已撤回，终稿复核无事可做。
+        assert not validation.get("partial")
+    else:
+        # 关闭撤回后由终稿复核这道安全网删去，完整原稿留给后续修订。
+        assert validation["partial"] and revision["withdrawn"][0]["stage"] == "final_check"
+        assert "[99]" in scratch["workbench"]["extras"]["unapproved_draft"]
+    assert any(
+        "已撤回未获证据支持的段落" in note for note in scratch["_completion"]["advisories"]
+    )

@@ -6,7 +6,7 @@ from tavily import AsyncTavilyClient
 
 from ..models import Source
 from ..provider_limits import provider_request
-from .base import SearchTool
+from .base import SearchTool, bounded_query
 
 
 class TavilySearch(SearchTool):
@@ -15,7 +15,8 @@ class TavilySearch(SearchTool):
         self._client = AsyncTavilyClient(api_key=api_key)
 
     async def search(self, query: str, *, max_results: int = 5) -> list[Source]:
-        if max_results <= 0:
+        query = bounded_query(query)
+        if max_results <= 0 or not query:
             return []
         async with provider_request("https://api.tavily.com", self._api_key):
             resp = await self._client.search(

@@ -9,7 +9,6 @@ describe('page meta', () => {
     expect(pageKey('/runs/abc')).toBe('run')
     expect(pageKey('/runs/abc/read')).toBe('reader')
     expect(pageKey('/settings')).toBe('tools')
-    expect(pageKey('/workflows')).toBe('workflows')
     expect(pageKey('/agents')).toBe('agents')
   })
 

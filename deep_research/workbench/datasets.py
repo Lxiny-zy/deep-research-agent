@@ -102,6 +102,7 @@ def _xlsx_tables(raw: bytes) -> tuple[list[SheetTable], list[dict[str, str]]]:
             buffer = io.StringIO()
             writer = csv.writer(buffer, lineterminator="\n")
             count = 0
+            width = 0
             too_large = False
             for row in sheet.iter_rows(values_only=True):
                 cells = [_cell(value) for value in row]
@@ -113,6 +114,9 @@ def _xlsx_tables(raw: bytes) -> tuple[list[SheetTable], list[dict[str, str]]]:
                 if count > MAX_ROWS + 1 or len(cells) > MAX_COLUMNS:
                     too_large = True
                     break
+                # 末尾空单元格按表头宽度补齐，否则多表合并会把整表判为列数不一致
+                width = width or len(cells)
+                cells.extend([""] * (width - len(cells)))
                 writer.writerow(cells)
             if too_large:
                 problems.append(

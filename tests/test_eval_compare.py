@@ -78,6 +78,188 @@ async def test_run_comparison_records_wall_clock(settings) -> None:
 
 
 @pytest.mark.asyncio
+async def test_run_comparison_keeps_failed_cell_and_continues_other_cells(settings) -> None:
+    def factory(_settings: Settings, workflow: str):
+        if workflow == "broken":
+            raise RuntimeError("private prompt must not be serialized")
+        return _StubAgent(tokens=20)
+
+    rows = await run_comparison(
+        settings, FakeJudge(), CASES[:1], ["broken", "deep"], agent_factory=factory
+    )
+
+    assert len(rows) == 2
+    failed = rows[0]
+    assert failed.run_status == "failed"
+    assert failed.failure_stage == "setup"
+    assert failed.error_type == "RuntimeError"
+    assert failed.judge_status == "not_run"
+    assert rows[1].run_status == "complete" and rows[1].score is not None
+
+    payload = benchmark_payload(rows, ["broken", "deep"], cases=CASES[:1])
+    serialized = str(payload["rows"][0])
+    assert "private prompt" not in serialized
+    assert payload["rows"][0]["error_type"] == "RuntimeError"
+
+
+@pytest.mark.asyncio
+async def test_research_failure_keeps_partial_call_trace_and_continues(settings) -> None:
+    from deep_research.model_calls import ModelCall
+
+    class FailsAfterCall(_StubAgent):
+        def __init__(self) -> None:
+            super().__init__(tokens=11)
+            self.tracer.tokens_estimated = True
+
+        async def run(self, query: str):
+            call = ModelCall(
+                None,
+                "fixture-model",
+                request={
+                    "model": "fixture-model",
+                    "messages": [{"role": "user", "content": "private"}],
+                },
+            )
+            call.finish(error=TimeoutError("private transport details"), usage={"total_tokens": 11})
+            raise TimeoutError("private transport details")
+
+    agents = iter([FailsAfterCall(), _StubAgent(tokens=15)])
+    rows = await run_comparison(
+        settings,
+        FakeJudge(),
+        CASES[:1],
+        ["deep"],
+        agent_factory=lambda _settings, _workflow: next(agents),
+        repetitions=2,
+    )
+
+    failed = rows[0]
+    assert failed.run_status == "failed"
+    assert failed.judge_status == "not_run"
+    assert failed.error_type == "TimeoutError"
+    assert failed.tokens == 11 and failed.tokens_estimated is True
+    assert failed.research_model_calls[0]["status"] == "failed"
+    payload = benchmark_payload(rows, ["deep"], cases=CASES[:1], repetitions=2)
+    assert "private transport details" not in str(payload["rows"][0])
+    assert rows[1].score is not None
+
+
+@pytest.mark.asyncio
+async def test_judge_failure_preserves_research_output_and_attempt_metadata(settings) -> None:
+    class BrokenJudge:
+        async def score(self, *args, **kwargs):
+            raise RuntimeError("judge failure must not erase the report")
+
+    rows = await run_comparison(
+        settings,
+        BrokenJudge(),
+        CASES[:1],
+        ["deep"],
+        agent_factory=lambda _settings, _workflow: _StubAgent(tokens=55),
+    )
+    row = rows[0]
+
+    assert row.run_status == "complete"
+    assert row.judge_status == "failed"
+    assert row.failure_stage == "judge"
+    assert row.error_type == "RuntimeError"
+    assert row.score is None
+    assert row.report_markdown == "# 报告"
+    assert row.tokens == 55
+    assert "judge failure" not in str(benchmark_payload(rows, ["deep"]))
+    assert "n/a" in format_markdown(rows, ["deep"])
+
+
+@pytest.mark.asyncio
+async def test_repetitions_receive_stable_independent_indexes(settings) -> None:
+    rows = await run_comparison(
+        settings,
+        FakeJudge(),
+        CASES[:1],
+        ["deep"],
+        agent_factory=lambda _settings, _workflow: _StubAgent(),
+        repetitions=3,
+    )
+
+    assert [row.repeat_index for row in rows] == [0, 1, 2]
+    payload = benchmark_payload(rows, ["deep"], cases=CASES[:1], repetitions=3)
+    assert payload["repetitions"] == 3
+    assert [row["repeat_index"] for row in payload["rows"]] == [0, 1, 2]
+
+
+@pytest.mark.asyncio
+async def test_invalid_repetition_count_is_rejected(settings) -> None:
+    with pytest.raises(ValueError, match="at least 1"):
+        await run_comparison(settings, FakeJudge(), CASES[:1], ["deep"], repetitions=0)
+
+
+@pytest.mark.asyncio
+async def test_cleanup_failure_is_recorded_without_losing_later_cells(settings) -> None:
+    class CloseFails(_StubAgent):
+        async def aclose(self) -> None:
+            raise RuntimeError("private cleanup detail")
+
+    agents = iter([CloseFails(tokens=12), _StubAgent(tokens=15)])
+    rows = await run_comparison(
+        settings,
+        FakeJudge(),
+        CASES[:1],
+        ["deep"],
+        agent_factory=lambda _settings, _workflow: next(agents),
+        repetitions=2,
+    )
+
+    assert rows[0].cleanup_error_type == "RuntimeError"
+    assert rows[0].score is not None
+    assert rows[1].cleanup_error_type == ""
+    assert rows[1].score is not None
+
+
+def test_incomplete_rows_are_visible_to_cli_gate() -> None:
+    from eval.run_eval import _has_failed_cells
+
+    good = EvalRow("c1", "deep", EvalScore(coverage=4, depth=4, coherence=4), 10)
+    assert not _has_failed_cells([good])
+    assert _has_failed_cells([good, EvalRow("c2", "deep", None, None, run_status="failed")])
+
+
+@pytest.mark.asyncio
+async def test_safe_provider_call_trace_is_captured_without_prompt_text(settings) -> None:
+    from deep_research.model_calls import ModelCall
+
+    class TracedAgent(_StubAgent):
+        async def run(self, query: str):
+            self.tracer.tokens_estimated = True
+            call = ModelCall(
+                None,
+                "fixture-model",
+                request={
+                    "model": "fixture-model",
+                    "messages": [{"role": "user", "content": "sensitive prompt body"}],
+                    "temperature": 0,
+                },
+            )
+            call.finish(usage={"input_tokens": 17, "output_tokens": 4, "total_tokens": 21})
+            return SimpleNamespace(markdown="# safe")
+
+    rows = await run_comparison(
+        settings,
+        FakeJudge(),
+        CASES[:1],
+        ["deep"],
+        agent_factory=lambda _settings, _workflow: TracedAgent(tokens=21),
+    )
+    row = rows[0]
+
+    assert len(row.research_model_calls) == 1
+    call = row.research_model_calls[0]
+    assert call["usage"]["input_tokens"] == 17
+    assert len(call["input_fingerprint"]) == 64
+    assert row.tokens_estimated is True
+    assert "sensitive prompt body" not in str(benchmark_payload(rows, ["deep"]))
+
+
+@pytest.mark.asyncio
 async def test_run_comparison_ignores_legacy_budget(settings) -> None:
     seen: list[Settings] = []
 
@@ -178,6 +360,11 @@ def test_format_markdown_single_workflow_has_no_delta() -> None:
     md = format_markdown(rows, ["deep"], run_date="2026-07-26")
     assert "无对照结论" in md
     assert "预算" not in md
+    table = [
+        line for line in md.splitlines() if line.startswith("| 用例 |") or line.startswith("| c1 |")
+    ]
+    assert len(table) == 2
+    assert len(table[0].split("|")) == len(table[1].split("|"))
 
 
 def test_write_results_creates_missing_directories(tmp_path) -> None:

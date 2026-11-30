@@ -29,7 +29,8 @@ const GATE_HELP: Record<string, string> = {
   citation: '正文引用编号必须全部指向已核验来源，并达到本任务的引用下限。',
   scholarly:
     '学术文体（口语化、套话句式、生产过程描述）、摘要不带引用、引用堆砌、重复来源、时效覆盖与局限说明。',
-  revision: '写作者按质量检查结果返工的次数，以及返工用尽后仍未解决的问题。',
+  revision:
+    '写作者按质量检查结果返工的次数。修订后仍未获证据支持的段落会从交付稿撤回，并在这里列出原文开头与原因；撤回解决不了的问题也列在这里。',
   markdown: '交付源文件不含裸 HTML、页内锚点与未闭合代码块，保证各格式渲染一致。',
   structure: '任务模板承诺的章节必须齐全；导图结构应完整，避免重复节点和缺失关系。',
   node_evidence: '区分概念、事实与研究问题；逐节点核对事实引用和上下级关系。模型判断仍需人工审阅。',
@@ -86,6 +87,8 @@ function QualitySummary({ gates }: { gates: GateResult[] }) {
   const used = Number(citation?.metrics?.used ?? NaN)
   const required = Number(citation?.metrics?.required ?? NaN)
   const revisions = Number(revision?.metrics?.revisions ?? NaN)
+  // 修订后仍未获证据支持、已从交付稿撤回的段落数；明细列在「写作返工」这道门下面。
+  const withdrawn = Number(revision?.metrics?.withdrawn ?? 0)
   return (
     <dl className="run-quality" aria-label="质量概览">
       <div>
@@ -109,8 +112,20 @@ function QualitySummary({ gates }: { gates: GateResult[] }) {
           <dd>{revisions} 次</dd>
         </div>
       )}
+      {withdrawn > 0 && (
+        <div>
+          <dt>撤回段落</dt>
+          <dd>{withdrawn} 段</dd>
+        </div>
+      )}
     </dl>
   )
+}
+
+/** 「用本结果继续」可生成的交付形式；出现哪些由服务端的 derivation.targets 决定。 */
+const DERIVED_LABEL: Record<string, string> = {
+  slides: '幻灯片',
+  mindmap: '思维导图',
 }
 
 const FORMAT_ICON: Record<string, AppIconName> = {
@@ -203,12 +218,20 @@ interface Props {
   error: unknown
   onUpdated?: (registry: DeliverableRegistry) => void
   onRevisionCreated?: (runId: string) => void
+  /**
+   * 不能继续生成时是否显示服务端给出的原因。本身就是派生产物的任务（幻灯片、导图）
+   * 不需要这句话，由任务页按模板的入口层级关掉；默认显示。
+   */
+  explainDerivation?: boolean
 }
 
 /**
  * 交付物面板：按角色列出每个交付文件（大小、验收状态、下载），附验收门逐项结论。
  * 只对浏览器能原生打开的格式（自包含 HTML / PDF / PNG）提供预览，其余只提供下载。
  * 自包含 HTML 本身不含脚本（思维导图的折叠脚本除外，且不访问网络）。
+ *
+ * 「用本结果继续」（生成幻灯片、思维导图）也在这里：能否生成、能生成哪几种，完全取自
+ * 服务端的 derivation；面板不按任务类型自行判断。
  */
 export default function DeliverablesPanel({
   runId,
@@ -218,6 +241,7 @@ export default function DeliverablesPanel({
   onUpdated,
   onRevisionCreated,
   sourceVersion,
+  explainDerivation = true,
 }: Props) {
   const [busy, setBusy] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
@@ -327,6 +351,10 @@ export default function DeliverablesPanel({
     (gate) => gate.status !== 'pass' && !isAdvisoryOnlyGate(gate),
   ).length
   const advisoryGates = registry.gates.filter(isAdvisoryOnlyGate).length
+  // 只读身份不能新建任务：既不给动作，也不解释为什么不能生成。
+  const derivation =
+    registry.can_retry !== false && onRevisionCreated ? registry.derivation : undefined
+  const derivationTargets = derivation?.available ? derivation.targets : []
 
   return (
     <section className="panel run-deliverables" aria-labelledby="deliverables-title">
@@ -354,28 +382,44 @@ export default function DeliverablesPanel({
       {operation.busy && (
         <p role="status">正在恢复或执行交付操作… {operation.receipt?.request_id}</p>
       )}
-      {/* 继续修订、补充研究统一在任务页顶部的「下一步」里，这里只管文件。 */}
-      {registry.derivation?.available && registry.can_retry !== false && onRevisionCreated && (
-        <div className="run-validation-note">
-          <div>
-            <p>复用本次已核验的证据与引用另建任务，不重新检索。</p>
-            {registry.derivation.targets.map((target) => (
+      {/* 继续修订、补充研究统一在任务页顶部的「下一步」里；这里管文件，以及换一种交付形式。 */}
+      {derivationTargets.length > 0 && (
+        <div
+          className="run-primary-file"
+          role="group"
+          aria-labelledby="derivation-title"
+          data-run-derivation
+        >
+          <span className="run-file-icon" aria-hidden="true">
+            <AppIcon name="branch" size={16} />
+          </span>
+          <div className="run-primary-meta">
+            <span className="run-primary-label" id="derivation-title">
+              用本结果继续
+            </span>
+            <span className="hint">
+              复用本次已核验的证据与引用另建任务，不重新检索；原任务保持不变。
+            </span>
+          </div>
+          <div className="run-file-actions">
+            {derivationTargets.map((target) => (
               <button
                 key={target}
                 type="button"
-                className="btn btn-secondary"
+                className="btn btn-secondary btn-sm"
                 disabled={actionBusy}
                 onClick={() => derive(target)}
               >
                 {busy === `derive-${target}`
                   ? '正在创建任务…'
-                  : target === 'slides'
-                    ? '生成幻灯片'
-                    : '生成思维导图'}
+                  : `生成${DERIVED_LABEL[target] ?? target}`}
               </button>
             ))}
           </div>
         </div>
+      )}
+      {explainDerivation && derivation && !derivation.available && derivation.reason && (
+        <p className="hint">用本结果继续暂不可用：{derivation.reason}</p>
       )}
       {Boolean(registry.failures?.length) && (
         <ul className="run-file-list" aria-label="未完成的交付格式">

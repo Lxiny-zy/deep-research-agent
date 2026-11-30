@@ -1,4 +1,4 @@
-import { useId, useMemo, type ReactNode } from 'react'
+import { memo, useId, useMemo, type ReactNode } from 'react'
 import Markdown, { type Components } from 'react-markdown'
 import type { ChartBlock, ReportDocument, TableBlock, TableCell } from '../types'
 import { citationLocations, documentNumber } from '../lib/bibliography'
@@ -10,11 +10,24 @@ interface ContentProps {
   document: ReportDocument
   renderCitation?: CitationRenderer
 }
+interface ResolvedContentProps extends ContentProps {
+  documentsMap: Record<number, number>
+}
 
-function ScientificText({ text, document, renderCitation }: ContentProps & { text: string }) {
-  const documents = Object.fromEntries(
-    (document.bibliography?.locations ?? []).map((item) => [item.index, item.document]),
+const RICH_TEXT_RE = /[$\\[*_`~<]|https?:\/\//
+
+interface ScientificTextProps {
+  text: string
+  documentsMap: Record<number, number>
+  renderCitation?: CitationRenderer
+}
+
+function RichScientificText({ text, documentsMap, renderCitation }: ScientificTextProps) {
+  const remarkPlugins = useMemo<NonNullable<Parameters<typeof Markdown>[0]['remarkPlugins']>>(
+    () => [...mathRemarkPlugins, [remarkCitations, { documents: documentsMap }]],
+    [documentsMap],
   )
+  const normalized = useMemo(() => normalizeMathMarkdown(text), [text])
   const components = useMemo<Components>(
     () => ({
       p: ({ children }) => <span>{children}</span>,
@@ -37,14 +50,21 @@ function ScientificText({ text, document, renderCitation }: ContentProps & { tex
   )
   return (
     <Markdown
-      remarkPlugins={[...mathRemarkPlugins, [remarkCitations, { documents }]]}
+      remarkPlugins={remarkPlugins}
       rehypePlugins={mathRehypePlugins}
       components={components}
     >
-      {normalizeMathMarkdown(text)}
+      {normalized}
     </Markdown>
   )
 }
+
+const ScientificText = memo(function ScientificText(props: ScientificTextProps) {
+  if (!RICH_TEXT_RE.test(props.text)) {
+    return <>{props.text}</>
+  }
+  return <RichScientificText {...props} />
+})
 
 function Citations({
   locations,
@@ -90,7 +110,7 @@ function DataTable({
   table,
   print = false,
   ...content
-}: ContentProps & { table: TableBlock; print?: boolean }) {
+}: ResolvedContentProps & { table: TableBlock; print?: boolean }) {
   const columnGroups = splitPrintColumnGroups(table.columns, print)
   return (
     <>
@@ -201,7 +221,7 @@ function Chart({
   chart,
   print = false,
   ...content
-}: ContentProps & { chart: ChartBlock; print?: boolean }) {
+}: ResolvedContentProps & { chart: ChartBlock; print?: boolean }) {
   const id = useId()
   const source = content.document.blocks.find(
     (block): block is TableBlock => block.kind === 'table' && block.id === chart.source_table,
@@ -404,18 +424,25 @@ function Chart({
   )
 }
 
-export default function StructuredDocumentPreview({
+function StructuredDocumentPreview({
   document,
   print = false,
   renderCitation,
 }: ContentProps & { print?: boolean }) {
+  const documentsMap = useMemo(
+    () =>
+      Object.fromEntries(
+        (document.bibliography?.locations ?? []).map((item) => [item.index, item.document]),
+      ),
+    [document.bibliography],
+  )
   const blocks = document.blocks.filter(
     (block): block is TableBlock | ChartBlock => block.kind === 'table' || block.kind === 'chart',
   )
   if (!blocks.length) return null
   const tables = blocks.filter((block) => block.kind === 'table').length
   const charts = blocks.length - tables
-  const content = { document, renderCitation }
+  const content: ResolvedContentProps = { document, renderCitation, documentsMap }
   return (
     <section
       className={`structured-document-preview${print ? ' structured-document-print' : ''}`}
@@ -454,3 +481,5 @@ export default function StructuredDocumentPreview({
     </section>
   )
 }
+
+export default memo(StructuredDocumentPreview)

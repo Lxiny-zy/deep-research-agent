@@ -394,7 +394,11 @@ def plan_memory_update(
                 field = "answer" if len(row["answer"]) > 30 else "query"
                 if len(row[field]) <= 30:
                     return result("deferred_input_budget")
-                row[field] = excerpt(row[field], max(20, len(row[field]) - 64))
+                # 从原文重新截取：对已截过的串再截会出现两个省略标记，
+                # shown_ranges 只认一个，下一轮记忆校验会因此整份作废。
+                row[field] = excerpt(
+                    getattr(turn, field), max(20, len(row[field]) - 64)
+                )
             excerpted_ids.add(turn.turn_id)
         selected.append(turn)
         excerpts[turn.turn_id] = {"query": str(row["query"]), "answer": str(row["answer"])}

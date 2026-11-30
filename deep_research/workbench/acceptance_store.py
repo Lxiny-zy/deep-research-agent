@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from ..persistence.repository import RunDetail
+from ..report.service import include_hsi_tables_for
 from .acceptance_context import next_work, safe_text, text_hash
 from .acceptance_models import AcceptanceRequest
 from .delivery_store import DeliveryConflict, _digest, _lock, delivery_store, version_registry
@@ -50,7 +51,25 @@ def read_record(detail: RunDetail, root: str, identity: str) -> dict[str, Any]:
     return record
 
 
+def resolved_request(detail: RunDetail, body: AcceptanceRequest) -> AcceptanceRequest:
+    """把未指定的 ``include_hsi_tables`` 固定成这次验收实际所对文档的取值。
+
+    记录绑定的是 ``document_version``，而文档版本取决于是否附高光谱固定表。如果把
+    「未指定」原样存进记录，回读的人只能再解析一次才知道当时看的是哪份文档；所以在
+    计算请求哈希、读取上下文和落盘之前先解析成布尔值，三处用的是同一个值：
+
+    * 显式 true / false：原样返回，请求哈希、记录内容与改动前逐字节一致；
+    * 未指定且任务没有领域档案（全部历史任务）：解析为 false，与旧默认值的哈希相同，
+      旧记录的幂等重放不会被误判成「同一标识提交了不同内容」；
+    * 未指定且任务带 hsi 档案：解析为 true，与显式 true 是同一个请求。
+    """
+    if body.include_hsi_tables is not None:
+        return body
+    return body.model_copy(update={"include_hsi_tables": include_hsi_tables_for(detail)})
+
+
 def repeated_record(detail: RunDetail, root: str, body: AcceptanceRequest) -> dict | None:
+    body = resolved_request(detail, body)
     identity = record_id(detail.id, body.request_id)
     try:
         record = read_record(detail, root, identity)
@@ -72,6 +91,8 @@ def save_record(
     reviewer_id: str,
     secrets: tuple[str, ...] = (),
 ) -> dict[str, Any]:
+    # 入口通常已经解析过；这里再做一次是为了让「记录里没有未指定值」不依赖调用方。
+    body = resolved_request(detail, body)
     store, _ = delivery_store(detail, root, quota)
     with _lock(store, "acceptance/write.lock"):
         previous = repeated_record(detail, root, body)

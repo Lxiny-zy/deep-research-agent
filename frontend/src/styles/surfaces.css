@@ -2,6 +2,7 @@
    CELESTIAL STAGE V2 · 多维星云色散、建筑坐标网、画廊视窗框与折射玻璃（surfaces.css）
    ========================================================================== */
 
+@layer surfaces {
 body {
   background-color: var(--z0-desk);
   background-image: var(--z0-canvas);
@@ -14,7 +15,7 @@ body::before {
   inset: 0;
   pointer-events: none;
   position: fixed;
-  z-index: 0;
+  z-index: var(--z-canvas);
   background-image:
     linear-gradient(to right, var(--z0-grid-major) 1px, transparent 1px),
     linear-gradient(to bottom, var(--z0-grid-major) 1px, transparent 1px),
@@ -39,24 +40,31 @@ body::before {
   );
 }
 
-/* 指针体积聚光晕 */
-html[data-lamp='on'] body::after {
-  content: '';
-  inset: 0;
+/* 指针体积聚光晕（合成层 translate3d 驱动，零主线程背景重绘） */
+.backdrop-lamp {
+  background: radial-gradient(circle, var(--z0-lamp), transparent 66%);
+  height: 680px;
+  left: 0;
+  opacity: 0;
   pointer-events: none;
   position: fixed;
-  z-index: 0;
-  background: radial-gradient(
-    680px circle at var(--lamp-x, 50%) var(--lamp-y, 30%),
-    var(--z0-lamp),
-    transparent 66%
-  );
+  top: 0;
+  transition: opacity 240ms var(--ease);
+  width: 680px;
+  will-change: transform, opacity;
+  z-index: var(--z-canvas);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .backdrop-lamp {
+    display: none;
+  }
 }
 
 #root {
   isolation: isolate;
   position: relative;
-  z-index: 1;
+  z-index: var(--z-content);
 }
 
 /* 桌面端画廊取景器微刻外框（四角十字准星 + 1px 呼吸内画框，赋予无界画布秩序感与精致度） */
@@ -68,7 +76,7 @@ html[data-lamp='on'] body::after {
     inset: 12px;
     pointer-events: none;
     position: fixed;
-    z-index: 2;
+    z-index: var(--z-frame);
     mask-image: linear-gradient(
       180deg,
       transparent 0px,
@@ -96,7 +104,7 @@ html[data-lamp='on'] body::after {
   position: fixed;
   transition: opacity 640ms var(--ease);
   width: 100%;
-  z-index: 0;
+  z-index: var(--z-canvas);
 }
 
 .celestial-canvas.is-ambient {
@@ -249,10 +257,4 @@ html[data-lamp='on'] body::after {
   flex: 1;
   height: 1px;
 }
-
-.page-motif,
-.ambient-motif,
-.research-motif,
-.workspace-trail {
-  display: none !important;
 }

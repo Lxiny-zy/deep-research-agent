@@ -1,5 +1,6 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { AppIcon } from './AppIcon'
+import { isPrimaryTemplate } from '../lib/templateEntry'
 import { formatLabel, templateIcon } from '../lib/workbench'
 import type { TaskTemplate } from '../types'
 
@@ -12,10 +13,19 @@ interface Props {
 
 /**
  * 悬浮星轨模式胶囊栏（Floating Mode Orbit Capsule Rail）：
- * 居中半透玻璃胶囊轨承载 7 种科研任务形态，选中态升起为高光瓷白/蓝宝石胶囊键帽；
+ * 居中半透玻璃胶囊轨承载可直接新建的科研任务，选中态升起为高光瓷白/蓝宝石胶囊键帽；
  * 窄屏支持无损横向滑动并自动将键盘选中项滚入视口。
+ *
+ * 只列出入口层级为 primary 的模板：从结果继续生成的（derived）和已停用入口的（retired）
+ * 模板不在这里出现。层级由服务端数据决定，改回 primary 即恢复显示。
  */
-export default function TaskTemplatePicker({ templates, value, disabled, onChange }: Props) {
+export default function TaskTemplatePicker({
+  templates: allTemplates,
+  value,
+  disabled,
+  onChange,
+}: Props) {
+  const templates = useMemo(() => allTemplates.filter(isPrimaryTemplate), [allTemplates])
   const active = templates.find((template) => template.key === value) ?? templates[0]
   const gridRef = useRef<HTMLDivElement>(null)
   const hintId = useId()
@@ -55,6 +65,7 @@ export default function TaskTemplatePicker({ templates, value, disabled, onChang
     if (left) grid.scrollBy({ left, behavior: 'auto' })
   }, [value, templates])
 
+  if (templates.length === 0) return null
   return (
     <fieldset className="task-picker" disabled={disabled}>
       <legend className="visually-hidden">科研任务</legend>

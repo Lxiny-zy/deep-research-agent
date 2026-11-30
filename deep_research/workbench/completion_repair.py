@@ -1,4 +1,13 @@
-"""One checkpointed repair round before publishing a needs-review decision."""
+"""One checkpointed repair round before publishing a needs-review decision.
+
+这一轮独立于写作阶段的修订次数：写作者把次数用完，恰恰说明还有问题没解决，
+不能因此跳过交付前的最后一次修复。它本身只跑一次（``_completion_repair`` 记录保证
+恢复后不重复），所以不会无限消耗。只在两种情况下不启动：
+
+* 自动修订被关闭（``max_revisions == 0``）；
+* 只剩待核条目、且上一轮修订已经停滞——再做一遍同样的局部修订不会有新结果。
+  仍有硬门问题时即使停滞也修：写作者会改用整篇重写，而不是重复同一种做法。
+"""
 
 from __future__ import annotations
 
@@ -41,8 +50,11 @@ def content_rank(detail: RunDetail) -> tuple[int, int, int]:
     return int(replaced or not text.strip()), len(issues), -len(text)
 
 
+_STALLED = frozenset({"no_progress", "revision_failed", "diminishing_returns"})
+
+
 def _revision_budget(detail: RunDetail, settings: Settings) -> tuple[int, int, dict[str, Any]]:
-    """（已用修订次数, 额度上限, 修订记录）；交付前修复与写作者返工共用同一额度。"""
+    """（写作阶段已用修订次数, 次数上限, 修订记录）；上限为 0 表示自动修订已关闭。"""
     from .contract import contract_from_scratch
 
     scratch = _scratch(detail)
@@ -55,9 +67,9 @@ def _revision_budget(detail: RunDetail, settings: Settings) -> tuple[int, int, d
 
 
 def _worth_revising_flagged(detail: RunDetail, settings: Settings) -> bool:
-    """只有待核（可修订）问题时，额度未用尽且上一轮确有改善才再修一轮。"""
-    used, limit, revision = _revision_budget(detail, settings)
-    return used < limit and revision.get("stop_reason") not in {"no_progress", "revision_failed"}
+    """只有待核（可修订）问题时，自动修订开启且上一轮没有停滞才再修一轮。"""
+    _, limit, revision = _revision_budget(detail, settings)
+    return limit > 0 and revision.get("stop_reason") not in _STALLED
 
 
 async def repair_completion(
@@ -87,7 +99,7 @@ async def repair_completion(
     elif completion["status"] == "done" and not (
         completion.get("flagged") and _worth_revising_flagged(working, settings)
     ):
-        # 只有建议、或待核问题已无修订额度时，不为它们单独启动修复轮。
+        # 只有建议、或待核问题上一轮已修不动时，不为它们单独启动修复轮。
         return working, completion
     else:
         state = {
@@ -127,11 +139,12 @@ async def repair_completion(
             )],
         )
         if content["status"] == "pending":
-            if used >= limit:
-                offered.update(available=False, reason="自动修订额度已用尽（包含交付前修复）。")
-            elif revision.get("stop_reason") in {"no_progress", "revision_failed"}:
+            blocked = any(gate.blocking_issues for gate in bundle.gates)
+            if limit <= 0:
+                offered.update(available=False, reason="自动修订已关闭（最多返工次数为 0）。")
+            elif not blocked and revision.get("stop_reason") in _STALLED:
                 offered.update(
-                    available=False, reason="上一轮修订没有改善，保留已有正文与待处理问题。"
+                    available=False, reason="上一轮修订没有改善，保留已有正文与待核条目。"
                 )
         if offered["available"]:
             content.update(
@@ -144,6 +157,17 @@ async def repair_completion(
                     for gate in bundle.gates
                     if gate.name in _CONTENT_GATES
                     for issue in [*(gate.blocking_issues or []), *gate.flagged]
+                ],
+            )
+            # 阻断交付的那一部分单独交给写作者：其中有逐段改写够不着的问题
+            # （篇幅、章节、任务要求）时，这一轮要整篇重写而不是只改个别段落。
+            content.setdefault(
+                "blocking",
+                [
+                    issue
+                    for gate in bundle.gates
+                    if gate.name in _CONTENT_GATES
+                    for issue in gate.blocking_issues or []
                 ],
             )
             await save()

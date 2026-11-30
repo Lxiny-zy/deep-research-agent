@@ -65,6 +65,29 @@ def _contains(text: str, name: str) -> bool:
     )
 
 
+_ACRONYM = re.compile(r"(?<![A-Za-z0-9])[A-Z]{3,8}(?![A-Za-z0-9])")
+_FUNCTION_WORDS = frozenset("a an and for in of on the to with".split())
+
+
+def _entity_text(record: dict[str, Any]) -> str:
+    """发现的实体名，去掉 TeX 记号后与正文同样归一化：RDLUF-Mix$S^2$ ↔ RDLUF-MixS²。"""
+    entity = re.sub(r"[$^{}\\]", "", str(record.get("entity") or ""))
+    return unicodedata.normalize("NFKC", entity).casefold()
+
+
+def _spelled_out(text: str, acronym: str) -> bool:
+    """正文用缩写、原文写全称：CASSI ↔ coded aperture snapshot spectral imaging。
+
+    只比对连续单词的首字母（另算一遍去掉虚词的），不按领域维护缩写表。三到八个字母的
+    全大写缩写才参与；这是机械预检，语义是否支持仍由核验模型判断。
+    """
+    words = re.findall(r"[a-z][a-z0-9]*", text)
+    return any(
+        acronym in "".join(word[0] for word in group)
+        for group in (words, [word for word in words if word not in _FUNCTION_WORDS])
+    )
+
+
 _INDEX_RANGE = re.compile(
     r"(?<![A-Za-z0-9_])[a-zA-Z]\s*=\s*(?P<start>[01](?:\s*,\s*[1-3])*)\s*,\s*"
     r"(?=(?:\\[lc]?dots|\\ldots|…|\.\.\.)\s*,)"
@@ -215,22 +238,32 @@ def alignment_issue(
         records = [record for record in selected if record["citation"] in scope]
         numeric_sentence = _numeric_text(sentence)
         names, numbers = _names(sentence, evidence), _numbers(numeric_sentence)
+        # 方法名里的数字（RDLUF-Mix$S^2$、DAUHST-9stg）是名字的一部分：发现的实体名已随陈述
+        # 核验过，其中的数字不必再在摘录里出现一次。回放的 3 段「数值无依据：2」都是这种情况。
         support_numbers = set().union(
             *(
-                evidence_numbers(normalize_scientific_numbers(str(record.get("quote", ""))))
+                evidence_numbers(
+                    normalize_scientific_numbers(
+                        str(record.get("quote", "")) + "\n" + str(record.get("entity") or "")
+                    )
+                )
                 for record in records
             )
         )
         missing, calculations = _computed_numbers(numeric_sentence, support_numbers)
+        entry: dict[str, Any] = {
+            "citations": sorted(scope),
+            "required_names": sorted(names),
+            "required_numbers": sorted(str(n) for n in numbers),
+            "selected_evidence_ids": [record["id"] for record in records],
+            "missing_numbers": sorted(str(n) for n in missing),
+            "calculation_issues": calculations,
+            # 供修订者定位：是哪一句、它自己带不带引用、所选摘录里有没有它的专名或数值
+            "excerpt": " ".join(replace_citations(sentence, lambda _: "").split())[:60],
+            "binds": binds,
+        }
         if diagnostics is not None:
-            diagnostics["sentences"].append({
-                "citations": sorted(scope),
-                "required_names": sorted(names),
-                "required_numbers": sorted(str(n) for n in numbers),
-                "selected_evidence_ids": [record["id"] for record in records],
-                "missing_numbers": sorted(str(n) for n in missing),
-                "calculation_issues": calculations,
-            })
+            diagnostics["sentences"].append(entry)
         if (check_numbers and missing) or calculations:
             values = "、".join(str(n) for n in sorted(missing))
             return fail(
@@ -244,6 +277,12 @@ def alignment_issue(
         matches = names | {
             name for term, name in _TRANSLATED_NAMES.items() if term in sentence
         }
+        acronyms = {
+            match[0].casefold()
+            for match in _ACRONYM.finditer(
+                unicodedata.normalize("NFKC", replace_citations(sentence, lambda _: ""))
+            )
+        } & names
         sentence_anchored = False
         for record in records:
             raw_quote = str(record.get("quote", ""))
@@ -253,9 +292,15 @@ def alignment_issue(
             key = record["id"]
             requires_anchor.add(key)
             # 论文常写 "the proposed network"：发现的实体已随陈述一起对照摘录核验过，
-            # 摘录不必再逐字写出方法名
-            name_match = str(record.get("entity") or "").casefold() in names or any(
-                _contains(quote, name) for name in matches
+            # 摘录不必再逐字写出方法名。实体常带修饰（"CCoT (Ours)"、"Traditional model-based
+            # SCI reconstruction methods"）或 TeX 记号，句中专名是其中一个完整的词即算对上；
+            # 原文写全称、正文写缩写（CASSI）同样算对上。第十七轮回放的 6 段此类拒绝
+            # 都是核验模型判断正确、专名比对过严。
+            entity = _entity_text(record)
+            name_match = (
+                str(record.get("entity") or "").casefold() in names
+                or any(_contains(quote, name) or _contains(entity, name) for name in matches)
+                or any(_spelled_out(quote, name) or _spelled_out(entity, name) for name in acronyms)
             )
             # Coincidentally equal values must not hide an explicit subject
             # mismatch. Unnamed excerpts still rely on semantic review.
@@ -266,6 +311,7 @@ def alignment_issue(
                 anchored.add(key)
                 sentence_anchored = True
             sentence_anchored = sentence_anchored or key in preanchored
+        entry["anchored"] = sentence_anchored
         if binds and records and not sentence_anchored:
             unsupported.update(record["id"] for record in records)
     unanchored = (requires_anchor - anchored - hosted) | unsupported
@@ -287,3 +333,73 @@ def alignment_diagnostics(
     issue = alignment_issue(text, citations, ids, evidence, diagnostics=diagnostics)
     diagnostics["status"] = "fail" if issue else "pass"
     return diagnostics
+
+
+MISSING_ANCHOR = "selected_excerpt_missing_anchor"
+MISSING_NUMBER = "unsupported_number_or_calculation"
+
+
+def reselectable(diagnostics: dict[str, Any] | None) -> bool:
+    """这次拒绝是不是「摘录指错了」：换一组摘录有可能通过，值得让核验者重选一次。
+
+    所选摘录缺专名或数值都算；显式算式本身算错了不算——那是正文的错，重选摘录无济于事。
+    """
+    if not isinstance(diagnostics, dict) or diagnostics.get("status") != "fail":
+        return False
+    if diagnostics.get("code") == MISSING_ANCHOR:
+        return True
+    return diagnostics.get("code") == MISSING_NUMBER and not any(
+        entry.get("calculation_issues") for entry in diagnostics.get("sentences", [])
+    )
+
+
+def mismatched_sentences(diagnostics: dict[str, Any]) -> list[dict[str, Any]]:
+    """所选摘录对不上的句子：``{"excerpt", "anchors", "names", "citations"}``。
+
+    两种情况：句中数值不在所选摘录里；带专名或数值、自己有引用的句子，所选摘录里一个
+    都对不上。只是多选了一条无关摘录（每句都已有对得上的摘录）时返回空列表。
+    """
+    rows = []
+    for entry in diagnostics.get("sentences", []):
+        names = list(entry.get("required_names") or [])
+        if entry.get("missing_numbers"):
+            anchors, names = list(entry["missing_numbers"]), []
+        elif (
+            entry.get("binds")
+            and entry.get("selected_evidence_ids")
+            and entry.get("anchored") is False
+            and (names or entry.get("required_numbers"))
+        ):
+            anchors = [*names, *entry.get("required_numbers", [])]
+        else:
+            continue
+        rows.append(
+            {
+                "excerpt": entry.get("excerpt", ""),
+                "anchors": anchors[:6],
+                "names": names,
+                "citations": list(entry.get("citations") or [])[:6],
+            }
+        )
+    return rows
+
+
+def names_elsewhere(
+    names: list[str], evidence: list[dict[str, Any]], citations: list[int]
+) -> dict[str, list[int]]:
+    """句中专名出现在哪些「本单元没有引用」的已核验摘录里：专名 → 引用编号。
+
+    只用来提示修订者改引或补引。提示不是支持结论，改后的句子照常重新核验。
+    """
+    found: dict[str, list[int]] = {}
+    for record in evidence:
+        citation = record.get("citation")
+        if not isinstance(citation, int) or citation < 0 or citation in citations:
+            continue
+        quote = unicodedata.normalize(
+            "NFKC", normalize_scientific_numbers(str(record.get("quote", "")))
+        ).casefold()
+        for name in names:
+            if citation not in found.get(name, []) and _contains(quote, name):
+                found.setdefault(name, []).append(citation)
+    return {name: sorted(values) for name, values in found.items()}

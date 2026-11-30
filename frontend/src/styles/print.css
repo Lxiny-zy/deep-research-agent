@@ -16,6 +16,7 @@
   margin-top: 22mm;
 }
 
+@layer print {
 /* ============================================================================
    1. 共享学术预印本版式（同时作用于屏幕 .print-preview 与打印 @media print .print-root）
    ========================================================================== */
@@ -857,6 +858,7 @@
   body > header,
   body > nav,
   body > footer,
+  .backdrop-lamp,
   .celestial-canvas,
   .floating-dock-shell,
   .floating-dock,
@@ -999,4 +1001,5 @@
   .print-root .print-references a::after {
     content: none !important;
   }
+}
 }

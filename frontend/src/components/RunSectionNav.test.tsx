@@ -130,3 +130,35 @@ it('jumps to a section and moves focus there', () => {
   })
   expect(current()).toBe('研究报告')
 })
+
+it('ignores deep non-section mutations inside the report while still tracking added sections', async () => {
+  const { container } = render(<Page />)
+  const getClientRectsSpy = vi.mocked(HTMLElement.prototype.getClientRects)
+  const rafSpy = vi.mocked(window.requestAnimationFrame)
+  getClientRectsSpy.mockClear()
+  rafSpy.mockClear()
+
+  // Deep non-section text/element update inside .run-report-card should NOT schedule layout scan
+  const report = container.querySelector('.run-report-card')!
+  const p = document.createElement('p')
+  p.textContent = 'streaming chunk update'
+  report.appendChild(p)
+  await act(async () => {
+    await Promise.resolve()
+    flushFrames()
+  })
+  expect(rafSpy).not.toHaveBeenCalled()
+  expect(getClientRectsSpy).not.toHaveBeenCalled()
+
+  // Adding a real section container (.file-tree) MUST schedule scan and update nav
+  const files = document.createElement('section')
+  files.className = 'file-tree'
+  files.dataset.top = '3600'
+  container.firstElementChild!.appendChild(files)
+  await act(async () => {
+    await Promise.resolve()
+    flushFrames()
+  })
+  expect(rafSpy).toHaveBeenCalled()
+  expect(labels()).toContain('产物文件')
+})

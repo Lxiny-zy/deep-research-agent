@@ -27,6 +27,7 @@ _BEHAVIOR_IMPL: dict[str, type] = {
 
 
 def behavior_impls() -> dict[str, type]:
+    from ..workbench.analysis import DataAnalyst
     from ..workbench.writers import (
         MindmapWriter,
         PaperReader,
@@ -38,9 +39,13 @@ def behavior_impls() -> dict[str, type]:
 
     return {
         **_BEHAVIOR_IMPL,
-        "research_writer": ResearchWriter, "survey_writer": SurveyWriter,
-        "paper_reader": PaperReader, "peer_reviewer": PeerReviewer,
-        "slide_writer": SlideWriter, "mindmap_writer": MindmapWriter,
+        "research_writer": ResearchWriter,
+        "survey_writer": SurveyWriter,
+        "paper_reader": PaperReader,
+        "peer_reviewer": PeerReviewer,
+        "slide_writer": SlideWriter,
+        "mindmap_writer": MindmapWriter,
+        "data_analyst": DataAnalyst,
     }
 
 
