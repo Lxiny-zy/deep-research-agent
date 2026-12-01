@@ -204,7 +204,7 @@ async def test_attachment_reader_and_paper_intake_apply_custom_researcher_card(s
         "We evaluate GraphNet on MoleculeNet HIV and report 84.2 ROC-AUC on scaffold split.\n\n"
         + ("Experimental protocol details and baseline comparisons. " * 12)
     )
-    contract = build_contract(PAPER_READ, f"精读以下论文正文：\n\n{pasted_text}")
+    contract = build_contract(PAPER_READ, "精读所附论文。", paper_text=pasted_text)
     pasted_quote = (
         "We evaluate GraphNet on MoleculeNet HIV and report 84.2 ROC-AUC on scaffold split."
     )
