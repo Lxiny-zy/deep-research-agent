@@ -16,9 +16,12 @@ class PdfLine:
     baseline: float
     box: tuple[float, float, float, float]
     column_gaps: bool = False
+    horizontal_block: int | None = None  # native LTR text block, not an inferred column
 
 
-def line_layout(text: str, spans: list[dict[str, Any]]) -> PdfLine:
+def line_layout(
+    text: str, spans: list[dict[str, Any]], horizontal_block: int | None = None,
+) -> PdfLine:
     boxes = [s["bbox"] for s in spans if s.get("bbox")]
     box = (
         min(b[0] for b in boxes), min(b[1] for b in boxes),
@@ -36,7 +39,9 @@ def line_layout(text: str, spans: list[dict[str, Any]]) -> PdfLine:
         for left, right in zip(spans, spans[1:], strict=False)
     )
     baseline = float(spans[0].get("origin", (0, box[3]))[1]) if spans else box[3]
-    return PdfLine(text, size, bool(weight and bold / weight >= 0.75), baseline, box, gaps)
+    return PdfLine(
+        text, size, bool(weight and bold / weight >= 0.75), baseline, box, gaps, horizontal_block,
+    )
 
 
 def body_font_size(pages: list[list[PdfLine]]) -> float:

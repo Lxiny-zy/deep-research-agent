@@ -273,6 +273,8 @@ async def _prepare_turn(cid: str, body: AskRequest, request: Request) -> Any:
     payload = body.model_dump(exclude={"request_id"}, mode="json")
     if body.reader_context is None:
         payload.pop("reader_context", None)  # keep pre-upgrade request identities
+    else:
+        payload["reader_context"] = body.reader_context.wire()
     if body.revision_message_id is None:
         # Preserve hashes of requests reserved before revision support existed.
         payload.pop("revision_message_id", None)
@@ -911,6 +913,8 @@ async def _recovery_environment(
     request_identity = body.model_dump(exclude={"request_id", "resume_message_id", "answer_mode"})
     if body.reader_context is None:
         request_identity.pop("reader_context", None)
+    else:
+        request_identity["reader_context"] = body.reader_context.wire()
     return environment_hash(
         {
             "contract": 1,

@@ -1053,6 +1053,7 @@ export interface QaMessage {
 }
 
 export interface QaConversation {
+  answer_mode_summary?: 'direct' | 'verified' | 'mixed' | 'unknown'
   id: string
   title: string
   created_at: string | null
@@ -1191,6 +1192,7 @@ export interface AttachmentSummary {
   id: string
   filename: string
   kind: string
+  direct_read?: boolean
   mime_type: string
   size: number
   char_count: number

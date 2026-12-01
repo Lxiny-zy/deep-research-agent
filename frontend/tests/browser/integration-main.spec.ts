@@ -59,6 +59,38 @@ test.afterEach(async ({ page }) => {
   expect(browserFaults.get(page)).toEqual([])
 })
 
+test('published delivery is readable by its read-only owner without any render request', async ({page,request}) => {
+  const seeded = await request.post('/__browser_fixture__/published-reader', {headers:headers('admin')})
+  expect(seeded.ok()).toBe(true)
+  const {id, version} = await seeded.json()
+  const mutations: string[] = []
+  page.on('request', r => { if (r.method() === 'POST' && r.url().includes('/render-operations')) mutations.push(r.url()) })
+  const path = `/api/runs/${id}/deliverables`
+  const registry = page.waitForResponse(r => new URL(r.url()).pathname === path)
+  await login(page,'reader',`/runs/${id}`)
+  expect(await (await registry).json()).toMatchObject({content_version:version,can_retry:false})
+  await expect(page.locator('.run-deliverables')).toContainText('Archived field observations')
+  const res = await request.get(`${path}/notes.md?version=${version}`, {headers:headers('reader')})
+  expect(res.ok()).toBe(true)
+  expect(await res.text()).toBe('Frozen field notes.')
+  expect((await request.get(`${path}?published_only=true`,{headers:headers('bob')})).status()).toBe(404)
+  expect(mutations).toEqual([])
+})
+
+test('real paper preview separates instructions and long source text before submit',async({page})=>{
+  await login(page,'alice','/?template=peerReview')
+  await page.locator('.task-card[data-template="peerReview"]').click()
+  const instructions='请核对比较实验的设置和盲法设计。'.repeat(13)
+  await page.locator('#query').fill(instructions)
+  await expect(page.locator('.contract-warning')).toContainText('还没有论文')
+  await expect(page.getByRole('button',{name:'开始同行评审'})).toBeDisabled()
+  const text='Abstract: Study units were assigned independently. '.repeat(63) + 'END'
+  await page.getByText('粘贴论文正文（也可直接上传文件）').click()
+  await page.getByLabel('论文正文或摘要').fill(text)
+  await expect(page.getByText(`使用粘贴的论文文本（约 ${text.length} 字），不做开放检索`)).toBeVisible()
+  await expect(page.getByRole('button',{name:'开始同行评审'})).toBeEnabled()
+})
+
 test('real auth and SQLite enforce researcher ownership and reader restrictions', async ({
   page,
   request,
@@ -162,6 +194,19 @@ test('real browser uploads parse a PDF attachment and CSV without starting a mod
   expect(
     parsed.attachment.chunks.map((chunk: { content: string }) => chunk.content).join('\n'),
   ).toContain(metadata.quote)
+  await expect(page.locator('#query')).toHaveValue('')
+  await expect(page.getByRole('button', { name: '开始论文精读' })).toBeEnabled()
+  const directPdf = `/api/reader/uploads/${parsed.attachment.id}/pdf`
+  const download = page.waitForResponse(r => new URL(r.url()).pathname === directPdf)
+  const posts: string[] = []
+  page.on('request', r => { if (r.method() === 'POST') posts.push(new URL(r.url()).pathname) })
+  await page.getByRole('button', { name: '原文对照翻译', exact: true }).click()
+  expect(await (await download).body()).toEqual(await original.body())
+  await expect(page.getByRole('button', { name: '翻译本页' })).toBeEnabled()
+  expect((await request.get(directPdf, { headers: headers('bob') })).status()).toBe(404)
+  await page.getByRole('button', { name: '返回论文精读' }).click()
+  await expect(page.locator('.attach-item.is-ready')).toContainText('browser-upload.pdf')
+  expect(posts.filter(p => p === '/api/runs' || p.endsWith('/translation'))).toEqual([])
   await page.locator('.task-card[data-template="dataAnalysis"]').click()
   await page.locator('#dataset-file').setInputFiles({
     name: 'browser-metrics.csv',

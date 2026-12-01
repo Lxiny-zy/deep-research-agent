@@ -12,6 +12,8 @@ import {
   type PdfTranslationLocation,
 } from '../hooks/usePdfTranslationLocation'
 import { AppIcon } from './AppIcon'
+import PdfSelectableText from './PdfSelectableText'
+import PdfWordLookup from './PdfWordLookup'
 
 export type { PdfTranslationLocation } from '../hooks/usePdfTranslationLocation'
 
@@ -55,6 +57,7 @@ const PdfPage = memo(function PdfPage({
   size,
   scale,
   rects,
+  selectable,
   registerPageRef,
 }: {
   doc: PDFDocumentProxy
@@ -62,6 +65,7 @@ const PdfPage = memo(function PdfPage({
   size: PageSize
   scale: number
   rects: Rect[]
+  selectable: boolean
   registerPageRef: (number: number, element: HTMLDivElement | null) => void
 }) {
   const holder = useRef<HTMLDivElement | null>(null)
@@ -171,6 +175,7 @@ const PdfPage = memo(function PdfPage({
       aria-label={`第 ${number} 页`}
     >
       <canvas ref={canvas} style={{ width: '100%', height: '100%' }} aria-hidden="true" />
+      {visible && selectable && !error && <PdfSelectableText doc={doc} number={number} scale={scale} />}
       {error && (
         <div className="pdf-page-error" role="alert">
           <p>{error}</p>
@@ -202,7 +207,7 @@ export default function PdfViewer({
   onTranslationLocation,
   onTranslationLocationError,
 }: {
-  runId: string
+  runId: string | null
   documentId: string
   highlight?: PdfHighlight | null
   onTranslationLocation?: (value: PdfTranslationLocation | null) => void
@@ -212,7 +217,7 @@ export default function PdfViewer({
   const pageRefs = useRef<(HTMLDivElement | null)[]>([])
   const texts = useRef(new Map<number, TextContent>())
   const [loaded, setLoaded] = useState<{
-    runId: string
+    runId: string | null
     documentId: string
     attempt: number
     pdf: PDFDocumentProxy
@@ -571,6 +576,7 @@ export default function PdfViewer({
           </button>
         </div>
       </div>
+      {doc && onTranslationLocation && <PdfWordLookup scroller={scroller} />}
       <div ref={scroller} className="pdf-scroller">
         {error ? (
           <div className="alert error" role="alert">
@@ -600,6 +606,7 @@ export default function PdfViewer({
               size={size}
               scale={scale}
               rects={marks?.get(number - 1) ?? EMPTY_RECTS}
+              selectable={Boolean(onTranslationLocation)}
               registerPageRef={registerPageRef}
             />
           ))

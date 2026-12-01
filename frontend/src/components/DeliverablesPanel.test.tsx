@@ -11,7 +11,7 @@ vi.mock('../api/client', async () => ({
   createRenderOperation,
 }))
 
-it('retries initial generation only after an explicit action', async () => {
+it('creates an unpublished bundle only after an explicit action', async () => {
   vi.stubGlobal('crypto', webcrypto)
   localStorage.clear()
   createRenderOperation.mockImplementation(async (_run, request) => ({
@@ -31,14 +31,26 @@ it('retries initial generation only after an explicit action', async () => {
       runId="run-1"
       registry={undefined}
       loading={false}
-      error={new Error('暂时无法写入文件')}
+      error={Object.assign(new Error('此任务尚无已发布的交付版本。'), { code: 'delivery_unpublished' })}
       onUpdated={onUpdated}
     />,
   )
   expect(getDeliverables).not.toHaveBeenCalled()
-  fireEvent.click(screen.getByRole('button', { name: '重新尝试生成' }))
+  expect(createRenderOperation).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: '生成交付物' }))
   await waitFor(() =>
     expect(getDeliverables).toHaveBeenCalledWith('run-1', undefined, undefined, 'new'),
   )
   expect(onUpdated).toHaveBeenCalledWith(registry)
+})
+
+it('retries a failed manifest read without creating a render job', () => {
+  createRenderOperation.mockClear()
+  const onReload = vi.fn()
+  render(<DeliverablesPanel runId="run-2" registry={undefined} loading={false}
+    error={new Error('读取清单失败')} onReload={onReload} onUpdated={vi.fn()} />)
+  expect(screen.queryByRole('button', { name: '生成交付物' })).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: '重新读取交付清单' }))
+  expect(onReload).toHaveBeenCalledOnce()
+  expect(createRenderOperation).not.toHaveBeenCalled()
 })

@@ -22,6 +22,41 @@ from tests.test_reader_translation import _upload
 NOTE = "不是原文中的值：888 秒"
 
 
+def test_saved_selection_from_before_layout_digests_is_read_without_rebinding():
+    from deep_research.workbench.qa_reader_focus import (
+        ReaderQuestionContext,
+        read_reader_focus,
+        saved_reader_context,
+    )
+    from deep_research.workbench.support import digest
+
+    # Build the previous wire format explicitly, rather than using the current snapshot writer.
+    selection = {
+        "document_id": "paper-0",
+        "source_sha256": "a" * 64,
+        "page": 2,
+        "paragraph_index": 1,
+    }
+    wire = {**selection, "selected_translation": NOTE}
+    old = {
+        "run": "r-previous",
+        "selection": selection,
+        "note_hash": digest(NOTE),
+        "source": {
+            "url": "https://example.org/paper.pdf#page=2",
+            "content": "Original frozen excerpt.",
+        },
+    }
+    snapshot = {**old, "checksum": digest(old)}
+    ctx = saved_reader_context({"reader_context": wire, "_reader_focus": snapshot})
+    assert ctx is not None and ctx.wire() == wire
+    assert read_reader_focus(snapshot, "r-previous", ctx).content == "Original frozen excerpt."
+    with pytest.raises(ValueError):
+        read_reader_focus(
+            snapshot, "r-previous", ReaderQuestionContext(**wire, layout_sha256="b" * 64)
+        )
+
+
 class Model(FakeLLM):
     def __init__(self):
         super().__init__()
@@ -71,9 +106,19 @@ async def bound(reader_client, monkeypatch):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("verified,index", [(False, 0), (False, None), (True, 0)])
-async def test_snapshot_and_note_reach_right_parts_of_actual_model_input(bound, verified, index):
+@pytest.mark.parametrize(
+    "verified,index,anchored",
+    [(False, 0, False), (False, None, False), (True, 0, False), (True, 0, True)],
+)
+async def test_snapshot_and_note_reach_right_parts_of_actual_model_input(
+    bound, verified, index, anchored
+):
     client, path, ctx, model = bound
+    if anchored:
+        from deep_research.workbench.translation_page import layout_digest, page_blocks
+        from tests.test_reader_translation import _paper
+
+        ctx["layout_sha256"] = layout_digest(page_blocks(_paper(), ctx["page"]))
     if index is not None:
         ctx.update(paragraph_index=index, selected_translation=NOTE)
     body = {
@@ -98,6 +143,10 @@ async def test_snapshot_and_note_reach_right_parts_of_actual_model_input(bound, 
         "#page=1&source_sha256=" + ctx["source_sha256"] in e["source_url"]
         for e in result["evidence"]
     )
+    if anchored:
+        assert all(
+            "&layout_sha256=" + ctx["layout_sha256"] in e["source_url"] for e in result["evidence"]
+        )
     assert all("References" not in p for p in model.drafts)
     if index is not None:
         assert NOTE in model.drafts[0]
@@ -122,6 +171,7 @@ async def test_no_arbitrary_digest_page_segment_or_unbound_conversation(bound, m
     monkeypatch.setattr(api, "_build_agent", spend)
     for delta, status in [
         ({"source_sha256": "b" * 64}, 409),
+        ({"paragraph_index": 0, "layout_sha256": "c" * 64}, 409),
         ({"page": 3}, 422),
         ({"page": 17}, 422),
         ({"document_id": "paper-9"}, 404),

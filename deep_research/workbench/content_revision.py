@@ -204,6 +204,7 @@ async def prepare_revision(detail: RunDetail, settings: Settings) -> tuple[Workf
         attachments_csv=old.dataset_csv,
         dataset_source=old.dataset_source,
         demo_data=old.demo_data is True,
+        paper_text=old.paper_text,
     )
     preserved[CONTRACT_SCRATCH_KEY] = contract.model_dump(mode="json")
     current = replace(

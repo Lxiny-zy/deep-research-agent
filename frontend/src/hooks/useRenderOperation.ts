@@ -60,15 +60,23 @@ export function useRenderOperation(
     setBusy(false)
     setReceipt(undefined)
     setError(null)
-    if (runId)
+    const restore = () => {
+      if (!runId) return
       void renderStorageKey(runId, channel)
         .then((key) => {
-          if (!disposed && readRender(key)) void perform()
+          if (disposed) return
+          const saved = readRender(key)
+          if (!saved) return
+          if (channel === 'delivery' && !saved.receipt) {
+            setError('上次生成尚未取得回执，请手动重新连接以核对原操作。')
+          } else void perform()
         })
         .catch((cause: unknown) => {
           if (!disposed) setError(cause instanceof Error ? cause.message : '无法恢复渲染操作。')
         })
-    const reconnect = () => void perform()
+    }
+    restore()
+    const reconnect = restore
     const credentialsCleared = () => {
       active.current?.abort()
       active.current = undefined

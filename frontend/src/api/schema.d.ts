@@ -649,6 +649,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/reader/uploads/{document_id}/pdf": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Uploaded Reader Pdf
+         * @description 读取本人上传的原版，不创建研究任务。
+         */
+        get: operations["get_uploaded_reader_pdf_api_reader_uploads__document_id__pdf_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/reader/uploads/{document_id}/translation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Translate Uploaded Page
+         * @description 只翻译本人上传 PDF 的指定物理页，不执行精读工作流。
+         */
+        post: operations["translate_uploaded_page_api_reader_uploads__document_id__translation_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/research": {
         parameters: {
             query?: never;
@@ -2454,6 +2494,8 @@ export interface components {
         };
         /** ContractPreviewRequest */
         ContractPreviewRequest: {
+            /** Paper Text */
+            paper_text?: string | null;
             /** Query */
             query: string;
             /** Strategy */
@@ -2557,11 +2599,17 @@ export interface components {
             } | string | null;
             /** History */
             history?: components["schemas"]["ConversationTurn"][];
+            /** Paper Text */
+            paper_text?: string | null;
             params?: components["schemas"]["ResearchParams"] | null;
             /** Project Id */
             project_id?: string | null;
-            /** Query */
-            query: string;
+            /**
+             * Query
+             * @description 研究要求。论文任务有 paper_text 正文或已解析附件时可留空。
+             * @default
+             */
+            query?: string;
             /** Strategy */
             strategy?: ("none" | "quick" | "deep") | null;
             /** Template */
@@ -3976,6 +4024,8 @@ export interface components {
         };
         /** ReaderPageTranslation */
         ReaderPageTranslation: {
+            /** Layout Sha256 */
+            layout_sha256: string;
             /** Page */
             page: number;
             /** Paragraphs */
@@ -3987,6 +4037,8 @@ export interface components {
         ReaderQuestionContext: {
             /** Document Id */
             document_id: string;
+            /** Layout Sha256 */
+            layout_sha256?: string | null;
             /** Page */
             page: number;
             /** Paragraph Index */
@@ -6837,6 +6889,78 @@ export interface operations {
             };
         };
     };
+    get_uploaded_reader_pdf_api_reader_uploads__document_id__pdf_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-api-key"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    translate_uploaded_page_api_reader_uploads__document_id__translation_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-api-key"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReaderTranslationRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReaderPageTranslation"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     research_api_research_get: {
         parameters: {
             query: {
@@ -7550,6 +7674,7 @@ export interface operations {
         parameters: {
             query?: {
                 version?: string | null;
+                published_only?: boolean;
             };
             header?: {
                 "x-api-key"?: string | null;

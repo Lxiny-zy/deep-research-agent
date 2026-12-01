@@ -8,7 +8,7 @@ const translate = vi.mocked(translateReaderPage)
 const sha = 'a'.repeat(64)
 const location = { page: 2, total: 3, sourceSha256: sha }
 const props = { runId: 'run', documentId: 'doc', active: true, location, locationError: null }
-const response = { page: 2, source_sha256: sha, paragraphs: ['已翻译的第二页：3.5 mm。'] }
+const response = { page: 2, source_sha256: sha, layout_sha256: 'c'.repeat(64), paragraphs: ['已翻译的第二页：3.5 mm。'] }
 beforeEach(() => { translate.mockReset() })
 
 function selectText(start: Node, offset: number, end: Node, endOffset: number) {
@@ -24,6 +24,17 @@ function selectText(start: Node, offset: number, end: Node, endOffset: number) {
 }
 
 describe('explicit reader page translation', () => {
+  it('retains an older server response without inventing a layout digest or rebilling', async () => {
+    const old = { ...response }
+    Reflect.deleteProperty(old, 'layout_sha256')
+    translate.mockResolvedValue(old)
+    const onAskSelection = vi.fn()
+    render(<ReaderTranslationPanel {...props} onAskSelection={onAskSelection} />)
+    fireEvent.click(screen.getByRole('button', { name: '翻译本页' }))
+    fireEvent.click(await screen.findByRole('button', { name: '问 AI：第 1 段' }))
+    expect(onAskSelection.mock.calls[0][0]).not.toHaveProperty('layout_sha256')
+    expect(translate).toHaveBeenCalledTimes(1)
+  })
   it('can pass an entire paragraph or an exact DOM selection to the composer without another model call', async () => {
     const paragraphs = ['前一段。', '首句。第二句。末句。']
     translate.mockResolvedValue({ ...response, paragraphs })
@@ -31,7 +42,7 @@ describe('explicit reader page translation', () => {
     const view = render(<ReaderTranslationPanel {...props} onAskSelection={onAskSelection} />)
     fireEvent.click(screen.getByRole('button', { name: '翻译本页' }))
     fireEvent.click(await screen.findByRole('button', { name: '问 AI：第 2 段' }))
-    const context = { document_id: 'doc', source_sha256: sha, page: 2, paragraph_index: 1 }
+    const context = { document_id: 'doc', source_sha256: sha, layout_sha256: response.layout_sha256, page: 2, paragraph_index: 1 }
     expect(onAskSelection).toHaveBeenLastCalledWith({ ...context, selected_translation: paragraphs[1] })
     const textNode = screen.getByText(paragraphs[1]).firstChild!
     selectText(textNode, 3, textNode, 7)
@@ -55,7 +66,7 @@ describe('explicit reader page translation', () => {
     fireEvent.click(screen.getByRole('button', { name: '翻译本页' }))
     const button = await screen.findByRole('button', { name: '问 AI：第 1 段' })
     fireEvent.click(button)
-    expect(onAskSelection).toHaveBeenLastCalledWith({ document_id: 'doc', source_sha256: sha, page: 2, paragraph_index: 0 })
+    expect(onAskSelection).toHaveBeenLastCalledWith({ document_id: 'doc', source_sha256: sha, layout_sha256: response.layout_sha256, page: 2, paragraph_index: 0 })
     const node = screen.getByText(paragraph).firstChild!
     selectText(node, 0, node, paragraph.length)
     fireEvent.click(button)
@@ -88,7 +99,7 @@ describe('explicit reader page translation', () => {
     expect(translate).toHaveBeenCalledTimes(1)
   })
 
-  it.each([{ page: 1 }, { source_sha256: 'b'.repeat(64) }, { paragraphs: [''] }])(
+  it.each([{ page: 1 }, { source_sha256: 'b'.repeat(64) }, { layout_sha256: '' }, { paragraphs: [''] }])(
     'never displays a mismatched or incomplete result (%o)', async invalid => {
       translate.mockResolvedValue({ ...response, ...invalid })
       render(<ReaderTranslationPanel {...props} />)

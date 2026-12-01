@@ -77,6 +77,115 @@ function notebookPdf(): Buffer {
   )
 }
 
+for (const width of [1440, 390]) {
+  test(`upload first, then choose bilingual reading or a paper run at ${width}px`, async ({ page, api }) => {
+    api.role = 'researcher'
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 })
+    const raw = notebookPdf()
+    const digest = createHash('sha256').update(raw).digest('hex')
+    const id = digest.slice(0, 24)
+    const path = `/api/reader/uploads/${id}`
+    const posts: string[] = []
+    page.on('request', req => { if (req.method() === 'POST') posts.push(new URL(req.url()).pathname) })
+    await page.route('**/api/attachments/file?*', route => route.fulfill({ status: 201, json: {
+      attachment: { id, filename: 'field-study.pdf', kind: 'pdf', stored: true },
+      summary: { id, filename: 'field-study.pdf', kind: 'pdf', direct_read: true, chunk_count: 2, sections: [] },
+    } }))
+    await page.route(`**${path}/pdf`, r => r.fulfill({ contentType: 'application/pdf', body: raw }))
+    await page.route(`**${path}/translation`, r => {
+      expect(r.request().postDataJSON()).toEqual({ page: 1, source_sha256: digest })
+      return r.fulfill({ json: { page: 1, source_sha256: digest, paragraphs: ['先记录日期和地点。'] } })
+    })
+    await page.goto('/?template=paperRead')
+    const start = page.getByRole('button', { name: '开始论文精读' })
+    const direct = page.getByRole('button', { name: '原文对照翻译', exact: true })
+    await expect(start).toBeDisabled()
+    await expect(direct).toBeDisabled()
+    await page.getByLabel('上传附件').setInputFiles({ name: 'field-study.pdf', mimeType: 'application/pdf', buffer: raw })
+    await expect(start).toBeEnabled()
+    await expect(page.locator('#query')).toHaveValue('')
+    await direct.click()
+    await expect(page.getByRole('heading', { name: '原文对照翻译' })).toBeVisible()
+    await expect(page.locator('.pdf-toolbar-count')).toHaveText('共 2 页')
+    await assertNoPageOverflow(page)
+    if (width === 1440) {
+      const pageOne = page.locator('.pdf-page').first()
+      // Fixed ink coordinates from notebookPdf's unrotated first page: not just selecting arbitrary HTML text.
+      for (const zoom of [false, true]) {
+        if (zoom) await page.getByRole('button', { name: '放大', exact: true }).click()
+        const word = pageOne.locator('.pdf-selectable-text span').filter({ hasText: /^Entry$/ })
+        await expect(word).toHaveCount(1)
+        await expect.poll(async () => word.evaluate(el => {
+          const pageBox = el.closest('.pdf-page')!.getBoundingClientRect()
+          const ink = { x: pageBox.x + 60 * pageBox.width / 568, y: pageBox.y + (770 - 409) * pageBox.height / 770 }
+          const box = el.getBoundingClientRect()
+          return box.left <= ink.x && box.right >= ink.x && box.top <= ink.y && box.bottom >= ink.y
+        })).toBe(true)
+        await word.dblclick()
+        await expect(page.getByRole('status', { name: '本地查词' })).toContainText('进入')
+      }
+    } else {
+      await page.getByRole('button', { name: '查看译文' }).click()
+    }
+    expect(posts.filter(p => p === '/api/runs' || p.endsWith('/translation') || p.includes('/qa/'))).toEqual([])
+    await page.getByRole('button', { name: '翻译本页', exact: true }).click()
+    await expect(page.getByText('先记录日期和地点。', { exact: true })).toBeVisible()
+    await page.getByRole('button', { name: '返回论文精读' }).click()
+    await expect(page.locator('.attach-item.is-ready')).toContainText('field-study.pdf')
+    if (width === 390) await page.locator('#query').fill('重点看实验设计')
+    await start.click()
+    await expect.poll(() => api.posts.filter(p => p.path === '/api/runs').length).toBe(1)
+    const submission = api.posts.find(p => p.path === '/api/runs')!
+    expect(submission.body).toMatchObject({ template: 'paperRead', attachments: [{ id }] })
+    if (width === 390) expect(submission.body.query).toBe('重点看实验设计')
+    else expect(submission.body).not.toHaveProperty('query')
+    expect(posts.filter(p => p === path + '/translation')).toHaveLength(1)
+    expect(posts.filter(p => p === '/api/attachments/file')).toHaveLength(1)
+  })
+}
+
+test('multiple uploads switch the actual source and refresh reopens only the selected PDF', async ({ page, api }) => {
+  api.role = 'researcher'
+  const raw = notebookPdf()
+  const files = [raw, Buffer.concat([raw, Buffer.from('\n% second edition\n')])].map((bytes, i) => {
+    const sha = createHash('sha256').update(bytes).digest('hex')
+    return { id: sha.slice(0, 24), sha, bytes, filename: `edition-${i + 1}.pdf` }
+  })
+  const fetched: string[] = [], translatedIds: string[] = []
+  const runPosts: string[] = []
+  page.on('request', r => { if (r.method() === 'POST' && r.url().endsWith('/api/runs')) runPosts.push(r.url()) })
+  await page.route('**/api/attachments/file?*', route => {
+    const name = new URL(route.request().url()).searchParams.get('filename')
+    const { id, filename } = files.find(f => f.filename === name)!
+    return route.fulfill({ json: { attachment: { id, filename }, summary: {
+      id, filename, kind: 'pdf', direct_read: true, sections: [], chunk_count: 1,
+    } } })
+  })
+  for (const file of files) {
+    const path = `/api/reader/uploads/${file.id}`
+    await page.route(`**${path}/pdf`, r => { fetched.push(file.id); return r.fulfill({ contentType: 'application/pdf', body: file.bytes }) })
+    await page.route(`**${path}/translation`, r => {
+      expect(r.request().postDataJSON()).toEqual({ page: 1, source_sha256: file.sha })
+      translatedIds.push(file.id)
+      return r.fulfill({ json: { page: 1, source_sha256: file.sha, paragraphs: [`译文：${file.filename}`] } })
+    })
+  }
+  await page.goto('/?template=paperRead')
+  await page.getByLabel('上传附件').setInputFiles(files.map(f => ({ name: f.filename, mimeType: 'application/pdf', buffer: f.bytes })))
+  await page.getByRole('button', { name: '原文对照翻译', exact: true }).click()
+  await page.getByRole('button', { name: '翻译本页' }).click()
+  await expect(page.getByText('译文：edition-1.pdf')).toBeVisible()
+  await page.getByLabel('选择对照阅读的 PDF').selectOption(files[1].id)
+  await expect(page.getByRole('button', { name: '翻译本页' })).toBeEnabled()
+  await expect(page.getByText('译文：edition-1.pdf')).toHaveCount(0)
+  await page.reload()
+  await page.getByRole('button', { name: '翻译本页' }).click()
+  await expect(page.getByText('译文：edition-2.pdf')).toBeVisible()
+  expect(fetched.filter(id => id === files[1].id).length).toBeGreaterThanOrEqual(2)
+  expect(translatedIds).toEqual(files.map(f => f.id))
+  expect(runPosts).toEqual([])
+})
+
 async function openReader(
   page: Page,
   api: ControlledApi,
@@ -117,6 +226,7 @@ async function openReader(
       json: {
         page: body.page,
         source_sha256: digest,
+        layout_sha256: createHash('sha256').update(`controlled-layout:${body.page}`).digest('hex'),
         paragraphs:
           body.page === 2
             ? [
@@ -379,6 +489,7 @@ test('a pinned excerpt and a pending answer retain the original page on the real
     source_sha256: digest,
     page: 2,
     paragraph_index: 4,
+    layout_sha256: createHash('sha256').update('controlled-layout:2').digest('hex'),
     selected_translation: selection,
   })
   await viewPage(page, 2)

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import '../styles/views/dialogue.css'
 import { groupSources } from '../lib/sourceLabel'
 import { AppIcon } from '../components/AppIcon'
@@ -23,9 +23,7 @@ import {
 } from '../lib/qaRequest'
 import { PAGE_VOICE } from '../lib/pageVoice'
 import type {
-  QaConversation,
   QaEvidence,
-  QaMessage,
   QaSourceOption,
 } from '../types'
 
@@ -84,37 +82,25 @@ function safeHref(raw: string | null | undefined): string | null {
   }
 }
 
-function sessionModeStamp(
-  item: QaConversation,
-  activeMessages?: QaMessage[],
-): { verified: boolean; label: '循证核验' | '直接解答' } {
-  const list = activeMessages && activeMessages.length > 0 ? activeMessages : item.messages
-  const verified = Boolean(
-    list?.some(
-      (msg) =>
-        msg.request_payload?.answer_mode === 'verified' ||
-        (!msg.request_payload?.answer_mode &&
-          !msg.thoughts.some((thought) => thought.tool === 'direct_answer') &&
-          msg.evidence.length > 0),
-    ),
-  )
-  return { verified, label: verified ? '循证核验' : '直接解答' }
-}
+const MODE_LABEL = { verified: '循证核验', direct: '直接解答', mixed: '混合模式', unknown: '模式未记录' }
 
 export default function QaPage() {
+  const location = useLocation()
   const { id } = useParams<{ id?: string }>()
   const [params] = useSearchParams()
   const requestedRunId = id ? undefined : params.get('run') || undefined
+  const fresh = !id && location.state?.freshQa === true ? location.key : undefined
   return (
     <QaWorkspace
-      key={`${id ?? ''}/${requestedRunId ?? ''}`}
+      key={`${id ?? ''}/${requestedRunId ?? ''}/${fresh ?? ''}`}
+      fresh={fresh}
       id={id}
       requestedRunId={requestedRunId}
     />
   )
 }
 
-function QaWorkspace({ id, requestedRunId }: { id?: string; requestedRunId?: string }) {
+function QaWorkspace({ id, requestedRunId, fresh }: { id?: string; requestedRunId?: string; fresh?: string }) {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const [withLibrary, setWithLibrary] = useState(false)
@@ -124,6 +110,11 @@ function QaWorkspace({ id, requestedRunId }: { id?: string; requestedRunId?: str
   const [contextOpen, setContextOpen] = useState(false)
   const [highlightedSourceIndex, setHighlightedSourceIndex] = useState<number | null>(null)
   const starterSourcesRef = useRef<QaSourceOption[]>([])
+  // A fresh draft may reconnect only to the conversation created by that same history entry.
+  const targetStorage = fresh ? `dr_pending_qa_draft_target:${fresh}` : null
+  const [restoredTarget] = useState(() => {
+    try { return targetStorage ? sessionStorage.getItem(targetStorage) : null } catch { return null }
+  })
   const projects = useProjects()
 
   const conversation = useQuery({
@@ -176,7 +167,7 @@ function QaWorkspace({ id, requestedRunId }: { id?: string; requestedRunId?: str
     cancelledByUser,
   } = useQaStreamSession({
     conversationId: id,
-    draftKey: id ? `conversation:${id}` : `new:${requestedRunId ?? 'standalone'}`,
+    draftKey: id ? `conversation:${id}` : `new:${requestedRunId ?? 'standalone'}${fresh ? ':' + fresh : ''}`,
     runId,
     messages: conversation.data?.messages,
     resolveScope: () => {
@@ -190,6 +181,11 @@ function QaWorkspace({ id, requestedRunId }: { id?: string; requestedRunId?: str
         sources,
         projectId: withLibrary ? projectId : undefined,
         answerMode: strictVerification && (runId || sources.length > 0) ? 'verified' : 'direct',
+      }
+    },
+    onConversationCreated: target => {
+      if (targetStorage) {
+        try { sessionStorage.setItem(targetStorage, target) } catch { /* tab storage is optional */ }
       }
     },
     onSettledTarget: (target, { moveTo }) => {
@@ -217,9 +213,10 @@ function QaWorkspace({ id, requestedRunId }: { id?: string; requestedRunId?: str
 
   useEffect(() => {
     if (id || createdIdRef.current || ask.isPending) return
-    const pendingId = pendingConversationId((conversations.data ?? []).map((item) => item.id))
+    const allowed = (conversations.data ?? []).map(item => item.id).filter(cid => !fresh || cid === restoredTarget)
+    const pendingId = pendingConversationId(allowed)
     if (pendingId) navigate(`/qa/${pendingId}`, { replace: true })
-  }, [id, conversations.data, ask.isPending, navigate, createdIdRef])
+  }, [id, fresh, restoredTarget, conversations.data, ask.isPending, navigate, createdIdRef])
 
   const messages = useMemo(
     () =>
@@ -291,7 +288,8 @@ function QaWorkspace({ id, requestedRunId }: { id?: string; requestedRunId?: str
           <button
             type="button"
             className="btn btn-secondary btn-block qa-new-session"
-            onClick={() => navigate(newConversationPath)}
+            disabled={ask.isPending}
+            onClick={() => navigate(newConversationPath, { state: { freshQa: true } })}
           >
             <AppIcon name="plus" size={15} aria-hidden="true" /> 新会话
           </button>
@@ -301,10 +299,7 @@ function QaWorkspace({ id, requestedRunId }: { id?: string; requestedRunId?: str
         <ul className="qa-conversation-list">
           {(conversations.data ?? []).map((item) => {
             const isCurrent = item.id === id
-            const modeStamp = sessionModeStamp(
-              item,
-              isCurrent ? conversation.data?.messages : undefined,
-            )
+            const mode = item.answer_mode_summary ?? 'unknown'
             const stamp = formatSessionStamp(item.updated_at || item.created_at)
             return (
               <li key={item.id} className={isCurrent ? 'is-active' : ''}>
@@ -316,10 +311,9 @@ function QaWorkspace({ id, requestedRunId }: { id?: string; requestedRunId?: str
                   <span className="qa-conversation-title">{item.title || '未命名会话'}</span>
                   <span className="qa-conversation-meta">
                     <span
-                      className={`qa-session-stamp ${modeStamp.verified ? 'is-verified' : 'is-direct'}`}
-                      aria-hidden="true"
+                      className={`qa-session-stamp is-${mode}`}
                     >
-                      {modeStamp.label}
+                      {item.message_count ? MODE_LABEL[mode] : '尚无提问'}
                     </span>
                     <span>{item.message_count} 轮</span>
                     {stamp && (

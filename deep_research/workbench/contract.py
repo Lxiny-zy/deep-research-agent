@@ -28,6 +28,7 @@ from .templates import STRATEGY_LABELS, TaskTemplate
 CONTRACT_SCRATCH_KEY = "task_contract"
 # 冻结进 checkpoint 的表格数据上限（字符）；超出时接口直接拒绝，不截断使用
 DATASET_MAX_CHARS = 1_000_000
+PAPER_TEXT_LIMIT = 200_000
 
 _URL_RE = re.compile(r"https?://[^\s<>\"'）)\]]+", re.I)
 _ARXIV_RE = re.compile(r"(?<![\w/.])(?:arxiv:)?(\d{4}\.\d{4,5})(v\d+)?(?![\w.])", re.I)
@@ -46,6 +47,8 @@ class TaskContract(BaseModel):
     template: str
     title: str
     original_request: str = Field(max_length=20_000)
+    # None marks a historical combined-input contract; new paper tasks explicitly store "" or text.
+    paper_text: str | None = Field(default=None, max_length=PAPER_TEXT_LIMIT)
     focus: str = ""
     papers: list[PaperReference] = Field(default_factory=list)
     dataset_csv: str = ""
@@ -185,8 +188,11 @@ def build_contract(
     strategy: str | None = None,
     quality: dict[str, Any] | None = None,
     request_is_document: bool | None = None,
+    paper_text: str | None = "",
 ) -> TaskContract:
     """确定性地构建任务契约：同样的输入永远得到同样的契约（便于回放与审计）。"""
+    if template.input_kind != "paper":
+        paper_text = None
     focus = ""
     dataset = attachments_csv.strip()
     if template.input_kind == "dataset":
@@ -246,7 +252,9 @@ def build_contract(
     title = re.sub(r"\s+", " ", first_line)[:60]
     original_request = query.strip()[:20_000]
     confirmed_choices = dict(answers or {})
-    if request_is_document is None:
+    if paper_text is not None:
+        request_is_document = False
+    elif request_is_document is None:
         request_is_document = (
             template.input_kind == "paper"
             and not papers
@@ -266,6 +274,7 @@ def build_contract(
         template=template.key,
         title=f"{template.title}：{title}",
         original_request=original_request,
+        paper_text=paper_text,
         focus=focus[:2000],
         papers=papers,
         # 超长数据在接口层就被拒绝，这里的上限只是兜底，不作为截断手段
@@ -290,13 +299,16 @@ def build_contract(
     )
 
 
-# 论文类任务没有论文指针时，足够长的输入本身就被当作论文文本（摘要或正文）；
-# 更短的输入只是一句指令，不能充当评审或精读对象。
+# Compatibility for frozen combined-input contracts only. New evidence is always explicit.
 PASTED_PAPER_MIN_CHARS = 150
 
 
 def pasted_paper_text(contract: TaskContract) -> str:
-    """返回可充当论文文本的用户输入；有论文指针或输入过短时返回空串。"""
+    """Return declared source text, preserving how legacy checkpoints identified their material."""
+    if contract.template not in {"peerReview", "paperRead"}:
+        return ""
+    if contract.paper_text is not None:
+        return contract.paper_text
     if contract.papers:
         return ""
     text = contract.original_request.strip()

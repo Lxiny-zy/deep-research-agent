@@ -924,10 +924,11 @@ export function previewContract(
   query: string,
   signal?: AbortSignal,
   strategy?: string | null,
+  paperText?: string,
 ): Promise<TaskContract> {
   return request<TaskContract>('/api/templates/contract', {
     method: 'POST',
-    body: JSON.stringify({ template, query, strategy: strategy ?? null }),
+      body: JSON.stringify({ template, query, strategy: strategy ?? null, ...(paperText ? { paper_text: paperText } : {}) }),
     signal,
   })
 }
@@ -937,9 +938,10 @@ export function getDeliverables(
   signal?: AbortSignal,
   retryToken?: string,
   version?: string,
+  publishedOnly = false,
 ): Promise<DeliverableRegistry> {
   return request<DeliverableRegistry>(
-    `/api/runs/${encodeURIComponent(id)}/deliverables${version ? `?version=${encodeURIComponent(version)}` : ''}`,
+    `/api/runs/${encodeURIComponent(id)}/deliverables${version ? `?version=${encodeURIComponent(version)}` : publishedOnly ? '?published_only=true' : ''}`,
     {
       signal,
       ...(retryToken ? { headers: { 'X-Render-Retry': retryToken } } : {}),
@@ -1362,15 +1364,21 @@ export function getReader(runId: string, signal?: AbortSignal): Promise<RunReade
   return request<RunReader>(`/api/runs/${encodeURIComponent(runId)}/reader`, { signal })
 }
 
+/** No synthetic run for a standalone upload; the server checks the uploader's identity. */
+function readerDocumentPath(runId: string | null, documentId: string) {
+  const doc = encodeURIComponent(documentId)
+  return runId === null ? `/api/reader/uploads/${doc}` : `/api/runs/${encodeURIComponent(runId)}/reader/${doc}`
+}
+
 /** Explicit, single-page model call; never send QA history or PDF contents from the browser. */
 export function translateReaderPage(
-  runId: string,
+  runId: string | null,
   documentId: string,
   page: components['schemas']['ReaderTranslationRequest'],
   signal: AbortSignal,
 ): Promise<components['schemas']['ReaderPageTranslation']> {
   return request(
-    `/api/runs/${encodeURIComponent(runId)}/reader/${encodeURIComponent(documentId)}/translation`,
+    `${readerDocumentPath(runId, documentId)}/translation`,
     { method: 'POST', body: JSON.stringify(page), signal },
     180_000,
   )
@@ -1390,7 +1398,7 @@ export function getReaderPassages(
 
 /** 取回原版 PDF 的字节；由前端的 PDF.js 渲染，不交给浏览器内置阅读器。 */
 export async function fetchReaderPdf(
-  runId: string,
+  runId: string | null,
   documentId: string,
   signal?: AbortSignal,
   onProgress?: (loaded: number, total: number | null) => void,
@@ -1399,7 +1407,7 @@ export async function fetchReaderPdf(
   const cacheKey = JSON.stringify([key, runId, documentId])
   const epoch = readerPdfCacheGeneration()
   signal?.throwIfAborted()
-  const cached = cachedReaderPdf(cacheKey) ?? (await persistentReaderPdf(cacheKey, epoch))
+  const cached = runId === null ? null : cachedReaderPdf(cacheKey) ?? (await persistentReaderPdf(cacheKey, epoch))
   signal?.throwIfAborted()
   if (epoch !== readerPdfCacheGeneration() || key !== getApiKey()) {
     throw new DOMException('登录状态已改变', 'AbortError')
@@ -1409,7 +1417,7 @@ export async function fetchReaderPdf(
     return cached
   }
   const bytes = await withResponse(
-    `/api/runs/${encodeURIComponent(runId)}/reader/${encodeURIComponent(documentId)}/pdf`,
+    `${readerDocumentPath(runId, documentId)}/pdf`,
     { headers: key ? { Authorization: `Bearer ${key}` } : {}, signal },
     async (res) => {
       if (!res.ok) {
@@ -1448,8 +1456,10 @@ export async function fetchReaderPdf(
   if (epoch !== readerPdfCacheGeneration() || key !== getApiKey()) {
     throw new DOMException('登录状态已改变', 'AbortError')
   }
-  cacheReaderPdf(cacheKey, bytes)
-  await persistReaderPdf(cacheKey, bytes, epoch)
+  if (runId !== null) {
+    cacheReaderPdf(cacheKey, bytes)
+    await persistReaderPdf(cacheKey, bytes, epoch)
+  }
   signal?.throwIfAborted()
   if (epoch !== readerPdfCacheGeneration()) throw new DOMException('登录状态已改变', 'AbortError')
   return bytes

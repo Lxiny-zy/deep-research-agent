@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { MemoryRouter, Outlet, Route, Routes } from 'react-router-dom'
 import type { DeliverableRegistry, RunDetail } from '../types'
 import RunPage from './RunPage'
 import { preloadRunFinishedPanels } from '../components/runFinishedPanels'
@@ -172,7 +172,9 @@ it('refreshes persisted run status after a format retry and removes old review d
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={['/runs/review-run']}>
         <Routes>
-          <Route path="/runs/:id" element={<RunPage />} />
+          <Route element={<Outlet context={{ role: 'researcher' }} />}>
+            <Route path="/runs/:id" element={<RunPage />} />
+          </Route>
         </Routes>
       </MemoryRouter>
     </QueryClientProvider>,

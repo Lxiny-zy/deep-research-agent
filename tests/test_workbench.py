@@ -796,9 +796,9 @@ async def test_paper_intake_reads_pasted_paper_text_instead_of_searching(setting
     template = get_template("peerReview")
     assert template is not None
     bb = Blackboard(query=PASTED_ABSTRACT)
-    bb.scratch[CONTRACT_SCRATCH_KEY] = build_contract(template, PASTED_ABSTRACT).model_dump(
-        mode="json"
-    )
+    bb.scratch[CONTRACT_SCRATCH_KEY] = build_contract(
+        template, "阅读所附摘要", paper_text=PASTED_ABSTRACT
+    ).model_dump(mode="json")
     ctx = RunContext(llm=_PastedLLM(), search_tool=_NoSearch(), tracer=Tracer(), settings=settings)
     bb = await PaperIntake().step(bb, ctx)
     intake = bb.scratch["intake_sources"]
@@ -998,10 +998,11 @@ async def test_paper_task_without_paper_is_rejected_before_creating_a_run(api_re
             "/api/runs", json={"query": "帮我评审", "template": "peerReview"}
         )
         pasted = await client.post(
-            "/api/runs", json={"query": PASTED_ABSTRACT, "template": "peerReview"}
+            "/api/runs", json={"paper_text": PASTED_ABSTRACT, "template": "peerReview"}
         )
         preview = await client.post(
-            "/api/templates/contract", json={"template": "peerReview", "query": PASTED_ABSTRACT}
+            "/api/templates/contract",
+            json={"template": "peerReview", "paper_text": PASTED_ABSTRACT},
         )
     assert missing.status_code == 422
     assert missing.json()["detail"]["code"] == "paper_required"

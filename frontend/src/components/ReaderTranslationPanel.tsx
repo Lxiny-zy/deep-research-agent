@@ -4,7 +4,7 @@ import type { PdfTranslationLocation } from './PdfViewer'
 import type { ReaderQuestionContext } from '../types'
 import ReaderTranslationPassages from './ReaderTranslationPassages'
 
-type PageResult = { paragraphs: string[] } | { error: string }
+type PageResult = { paragraphs: string[]; layoutSha256?: string } | { error: string }
 type Pending = { key: string; page: number; controller: AbortController }
 
 /** An explicit click is the only path to the model. Keep results private to this open reader. */
@@ -12,7 +12,7 @@ export default function ReaderTranslationPanel({
   active, runId, documentId, location, locationError, onAskSelection,
 }: {
   active: boolean
-  runId: string
+  runId: string | null
   documentId?: string
   location: PdfTranslationLocation | null
   locationError: string | null
@@ -57,11 +57,12 @@ export default function ReaderTranslationPanel({
       }, request.controller.signal)
       if (flight.current !== request) return
       if (reply.page !== location.page || reply.source_sha256 !== location.sourceSha256 ||
+          (reply.layout_sha256 !== undefined && (typeof reply.layout_sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(reply.layout_sha256))) ||
           !Array.isArray(reply.paragraphs) || !reply.paragraphs.length ||
           !reply.paragraphs.every(p => typeof p === 'string' && p.trim())) {
         throw new Error('返回的译文不完整，或与这份原文的页码、版本不符，未显示。')
       }
-      setResults(previous => new Map(previous).set(key, { paragraphs: reply.paragraphs }))
+      setResults(previous => new Map(previous).set(key, { paragraphs: reply.paragraphs, layoutSha256: reply.layout_sha256 }))
     } catch (error) {
       if (flight.current !== request) return
       setResults(previous => new Map(previous).set(key, {
@@ -89,7 +90,8 @@ export default function ReaderTranslationPanel({
           {result && 'paragraphs' in result ? (
             onAskSelection && documentId ? (
               <ReaderTranslationPassages key={key} paragraphs={result.paragraphs}
-                context={{ document_id: documentId, source_sha256: location.sourceSha256, page: location.page }}
+                context={{ document_id: documentId, source_sha256: location.sourceSha256, page: location.page,
+                  ...(result.layoutSha256 ? { layout_sha256: result.layoutSha256 } : {}) }}
                 onAsk={onAskSelection} />
             ) : <div key={key} lang="zh-CN" className="reader-translation-prose">
               {result.paragraphs.map((text, index) => <p key={index}>{text}</p>)}

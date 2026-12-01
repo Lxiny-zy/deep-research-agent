@@ -302,6 +302,30 @@ def save_original(settings: Any, attachment_id: str, raw: bytes) -> None:
     )
 
 
+def _upload_grant(owner: str, attachment_id: str) -> str:
+    # A content id is public information, not proof of possession. Only the server's
+    # successful upload handler registers the current principal, never create_run input.
+    identity = hashlib.sha256(owner.encode()).hexdigest()
+    return f"reader-uploads/{identity}/{_slug(attachment_id)}.sha256"
+
+
+def register_reader_upload(settings: Any, owner: str, attachment_id: str, raw: bytes) -> None:
+    _original_store(settings).write_control_text(
+        _upload_grant(owner, attachment_id), hashlib.sha256(raw).hexdigest(), max_bytes=64
+    )
+
+
+def read_uploaded_pdf(settings: Any, owner: str, attachment_id: str) -> bytes | None:
+    from ..artifacts import ArtifactError
+
+    try:
+        digest = _original_store(settings).read_control_text(_upload_grant(owner, attachment_id))
+    except (AttachmentError, ArtifactError, OSError, UnicodeError):
+        return None
+    data = load_original(settings, attachment_id)
+    return data if data is not None and hashlib.sha256(data).hexdigest() == digest else None
+
+
 def load_original(settings: Any, attachment_id: str) -> bytes | None:
     """读取已保存的 PDF 原文件，并按清单哈希复核；不存在或校验失败时返回 None。"""
     from ..artifacts import ArtifactError

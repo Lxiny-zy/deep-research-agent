@@ -38,7 +38,13 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Res
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import AliasChoices, BaseModel, Field, ValidationError, field_validator
+from pydantic import (
+    AliasChoices,
+    BaseModel,
+    Field,
+    ValidationError,
+    field_validator,
+)
 from starlette.types import Scope
 
 from . import runtime_config
@@ -76,6 +82,7 @@ from .http.admission import (
 )
 from .http.auth import principal_for, require_api_key
 from .http.errors import install_error_handlers
+from .http.paper_input import QUESTION_LIMIT, PaperInput
 from .http.sse import (
     _SSE_EVENT_BATCH_SIZE,  # noqa: F401  经 api 命名空间再导出（既有测试依赖）
     _stream_run_sse,
@@ -201,8 +208,13 @@ class DatasetSource(BaseModel):
     input_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
 
 
-class CreateRunRequest(BaseModel):
-    query: str = Field(min_length=1, max_length=2000)  # 限长：query 全文进 prompt，防成本放大
+class CreateRunRequest(PaperInput):
+    query: str = Field(
+        default="",
+        validate_default=True,
+        max_length=QUESTION_LIMIT,
+        description="研究要求。论文任务有 paper_text 正文或已解析附件时可留空。",
+    )
     project_id: str | None = Field(default=None, max_length=36)
     params: ResearchParams | None = None
     # Optional trusted planner document. ``plan`` remains an input alias for
@@ -408,6 +420,8 @@ def _settings_for(base: Settings, params: ResearchParams | None) -> Settings:
 
 def _run_request_hash(request: CreateRunRequest) -> str:
     fields = request.model_dump(mode="json")
+    if request.paper_text is None:
+        fields.pop("paper_text", None)  # preserve identities of pre-existing submissions
     if request.dataset_merge is None:
         fields.pop("dataset_merge", None)
     if isinstance(fields.get("dataset_source"), dict):
@@ -1936,6 +1950,7 @@ async def create_run(
             # 契约里的质量策略会覆盖 settings.quality，这里必须带上用户的设置
             quality=settings.quality,
             request_is_document=False if req.attachments else None,
+            paper_text=(req.paper_text or "") if task_template.input_kind == "paper" else None,
         )
         if (
             (task_template.input_kind == "paper" or provided_material(contract))
@@ -1952,7 +1967,7 @@ async def create_run(
                     "message": "请上传本次任务使用的材料，或粘贴 arXiv / DOI / 指定材料链接"
                     if provided_material(contract)
                     else f"请提供要{task_template.title}的论文："
-                    "粘贴 arXiv / DOI / 论文链接或论文文本，或上传论文文件",
+                    "请提供论文链接、上传文件，或将原文粘贴到论文正文栏（API 字段 paper_text）",
                 },
             )
         if task_template.input_kind == "dataset":

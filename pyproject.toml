@@ -45,7 +45,9 @@ deep_research = ["py.typed"]
     "frontend/dist/assets/*.js", "frontend/dist/assets/*.mjs", "frontend/dist/assets/*.css",
     "frontend/dist/assets/*.woff", "frontend/dist/assets/*.woff2", "frontend/dist/assets/*.ttf",
     "frontend/dist/assets/*.svg", "frontend/dist/assets/*.png", "frontend/dist/assets/*.webp",
+    "frontend/dist/assets/reader-words-*.json",
 ]
+"share/deep-research-agent/frontend/licenses" = ["frontend/dist/licenses/ECDICT.txt"]
 "share/deep-research-agent/frontend/assets/pdfjs/cmaps" = ["frontend/dist/assets/pdfjs/cmaps/*"]
 "share/deep-research-agent/frontend/assets/pdfjs/standard_fonts" = ["frontend/dist/assets/pdfjs/standard_fonts/*"]
 

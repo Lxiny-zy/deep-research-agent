@@ -217,10 +217,9 @@ def test_pasted_source_is_not_reinterpreted_as_user_requirements():
         "Abstract\n"
         + "We describe a method, include additional experiments and discuss limitations. " * 5
     )
-    contract = build_contract(get_template("paperRead"), request)
+    contract = build_contract(get_template("paperRead"), "", paper_text=request)
     assert contract.requested_items == [] and contract.request_instructions == ""
-    mixed = "请说明贡献与局限。\n论文正文如下：\n" + request
-    contract = build_contract(get_template("paperRead"), mixed)
+    contract = build_contract(get_template("paperRead"), "请说明贡献与局限。", paper_text=request)
     assert {item.label for item in contract.requested_items if item.kind != "overall"} == {
         "贡献",
         "局限",

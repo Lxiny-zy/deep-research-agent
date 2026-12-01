@@ -293,7 +293,7 @@ PEER_REVIEW = TaskTemplate(
     default_strategy="none",
     input_kind="paper",
     input_label="待评审论文",
-    input_placeholder="粘贴 arXiv 链接 / DOI / 论文全文，或上传论文 PDF，例如 https://arxiv.org/abs/2501.12705",
+    input_placeholder="填写论文链接 / DOI 或评审要求；原文请上传文件或粘贴到论文正文栏。",
     sections=(
         SectionSpec(
             "summary",

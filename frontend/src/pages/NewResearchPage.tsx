@@ -1,5 +1,5 @@
 import '../styles/views/composer.css'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { AppIcon } from '../components/AppIcon'
 import ClarifyDialog from '../components/ClarifyDialog'
@@ -28,6 +28,7 @@ import { useRunningHead } from '../lib/runningHead'
 import { prefetchPage } from '../lib/routeModules'
 
 const DEFAULT_TEMPLATE = 'autoResearch'
+const UploadedPaperReader = lazy(() => import('../components/UploadedPaperReader'))
 const DEFAULT_QUERY = '快照式高光谱成像中，深度展开网络相比端到端网络的优势与局限是什么？'
 const SAMPLES = [
   'CASSI 系统中编码孔径失配对重建质量的影响有哪些量化研究？',
@@ -51,7 +52,7 @@ export default function NewResearchPage() {
 function ResearchComposer() {
   const navigate = useNavigate()
   const { data: config } = useConfig()
-  const [searchParams] = useSearchParams()
+  const [searchParams, setSearchParams] = useSearchParams()
   const isFollowUp = searchParams.get('followup') === '1'
   const initialProjectId = isFollowUp ? searchParams.get('project') || '' : ''
   const initialTemplate = searchParams.get('template') || DEFAULT_TEMPLATE
@@ -107,7 +108,16 @@ function ResearchComposer() {
       : (activeTemplate?.default_strategy ?? null)
   const supportsLibrary = templateSupportsLibrary && strategy !== 'none'
   const effectiveProjectId = supportsLibrary ? projectId : ''
-  const contract = useContractPreview(templateKey, query, templateOwnsWorkflow, strategy)
+  const attachments = useAttachments()
+  const isPaperRead = templateKey === 'paperRead'
+  const [pastedText, setPastedText] = useState('')
+  const paperText = isPaperTask ? pastedText.trim() : ''
+  const hasPaperUpload = isPaperTask && attachments.payloads.length > 0
+  const uploadedPdfs = attachments.items.flatMap(({ status, summary }) =>
+    status === 'ready' && summary?.kind === 'pdf' && summary.direct_read ? [summary] : [])
+  const readId = searchParams.get('template') === 'paperRead' ? searchParams.get('read') : null
+  const contract = useContractPreview(templateKey, query, templateOwnsWorkflow && !readId, strategy, paperText)
+  const missingPaper = isPaperTask && !hasPaperUpload && !paperText && contract.data?.papers?.length === 0
   // 工作流完全由「模板 × 取证策略」决定；这里只把它交给运行前的配置检查。
   const plannedWorkflow =
     strategies.find((item) => item.key === strategy)?.workflow ?? activeTemplate?.workflow ?? ''
@@ -130,7 +140,6 @@ function ResearchComposer() {
   const [dataset, setDataset] = useState<DatasetChoice | null>(null)
   const [demoData, setDemoData] = useState(false)
   const datasetSheet = chosenSheet(dataset)
-  const attachments = useAttachments()
   const [submitting, setSubmitting] = useState(false)
   const [phase, setPhase] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -199,7 +208,8 @@ function ResearchComposer() {
     const hasParams = Object.values(effectiveParams).some((item) => item != null)
     const { run_id } = await createRun(
       {
-        query: finalQuery,
+        ...(finalQuery ? { query: finalQuery } : {}),
+        ...(paperText ? { paper_text: paperText } : {}),
         params: hasParams ? effectiveParams : null,
         template: activeTemplate ? activeTemplate.key : null,
         strategy,
@@ -225,6 +235,7 @@ function ResearchComposer() {
       requestRef.current?.signal,
       JSON.stringify({
         query,
+        ...(paperText ? { paper_text: paperText } : {}),
         params: effectiveParams,
         projectId: effectiveProjectId,
         thread,
@@ -286,7 +297,7 @@ function ResearchComposer() {
 
   async function start() {
     const value = query.trim()
-    if (!value || busy || attachments.uploading) return
+    if ((!value && !hasPaperUpload && !paperText) || missingPaper || busy || attachments.uploading) return
     if (
       effectiveProjectId &&
       projects.data &&
@@ -383,6 +394,8 @@ function ResearchComposer() {
 
   const attachHint = isDataTask
     ? '用于补充背景说明；统计数据表请从上方数据入口上传或直接粘贴。'
+    : isPaperRead
+      ? '上传论文即可开始精读，无需填写文字。上传 PDF 还可直接对照翻译，不生成报告。'
     : templateKey === 'litReview' && strategy === 'none'
       ? '作为本次综述的指定文献，会逐份核对并引用。'
       : strategy === 'none' && ['slides', 'mindmap'].includes(templateKey)
@@ -400,6 +413,21 @@ function ResearchComposer() {
     derivedTitles.length > 1
       ? `${derivedTitles.slice(0, -1).join('、')}与${derivedTitles[derivedTitles.length - 1]}`
       : derivedTitles[0]
+
+  function showUploadedPaper(id: string | null, replace = false) {
+    const next = new URLSearchParams(searchParams)
+    next.set('template', 'paperRead')
+    if (id) next.set('read', id)
+    else next.delete('read')
+    setSearchParams(next, { replace })
+  }
+
+  if (readId) {
+    return <Suspense fallback={<p role="status">正在打开原文对照翻译…</p>}>
+      <UploadedPaperReader key={readId} documentId={readId} documents={uploadedPdfs}
+        onSelect={id => showUploadedPaper(id, true)} onBack={() => showUploadedPaper(null, true)} />
+    </Suspense>
+  }
 
   return (
     <div className="home-page">
@@ -477,7 +505,7 @@ function ResearchComposer() {
 
             <div className="monolith-head">
               <label className="composer-query-label" htmlFor="query">
-                {activeTemplate?.input_label ?? '研究问题'}
+                {isPaperRead ? '论文链接或关注点（上传后选填）' : activeTemplate?.input_label ?? '研究问题'}
               </label>
 
               {draft.status !== 'idle' && (
@@ -525,10 +553,19 @@ function ResearchComposer() {
               placeholder={
                 thread.length
                   ? '接着上文追问，例如「那第二个呢」…'
+                  : isPaperRead ? '上传论文后可留空，或填写想了解的问题；论文正文请粘贴到下方专用输入框。'
                   : (activeTemplate?.input_placeholder ??
                     '输入具体研究命题、对比维度、时间范围或实验条件……')
               }
             />
+
+            {isPaperTask && <details className="monolith-tray">
+              <summary>粘贴论文正文（也可直接上传文件）</summary>
+              <label htmlFor="paper-text" className="field-label">论文正文或摘要</label>
+              <textarea id="paper-text" className="composer-query" rows={5} value={pastedText}
+                onChange={event => setPastedText(event.target.value)}
+                placeholder="仅粘贴原文，最多 20 万字；关注点和评审要求请填在上方。" />
+            </details>}
 
             <div className="monolith-tray">
               {isDataTask ? (
@@ -651,23 +688,35 @@ function ResearchComposer() {
                 </details>
               </div>
 
-              <div className="home-actionbar">
+              <div className={`home-actionbar${isPaperRead ? ' paper-actions' : ''}`}>
                 {(submitting || attachments.uploading) && (
                   <span className="home-actionbar-phase" role="status">
                     <AppIcon name="loader" size={14} className="spin" aria-hidden="true" />
                     <span>{submitting ? phase : '正在解析附件…'}</span>
                   </span>
                 )}
+                {isPaperRead && (
+                  <button type="button" className="btn btn-secondary" disabled={busy || attachments.uploading || !uploadedPdfs.length}
+                    onClick={() => { if (uploadedPdfs[0]) showUploadedPaper(uploadedPdfs[0].id) }}>
+                    原文对照翻译
+                  </button>
+                )}
                 <button
                   className="btn btn-primary btn-lg monolith-submit"
                   onClick={start}
-                  disabled={busy || !query.trim()}
+                  disabled={busy || missingPaper || (isPaperTask && attachments.uploading) || (!query.trim() && !hasPaperUpload && !paperText)}
                   type="button"
                 >
                   {submitLabel}
                   {!submitting && <AppIcon name="arrow-right" size={16} aria-hidden="true" />}
                 </button>
               </div>
+
+              {isPaperRead && hasPaperUpload && !uploadedPdfs.length && !attachments.uploading && (
+                <p className="hint">{attachments.items.some(item => item.summary?.kind === 'pdf')
+                  ? '原版 PDF 暂不可用于对照翻译，可重新上传；已解析的材料仍可用于精读。'
+                  : '当前材料可用于精读。原文对照翻译需要上传 PDF。'}</p>
+              )}
 
               {error && (
                 <div className="home-actionbar-error" role="alert" ref={errorRef} tabIndex={-1}>

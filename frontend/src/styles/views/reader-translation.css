@@ -1,6 +1,10 @@
 /* Paper reader only. Keep the existing desktop columns, glass surfaces, fonts and theme tokens. */
 @layer views {
   .reader-translation-mobile { display: none; }
+  .upload-reader { display: flex; flex-direction: column; gap: var(--space-2); height: calc(100dvh - 104px); min-height: 350px; }
+  .upload-reader > .reader-layout { flex: 1; min-height: 0; height: auto; }
+  .upload-reader-header { flex: none; }
+  .upload-reader-header :is(.hint, select) { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .reader-ai-dock, .reader-translation-surface { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
   .reader-ai-dock { flex: 1; position: relative; }
   .reader-layout[data-translation-view] .reader-translation-surface { flex: 1; }
@@ -28,6 +32,8 @@
   .reader-ai-dock .reader-capsule-dock { max-height: 17dvh; overflow-y: auto; }
 
   .reader-page-translation { overflow-wrap: anywhere; }
+  .pdf-word-lookup { flex: none; padding: 5px 12px; max-height: 6em; overflow: auto; white-space: pre-line; background: var(--surface-2); color: var(--text); }
+  .pdf-text-unavailable { position: absolute; right: 0; bottom: 0; background: var(--surface-2); color: var(--text-2); font-size: var(--text-xs); }
   .reader-translation-prose { font-family: var(--font-editorial); line-height: 1.85; white-space: pre-wrap; }
   .reader-translation-prose p { margin: 0; }
   .reader-translation-paragraph { display: grid; grid-template-columns: minmax(0, 1fr) 3.5rem; align-items: start; gap: 4px; margin-block-end: .8em; }
@@ -62,6 +68,8 @@
   }
 
   @media print {
+    .pdf-word-lookup, .pdf-selectable-text, .pdf-text-unavailable { display: none; }
+    .upload-reader-header :is(button, select) { display: none; }
     .reader-translation-mobile, .reader-page-translation button, .reader-layout[data-translation-view] .reader-ai-dock { display: none; }
   }
 }

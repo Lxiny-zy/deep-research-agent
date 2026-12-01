@@ -1,14 +1,8 @@
-/* Geometry rules required by PDF.js TextLayer. Kept separate from page styles
-   because this temporary, invisible layer is attached to document.body. */
-.pdf-text-measure {
+/* PDF.js glyph geometry is shared by offscreen quote measurement and live selection. */
+:is(.pdf-text-measure, .pdf-selectable-text) {
   --min-font-size: 1;
   --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
   --min-font-size-inv: calc(1 / var(--min-font-size));
-  position: fixed;
-  top: 0;
-  left: 0;
-  visibility: hidden;
-  pointer-events: none;
   text-align: initial;
   line-height: 1;
   letter-spacing: normal;
@@ -18,15 +12,25 @@
   transform-origin: 0 0;
 }
 
-.pdf-text-measure :is(span, br) {
+.pdf-text-measure { position: fixed; top: 0; left: 0; visibility: hidden; pointer-events: none; }
+.pdf-selectable-text {
+  position: absolute; inset: 0; overflow: clip; user-select: text; cursor: text;
+  --scale-round-x: 1px; --scale-round-y: 1px;
+}
+.pdf-selectable-text[data-main-rotation='90'] { transform: rotate(90deg) translateY(-100%); }
+.pdf-selectable-text[data-main-rotation='180'] { transform: rotate(180deg) translate(-100%, -100%); }
+.pdf-selectable-text[data-main-rotation='270'] { transform: rotate(270deg) translateX(-100%); }
+.pdf-selectable-text span::selection { background: Highlight; color: HighlightText; }
+
+:is(.pdf-text-measure, .pdf-selectable-text) :is(span, br) {
   position: absolute;
   white-space: pre;
   transform-origin: 0 0;
   color: transparent;
 }
 
-.pdf-text-measure > :not(.markedContent),
-.pdf-text-measure .markedContent span:not(.markedContent) {
+:is(.pdf-text-measure, .pdf-selectable-text) > :not(.markedContent),
+:is(.pdf-text-measure, .pdf-selectable-text) .markedContent span:not(.markedContent) {
   --font-height: 0;
   --scale-x: 1;
   --rotate: 0deg;
@@ -34,6 +38,6 @@
   transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
 }
 
-.pdf-text-measure .markedContent {
+:is(.pdf-text-measure, .pdf-selectable-text) .markedContent {
   display: contents;
 }

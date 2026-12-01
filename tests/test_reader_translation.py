@@ -61,6 +61,65 @@ def test_two_column_reading_order_and_standalone_formula():
         page_blocks(raw, 4)
 
 
+def test_pdf_mixed_fonts_in_one_physical_prose_line_keep_word_order_and_binding():
+    with pymupdf.open() as doc:
+        page = doc.new_page(width=600, height=800)
+        page.insert_text((54, 75), "A short introduction leads into this phrase.", fontname="tiro")
+        x = 54.0
+        for word, font in [
+            ("Independent", "tiro"),
+            ("samples", "tiro"),
+            ("from", "helv"),
+            ("sites.", "tiro"),
+        ]:
+            page.insert_text((x, 89), word, fontname=font, fontsize=11)
+            x += pymupdf.get_text_length(word, fontname=font, fontsize=11) + 9.4
+        page.insert_text(
+            (54, 103), "Some further discussion follows this sentence.", fontname="tiro"
+        )
+        raw = doc.tobytes()
+    assert [b.text for b in page_blocks(raw, 1)] == [
+        "A short introduction leads into this phrase.\nIndependent samples from sites.\n"
+        "Some further discussion follows this sentence."
+    ]
+    # The old tab selected a different paragraph numbered zero. Never bind it implicitly.
+    with pytest.raises(TranslationError) as err:
+        page_blocks(raw, 1, unanchored_selection=True)
+    assert (err.value.status, err.value.code) == (409, "reader_layout_changed")
+
+
+@pytest.mark.parametrize(
+    "boundary", ["gutter", "separate_block", "numeric", "wide_gap", "no_prose", "rotated"]
+)
+def test_adjacent_fragments_are_not_prose_without_layout_evidence(boundary):
+    from deep_research.tools.pdf_headings import PdfLine
+    from deep_research.workbench.translation_page import _prose_rows
+
+    x = 265 if boundary == "gutter" else 40
+    tail_x = x + (62 if boundary == "wide_gap" else 39)
+    group = None if boundary == "rotated" else 0
+    items = [
+        PdfLine(
+            "Label" if boundary == "no_prose" else "The study compares several methods.",
+            10,
+            False,
+            60,
+            (x, 51, x + 147, 63),
+            horizontal_block=group,
+        ),
+        PdfLine("Small", 10, False, 74, (x, 65, x + 33, 77), horizontal_block=group),
+        PdfLine(
+            "123" if boundary == "numeric" else "samples",
+            10,
+            False,
+            74,
+            (tail_x, 64.8, tail_x + 30, 77),
+            horizontal_block=1 if boundary == "separate_block" else group,
+        ),
+    ]
+    assert _prose_rows(items, 600) == items
+
+
 def test_header_over_full_page_raster_and_character_capacity(monkeypatch):
     from deep_research.workbench import translation_page
 
@@ -145,6 +204,9 @@ async def test_http_source_binding_permissions_no_preflight_spend_and_result_reu
     assert res.status_code == 200, res.text
     value = res.json()
     assert value["page"] == 1 and value["source_sha256"] == body["source_sha256"]
+    originals = [b.text for b in page_blocks(raw, 1)]
+    encoded = json.dumps(originals, ensure_ascii=False, separators=(",", ":")).encode()
+    assert value["layout_sha256"] == hashlib.sha256(encoded).hexdigest()
     assert len(value["paragraphs"]) == 3 and value["paragraphs"][1] == "y = x + 2"
     assert "38.4 dB [12]" in value["paragraphs"][0] and "65 ms" in value["paragraphs"][2]
     submitted = json.dumps(calls)
@@ -282,7 +344,9 @@ async def test_concurrent_page_and_cancel_do_not_rebill_or_cross_owner():
         started.set()
         await finish.wait()
         results.append(1)
-        return translation.ReaderPageTranslation(page=1, source_sha256=key[3], paragraphs=["释文"])
+        return translation.ReaderPageTranslation(
+            page=1, source_sha256=key[3], layout_sha256="a" * 64, paragraphs=["释文"]
+        )
 
     creator = asyncio.create_task(cache.get(key, compute, active=1, per_owner=1))
     await started.wait()

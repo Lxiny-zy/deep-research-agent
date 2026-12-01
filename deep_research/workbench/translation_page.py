@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from itertools import groupby
 
 from ..tools.oa_pdf_fulltext import OaPdfParseError, _fitz_module, _page_text
 from ..tools.pdf_headings import PdfLine
@@ -32,6 +34,72 @@ _REF_HEADING = re.compile(r"(?:\d+\.?\s*)?(?:references|bibliography|参考文�
 _REF_ENTRY = re.compile(r"^(?:\[\d+[a-z]?\]|\d+\.)\s+[A-Z][\w'.-]+[ ,]")
 _WORD = re.compile(r"[A-Za-z]{2,}|[\u3400-\u9fff]{2,}")
 _MATH = re.compile(r"[=≈≠≤≥∑∫∏√]|\\(?:frac|sqrt|sum)\b")
+
+
+def layout_digest(blocks: list[TextBlock]) -> str:
+    """Identify the exact ordered original passages, including their boundaries."""
+    data = json.dumps([b.text for b in blocks], ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(data.encode()).hexdigest()
+
+
+def _prose_rows(lines: list[PdfLine], width: float) -> list[PdfLine]:
+    """Reassemble justified Latin prose split into multiple native lines at one baseline.
+
+    Do not infer a sentence merely from nearby table cells, adjacent columns, or
+    coincident text boxes. Require a neighbouring prose line in the same native block.
+    """
+    result: list[PdfLine] = []
+    for block_id, items in groupby(lines, key=lambda item: item.horizontal_block):
+        block = list(items)
+        if block_id is None or len(block) < 3:
+            result.extend(block)
+            continue
+        start = 0
+        while start < len(block):
+            end = start + 1
+            while end < len(block) and abs(block[end].baseline - block[start].baseline) < 0.3:
+                end += 1
+            row = sorted(block[start:end], key=lambda f: f.box[0])
+            first, last = row[0], row[-1]
+            if (
+                len(row) > 1
+                and not first.box[0] < width / 2 < last.box[2]
+                and all(
+                    not f.column_gaps
+                    and abs(f.size - first.size) < 0.6
+                    and re.search(r"[A-Za-z]{2,}", f.text)
+                    and not _MATH.search(f.text)
+                    for f in row
+                )
+                and all(
+                    0 < b.box[0] - a.box[2] <= first.size
+                    for a, b in zip(row, row[1:], strict=False)
+                )
+                and any(
+                    abs(n.box[0] - first.box[0]) <= 1.5 * first.size
+                    and 0.5 * first.size < abs(n.baseline - first.baseline) <= 1.8 * first.size
+                    and not n.column_gaps
+                    and len(re.findall(r"[A-Za-z]{2,}", n.text)) >= 4
+                    for n in block[max(0, start - 1) : start] + block[end : end + 1]
+                )
+            ):
+                result.append(
+                    replace(
+                        first,
+                        text=" ".join(f.text.strip() for f in row),
+                        bold=all(f.bold for f in row),
+                        box=(
+                            first.box[0],
+                            min(f.box[1] for f in row),
+                            last.box[2],
+                            max(f.box[3] for f in row),
+                        ),
+                    )
+                )
+            else:
+                result.extend(block[start:end])
+            start = end
+    return result
 
 
 def _ordered(lines: list[PdfLine], width: float) -> list[PdfLine]:
@@ -118,7 +186,7 @@ def check_source(data: bytes, expected_digest: str) -> None:
         )
 
 
-def page_blocks(data: bytes, page: int) -> list[TextBlock]:
+def page_blocks(data: bytes, page: int, *, unanchored_selection: bool = False) -> list[TextBlock]:
     try:
         fitz = _fitz_module()
     except OaPdfParseError as exc:
@@ -159,7 +227,14 @@ def page_blocks(data: bytes, page: int) -> list[TextBlock]:
                     raise TranslationError(
                         422, "translation_no_text", "本页主要是扫描图像，文字层不足以翻译正文。"
                     )
-            return _blocks(layout, float(target.cropbox.width))
+            width = float(target.cropbox.width)
+            rows = _prose_rows(layout, width)
+            if unanchored_selection and len(rows) != len(layout):
+                # A pre-upgrade tab carries no proof of which segmentation it saw.
+                raise TranslationError(
+                    409, "reader_layout_changed", "原页分段已更新，请刷新阅读器后重新选择译段。"
+                )
+            return _blocks(rows, width)
     except TranslationError:
         raise
     except OaPdfParseError as exc:

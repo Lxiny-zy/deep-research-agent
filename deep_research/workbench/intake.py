@@ -107,7 +107,7 @@ _PASTED_CHUNK_CHARS = 2500
 _MISSING_PAPER = "未提供论文：请粘贴 arXiv / DOI / 论文链接或论文文本，或上传论文文件"
 
 
-def pasted_sources(text: str) -> list[Source]:
+def pasted_sources(text: str, *, bounded: bool = False) -> list[Source]:
     """把用户粘贴的论文文本切成带定位的来源；每段一个独立 URL，逐字核验才能锚准位置。"""
     digest = hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
     chunks: list[str] = []
@@ -121,6 +121,22 @@ def pasted_sources(text: str) -> list[Source]:
         current = f"{current}\n{paragraph}" if current else paragraph
     if current:
         chunks.append(current)
+    if bounded:
+        pieces: list[str] = []
+        for part in chunks:
+            start = 0
+            while len(part) - start > _PASTED_CHUNK_CHARS:
+                end = start + _PASTED_CHUNK_CHARS
+                # Prefer a word/phrase boundary; even a single unbroken paragraph
+                # must retain its tail without becoming an unbounded model input.
+                cut = max(part.rfind(c, start + _PASTED_CHUNK_CHARS // 2, end)
+                          for c in (" ", "\n", "。", "；", "，"))
+                stop = cut + 1 if cut >= 0 else end
+                pieces.append(part[start:stop])
+                start = stop
+            if start < len(part):
+                pieces.append(part[start:])
+        chunks = pieces
     return [
         Source(
             title="粘贴的论文文本",
@@ -268,7 +284,7 @@ class PaperIntake:
                     data={"category": "paper_intake", "failures": failures, "transient": True},
                 )
                 raise transient[-1]
-        elif attachments := attachments_from_scratch(bb.scratch):
+        elif not contract.paper_text and (attachments := attachments_from_scratch(bb.scratch)):
             # 上传的论文已由 attachment_reader 逐片段读过并核验；这里只登记评审对象，
             # 绝不退回开放检索——那会把用户给的论文换成相关度排序里的另一篇。
             _record(bb, "attachments", [], [s for a in attachments for s in a.sources()], [])
@@ -281,8 +297,9 @@ class PaperIntake:
             return bb
         elif not provided_material(contract) and (pasted := pasted_paper_text(contract)):
             mode = "pasted"
-            collected = pasted_sources(pasted)
-            focus = ""  # 粘贴的是论文本身，不是用户的关注点
+            collected = pasted_sources(pasted, bounded=contract.paper_text is not None)
+            if contract.paper_text is None:  # Historical combined-input contracts only.
+                focus = ""
         else:
             _record(bb, "missing", [], [], [{"url": "", "error": _MISSING_PAPER}])
             ctx.tracer.emit(
@@ -293,6 +310,13 @@ class PaperIntake:
             )
             return bb
 
+        if papers and contract.paper_text:
+            collected.extend(pasted_sources(contract.paper_text, bounded=True))
+        if contract.paper_text:
+            pasted_urls = [s.url for s in collected if s.url.startswith(PASTED_URL_PREFIX)]
+            if pasted_urls:
+                documents.append({"input_url": pasted_urls[0].split("?", 1)[0],
+                                  "title": "粘贴的论文文本", "source_urls": pasted_urls})
         _record(bb, mode, papers, collected, failures, documents)
         # 取回的正文随 checkpoint 冻结：精读工作区的后续对话直接复用，不必再次联网取回
         bb.scratch[PAPER_SOURCES_KEY] = [source.model_dump(mode="json") for source in collected]

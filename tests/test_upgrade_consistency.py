@@ -194,3 +194,41 @@ async def test_conversation_paging_reaches_all_records_with_tied_timestamps(tmp_
         assert set(seen) == expected
     finally:
         await engine.dispose()
+
+
+@pytest.mark.parametrize("storage", ["memory", "sqlite"])
+async def test_private_conversation_modes_consistent_in_page_and_detail(tmp_path, storage):
+    from deep_research.workbench.qa_store import QaMessage
+
+    engine = make_engine(f"sqlite+aiosqlite:///{tmp_path / 'modes.db'}")
+    await create_all(engine)
+    try:
+        store = InMemoryQaStore() if storage == "memory" else SqlQaStore(make_sessionmaker(engine))
+        await store.create("b", "not visible")
+        for modes, label in [
+            ([], "unknown"),
+            ([None], "unknown"),
+            (["direct"], "direct"),
+            (["verified"], "verified"),
+            (["direct", "verified"], "mixed"),
+            (["direct", None], "unknown"),
+        ]:
+            conv = await store.create("a", "case")
+            for i, mode in enumerate(modes):
+                await store.append(
+                    conv.id,
+                    QaMessage(
+                        id=f"{conv.id[:24]}-{i}",
+                        position=i,
+                        query="Q",
+                        answer="A",
+                        request_payload={"answer_mode": mode} if mode else {},
+                    ),
+                )
+            row = next(c for c in await store.list("a") if c.id == conv.id)
+            detail = await store.get(conv.id)
+            assert row.messages == [] and row.message_count == len(modes)
+            assert detail and row.answer_mode_summary == detail.answer_mode_summary == label
+        assert all(item.owner_id == "a" for item in await store.list("a"))
+    finally:
+        await engine.dispose()

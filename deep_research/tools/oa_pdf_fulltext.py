@@ -388,8 +388,11 @@ def _page_text(
     line_data: list[PdfLine] = []
     size = 0
     previous_spans: list[dict[str, Any]] = []
-    for block in data.get("blocks", []):
+    for block_id, block in enumerate(data.get("blocks", [])):
         for line in block.get("lines", []):
+            horizontal_block = (
+                block_id if not line.get("wmode") and line.get("dir") in ((1, 0), [1, 0]) else None
+            )
             spans = line.get("spans", [])
             text = ""
             index = 0
@@ -436,17 +439,21 @@ def _page_text(
                     )
             if same_heading_line:
                 lines[-1] = lines[-1].rstrip("\n") + " " + text + "\n"
-                current_line = line_layout(text, spans)
+                current_line = line_layout(text, spans, horizontal_block)
                 previous_line = line_data[-1]
                 line_data[-1] = replace(
                     previous_line, text=lines[-1].rstrip("\n"),
                     box=(previous_line.box[0], min(previous_line.box[1], current_line.box[1]),
                          current_line.box[2], max(previous_line.box[3], current_line.box[3])),
                     bold=previous_line.bold and current_line.bold,
+                    horizontal_block=(
+                        horizontal_block if horizontal_block == previous_line.horizontal_block
+                        else None
+                    ),
                 )
             else:
                 lines.append(text + "\n")
-                line_data.append(line_layout(text, spans))
+                line_data.append(line_layout(text, spans, horizontal_block))
             previous_spans = spans
     if layout is not None:
         for item in line_data:
@@ -639,16 +646,20 @@ def select_pdf_sections(
     return chosen
 
 
-def _section_source(source: Source, section: PdfSection) -> Source:
+def _section_source(source: Source, section: PdfSection, document: PdfDocument) -> Source:
     scholarly = source.scholarly
     if scholarly is None:
         return source
     base_url = source.url.split("#", 1)[0]
     separator = "&" if "?" in base_url else "?"
+    notice = document.truncation_notice
     return Source(
-        title=source.title,
+        title=f"{source.title}（{notice}）" if notice else source.title,
         url=f"{base_url}{separator}dr_section=pdf-{section.index}",
         content=section.render(),
+        locator=f"PDF 第 {section.page_start + 1}–{section.page_end + 1} 页"
+        + (f"；{notice}" if notice else ""),
+        section_title=section.title,
         scholarly=scholarly.model_copy(update={"section": section.canonical}),
     )
 
@@ -751,7 +762,7 @@ class OaPdfFetcher:
         )
         if not selected:
             return [source]
-        return [_section_source(source, section) for section in selected]
+        return [_section_source(source, section, document) for section in selected]
 
     async def aclose(self) -> None:
         if self._owns_client:

@@ -217,6 +217,7 @@ interface Props {
   loading: boolean
   error: unknown
   onUpdated?: (registry: DeliverableRegistry) => void
+  onReload?: () => void
   onRevisionCreated?: (runId: string) => void
   /**
    * 不能继续生成时是否显示服务端给出的原因。本身就是派生产物的任务（幻灯片、导图）
@@ -239,13 +240,14 @@ export default function DeliverablesPanel({
   loading,
   error,
   onUpdated,
+  onReload,
   onRevisionCreated,
   sourceVersion,
   explainDerivation = true,
 }: Props) {
   const [busy, setBusy] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
-  const operation = useRenderOperation(loading ? undefined : runId, 'delivery', async (receipt) => {
+  const operation = useRenderOperation(loading || !onUpdated ? undefined : runId, 'delivery', async (receipt) => {
     if (!receipt.content_version) throw new Error('渲染回执缺少交付版本，无法安全加载结果。')
     onUpdated?.(await getDeliverables(runId, undefined, undefined, receipt.content_version))
   })
@@ -267,7 +269,7 @@ export default function DeliverablesPanel({
       setActionError(cause instanceof Error ? cause.message : '创建任务失败')
       if (cause instanceof Error && 'status' in cause && cause.status === 409) {
         try {
-          onUpdated?.(await getDeliverables(runId))
+          onUpdated?.(await getDeliverables(runId, undefined, undefined, undefined, true))
         } catch {
           /* Keep the original error. */
         }
@@ -311,26 +313,30 @@ export default function DeliverablesPanel({
       <section className="panel run-deliverables" aria-busy="true">
         <p className="hint run-inline-status">
           <AppIcon name="loader" size={14} className="spin" aria-hidden="true" />
-          正在生成交付物并运行验收门…
+          正在读取已发布的交付清单…
         </p>
       </section>
     )
   }
   if (error || !registry) {
+    const unpublished = error instanceof Error && 'code' in error && error.code === 'delivery_unpublished'
     return (
       <section className="panel run-deliverables">
         <p className="hint">
           交付物暂不可用：{error instanceof Error ? error.message : '研究尚未完成'}
         </p>
-        {Boolean(error) && onUpdated && (
+        {unpublished && onUpdated && (
           <button
             type="button"
             className="btn btn-secondary btn-sm"
             disabled={actionBusy}
             onClick={rebuild}
           >
-            {busy === 'build' ? '正在生成…' : '重新尝试生成'}
+            {operation.busy ? '正在生成…' : '生成交付物'}
           </button>
+        )}
+        {Boolean(error) && !unpublished && onReload && (
+          <button type="button" className="btn btn-secondary btn-sm" onClick={onReload}>重新读取交付清单</button>
         )}
         {(actionError || operation.error) && (
           <p className="error-text" role="alert">

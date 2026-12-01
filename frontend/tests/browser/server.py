@@ -217,6 +217,37 @@ def main() -> None:
         if api.principal_for(request).id != "admin":
             raise HTTPException(403, "Fixture control requires its synthetic administrator")
 
+    @api.app.post(
+        "/__browser_fixture__/published-reader", dependencies=[Depends(api.require_api_key)]
+    )
+    async def published_reader(request: Request):
+        """Seed only the caller's isolated browser fixture, with real committed file bytes."""
+        from deep_research.workbench.delivery_store import build_or_load
+        from deep_research.workbench.publish import DeliveryBundle, DeliveryFile
+
+        require_fixture_admin(request)
+        repo = request.app.state.repo
+        title = "Archived field observations"
+        rid, _ = await repo.create_run_once(title, request_hash="", owner_id="browser-reader")
+        await repo.save_report(
+            rid, Report(query=title, markdown="Frozen field notes.", citations=[])
+        )
+        await repo.set_status(rid, "done")
+        saved = build_or_load(
+            await repo.get_run(rid),
+            request.app.state.settings.artifact_root,
+            None,
+            lambda _: DeliveryBundle(
+                "autoResearch",
+                title,
+                [DeliveryFile("notes.md", "md", title, "primary", b"Frozen field notes.")],
+                [],
+                "pass",
+                "2026-01-01T00:00:00Z",
+            ),
+        )
+        return {"id": rid, "version": saved.content_version}
+
     @api.app.get("/__browser_fixture__/state", dependencies=[Depends(api.require_api_key)])
     async def state(request: Request):
         return metadata

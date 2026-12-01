@@ -40,6 +40,15 @@ function formatSize(chars: number) {
   return chars >= 10_000 ? `${(chars / 10_000).toFixed(1)} 万字` : `${chars.toLocaleString()} 字符`
 }
 
+function LoadError({ subject, retry, fetching }: { subject: string; retry: () => void; fetching: boolean }) {
+  return <div className="alert error" role="alert">
+    {subject}加载失败，无法确认最新内容。
+    <button type="button" className="btn btn-secondary btn-sm" onClick={retry} disabled={fetching}>
+      {fetching ? '正在重试…' : `重试加载${subject}`}
+    </button>
+  </div>
+}
+
 function bytesToBase64(bytes: Uint8Array): string {
   let binary = ''
   const step = 0x8000
@@ -85,7 +94,9 @@ export default function LibraryPage() {
     }
   }, [corpusId, corpora.data])
 
-  const sources = useLibrarySources(projectId || undefined, corpusId || undefined)
+  // No selected corpus (including a failed corpus-list request) is not an instruction
+  // to display every source in the project under the current-corpus heading.
+  const sources = useLibrarySources(corpusId ? projectId || undefined : undefined, corpusId || undefined)
   const chunks = useSourceChunks(projectId || undefined, selectedSourceId || undefined)
   const createCorpus = useCreateCorpus(projectId || undefined)
   const importSource = useImportSource(projectId || undefined)
@@ -264,11 +275,12 @@ export default function LibraryPage() {
         </div>
       )}
 
-      {projects.isLoading ? (
+      {projects.isError && <LoadError subject="研究项目" fetching={projects.isFetching} retry={() => void projects.refetch()} />}
+      {projects.isLoading || (!activeProject && projects.data?.length) ? (
         <section className="panel" role="status" aria-label="正在读取研究项目">
           <Skeleton rows={5} />
         </section>
-      ) : !activeProject ? (
+      ) : projects.isError && !activeProject ? null : !activeProject ? (
         <section className="panel library-onboarding has-crop-marks">
           <div className="library-onboarding-copy">
             <span className="library-onboarding-icon" aria-hidden="true">
@@ -392,6 +404,7 @@ export default function LibraryPage() {
                 </div>
               </dl>
               <div className="library-corpus-bar" aria-label="资料库选择">
+                {corpora.isError && <LoadError subject="资料库目录" fetching={corpora.isFetching} retry={() => void corpora.refetch()} />}
                 <label className="field-label library-corpus-select" htmlFor="corpus-select">
                   当前资料库
                   <span className="select-with-icon">
@@ -582,7 +595,8 @@ export default function LibraryPage() {
                 </div>
               </div>
               {sources.isLoading && <Skeleton rows={3} />}
-              {!sources.isLoading && sources.data?.length === 0 && (
+              {sources.isError && <LoadError subject="文献列表" fetching={sources.isFetching} retry={() => void sources.refetch()} />}
+              {!sources.isLoading && !sources.isError && !corpora.isError && sources.data?.length === 0 && (
                 <EmptyState
                   icon="file-search"
                   title="当前资料库为空"
@@ -690,7 +704,8 @@ export default function LibraryPage() {
                               )}
                             </div>
                             {chunks.isLoading && <Skeleton rows={3} />}
-                            {chunks.data?.length === 0 && (
+                            {chunks.isError && <LoadError subject="原文片段" fetching={chunks.isFetching} retry={() => void chunks.refetch()} />}
+                            {!chunks.isError && chunks.data?.length === 0 && (
                               <p className="hint">这个来源还没有可用的原文片段。</p>
                             )}
                             {chunks.data?.map((chunk) => (

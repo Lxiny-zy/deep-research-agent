@@ -37,7 +37,8 @@ async def require_api_key(
     render_operation = mutation and path.startswith("/api/runs/") and path.endswith(
         "/render-operations"
     )
-    research_action = path in {"/api/research", "/api/intent/assess"} or (
+    direct_reader = path.startswith("/api/reader/uploads/")
+    research_action = direct_reader or path in {"/api/research", "/api/intent/assess"} or (
         mutation
         and (
             path == "/api/runs"

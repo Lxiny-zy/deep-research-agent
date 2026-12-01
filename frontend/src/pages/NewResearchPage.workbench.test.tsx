@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   createRun: vi.fn(),
   assessIntent: vi.fn(),
   parseDatasetFile: vi.fn(),
+  uploadAttachment: vi.fn(),
   mergeDatasetTables: vi.fn(),
 }))
 
@@ -169,6 +170,30 @@ describe('NewResearchPage task templates', () => {
     mocks.createRun.mockResolvedValue({ run_id: 'r1' })
     mocks.assessIntent.mockReset()
     mocks.parseDatasetFile.mockReset()
+  })
+
+  it('a parsed text file allows blank paper reading, never a fictitious original PDF; errors still block research', async () => {
+    servedTemplates = [...TEMPLATES, { ...template('paperRead', '论文精读', 'paper_read'), input_kind: 'paper' }]
+    mocks.uploadAttachment.mockResolvedValueOnce({ attachment: { id: '1', filename: 'paper.txt' },
+      summary: { kind: 'text', filename: 'paper.txt', sections: [], chunk_count: 1 } })
+    render(<MemoryRouter initialEntries={['/?template=paperRead']}><NewResearchPage /></MemoryRouter>)
+    const add = screen.getByLabelText('上传附件')
+    const start = screen.getByRole('button', { name: '开始论文精读' })
+    const direct = screen.getByRole('button', { name: '原文对照翻译' })
+    expect(start).toBeDisabled()
+    fireEvent.change(add, { target: { files: [new File(['text'], 'paper.txt')] } })
+    await waitFor(() => expect(start).toBeEnabled())
+    expect(direct).toBeDisabled()
+    expect(screen.getByText(/当前材料可用于精读/)).toBeVisible()
+    fireEvent.change(add, { target: { files: [new File(['invalid'], 'bad.exe')] } })
+    fireEvent.click(start)
+    expect(await screen.findByText(/有附件未成功解析/)).toBeVisible()
+    expect(mocks.createRun).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: '移除 bad.exe' }))
+    fireEvent.click(start)
+    await waitFor(() => expect(mocks.createRun).toHaveBeenCalledTimes(1))
+    expect(mocks.createRun.mock.calls[0][0]).not.toHaveProperty('query')
+    expect(mocks.createRun.mock.calls[0][0].attachments).toEqual([{ id: '1', filename: 'paper.txt' }])
   })
 
   it('lists only the primary templates and leaves derived or retired ones out', async () => {

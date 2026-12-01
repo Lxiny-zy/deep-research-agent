@@ -2,7 +2,7 @@ import '../styles/views/run-stage.css'
 import '../styles/print.css'
 import { Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
-import { useNavigate, useParams } from 'react-router-dom'
+import { useNavigate, useOutletContext, useParams } from 'react-router-dom'
 import { ApiError, getDeliverables, reviseRunContent } from '../api/client'
 import DagView from '../components/DagView'
 import EventTimeline from '../components/EventTimeline'
@@ -147,6 +147,8 @@ export default function RunPage() {
 }
 
 function RunWorkspace({ id }: { id?: string }) {
+  const access = useOutletContext<{ role: string } | null>()
+  const canBuildDelivery = access?.role === 'admin' || access?.role === 'researcher'
   const navigate = useNavigate()
   // 打印预览：在屏幕上按 A4 版心呈现打印布局，替换掉交互视图。
   const [printPreview, setPrintPreview] = useState(false)
@@ -349,7 +351,7 @@ function RunWorkspace({ id }: { id?: string }) {
       )
       if (cause instanceof ApiError && cause.status === 409) {
         try {
-          deliverables.setRegistry(await getDeliverables(id))
+          deliverables.setRegistry(await getDeliverables(id, undefined, undefined, undefined, true))
         } catch {
           /* 保留原错误。 */
         }
@@ -844,8 +846,9 @@ function RunWorkspace({ id }: { id?: string }) {
                     sourceVersion={structuredDocument.data?.source_version}
                     loading={deliverables.isLoading}
                     error={deliverables.error}
-                    onUpdated={deliverables.setRegistry}
-                    onRevisionCreated={(runId) => navigate(`/runs/${encodeURIComponent(runId)}`)}
+                    onReload={() => void deliverables.refetch()}
+                    onUpdated={canBuildDelivery ? deliverables.setRegistry : undefined}
+                    onRevisionCreated={canBuildDelivery ? (runId) => navigate(`/runs/${encodeURIComponent(runId)}`) : undefined}
                     // 本身就是派生产物的任务（幻灯片、导图）不解释「为什么不能继续生成」。
                     explainDerivation={
                       !runTemplate.isPending && runTemplate.data?.template.entry !== 'derived'

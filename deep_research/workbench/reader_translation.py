@@ -19,7 +19,7 @@ from ..execution import demo_fake_backends_enabled, validate_runtime_provider_ur
 from ..llm import LLM, InputCapacityError, ModelOutputTruncated, extract_json
 from ..observability import Tracer
 from ..provider_limits import ProviderBusyError, provider_scope
-from .translation_page import TextBlock, TranslationError
+from .translation_page import TextBlock, TranslationError, layout_digest
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +33,7 @@ class ReaderTranslationRequest(BaseModel):
 class ReaderPageTranslation(BaseModel):
     page: int
     source_sha256: str
+    layout_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     paragraphs: list[str]
 
 
@@ -199,7 +200,10 @@ async def translate_blocks(
         ) and not any(re.search(r"[\u3400-\u9fff]", p) for p in translated_texts):
             raise _bad_output()
     return ReaderPageTranslation(
-        page=body.page, source_sha256=body.source_sha256, paragraphs=paragraphs
+        page=body.page,
+        source_sha256=body.source_sha256,
+        layout_sha256=layout_digest(blocks),
+        paragraphs=paragraphs,
     )
 
 

@@ -30,7 +30,9 @@ def _lexemes(value: str) -> Iterator[str]:
             else:
                 yield from (token[index : index + 2] for index in range(len(token) - 1))
         else:
-            yield token
+            # A trailing period is not part of a search term. Keep internal dots,
+            # chemical charges and language/version names (3.14, U.S., Na+, C++17).
+            yield token.rstrip(".")
 
 
 def _terms(value: str) -> list[str]:
@@ -43,10 +45,10 @@ def _normalized(value: str) -> str:
 
 def _phrase_fragments(query: str) -> list[str]:
     fragments: list[str] = []
-    normalized = _normalized(query)
+    normalized = _normalized(query).rstrip(".")
     if 2 <= len(normalized) <= 160:
         fragments.append(normalized)
-    latin = re.findall(r"[a-z0-9][a-z0-9_.+-]*", normalized)
+    latin = [term for term in _lexemes(normalized) if term.isascii()]
     for size in (3, 2):
         fragments.extend(
             " ".join(latin[index : index + size]) for index in range(len(latin) - size + 1)

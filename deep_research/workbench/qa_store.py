@@ -3,18 +3,26 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Iterable
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any, Protocol
 from uuid import uuid4
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ..persistence import orm
 from ..persistence.coordination import transaction_lock
 
 MAX_MESSAGES_PER_CONVERSATION = 200
+
+
+def _mode_summary(modes: Iterable[object]) -> str:
+    recorded = {m if m in ("verified", "direct") else "unknown" for m in modes}
+    if {"verified", "direct"} <= recorded:
+        return "mixed"
+    return str(next(iter(recorded))) if len(recorded) == 1 else "unknown"
 
 
 @dataclass
@@ -48,6 +56,7 @@ class QaConversation:
     message_count: int = 0
     # 论文精读工作区的对话绑定所属任务；学术问答页的独立会话为 None
     run_id: str | None = None
+    answer_mode_summary: str = "unknown"
 
 
 class ConversationFullError(ValueError):
@@ -154,17 +163,8 @@ class SqlQaStore:
         before: tuple[datetime, str] | None = None,
     ) -> list[QaConversation]:
         async with self._sm() as s:
-            counts = (
-                select(orm.QaMessageRow.conversation_id, func.count().label("n"))
-                .group_by(orm.QaMessageRow.conversation_id)
-                .subquery()
-            )
-            stmt = (
-                select(orm.QaConversationRow, counts.c.n)
-                .outerjoin(counts, counts.c.conversation_id == orm.QaConversationRow.id)
-                .order_by(orm.QaConversationRow.updated_at.desc(), orm.QaConversationRow.id.desc())
-                .limit(limit)
-            )
+            conv, message = orm.QaConversationRow, orm.QaMessageRow
+            stmt = select(conv.id).order_by(conv.updated_at.desc(), conv.id.desc()).limit(limit)
             if before is not None:
                 stamp, cid = before
                 stmt = stmt.where(
@@ -184,7 +184,26 @@ class SqlQaStore:
                 if run_id is None
                 else orm.QaConversationRow.run_id == run_id
             )
-            rows = (await s.execute(stmt)).all()
+            # Aggregate count and modes in one snapshot, for this authorized page only.
+            page = stmt.cte("qa_page")
+            mode = message.request_payload["answer_mode"].as_string()
+            counts = (
+                select(
+                    message.conversation_id,
+                    func.count().label("n"),
+                    func.sum(case((mode == "verified", 1), else_=0)).label("verified"),
+                    func.sum(case((mode == "direct", 1), else_=0)).label("direct"),
+                )
+                .join(page, page.c.id == message.conversation_id)
+                .group_by(message.conversation_id)
+                .subquery()
+            )
+            rows = await s.execute(
+                select(conv, counts.c.n, counts.c.verified, counts.c.direct)
+                .join(page, page.c.id == conv.id)
+                .outerjoin(counts, counts.c.conversation_id == conv.id)
+                .order_by(conv.updated_at.desc(), conv.id.desc())
+            )
             return [
                 QaConversation(
                     id=row.id,
@@ -193,9 +212,18 @@ class SqlQaStore:
                     created_at=row.created_at,
                     updated_at=row.updated_at,
                     message_count=int(count or 0),
+                    answer_mode_summary=_mode_summary(
+                        m
+                        for m, n in (
+                            ("verified", verified),
+                            ("direct", direct),
+                            (None, (count or 0) - (verified or 0) - (direct or 0)),
+                        )
+                        if n
+                    ),
                     run_id=row.run_id,
                 )
-                for row, count in rows
+                for row, count, verified, direct in rows
             ]
 
     async def get(self, conversation_id: str) -> QaConversation | None:
@@ -217,6 +245,9 @@ class SqlQaStore:
                 created_at=row.created_at,
                 updated_at=row.updated_at,
                 messages=[_message(m) for m in messages],
+                answer_mode_summary=_mode_summary(
+                    (m.request_payload or {}).get("answer_mode") for m in messages
+                ),
                 message_count=len(messages),
                 run_id=row.run_id,
             )
@@ -244,6 +275,7 @@ class SqlQaStore:
                 evidence=message.evidence,
                 thoughts=message.thoughts,
                 status=message.status,
+                request_payload=dict(message.request_payload),
             )
             s.add(row)
             conversation.updated_at = datetime.now(UTC)
@@ -301,7 +333,14 @@ class InMemoryQaStore:
         if before is not None:
             items = [c for c in items if order(c) < before]
         return [
-            QaConversation(**{**c.__dict__, "messages": [], "message_count": len(c.messages)})
+            replace(
+                c,
+                messages=[],
+                message_count=len(c.messages),
+                answer_mode_summary=_mode_summary(
+                    m.request_payload.get("answer_mode") for m in c.messages
+                ),
+            )
             for c in items[:limit]
         ]
 
@@ -313,6 +352,9 @@ class InMemoryQaStore:
             **{
                 **conversation.__dict__,
                 "messages": list(conversation.messages),
+                "answer_mode_summary": _mode_summary(
+                    m.request_payload.get("answer_mode") for m in conversation.messages
+                ),
                 "message_count": len(conversation.messages),
             }
         )

@@ -1,6 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect } from 'react'
-import { clearRender, executeRender, readRender, renderStorageKey } from '../lib/renderOperation'
 import type { DeliverableRegistry } from '../types'
 import {
   getDeliverables,
@@ -28,10 +27,11 @@ export function useContractPreview(
   query: string,
   enabled: boolean,
   strategy?: string | null,
+  paperText = '',
 ) {
   const trimmed = query.trim()
   return useQuery({
-    queryKey: ['contract-preview', template, trimmed, strategy ?? null],
+    queryKey: ['contract-preview', template, trimmed, strategy ?? null, paperText],
     queryFn: async ({ signal }) => {
       await new Promise((resolve, reject) => {
         const timer = setTimeout(resolve, 400)
@@ -40,9 +40,11 @@ export function useContractPreview(
           reject(signal.reason)
         })
       })
-      return previewContract(template, trimmed, signal, strategy)
+      return previewContract(template, trimmed, signal, strategy, paperText || undefined)
     },
-    enabled: enabled && Boolean(template) && trimmed.length > 0,
+    enabled: enabled && Boolean(template) && Boolean(trimmed || paperText),
+    // The query key contains the source. Do not keep an inactive copy of every edited draft.
+    gcTime: paperText ? 0 : undefined,
     staleTime: 60_000,
     retry: false,
   })
@@ -52,25 +54,7 @@ export function useDeliverables(runId: string | undefined, finished: boolean) {
   const client = useQueryClient()
   const query = useQuery({
     queryKey: ['deliverables', runId],
-    queryFn: async ({ signal }) => {
-      const key = await renderStorageKey(runId as string, 'delivery')
-      const pending = readRender(key)
-      const receipt = await executeRender(
-        runId as string,
-        key,
-        pending?.request ?? { kind: 'bundle' },
-        signal,
-      )
-      if (!receipt.content_version) throw new Error('渲染回执缺少交付版本，无法安全加载结果。')
-      const registry = await getDeliverables(
-        runId as string,
-        signal,
-        undefined,
-        receipt.content_version,
-      )
-      clearRender(key)
-      return registry
-    },
+    queryFn: ({ signal }) => getDeliverables(runId as string, signal, undefined, undefined, true),
     enabled: Boolean(runId) && finished,
     staleTime: 0,
     refetchOnWindowFocus: true,

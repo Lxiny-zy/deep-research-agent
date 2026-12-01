@@ -20,24 +20,26 @@ from pydantic import BaseModel, Field, field_validator
 
 from ..artifacts import ArtifactError
 from ..blocking import run_blocking
+from ..http.paper_input import PaperInput
 from ..http.user_text import clean_question, clean_user_text
 from ..upload_limits import DOCUMENT_LIMIT_LABEL, DOCUMENT_MAX_BASE64_CHARS, DOCUMENT_MAX_BYTES
 from .contract import build_contract, pasted_paper_text
 from .delivery_store import DeliveryConflict, current_version, load_version, version_registry
 from .publish import DeliveryBundle, delivery_fingerprint, resolve_template
-from .reader_translation import ReaderPageTranslation, ReaderTranslationRequest
+from .reader_api import router as reader_router
 from .render_operations import RenderOperationRequest
 from .templates import get_template, public_templates
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api", tags=["workbench"])
+router.include_router(reader_router)
 
 _TERMINAL = {"done", "needs_review", "error", "cancelled"}
 _NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$")
 
 
-class ContractPreviewRequest(BaseModel):
+class ContractPreviewRequest(PaperInput):
     template: str = Field(min_length=1, max_length=40)
     query: str = Field(min_length=1, max_length=200_000)
     strategy: Literal["none", "quick", "deep"] | None = None
@@ -233,9 +235,10 @@ async def preview_contract(req: ContractPreviewRequest, request: Request) -> dic
     if not template.supports(req.strategy):
         raise HTTPException(422, "unsupported strategy")
     contract = build_contract(
-        template, req.query, strategy=req.strategy, quality=request.app.state.settings.quality
+        template, req.query, strategy=req.strategy, quality=request.app.state.settings.quality,
+        paper_text=(req.paper_text or "") if template.input_kind == "paper" else None,
     )
-    payload = contract.model_dump(mode="json")
+    payload = contract.model_dump(mode="json", exclude={"paper_text"})
     payload["dataset_csv"] = contract.dataset_csv[:2000]
     payload["dataset_rows"] = (
         max(0, contract.dataset_csv.count("\n")) if contract.dataset_csv else 0
@@ -259,12 +262,15 @@ async def preview_contract(req: ContractPreviewRequest, request: Request) -> dic
 
 
 async def _bundle(
-    request: Request, run_id: str, version: str | None = None, *, name: str | None = None
+    request: Request, run_id: str, version: str | None = None, *, name: str | None = None,
+    published_only: bool = False,
 ) -> DeliveryBundle:
     from ..render_queue import RenderFailed
 
     try:
-        return await _stored_bundle(request, run_id, version, name=name)
+        return await _stored_bundle(
+            request, run_id, version, name=name, published_only=published_only
+        )
     except RenderFailed as exc:
         raise HTTPException(
             502, {"code": "render_failed", "message": str(exc), "job_id": exc.job_id}
@@ -281,8 +287,10 @@ async def _bundle(
 
 
 async def _stored_bundle(
-    request: Request, run_id: str, version: str | None = None, *, name: str | None = None
+    request: Request, run_id: str, version: str | None = None, *, name: str | None = None,
+    published_only: bool = False,
 ) -> DeliveryBundle:
+    from ..http.auth import principal_for
     repo = request.app.state.repo
     detail = await repo.get_run(run_id)
     if detail is None:
@@ -315,6 +323,10 @@ async def _stored_bundle(
         # never be hidden by another tab/process's earlier successful download.
         return await run_blocking(
             load_version, detail, settings.artifact_root, active_version, name=name
+        )
+    if published_only or not principal_for(request).can_research:
+        raise HTTPException(
+            404, {"code": "delivery_unpublished", "message": "此任务尚无已发布的交付版本。"}
         )
     key = (run_id, active_version or delivery_fingerprint(detail))
     bundle = cache.get(key)
@@ -367,14 +379,18 @@ async def get_deliverables(
     run_id: str,
     request: Request,
     version: str | None = Query(None, pattern=r"^[0-9a-f]{64}$"),
+    published_only: bool = False,
 ) -> dict[str, Any]:
     """交付登记：每个交付物的格式、角色、大小、哈希与验收结论，外加每道门的结果。"""
-    bundle = await _bundle(request, run_id, version, name="")
+    from ..http.auth import principal_for
+
+    read_only = published_only or not principal_for(request).can_research
+    bundle = await _bundle(request, run_id, version, name="", published_only=read_only)
     detail = await request.app.state.repo.get_run(run_id)
     registry = await run_blocking(
         version_registry, detail, request.app.state.settings.artifact_root, bundle.content_version
     )
-    if all(item["available"] for item in registry["items"]):
+    if not read_only and all(item["available"] for item in registry["items"]):
         from .completion import synchronize_completion
 
         try:
@@ -386,8 +402,6 @@ async def get_deliverables(
         except OSError as exc:
             raise HTTPException(503, "交付版本已保存，完成状态同步失败，请稍后重试") from exc
     registry["run_id"] = run_id
-    from ..http.auth import principal_for
-
     registry["can_retry"] = principal_for(request).can_research
     from .content_revision import revision_offer
 
@@ -710,31 +724,6 @@ async def get_reader(run_id: str, request: Request) -> dict[str, Any]:
     }
 
 
-@router.get("/runs/{run_id}/reader/{document_id}/pdf")
-async def get_reader_pdf(run_id: str, document_id: str, request: Request) -> Response:
-    """原版 PDF：只接受该任务登记过的文档；归属由鉴权依赖按 run_id 校验。"""
-    from .reader import ReaderError, load_pdf
-
-    detail = await request.app.state.repo.get_run(run_id)
-    if detail is None:
-        raise HTTPException(404, "run not found")
-    try:
-        data = await load_pdf(detail, document_id, request.app.state.settings)
-    except ReaderError as exc:
-        raise HTTPException(404, {"code": "pdf_unavailable", "message": str(exc)}) from exc
-    return Response(
-        content=data,
-        media_type="application/pdf",
-        headers={
-            "Cache-Control": "private, max-age=3600",
-            "Vary": "Authorization",
-            "Content-Disposition": f'inline; filename="{document_id}.pdf"',
-            "Content-Security-Policy": "default-src 'none'",
-            "X-Content-Type-Options": "nosniff",
-        },
-    )
-
-
 @router.get("/runs/{run_id}/reader/{document_id}/passages")
 async def get_reader_passages(run_id: str, document_id: str, request: Request) -> dict[str, Any]:
     """没有原版 PDF 的文档：按原文顺序返回任务里冻结的正文片段，只读，不联网。"""
@@ -747,47 +736,6 @@ async def get_reader_passages(run_id: str, document_id: str, request: Request) -
         return document_passages(detail, document_id)
     except ReaderError as exc:
         raise HTTPException(404, {"code": "passages_unavailable", "message": str(exc)}) from exc
-
-
-@router.post("/runs/{run_id}/reader/{document_id}/translation")
-async def translate_reader_page(
-    run_id: str, document_id: str, body: ReaderTranslationRequest, request: Request,
-) -> ReaderPageTranslation:
-    """按需翻译当前原版的一页。沿用 run 属主与研究权限，不接受上传的任意文本。"""
-    from ..http.auth import principal_for
-    from .qa_admission import QaLimits
-    from .reader import ReaderError, load_pdf
-    from .reader_translation import TranslationPages, translate_blocks
-    from .translation_page import TranslationError, check_source, page_blocks
-
-    state = request.app.state
-    detail = await state.repo.get_run(run_id)
-    if detail is None:
-        raise HTTPException(404, "run not found")
-    settings = state.settings
-    catalog = getattr(state, "catalog", None)
-    try:
-        data = await load_pdf(detail, document_id, settings)
-        # Validate even a cache hit against the bytes currently served for this document.
-        await run_blocking(check_source, data, body.source_sha256)
-
-        async def translate() -> ReaderPageTranslation:
-            await state.admit_reader_translation(request)
-            blocks = await run_blocking(page_blocks, data, body.page)
-            return await translate_blocks(blocks, body, settings, catalog)
-
-        pages = getattr(state, "reader_translation_pages", None)
-        if not isinstance(pages, TranslationPages):
-            pages = state.reader_translation_pages = TranslationPages()
-        key = (principal_for(request).id, run_id, document_id, body.source_sha256, body.page)
-        limits = QaLimits.from_settings(settings)
-        return await pages.get(
-            key, translate, active=limits.active, per_owner=limits.active_per_owner,
-        )
-    except ReaderError as exc:
-        raise HTTPException(404, {"code": "pdf_unavailable", "message": str(exc)}) from exc
-    except TranslationError as exc:
-        raise HTTPException(exc.status, {"code": exc.code, "message": str(exc)}) from exc
 
 
 @router.get("/runs/{run_id}/narrative")
@@ -828,7 +776,8 @@ async def get_run_template(run_id: str, request: Request) -> dict[str, Any]:
     return {
         "template": template.to_public(),
         "contract": (
-            {**contract.model_dump(mode="json"), "dataset_csv": contract.dataset_csv[:2000]}
+            {**contract.model_dump(mode="json", exclude={"paper_text"}),
+             "dataset_csv": contract.dataset_csv[:2000]}
             if contract is not None
             else None
         ),
@@ -913,20 +862,38 @@ async def upload_attachment_file(
 async def _store_attachment(
     raw: bytes, filename: str, mime_type: str, request: Request
 ) -> dict[str, Any]:
-    from .attachments import AttachmentError, parse_attachment, save_original
+    from ..http.auth import principal_for
+    from .attachments import (
+        AttachmentError,
+        parse_attachment,
+        register_reader_upload,
+        save_original,
+    )
 
     try:
         attachment = await parse_attachment(raw, filename, mime_type)
     except AttachmentError as exc:
         raise HTTPException(422, str(exc)) from exc
+    direct_read = False
     if attachment.kind == "pdf":
         try:
             await run_blocking(save_original, request.app.state.settings, attachment.id, raw)
             attachment = attachment.model_copy(update={"stored": True})
+            await run_blocking(
+                register_reader_upload,
+                request.app.state.settings,
+                principal_for(request).id,
+                attachment.id,
+                raw,
+            )
+            direct_read = True
         except (ArtifactError, OSError) as exc:
             # 存储失败（配额满、磁盘错误）不影响解析结果的使用，只是精读时看不到原版版面
-            logger.warning("failed to store original attachment %s: %s", attachment.id, exc)
-    return {"attachment": attachment.model_dump(mode="json"), "summary": attachment.summary()}
+            logger.warning("could not prepare direct PDF reading for %s: %s", attachment.id, exc)
+    return {
+        "attachment": attachment.model_dump(mode="json"),
+        "summary": {**attachment.summary(), "direct_read": direct_read},
+    }
 
 
 from .dataset_merge import DatasetMerge  # noqa: E402

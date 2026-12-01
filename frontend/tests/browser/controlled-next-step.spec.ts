@@ -103,7 +103,8 @@ const test = base.extend<{ posts: { path: string; body: unknown }[] }>({
       const reply = (json: unknown, status = 200) => route.fulfill({ status, json })
       if (request.method() !== 'GET') {
         const body = request.postDataJSON() as { kind?: string; request_id?: string }
-        // 交付登记经一次渲染操作取回执后才读取。
+        posts.push({ path, body })
+        // Only an explicit generate/retry action may submit a render operation.
         if (path === '/api/runs/review-run/render-operations')
           return reply({
             id: 'operation',
@@ -114,7 +115,6 @@ const test = base.extend<{ posts: { path: string; body: unknown }[] }>({
             status: 'done',
             content_version: version,
           })
-        posts.push({ path, body })
         if (path === '/api/runs/review-run/revise') return reply({ run_id: 'next-run' })
         return reply({ detail: 'not handled' }, 404)
       }
@@ -140,6 +140,40 @@ async function open(page: Page, width: number, height: number, theme: string) {
   await expect(page.locator('.run-next')).toBeVisible()
   await page.evaluate(() => document.fonts.ready)
 }
+
+test('read-only delivery view reads the published manifest without generating on entry or refocus', async ({page, posts}) => {
+  await page.route('**/api/config', r => r.fulfill({json:{access:{role:'reader'}}}))
+  const requests: string[]=[]
+  await page.route('**/api/runs/review-run/deliverables*', r => {
+    requests.push(r.request().url())
+    return r.fulfill({json:{...registry,can_retry:false}})
+  })
+  await open(page,390,844,'dark')
+  await expect(page.locator('.run-deliverables')).toBeVisible()
+  await expect.poll(()=>requests.length).toBeGreaterThan(0)
+  await page.reload()
+  await expect.poll(()=>requests.length).toBeGreaterThan(1)
+  await page.evaluate(() => { document.dispatchEvent(new Event('visibilitychange')); window.dispatchEvent(new Event('online')) })
+  expect(requests.every(url=>new URL(url).searchParams.get('published_only')==='true')).toBe(true)
+  await expect(page.getByRole('button',{name:/生成交付物|重新生成 PDF/})).toHaveCount(0)
+  expect(posts.filter(p=>p.path.endsWith('render-operations'))).toEqual([])
+})
+
+test('a missing delivery is generated only after an explicit researcher click', async ({page,posts})=>{
+  let published = false
+  await page.route('**/api/runs/review-run/deliverables*', route => {
+    if (new URL(route.request().url()).searchParams.get('version') === version) published = true
+    return route.fulfill(published ? {json:registry} : {status:404,json:{detail:{code:'delivery_unpublished',message:'此任务尚无已发布的交付版本。'}}})
+  })
+  await open(page,1440,900,'light')
+  const generate = page.getByRole('button',{name:'生成交付物',exact:true})
+  await expect(generate).toBeEnabled()
+  expect(posts).toHaveLength(0)
+  await generate.click()
+  await expect.poll(()=>published).toBe(true)
+  await expect(generate).toHaveCount(0)
+  expect(posts.filter(p=>p.path.endsWith('/render-operations'))).toHaveLength(1)
+})
 
 for (const theme of ['light', 'dark']) {
   for (const [width, height] of [

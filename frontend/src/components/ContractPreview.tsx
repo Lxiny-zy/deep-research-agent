@@ -59,16 +59,19 @@ export default function ContractPreview({
         </span>
       </div>
       {error ? (
-        <p className="hint">暂时无法预览任务契约，提交时仍会按模板处理。</p>
+        <p className="hint">{error instanceof Error && 'status' in error && error.status === 422
+          ? error.message : '暂时无法预览任务契约，提交时仍会按模板处理。'}</p>
       ) : !contract ? (
-        <p className="hint">输入内容后，这里会显示系统识别出的研究对象与交付要求。</p>
+        <p className="hint">{template.key === 'paperRead' && attachmentCount > 0
+          ? `已选 ${attachmentCount} 份论文材料，可直接开始精读。`
+          : '输入内容后，这里会显示系统识别出的研究对象与交付要求。'}</p>
       ) : (
         <dl className="contract-grid">
           {needsPaper && (
             <div className="contract-row">
               <dt>指定论文</dt>
               <dd>
-                {contract.papers.length ? (
+                {contract.papers.length > 0 && (
                   <ul className="contract-list">
                     {contract.papers.map((paper) => (
                       <li key={paper.url}>
@@ -77,11 +80,10 @@ export default function ContractPreview({
                       </li>
                     ))}
                   </ul>
-                ) : attachmentCount > 0 ? (
-                  `使用上传的 ${attachmentCount} 个文件，不做开放检索`
-                ) : contract.pasted_paper_chars ? (
-                  `使用粘贴的论文文本（约 ${contract.pasted_paper_chars} 字），不做开放检索`
-                ) : (
+                )}
+                {attachmentCount > 0 && <div>使用上传的 {attachmentCount} 个文件，不做开放检索</div>}
+                {Boolean(contract.pasted_paper_chars) && <div>使用粘贴的论文文本（约 {contract.pasted_paper_chars} 字），不做开放检索</div>}
+                {!contract.papers.length && !attachmentCount && !contract.pasted_paper_chars && (
                   <span className="contract-warning">
                     <AppIcon name="alert" size={13} aria-hidden="true" />
                     还没有论文：请粘贴 arXiv / DOI / 论文链接或论文文本，或上传论文文件

@@ -12,6 +12,7 @@ import QaStreamingAnswer from '../components/QaStreamingAnswer'
 import ReportView from '../components/ReportView'
 import ReaderTextView from '../components/ReaderTextView'
 import ReaderTranslationPanel from '../components/ReaderTranslationPanel'
+import ReaderViewSwitch from '../components/ReaderViewSwitch'
 import ReaderDockBar from '../components/ReaderDockBar'
 import PanelErrorBoundary from '../components/PanelErrorBoundary'
 import ReadingMapPanel from '../components/ReadingMapPanel'
@@ -352,14 +353,7 @@ function ReaderWorkspace({ id }: { id: string }) {
       data-dock-open={bilingual && dockOpen ? 'true' : undefined}
       style={bilingual && dockShare !== null ? { '--reader-dock-size': `${dockShare}%` } as CSSProperties : undefined}>
       {bilingual && (
-        <div className="reader-translation-mobile" role="group" aria-label="对照阅读视图">
-          {(['original', 'translation'] as const).map(side => (
-            <button type="button" key={side} className={`reader-tab${translationSide === side ? ' is-active' : ''}`}
-              aria-pressed={translationSide === side} onClick={() => setTranslationSide(side)}>
-              {side === 'original' ? '查看原文' : '查看译文'}
-            </button>
-          ))}
-        </div>
+        <ReaderViewSwitch value={translationSide} onChange={setTranslationSide} />
       )}
       <section className="reader-pane" aria-label="原文与精读报告">
         <div

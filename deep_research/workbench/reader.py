@@ -23,7 +23,7 @@ from ..models import Source
 from ..persistence.repository import RunDetail
 from .attachments import ATTACHMENT_URL_PREFIX, attachments_from_scratch, load_original
 from .contract import PaperReference, contract_from_scratch, pasted_paper_text, provided_material
-from .intake import PAPER_SOURCES_KEY, pasted_sources
+from .intake import PAPER_SOURCES_KEY, PASTED_URL_PREFIX, pasted_sources
 
 READER_CACHE_DIR = "reader"
 _DOC_ID_RE = re.compile(r"^(?:att-[0-9a-f]{24}|paper-\d{1,2}|pasted)$")
@@ -80,8 +80,7 @@ def reader_documents(detail: RunDetail) -> list[dict[str, Any]]:
             )
         if (
             not provided_material(contract)
-            and not contract.papers
-            and not documents
+            and (contract.paper_text or not documents)
             and pasted_paper_text(contract)
         ):
             documents.append(
@@ -110,15 +109,13 @@ def paper_sources_from_scratch(scratch: dict[str, Any]) -> list[Source]:
                 sources.append(Source.model_validate(item))
             except ValueError:
                 continue
-    if not sources:
-        contract = contract_from_scratch(scratch)
-        pasted = (
-            pasted_paper_text(contract)
-            if contract is not None and not provided_material(contract)
-            else ""
+    contract = contract_from_scratch(scratch)
+    if contract is not None and not provided_material(contract):
+        need_paste = not sources or (
+            contract.paper_text and not any(s.url.startswith(PASTED_URL_PREFIX) for s in sources)
         )
-        if pasted:
-            sources = pasted_sources(pasted)
+        if need_paste and (pasted := pasted_paper_text(contract)):
+            sources.extend(pasted_sources(pasted, bounded=contract.paper_text is not None))
     return sources
 
 
@@ -194,6 +191,8 @@ def document_passages(detail: RunDetail, document_id: str) -> dict[str, Any]:
     if document["kind"] == "attachment":
         marker = ATTACHMENT_URL_PREFIX + document_id.removeprefix("att-")
         sources = [source for source in sources if source.url.startswith(marker)]
+    elif document["kind"] == "pasted":
+        sources = [source for source in sources if source.url.startswith(PASTED_URL_PREFIX)]
     elif document["kind"] == "paper":
         base = str(document.get("url") or "").split("#", 1)[0]
         sources = [
