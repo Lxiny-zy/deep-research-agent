@@ -144,12 +144,8 @@ def test_old_source_requests_keep_their_original_idempotency_hash():
     request = CreateRunRequest(
         query="test", dataset="x\n1\n2", dataset_source={"filename": "a.csv"},
     )
-    old = request.model_dump(mode="json")
-    old.pop("dataset_merge")
-    old["dataset_source"] = {"filename": "a.csv", "sheet": ""}
-    expected = hashlib.sha256(
-        json.dumps(old, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
-    ).hexdigest()
+    # A golden digest from deployed revision 6aaa9ba; adding optional fields must not shift it.
+    expected = "5947ccbba56a34b862d0b1fe79a1c1039f4f44a5ca6572d3ffd54baa8ee61dfb"
     assert _run_request_hash(request) == expected
     changed = request.model_copy(update={"dataset_source": request.dataset_source.model_copy(
         update={"file_sha256": "a" * 64}

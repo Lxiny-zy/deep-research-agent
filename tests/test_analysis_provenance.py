@@ -117,6 +117,6 @@ def test_data_analysis_workflow_and_template_attachment_metadata():
     assert templates.MINDMAP.accepts_attachments is True
     assert templates.DATA_ANALYSIS.accepts_attachments is False
     assert "论文摘要" not in templates.PEER_REVIEW.input_placeholder
-    assert "论文全文" in templates.PEER_REVIEW.input_placeholder
+    assert "粘贴到论文正文栏" in templates.PEER_REVIEW.input_placeholder
     limitations = next(s for s in templates.PAPER_READ.sections if s.key == "limitations")
     assert "原文明确说明的局限" in limitations.guidance

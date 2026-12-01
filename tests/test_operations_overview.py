@@ -9,6 +9,7 @@ import pytest
 
 from deep_research import api
 from deep_research.access import ApiCredential, Principal
+from deep_research.catalog.repository import CatalogRepository
 from deep_research.config import Settings
 from deep_research.persistence import orm
 from deep_research.persistence.db import create_all, make_engine, make_sessionmaker
@@ -100,6 +101,7 @@ async def operations_client(tmp_path, monkeypatch):
         ApiCredential(Principal("bob", "reader"), BOB),
     ))
     monkeypatch.setattr(api.app.state, "settings", settings, raising=False)
+    monkeypatch.setattr(api.app.state, "catalog", CatalogRepository(sessions), raising=False)
     monkeypatch.setattr(api.app.state, "repo", SimpleNamespace(_sm=sessions), raising=False)
     monkeypatch.setattr(api.app.state, "qa_store", SqlQaStore(sessions), raising=False)
     async with httpx.AsyncClient(

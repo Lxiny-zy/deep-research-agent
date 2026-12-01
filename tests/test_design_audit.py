@@ -286,6 +286,7 @@ def test_delivery_cache_fingerprint_covers_non_markdown_inputs(settings):
 
 async def test_delivery_generation_survives_first_waiter_disconnect(settings, monkeypatch):
     from deep_research import render_service
+    from deep_research.access import Principal
     from deep_research.workbench import api as workbench_api
 
     detail = _detail(settings)
@@ -310,12 +311,13 @@ async def test_delivery_generation_survives_first_waiter_disconnect(settings, mo
     monkeypatch.setattr(render_service, "service_for", lambda *args: SimpleNamespace(build=render))
     request = SimpleNamespace(
         headers={},
+        state=SimpleNamespace(principal=Principal('fixture-owner', 'researcher')),
         app=SimpleNamespace(
             state=SimpleNamespace(repo=SimpleNamespace(get_run=get_run), settings=settings)
         )
     )
     first = asyncio.create_task(workbench_api._bundle(request, "run"))
-    await entered.wait()
+    await asyncio.wait_for(entered.wait(), timeout=5)
     first.cancel()
     with pytest.raises(asyncio.CancelledError):
         await first

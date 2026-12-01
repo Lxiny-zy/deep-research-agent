@@ -7,6 +7,7 @@ from sqlalchemy import inspect
 
 from alembic import command
 from deep_research.persistence.db import make_engine, make_sessionmaker
+from deep_research.persistence.repository import RunHasActiveChildren
 from deep_research.persistence.sql_repository import SqlRepository
 from deep_research.render_queue import SqlRenderQueue
 from tests.test_migrations_pg import (
@@ -57,6 +58,10 @@ async def test_postgres_render_queue_survives_migration_and_shares_capacity():
             assert resumed is not None and resumed.attempts == 2
             assert await second.finish(resumed.id, "successor", {"version": "saved"}, now=122)
             assert (await first.get(resumed.id)).result == {"version": "saved"}
+            # The other jobs are still live: deleting the parent must not silently discard them.
+            with pytest.raises(RunHasActiveChildren):
+                await repo.delete_run(run_id)
+            await first.cancel_run(run_id)
             assert await repo.delete_run(run_id)
             assert await first.get(resumed.id) is None
         finally:

@@ -259,18 +259,12 @@ async def test_joined_data_reaches_inline_and_worker_analysis_and_saved_delivera
 
 
 def test_single_table_request_hash_stays_compatible_with_existing_submission_ids():
-    import hashlib
-    import json
-
     from deep_research.api import CreateRunRequest, _run_request_hash
 
     request = CreateRunRequest(query="test", template="dataAnalysis", dataset="x\n1\n2")
-    old = request.model_dump(mode="json")
-    old.pop("dataset_merge")
-    digest = hashlib.sha256(
-        json.dumps(old, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
-    ).hexdigest()
-    assert _run_request_hash(request) == digest
+    # Measured on deployed revision 6aaa9ba, not reconstructed from the current DTO.
+    expected = "073317914e78e2a6bf8c9359d47d9a2d57928813b0f8ab9c179415b022d1091f"
+    assert _run_request_hash(request) == expected
 
 
 def test_new_identifier_detection_does_not_reclassify_a_frozen_legacy_measurement(monkeypatch):
