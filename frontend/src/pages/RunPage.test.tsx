@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { useResearchStream, type ResearchStreamState } from '../hooks/useResearchStream'
 import { useRunDetail, useRunDocument } from '../hooks/useRuns'
-import { useDeliverables, useRunTemplate } from '../hooks/useWorkbench'
+import { useDeliverables, useNarrative, useRunTemplate, useWorkspace } from '../hooks/useWorkbench'
 import { loadThread } from '../lib/conversation'
 import type {
   DeliverableRegistry,
@@ -42,8 +42,8 @@ vi.mock('../components/FileTree', () => ({ default: () => null }))
 vi.mock('../hooks/useWorkbench', () => ({
   useDeliverables: vi.fn(() => ({ data: undefined, isLoading: false, error: null })),
   useRunTemplate: vi.fn(() => ({ data: undefined })),
-  useNarrative: () => ({ data: undefined }),
-  useWorkspace: () => ({ data: undefined }),
+  useNarrative: vi.fn(() => ({ data: undefined })),
+  useWorkspace: vi.fn(() => ({ data: undefined })),
 }))
 vi.mock('../components/EventTimeline', () => ({ default: () => null }))
 vi.mock('../components/OrchestrationPipeline', () => ({ default: () => null }))
@@ -1227,5 +1227,107 @@ describe('RunPage resume', () => {
     // 快照还是恢复前那一份（attempt 未变），此时不能把它当权威终态，
     // 否则刚重启的实时流会被立刻关掉。
     expect(screen.queryByRole('button', { name: '恢复运行' })).not.toBeInTheDocument()
+  })
+})
+
+describe('RunPage request failures and detail polling', () => {
+  type Interval = (query: { state: { data?: RunDetail } }) => number | false
+
+  function captureDetail(detail: RunDetail, refetch = vi.fn().mockResolvedValue(undefined)) {
+    const captured: { interval?: Interval } = {}
+    useRunDetailMock.mockImplementation((_id, options) => {
+      if (typeof options?.refetchInterval === 'function') captured.interval = options.refetchInterval
+      return { data: detail, isError: false, error: null, refetch } as unknown as ReturnType<
+        typeof useRunDetail
+      >
+    })
+    return captured
+  }
+
+  beforeEach(() => {
+    useRunDocumentMock.mockReturnValue({
+      data: undefined,
+      isError: false,
+      error: null,
+    } as unknown as ReturnType<typeof useRunDocument>)
+  })
+  afterEach(() => {
+    vi.mocked(useNarrative).mockReturnValue({ data: undefined } as ReturnType<typeof useNarrative>)
+    vi.mocked(useWorkspace).mockReturnValue({ data: undefined } as ReturnType<typeof useWorkspace>)
+  })
+
+  it('does not poll the full detail while SSE is pushing events', () => {
+    useResearchStreamMock.mockReturnValue(makeStream('streaming', 'partial'))
+    const refetch = vi.fn().mockResolvedValue(undefined)
+    const captured = captureDetail(makeDetail('running'), refetch)
+    renderRunPage()
+    expect(captured.interval?.({ state: { data: makeDetail('running') } })).toBe(false)
+    expect(refetch).not.toHaveBeenCalled()
+  })
+
+  it('fetches once when SSE disconnects and keeps polling as the fallback', async () => {
+    useResearchStreamMock.mockReturnValue(makeStream('streaming', 'partial'))
+    const refetch = vi.fn().mockResolvedValue(undefined)
+    const captured = captureDetail(makeDetail('running'), refetch)
+    const view = renderRunPage()
+    useResearchStreamMock.mockReturnValue(makeStream('disconnected', 'partial'))
+    view.rerender(
+      <MemoryRouter initialEntries={['/runs/run-1']}>
+        <Routes>
+          <Route path="/runs/:id" element={<RunPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    await waitFor(() => expect(refetch).toHaveBeenCalledTimes(1))
+    expect(captured.interval?.({ state: { data: makeDetail('running') } })).toBe(4000)
+    expect(captured.interval?.({ state: { data: makeDetail('done') } })).toBe(false)
+  })
+
+  it('tells a failed structured document apart from a pending one and offers a retry', () => {
+    useResearchStreamMock.mockReturnValue(makeStream('done'))
+    captureDetail(makeDetail('done', 'persisted report'))
+    const refetchDocument = vi.fn()
+    useRunDocumentMock.mockReturnValue({
+      data: undefined,
+      isError: true,
+      isFetching: false,
+      error: new Error('网关超时'),
+      refetch: refetchDocument,
+    } as unknown as ReturnType<typeof useRunDocument>)
+    renderRunPage()
+    const notice = screen.getByRole('alert', { name: '结构化报告读取失败' })
+    expect(notice).toHaveTextContent('网关超时')
+    expect(notice).toHaveTextContent('阅读导览与人工验收')
+    fireEvent.click(within(notice).getByRole('button', { name: '重试' }))
+    expect(refetchDocument).toHaveBeenCalledTimes(1)
+    // 正文照常按已保存的版本显示
+    expect(screen.getByTestId('report-markdown')).toHaveTextContent('persisted report')
+  })
+
+  it('shows step and narrative failures with a retry for a finished run', () => {
+    useResearchStreamMock.mockReturnValue(makeStream('done'))
+    captureDetail(makeDetail('done', 'report'))
+    const refetchNarrative = vi.fn()
+    const refetchWorkspace = vi.fn()
+    vi.mocked(useNarrative).mockReturnValue({
+      data: undefined,
+      isError: true,
+      error: new Error('读取超时'),
+      isFetching: false,
+      refetch: refetchNarrative,
+    } as unknown as ReturnType<typeof useNarrative>)
+    vi.mocked(useWorkspace).mockReturnValue({
+      data: undefined,
+      isError: true,
+      error: new Error('读取超时'),
+      isFetching: false,
+      refetch: refetchWorkspace,
+    } as unknown as ReturnType<typeof useWorkspace>)
+    renderRunPage()
+    expect(screen.queryByText('流程启动后这里会列出每个步骤。')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '重试读取进展' }))
+    fireEvent.click(screen.getByRole('button', { name: '重试读取运行步骤' }))
+    expect(refetchNarrative).toHaveBeenCalledTimes(1)
+    expect(refetchWorkspace).toHaveBeenCalledTimes(1)
   })
 })

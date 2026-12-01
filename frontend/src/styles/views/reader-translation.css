@@ -32,6 +32,8 @@
   .reader-ai-dock .reader-capsule-dock { max-height: 17dvh; overflow-y: auto; }
 
   .reader-page-translation { overflow-wrap: anywhere; }
+  .reader-batch { display: flex; flex-wrap: wrap; align-items: center; gap: 6px var(--space-2); margin-block-end: 10px; }
+  .reader-batch-status { flex: 1 1 14rem; min-width: 0; margin: 0; }
   .pdf-word-lookup { flex: none; padding: 5px 12px; max-height: 6em; overflow: auto; white-space: pre-line; background: var(--surface-2); color: var(--text); }
   .pdf-text-unavailable { position: absolute; right: 0; bottom: 0; background: var(--surface-2); color: var(--text-2); font-size: var(--text-xs); }
   .reader-translation-prose { font-family: var(--font-editorial); line-height: 1.85; white-space: pre-wrap; }
@@ -65,11 +67,13 @@
     .reader-layout[data-dock-open] .reader-dock-bar { padding-inline: 9px; }
     .reader-layout[data-translation-view] .reader-dock-tools { gap: 3px; }
     .reader-layout[data-translation-view] .reader-ai-dock .reader-back { padding-inline: 7px; }
+    /* Narrow screens: progress takes its own line under the buttons. */
+    .reader-batch-status { flex-basis: 100%; }
   }
 
   @media print {
     .pdf-word-lookup, .pdf-selectable-text, .pdf-text-unavailable { display: none; }
     .upload-reader-header :is(button, select) { display: none; }
-    .reader-translation-mobile, .reader-page-translation button, .reader-layout[data-translation-view] .reader-ai-dock { display: none; }
+    .reader-translation-mobile, .reader-page-translation button, .reader-batch, .reader-layout[data-translation-view] .reader-ai-dock { display: none; }
   }
 }

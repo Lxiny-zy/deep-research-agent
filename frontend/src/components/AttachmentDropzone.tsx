@@ -140,6 +140,12 @@ export default function AttachmentDropzone({
                       <span className="attach-item-error"> · {item.error}</span>
                     )}
                   </span>
+                  {item.status === 'ready' && item.summary?.notice && (
+                    <span className="attach-item-notice">
+                      <AppIcon name="alert" size={12} aria-hidden="true" />
+                      <span>{item.summary.notice}</span>
+                    </span>
+                  )}
                   {item.status === 'uploading' && (
                     <span className="attach-progress" aria-hidden="true" />
                   )}

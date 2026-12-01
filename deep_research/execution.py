@@ -59,6 +59,42 @@ _CANCEL_POLL_SECONDS = 0.5
 _CHECKPOINT_SETTING_FIELDS = SETTING_FIELDS
 
 
+async def latest_event_seq(repo: ResearchRepository, run_id: str) -> int | None:
+    """Return the largest durable event seq without loading the whole history.
+
+    A repository may expose ``last_event_seq(run_id)`` directly.  Otherwise the
+    ordered ``get_events(after_seq=..., limit=1)`` contract is enough for an
+    exponential + binary search: O(log n) single-row reads instead of one read
+    of every event a long task has ever produced.
+    """
+    direct = getattr(repo, "last_event_seq", None)
+    if callable(direct):
+        value = await direct(run_id)
+        return value if isinstance(value, int) else None
+
+    async def first_at_or_after(seq: int) -> int | None:
+        rows = await repo.get_events(run_id, after_seq=seq, limit=1)
+        return rows[0].seq if rows and rows[0].seq is not None else None
+
+    low = await first_at_or_after(0)
+    if low is None:
+        return None
+    # Invariant: an event with seq == low exists; none has seq >= high.
+    step = 1
+    while (found := await first_at_or_after(low + step)) is not None:
+        low = found
+        step *= 2
+    high = low + step
+    while high - low > 1:
+        middle = (low + high) // 2
+        found = await first_at_or_after(middle)
+        if found is None:
+            high = middle
+        else:
+            low = found
+    return low
+
+
 
 def settings_for_resume(base: Settings, execution: WorkflowRun) -> Settings:
     """Restore the original non-secret run limits from a durable checkpoint."""
@@ -640,21 +676,11 @@ class RunExecutor:
             )
             agent.managed_recovery = lease_owner is not None
             if resume_execution is not None:
-                # Replay useful prior progress locally, but never put historical
-                # events back into the new tracer: append-only persistence keeps
-                # attempts distinct and must not duplicate prior records.
-                historical_events = await ctx.repo.get_events(run_id)
-                hub.prime_sequence(historical_events)
-                replayable = [
-                    event
-                    for event in historical_events
-                    if not (
-                        event.stage == "ORCHESTRATOR"
-                        and event.type in {"done", "needs_review", "error", "cancelled"}
-                    )
-                ]
-                for historical_event in replayable:
-                    hub.publish(historical_event)
+                # 只需让实时序号接在已落库事件之后。历史事件由 SSE 从仓储回放，
+                # 不再整段读出再塞进 hub：长任务每次续跑都读全部历史既慢又占内存。
+                last_seq = await latest_event_seq(ctx.repo, run_id)
+                if last_seq is not None:
+                    hub.prime_sequence([Event(seq=last_seq, stage="ORCHESTRATOR", type="info")])
             agent.tracer.add_sink(hub.publish)
             from .resume_window import remaining_seconds
 

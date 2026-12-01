@@ -5,7 +5,8 @@
 恢复后不重复），所以不会无限消耗。只在两种情况下不启动：
 
 * 自动修订被关闭（``max_revisions == 0``）；
-* 只剩待核条目、且上一轮修订已经停滞——再做一遍同样的局部修订不会有新结果。
+* 只剩待核条目、且上一轮修订已经停滞——再做一遍同样的局部修订不会有新结果；
+  只剩表格单元格没通过逐格核验时同样不启动（段落修订够不着，整篇重写只会重掷已通过的正文）。
   仍有硬门问题时即使停滞也修：写作者会改用整篇重写，而不是重复同一种做法。
 """
 
@@ -25,6 +26,7 @@ from .content_revision import _CONTENT_GATES, revision_offer
 from .prose_review import stored_review
 from .publish import DeliveryBundle, delivery_fingerprint
 from .quality import coerce_policy
+from .revision import STALLED_STOPS, UNREVISABLE_STOPS
 from .support import digest
 from .writing_progress import WritingProgressError
 
@@ -50,7 +52,8 @@ def content_rank(detail: RunDetail) -> tuple[int, int, int]:
     return int(replaced or not text.strip()), len(issues), -len(text)
 
 
-_STALLED = frozenset({"no_progress", "revision_failed", "diminishing_returns"})
+# 停滞（与写作者同一份定义），或只剩修订改不了的表格单元格：只剩待核条目时不再启动修复轮。
+_STALLED = STALLED_STOPS | UNREVISABLE_STOPS
 
 
 def _revision_budget(detail: RunDetail, settings: Settings) -> tuple[int, int, dict[str, Any]]:

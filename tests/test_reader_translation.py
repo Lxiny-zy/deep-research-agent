@@ -363,3 +363,70 @@ async def test_concurrent_page_and_cancel_do_not_rebill_or_cross_owner():
     assert len(results) == 1
     await cache.get(other, compute, active=1, per_owner=1)
     assert len(results) == 2
+
+
+def _lines_pdf(pages: list[list[str]]) -> bytes:
+    with pymupdf.open() as doc:
+        for lines in pages:
+            page = doc.new_page(width=600, height=800)
+            for index, text in enumerate(lines):
+                page.insert_text((50, 80 + 14 * index), text, fontsize=11)
+        return doc.tobytes()
+
+
+def test_numbered_headings_and_contribution_items_are_translated_with_continuations():
+    raw = _lines_pdf([[
+        "2. Related Work",
+        "",
+        "1. We propose a novel unfolding network for spectral recovery.",
+        "2. Experiments show that the proposed method is accurate and",
+        "generalizes to real captured measurements from the prototype.",
+    ]])
+    blocks = page_blocks(raw, 1)
+    assert blocks == [
+        TextBlock("2. Related Work", False),
+        TextBlock("1. We propose a novel unfolding network for spectral recovery.", False),
+        TextBlock(
+            "2. Experiments show that the proposed method is accurate and\n"
+            "generalizes to real captured measurements from the prototype.",
+            False,
+        ),
+    ]
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        "12. Smith, J. and Doe, A. Coded aperture imaging. Opt. Express, 2020.",
+        "13. X. Yuan and D. J. Brady. Snapshot compressive imaging.",
+        "14. Kaiming He, Xiangyu Zhang, Shaoqing Ren, and Jian Sun. Deep residual.",
+        "15. Wang X, Li Y, Zhang Z. Spectral imaging with priors.",
+        "16. Ashwin Wagadarikar, Renu John, Rebecca Willett, 2008.",
+        "[17] Smith, D. Example source, 2024.",
+    ],
+)
+def test_reference_entries_outside_a_heading_stay_verbatim(entry):
+    raw = _lines_pdf([["A body sentence that introduces this continued page of text.", "", entry]])
+    blocks = page_blocks(raw, 1)
+    assert blocks[-1] == TextBlock(entry, True)
+
+
+def test_everything_after_a_references_heading_stays_verbatim():
+    raw = _lines_pdf([["References", "1. Deep Learning for Spectral Imaging"]])
+    assert all(block.verbatim for block in page_blocks(raw, 1))
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "2. Related Work",
+        "3. Experiments and Results",
+        "2. Deep Unfolding, Plug-and-Play Priors",
+        "1. Using DOE, we encode the spectrum.",
+        "3. In 2023, the prototype was rebuilt.",
+        "2. The CASSI System",
+    ],
+)
+def test_numbered_body_lines_are_not_reference_entries(line):
+    from deep_research.workbench.translation_page import _reference_entry
+
+    assert not _reference_entry(line)

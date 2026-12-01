@@ -385,6 +385,19 @@ def writer_policy(value: Any, scratch: dict[str, Any]) -> QualityPolicy:
     return policy
 
 
+def staged_withdrawal(value: Any) -> bool:
+    """局部修订里，模型只能撤回上一轮已经修订过、仍判不支持的段落；第一次修订只能改写。
+
+    撤回是最后手段：段落第一次被退回时先改写，改过一次仍拿不到证据支持才向模型开放撤回
+    （修订循环结束后的确定性撤回不受影响）。冻结策略里没有 ``progressive_revisions`` 的任务
+    由更早的版本创建，当时每一轮都向模型开放撤回，恢复后沿用旧口径。这里按已有策略项的
+    有无判断，不新增设置项，写作进度的身份标识因此不变。
+    """
+    if isinstance(value, QualityPolicy):
+        return True
+    return isinstance(value, dict) and "progressive_revisions" in value
+
+
 def completion_feedback(scratch: dict[str, Any]) -> list[str]:
     metadata = scratch.get("_active_step_metadata")
     if not isinstance(metadata, dict) or metadata.get("completion_repair") is not True:
@@ -410,5 +423,6 @@ __all__ = [
     "policy_from",
     "quality_schema",
     "revision_floor",
+    "staged_withdrawal",
     "writer_policy",
 ]

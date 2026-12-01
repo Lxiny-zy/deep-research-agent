@@ -5,7 +5,8 @@
 
 1. ``reader_documents``：从任务 checkpoint 里列出研究对象——上传的文件、论文链接、
    粘贴的文本——以及每份能否显示原版 PDF；
-2. ``load_pdf``：读取原版 PDF。上传的 PDF 按内容哈希读取已保存的原文件；arXiv 与直链
+2. ``load_pdf``：读取原版 PDF。上传的 PDF 只在任务创建者有本人上传登记时读取已保存的
+   原文件（内容 id 是公开的，不能证明持有文件）；arXiv 与直链
    PDF 经资料库同一条 SSRF 校验路径代取，缓存到该任务的产物目录，下次直接读缓存；
 3. ``paper_sources``：把任务里已冻结的论文片段还原为来源，交给对话的逐字核验链。
 
@@ -21,7 +22,12 @@ from typing import Any
 from ..artifacts import ArtifactError
 from ..models import Source
 from ..persistence.repository import RunDetail
-from .attachments import ATTACHMENT_URL_PREFIX, attachments_from_scratch, load_original
+from .attachments import (
+    ATTACHMENT_URL_PREFIX,
+    attachments_from_scratch,
+    original_registered,
+    read_task_original,
+)
 from .contract import PaperReference, contract_from_scratch, pasted_paper_text, provided_material
 from .intake import PAPER_SOURCES_KEY, PASTED_URL_PREFIX, pasted_sources
 
@@ -53,14 +59,17 @@ def reader_documents(detail: RunDetail) -> list[dict[str, Any]]:
     scratch = _scratch(detail)
     documents: list[dict[str, Any]] = []
     for attachment in attachments_from_scratch(scratch):
+        # 新任务只认建任务时服务端核对过的上传登记；旧任务（无登记表）在读取时再核对
+        registered = original_registered(scratch, attachment.id) is not False
+        has_pdf = attachment.kind == "pdf" and attachment.stored and registered
         documents.append(
             {
                 "id": f"att-{attachment.id}",
                 "kind": "attachment",
                 "title": attachment.filename,
-                "pdf": attachment.kind == "pdf" and attachment.stored,
+                "pdf": has_pdf,
                 "note": ""
-                if attachment.stored or attachment.kind != "pdf"
+                if has_pdf or attachment.kind != "pdf"
                 else "原文件未保存，可重新上传后查看原版",
             }
         )
@@ -238,9 +247,17 @@ async def load_pdf(detail: RunDetail, document_id: str, settings: Any) -> bytes:
         raise ReaderError(document.get("note") or "这份文档没有原版 PDF")
 
     if document["kind"] == "attachment":
-        data = await run_blocking(load_original, settings, document_id.removeprefix("att-"))
+        data = await run_blocking(
+            read_task_original,
+            settings,
+            _scratch(detail),
+            document_id.removeprefix("att-"),
+            detail.owner_id,
+        )
         if data is None:
-            raise ReaderError("原文件未保存，可重新上传后查看原版")
+            raise ReaderError(
+                "未找到任务创建者对这份 PDF 的上传记录，请由创建者重新上传同一文件后查看原版"
+            )
         return data
 
     contract = contract_from_scratch(_scratch(detail))

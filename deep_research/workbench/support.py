@@ -27,6 +27,7 @@ from ..prompting import (
     EVIDENCE_MODALITY_RULES,
     MEASUREMENT_SCOPE_RULES,
     absence_fix,
+    absence_qualify_fix,
     structured_system_prompt,
 )
 from .evidence_context import measurement_context
@@ -79,6 +80,11 @@ class SupportUnit:
 
 
 SUPPORT_POLICY_VERSION = 8
+
+# 全文回查已确认缺失、只是句子没有限定为全文范围时的退回原因开头。修订者拿到唯一的改法
+# （``prompting.absence_qualify_fix``）；局部修订与收尾撤回据此认出这类句子，只改写、不撤回
+# （``prose_edit._wording_only``）。
+ABSENCE_WORDING_ONLY = "全文回查已确认本次取得的全文文本中未见所查信息，但该句没有写明这一范围"
 
 
 def asserted_comparison(text: str) -> bool:
@@ -708,7 +714,7 @@ class SupportReviewer:
     async def _check_fulltext(
         self, unit: SupportUnit, key: str, checker: Any = None
     ) -> SupportDecision | None:
-        from .fulltext_review import FullTextReviewer, fulltext_supports
+        from .fulltext_review import FullTextReviewer, fulltext_supports, validate_fulltext_record
 
         if unit.kind != "translation" and (issue := field_absence_issue(unit.text)):
             return SupportDecision(unit_id=unit.id, verdict="unsupported", reason=issue)
@@ -733,11 +739,21 @@ class SupportReviewer:
         if status == "absence_confirmed" and not fulltext_supports(
             unit, record, self.fulltext_corpus
         ):
+            if validate_fulltext_record(unit, record, self.fulltext_corpus) is None:
+                # 全文回查确认了缺失，只是句子没有限定范围：这是措辞要求，不是事实门
+                # （``fulltext_review._SCOPED_ABSENCE``）。只给一条照做即可通过的改法，
+                # 不再追加「删去该判断」——那与取得全文任务的缺失写法（``absence_rule``）冲突，
+                # 修订者照哪条改都会被另一条退回，最后在收尾时被整段撤回。
+                return SupportDecision(
+                    unit_id=unit.id,
+                    verdict="unsupported",
+                    reason=ABSENCE_WORDING_ONLY + "。" + absence_qualify_fix(),
+                    fulltext_review=record,
+                )
             status = "refuted"
-            reason = (
-                "全文回查未见所查信息；请明确写为‘本次取得的全文文本中未见’，"
-                "不能保持未经限定的缺失断言"
-            )
+            reason = "全文回查记录未能确认这一缺失判断（" + str(
+                validate_fulltext_record(unit, record, self.fulltext_corpus)
+            ) + "）"
         if status in {"refuted", "uncertain"}:
             # 退回原因就是修订者拿到的修改说明：只说「不能写成全文缺失」时，写作者按提示词
             # 换一种限定说法，仍被同一条规则退回。写明这类任务里能通过的改法。

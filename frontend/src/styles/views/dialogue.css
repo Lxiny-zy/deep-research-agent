@@ -589,6 +589,19 @@
   width: 100%;
 }
 
+/* 读取失败时同一位置换成错误条：说明与「重试」并排，窄屏自动换行 */
+.qa-scope-notice.alert,
+.qa-scope-project-error {
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.qa-scope-notice.alert > span,
+.qa-scope-project-error > span {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
 /* 雕塑感折射玻璃命题胶囊（01–04 Starter Capsules） */
 .qa-starters {
   display: grid;

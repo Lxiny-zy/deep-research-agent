@@ -18,7 +18,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import logging
-from collections.abc import AsyncIterator, Callable, Iterable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar
 from uuid import uuid4
@@ -714,6 +714,19 @@ class DeepResearchAgent:
             original.attempt = durable.attempt
         self._persisted_event_count += len(pending)
 
+    def _yield_probe(self, run_id: str | None) -> Callable[[], Awaitable[bool]] | None:
+        """Ask the shared queue whether this task should give up its slot."""
+        repo = self.repo
+        if repo is None or not callable(getattr(repo, "service_status", None)):
+            return None
+
+        async def probe() -> bool:
+            from .execution_policy import tasks_waiting_for_slot
+
+            return await tasks_waiting_for_slot(repo, run_id)
+
+        return probe
+
     async def _apply_intent_gate(self, bb: Blackboard, ctx: RunContext) -> None:
         """在引擎启动前统一执行意图门禁——所有入口的必经之路。
 
@@ -1226,6 +1239,7 @@ class DeepResearchAgent:
             require_report=True,
             terminal_roles=runtime_terminal_roles,
             recover_transient=self.managed_recovery,
+            yield_probe=self._yield_probe(run_id) if self.managed_recovery else None,
         )
         if wf.nodes:
             errors = validate_workflow_graph_terminal(

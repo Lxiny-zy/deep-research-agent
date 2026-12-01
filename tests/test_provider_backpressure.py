@@ -26,9 +26,12 @@ class BusyLLM(FakeLLM):
 
 
 @pytest.mark.parametrize("wrapped", [False, True])
-async def test_busy_subquestion_cancels_peers_and_does_not_admit_successors(wrapped):
-    started, cancelled = asyncio.Event(), asyncio.Event()
-    calls = []
+async def test_busy_subquestion_lets_peers_finish_and_does_not_admit_successors(wrapped):
+    # 名额繁忙时不再取消在途子问题（它们的生成已计费），只停止启动新子问题，等在途跑完再让出。
+    started = asyncio.Event()
+    calls: list[str] = []
+    finished: list[str] = []
+    cancelled: list[str] = []
 
     async def work(question, context):
         calls.append(question)
@@ -42,9 +45,12 @@ async def test_busy_subquestion_cancels_peers_and_does_not_admit_successors(wrap
                 raise
         started.set()
         try:
-            await asyncio.Event().wait()
-        finally:
-            cancelled.set()
+            await asyncio.sleep(0.05)
+        except asyncio.CancelledError:
+            cancelled.append(question)
+            raise
+        finished.append(question)
+        return None
 
     with pytest.raises(RuntimeError) as failure:
         await asyncio.wait_for(
@@ -60,7 +66,8 @@ async def test_busy_subquestion_cancels_peers_and_does_not_admit_successors(wrap
             2,
         )
     assert resource_busy(failure.value).retry_after == 12
-    assert cancelled.is_set() and "successor" not in calls
+    assert finished == ["peer"] and cancelled == []
+    assert "successor" not in calls
 
 
 async def test_busy_search_is_not_converted_to_an_empty_research_result(settings):

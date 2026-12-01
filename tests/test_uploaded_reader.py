@@ -119,3 +119,49 @@ async def test_missing_grant_does_not_destroy_valid_research_attachment(reader_c
     assert (
         await client.get("/api/reader/uploads/" + at["id"] + "/pdf", headers=_headers(ALICE))
     ).status_code == 404
+
+
+@pytest.mark.parametrize(
+    ("payload", "expected"),
+    [
+        (
+            {"template": "paperRead", "attachments": [{"filename": "CASSI 重建.pdf"}]},
+            "请精读上传的论文《CASSI 重建.pdf》。",
+        ),
+        (
+            {"template": "peerReview", "attachments": [{"filename": "a.pdf"}, {"filename": "b"}]},
+            "请评审上传的论文《a.pdf》等 2 个文件。",
+        ),
+        (
+            {
+                "template": "paperRead",
+                "attachments": [{"filename": "bad\x00\u202e《name》\tx.pdf"}],
+            },
+            "请精读上传的论文《badname x.pdf》。",
+        ),
+        (
+            {"template": "paperRead", "paper_text": "\n  Snapshot Spectral Imaging\nAbstract ..."},
+            "请精读所附论文《Snapshot Spectral Imaging》。",
+        ),
+        # An identifier in the label would add a second paper to the task; keep the fixed text.
+        (
+            {"template": "paperRead", "attachments": [{"filename": "2205.10102 (1).pdf"}]},
+            "请精读上传的论文。",
+        ),
+        (
+            {"template": "peerReview", "paper_text": "arXiv:2205.10102v1 [cs.CV]\nTitle"},
+            "请评审所附论文。",
+        ),
+    ],
+)
+def test_default_prompt_names_the_material_so_runs_are_distinguishable(payload, expected):
+    assert api.CreateRunRequest.model_validate(payload).query == expected
+
+
+def test_default_prompt_label_is_bounded():
+    from deep_research.http.paper_input import QUESTION_LIMIT
+
+    query = api.CreateRunRequest.model_validate(
+        {"template": "paperRead", "attachments": [{"filename": "长" * 300 + ".pdf"}]}
+    ).query
+    assert len(query) < 100 < QUESTION_LIMIT and query.endswith("…》。")

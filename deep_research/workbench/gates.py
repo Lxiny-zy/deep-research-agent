@@ -521,15 +521,42 @@ def revision_gate(extras: dict[str, Any]) -> GateResult | None:
     return GateResult("revision", "pass", advisories[:12], metrics)
 
 
-def processing_coverage(results: list[Any]) -> tuple[list[str], int, int, bool]:
-    """（失败说明, 抽取或检索未完成的子问题数, 子问题总数, 其余子问题是否还有发现）。"""
+def processing_coverage(
+    results: list[Any], *, require_corroboration: bool = False
+) -> tuple[list[str], int, int, bool]:
+    """（失败说明, 抽取或检索未完成的子问题数, 子问题总数, 其余子问题是否还有发现）。
+
+    「还有发现」只计能进入报告的发现（``report_eligible``）：其余子问题只剩未通过核验的
+    发现时，写作者拿不到任何素材，与没有发现一样。
+    """
+    from ..guardrails import report_eligible
     from .extraction import processing_failures
 
     failures = processing_failures(results)
     questions = list(dict.fromkeys(result.sub_question for result in results))
     failed = {result.sub_question for result in results if processing_failures([result])}
-    usable = any(result.findings for result in results if result.sub_question not in failed)
+    usable = any(
+        report_eligible(finding, require_corroboration=require_corroboration)
+        for result in results
+        if result.sub_question not in failed
+        for finding in result.findings
+    )
     return failures, len(failed), len(questions), usable
+
+
+def missing_subquestions(results: list[Any]) -> list[str]:
+    """少数子问题抽取或检索未完成、其余照常交付时，缺了素材的子问题标题（按原顺序）。
+
+    写作者据此在局限或范围说明里写明哪些方面没有覆盖；整份交付被拦下时返回空列表
+    （那时不写正文，见 ``blocking_processing_failures``）。
+    """
+    from .extraction import processing_failures
+
+    if not processing_failures(results) or blocking_processing_failures(results):
+        return []
+    return list(dict.fromkeys(
+        result.sub_question for result in results if processing_failures([result])
+    ))
 
 
 def blocking_processing_failures(results: list[Any]) -> list[str]:
@@ -605,6 +632,7 @@ __all__ = [
     "consistency_gate",
     "length_gate",
     "markdown_gate",
+    "missing_subquestions",
     "overall",
     "processing_coverage",
     "review_gate",

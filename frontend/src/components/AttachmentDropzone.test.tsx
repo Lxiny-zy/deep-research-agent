@@ -133,4 +133,37 @@ describe('AttachmentDropzone', () => {
     })
     expect(onAdd).toHaveBeenCalled()
   })
+
+  it('shows the server parse notice for a long PDF that was only partly read', () => {
+    const notice = '原文共 320 页，仅解析前 200 页'
+    render(
+      <AttachmentDropzone
+        items={[
+          {
+            key: 'k1',
+            name: 'thesis.pdf',
+            size: 4096,
+            status: 'ready',
+            summary: {
+              id: 'a1',
+              filename: 'thesis.pdf',
+              kind: 'pdf',
+              mime_type: 'application/pdf',
+              size: 4096,
+              char_count: 1000,
+              chunk_count: 12,
+              truncated: false,
+              notice,
+              preview: '',
+              sections: [],
+            },
+          },
+        ]}
+        onAdd={vi.fn()}
+        onRemove={vi.fn()}
+      />,
+    )
+    expect(screen.getByText(notice)).toBeInTheDocument()
+    expect(screen.getByText(/12 个片段/)).toBeInTheDocument()
+  })
 })

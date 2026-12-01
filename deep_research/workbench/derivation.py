@@ -61,9 +61,11 @@ _CARRIED = ("project_id", "project_owner_id")
 #                     全文核查与参考文献条目也靠它还原文件来源
 #   intake_sources —— 指定链接的导入登记：指定材料门读 documents，要求核对读 failures
 #   paper_sources  —— 指定链接取回的正文：全文核查与参考文献条目
+#   attachment_originals —— 建原任务时服务端核对过的 PDF 原件登记（属主、哈希）；
+#                     不带上时派生任务按旧任务处理，幻灯片读不到原文图页
 # 摘要原文（paper_abstracts）与逐篇覆盖记录（review_coverage）只供精读、综述写作者使用，
 # 幻灯片与导图不读，不带。
-_MATERIAL = ("attachments", "intake_sources", "paper_sources")
+_MATERIAL = ("attachments", "intake_sources", "paper_sources", "attachment_originals")
 
 
 def _derived_contract(old: TaskContract, target: str) -> TaskContract:

@@ -1,9 +1,9 @@
 import { useEffect, useState, type RefObject } from 'react'
-import { lookupReaderWord, selectedTerm } from '../lib/readerWordLookup'
+import { lookupReaderEntry, selectedTerm, type ReaderWordEntry } from '../lib/readerWordLookup'
 
 export default function PdfWordLookup({ scroller }: { scroller: RefObject<HTMLDivElement> }) {
   const [word, setWord] = useState('')
-  const [result, setResult] = useState<{ word: string; text: string } | null>(null)
+  const [result, setResult] = useState<{ word: string; entry: ReaderWordEntry | null; failed?: boolean } | null>(null)
   useEffect(() => {
     function changed() {
       const selection = window.getSelection()
@@ -17,12 +17,18 @@ export default function PdfWordLookup({ scroller }: { scroller: RefObject<HTMLDi
   useEffect(() => {
     if (!word) return
     let live = true
-    void lookupReaderWord(word).then(text => {
-      if (live) setResult({ word, text: text || '本地词表未收录，没有调用在线翻译。' })
-    }, () => { if (live) setResult({ word, text: '词表暂不可用，请重新选择后再试。' }) })
+    void lookupReaderEntry(word).then(entry => {
+      if (live) setResult({ word, entry })
+    }, () => { if (live) setResult({ word, entry: null, failed: true }) })
     return () => { live = false }
   }, [word])
-  return word ? <aside className="pdf-word-lookup" aria-label="本地查词" role="status">
-    <strong lang="en">{word}</strong> · {result?.word === word ? result.text : '正在本地查词…'}
-  </aside> : null
+  if (!word) return null
+  const current = result?.word === word ? result : null
+  const headword = current?.entry && current.entry.headword.toLowerCase() !== word.toLowerCase()
+    ? current.entry.headword : null
+  return <aside className="pdf-word-lookup" aria-label="本地查词" role="status">
+    <strong lang="en">{word}</strong>{headword && <span lang="en">（{headword}）</span>} · {
+      !current ? '正在本地查词…' : current.failed ? '词表暂不可用，请重新选择后再试。'
+        : current.entry ? current.entry.text : '本地词表未收录，没有调用在线翻译。'}
+  </aside>
 }

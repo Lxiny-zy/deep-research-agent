@@ -34,6 +34,8 @@ WRITERS = {
 _CONTENT_KEYS = {
     CONTRACT_SCRATCH_KEY,
     "attachments",
+    # Server-written upload registry: a revision must not turn a checked run into a legacy one.
+    "attachment_originals",
     "intake_sources",
     "paper_sources",
     "paper_abstracts",
@@ -148,10 +150,12 @@ def revision_seed(bb: Blackboard) -> tuple[Report | None, dict[str, Any] | None]
     return bb.report, stored_review(bb.scratch)
 
 
-async def _refresh_missing_abstracts(scratch: dict[str, Any], settings: Settings) -> None:
+async def _refresh_missing_abstracts(
+    scratch: dict[str, Any], settings: Settings, run_owner: str | None
+) -> None:
     """Reparse only locally retained originals; never refetch a paper or redo extraction."""
     from ..blocking import run_blocking
-    from .attachments import attachments_from_scratch, load_original, parse_attachment
+    from .attachments import attachments_from_scratch, parse_attachment, read_task_original
     from .intake import PAPER_SOURCES_KEY
     from .paper_abstract import _candidates, abstract_span, prepare_abstracts
 
@@ -161,8 +165,11 @@ async def _refresh_missing_abstracts(scratch: dict[str, Any], settings: Settings
     for attachment in attachments_from_scratch(scratch):
         if attachment.kind != "pdf" or not attachment.stored:
             continue
-        raw = await run_blocking(load_original, settings, attachment.id)
-        if raw is None or len(raw) != attachment.size:
+        # Upload registration, not the client-supplied size or a public content id, gates the read.
+        raw = await run_blocking(
+            read_task_original, settings, scratch, attachment.id, run_owner
+        )
+        if raw is None:
             continue
         if hashlib.sha256(raw).hexdigest()[:24] != attachment.id:
             continue
@@ -211,7 +218,7 @@ async def prepare_revision(detail: RunDetail, settings: Settings) -> tuple[Workf
         settings, quality=old.quality, require_corroboration=requires_corroboration(detail)
     )
     if old.template == "paperRead":
-        await _refresh_missing_abstracts(preserved, current)
+        await _refresh_missing_abstracts(preserved, current, detail.owner_id)
         from .paper_abstract import checked_abstracts
 
         if not checked_abstracts(preserved):

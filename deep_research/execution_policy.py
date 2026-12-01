@@ -17,6 +17,14 @@ from .provider_limits import ProviderBusyError
 
 COMMITTED_RESEARCH_PROGRESS_KEY = "_committed_research_progress"
 COMMITTED_EXTRACTION_PROGRESS_KEY = "_committed_extraction_progress"
+# 写作进度存在 artifact store，checkpoint 本身看不到；保存草稿/核验时同步写下
+# 「进度文件 → 去掉计量字段后的内容摘要」，让无进展判定看到新草稿。
+COMMITTED_WRITING_PROGRESS_KEY = "_committed_writing_progress"
+COMMITTED_PROGRESS_KEYS = (
+    COMMITTED_RESEARCH_PROGRESS_KEY,
+    COMMITTED_EXTRACTION_PROGRESS_KEY,
+    COMMITTED_WRITING_PROGRESS_KEY,
+)
 
 
 class TaskYield(RuntimeError):
@@ -147,7 +155,30 @@ def progress_fingerprint(execution: WorkflowRun) -> str:
             checkpoint.get("scratch", {}), COMMITTED_EXTRACTION_PROGRESS_KEY
         ),
     }
+    # Old fingerprints never contained writing progress; omit the empty entry
+    # so an upgrade does not turn an unchanged checkpoint into "progress".
+    if writing := committed_research_progress(
+        checkpoint.get("scratch", {}), COMMITTED_WRITING_PROGRESS_KEY
+    ):
+        payload["writing"] = writing
     return hashlib.sha256(json.dumps(payload, sort_keys=True, default=str).encode()).hexdigest()
+
+
+async def tasks_waiting_for_slot(repo: Any, run_id: str | None) -> bool:
+    """Whether another task is waiting, so a stage boundary should yield.
+
+    A repository may implement ``has_waiting_runs(exclude_run_id=...)`` to also
+    count deferred runs that are ready again; otherwise the queued (pending)
+    count from ``service_status`` is the signal.
+    """
+    probe = getattr(repo, "has_waiting_runs", None)
+    if callable(probe):
+        return bool(await probe(exclude_run_id=run_id))
+    status = await repo.service_status()
+    try:
+        return int(status.get("queued", 0) or 0) > 0
+    except (TypeError, ValueError):
+        return True
 
 
 def automatic_retry_blocked(error: BaseException) -> bool:

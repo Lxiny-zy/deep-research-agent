@@ -1691,7 +1691,10 @@ async def create_run(
         library = getattr(request.app.state, "library", None)
         project = await library.get_project(req.project_id) if library is not None else None
         if project is None or (not principal.can_manage and project.owner_id != principal.id):
-            raise HTTPException(404, "project not found")
+            raise HTTPException(
+                404,
+                {"code": "project_not_found", "message": "所选资料库项目不存在或无权使用"},
+            )
     await _check_rate_limit(request)
     base_settings = request.app.state.settings
     if base_settings.daily_run_quota is not None:
@@ -1989,14 +1992,20 @@ async def create_run(
     if req.attachments:
         from .workbench.attachments import (
             ATTACHMENTS_SCRATCH_KEY,
+            ORIGINALS_SCRATCH_KEY,
             Attachment,
             AttachmentError,
             limit_attachments,
+            verify_submitted_originals,
         )
 
         try:
             parsed = [Attachment.model_validate(item) for item in req.attachments]
             parsed = limit_attachments(parsed)
+            # 内容 id 会出现在引用 URL 与导出文件里，不能证明持有原件：只认本人的上传登记
+            parsed, originals = await run_blocking(
+                verify_submitted_originals, request.app.state.settings, principal.id, parsed
+            )
         except AttachmentError as exc:
             raise HTTPException(422, {"code": "invalid_attachment", "message": str(exc)}) from exc
         except ValidationError as exc:
@@ -2006,6 +2015,7 @@ async def create_run(
         scratch = execution.checkpoint.setdefault("scratch", {})
         if isinstance(scratch, dict):
             scratch[ATTACHMENTS_SCRATCH_KEY] = [item.model_dump(mode="json") for item in parsed]
+            scratch[ORIGINALS_SCRATCH_KEY] = originals
     if project is not None:
         scratch = execution.checkpoint.setdefault("scratch", {})
         if isinstance(scratch, dict):

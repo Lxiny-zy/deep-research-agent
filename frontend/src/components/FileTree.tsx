@@ -69,21 +69,54 @@ function Preview({ runId, file }: { runId: string; file: WorkspaceFile }) {
 export default function FileTree({
   runId,
   workspace,
+  error,
+  onRetry,
+  retrying = false,
 }: {
   runId: string
   workspace: RunWorkspace | undefined
+  /** 产物清单读取失败；有旧数据时继续显示旧数据 */
+  error?: unknown
+  onRetry?: () => void
+  retrying?: boolean
 }) {
   const [selected, setSelected] = useState<string | null>(null)
   const groups = useMemo(() => groupFiles(workspace?.files ?? []), [workspace?.files])
   const active = workspace?.files.find((file) => file.path === selected)
+  const failed = !workspace && Boolean(error)
 
   return (
     <section className="panel file-tree" aria-label="运行产物">
       <div className="step-rail-head">
         <h2 className="panel-title">产物文件</h2>
-        <span className="hint">{workspace?.files.length ?? 0} 个</span>
+        {!failed && <span className="hint">{workspace?.files.length ?? 0} 个</span>}
       </div>
-      {groups.length === 0 ? (
+      {failed ? (
+        <div className="alert error run-panel-error" role="alert">
+          <AppIcon name="circle-x" size={15} aria-hidden="true" />
+          <span>
+            产物文件读取失败：{error instanceof Error ? error.message : '请求未完成'}。文件仍在服务端保存，可重试。
+          </span>
+          {onRetry && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              aria-label="重试读取产物文件"
+              disabled={retrying}
+              aria-busy={retrying}
+              onClick={onRetry}
+            >
+              <AppIcon
+                name={retrying ? 'loader' : 'refresh'}
+                size={14}
+                className={retrying ? 'spin' : ''}
+                aria-hidden="true"
+              />
+              重试
+            </button>
+          )}
+        </div>
+      ) : groups.length === 0 ? (
         <p className="hint">本次运行还没有登记产物文件。</p>
       ) : (
         groups.map((group) => (

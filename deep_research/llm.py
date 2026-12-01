@@ -429,14 +429,20 @@ class LLM:
                     await asyncio.sleep(min(2**attempt, 8))
         raise AssertionError("unreachable")
 
-    def _reserve(self, system: str, user: str) -> TokenReservation:
+    def _check_capacity(self, system: str, user: str) -> ContextBudget:
+        """Reject a request that cannot fit the configured context before queueing."""
         budget = ContextBudget.from_model(self, self.settings.llm_max_input_chars)
-        estimated = budget.estimated_prompt(system, user)
         if budget.enforced and not budget.fits(system, user):
+            estimated = budget.estimated_prompt(system, user)
             raise InputCapacityError(
                 f"模型输入超过已配置的上下文容量（保守估算 {estimated} tokens，"
                 f"可用输入 {budget.input_tokens} tokens；非渠道精确分词）"
             )
+        return budget
+
+    def _reserve(self, system: str, user: str) -> TokenReservation:
+        budget = self._check_capacity(system, user)
+        estimated = budget.estimated_prompt(system, user)
         assert self.tracer.budget is not None
         self.tracer.budget.update(self.tracer.total_tokens)
         # UTF-8 bytes plus framing are a conservative admission estimate, not a billing claim.
@@ -516,6 +522,8 @@ class LLM:
             {"reasoning_effort": reasoning_effort} if reasoning_effort is not None else {}
         )
         operation = current_operation()
+        # 容量不够的请求注定失败：在排队占用供应商名额之前就拒绝。
+        self._check_capacity(system, user)
         async with (
             self._provider_slot(operation),
             aclosing(self._stream_once(system, user, temperature=temperature, **options)) as stream,
@@ -703,6 +711,7 @@ class LLM:
             else None,
             reasoning_source="explicit" if reasoning_effort else "profile",
         )
+        self._check_capacity(system, user)
         for attempt in range(3):
             emitted = False
             try:

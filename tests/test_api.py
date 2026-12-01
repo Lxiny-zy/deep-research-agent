@@ -19,7 +19,7 @@ from deep_research import report as report_renderers
 from deep_research.config import Settings
 from deep_research.http import sse as sse_module
 from deep_research.models import Report, ResearchPlan, SubQuestion
-from deep_research.observability import Event, EventHub, Tracer
+from deep_research.observability import Event, EventHub, EventStreamGap, Tracer
 from deep_research.orchestration import OrchestrationRuntime
 from deep_research.orchestrator import RUN_SETTINGS_CHECKPOINT_KEY
 from deep_research.persistence.memory_repository import InMemoryRepository
@@ -1112,6 +1112,7 @@ async def test_live_stream_recovers_from_slow_subscriber_overflow(monkeypatch) -
     app = SimpleNamespace(state=SimpleNamespace(repo=repo, live={run_id: hub}))
 
     stream = api._stream_run_sse(app, run_id)
+    assert await anext(stream) == ": connected\n\n"
     first_read = asyncio.create_task(anext(stream))
     await asyncio.sleep(0)
     first = Event(stage="PLANNER", type="info", message="first")
@@ -1935,10 +1936,13 @@ async def test_resume_does_not_replay_previous_terminal_event(monkeypatch) -> No
         lease_owner=owner,
     )
 
-    events = [event async for event in hub.stream()]
-    assert [(event.type, event.message) for event in events] == [
-        ("info", "old progress"),
-        ("done", "new success"),
+    # History is replayed by SSE from the repository; the resumed hub carries
+    # only the new attempt's events, numbered after the durable history.
+    with pytest.raises(EventStreamGap):
+        _ = [event async for event in hub.stream()]
+    events = [event async for event in hub.stream(after_seq=2)]
+    assert [(event.seq, event.type, event.message) for event in events] == [
+        (2, "done", "new success"),
     ]
 
 

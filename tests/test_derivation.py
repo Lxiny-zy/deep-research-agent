@@ -242,9 +242,13 @@ async def test_research_results_seed_slides_and_mindmap_tasks(service):  # noqa:
     attachment = (await parse_attachment(raw, name)).model_dump(mode="json")
     uploaded = deepcopy(parent)
     uploaded.orchestration.checkpoint["scratch"]["attachments"] = [attachment]
+    # 服务端在建原任务时写下的原件登记随派生任务带走，派生幻灯片才能读原文图页
+    registry = {attachment["id"]: {"owner": "alice", "sha256": "0" * 64, "size": len(raw)}}
+    uploaded.orchestration.checkpoint["scratch"]["attachment_originals"] = registry
     execution, _ = prepare_derivation(uploaded, settings, "slides")
     scratch = execution.checkpoint["scratch"]
     assert scratch["attachments"] == [attachment]
+    assert scratch["attachment_originals"] == registry
     assert not provided_material(contract_from_scratch(scratch))
 
 

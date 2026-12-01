@@ -410,7 +410,11 @@ async def test_missing_abstract_is_recovered_from_retained_original_without_muta
 ):
     import pymupdf
 
-    from deep_research.workbench.attachments import parse_attachment, save_original
+    from deep_research.workbench.attachments import (
+        parse_attachment,
+        register_reader_upload,
+        save_original,
+    )
     from deep_research.workbench.content_revision import prepare_revision
     from deep_research.workbench.paper_abstract import checked_abstracts
     from deep_research.workbench.templates import PAPER_READ
@@ -426,6 +430,8 @@ async def test_missing_abstract_is_recovered_from_retained_original_without_muta
         raw = pdf.tobytes()
     attachment = await parse_attachment(raw, "paper.pdf")
     save_original(settings, attachment.id, raw)
+    # A legacy run (no server registry) reads only with the run owner's upload registration.
+    register_reader_upload(settings, parent.owner_id, attachment.id, raw)
     attachment.stored = True
     for chunk in attachment.chunks:
         chunk.section_start = chunk.section_end = False

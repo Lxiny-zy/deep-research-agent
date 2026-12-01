@@ -1198,6 +1198,8 @@ export interface AttachmentSummary {
   char_count: number
   chunk_count: number
   truncated: boolean
+  /** 解析说明，如超长 PDF 只读取了前若干页；为空表示完整解析 */
+  notice?: string
   preview: string
   sections: string[]
 }

@@ -2916,6 +2916,49 @@
   padding: 14px 18px;
 }
 
+/* 结构化报告读取失败：占住阅读导览与人工验收的位置，说明原因并给「重试」 */
+.run-document-error {
+  align-items: flex-start;
+  color: var(--danger-text);
+  display: flex;
+  flex-wrap: wrap;
+  font-size: var(--text-sm);
+  gap: 10px;
+  margin-top: var(--space-4);
+  padding: 14px 18px;
+}
+
+.run-document-error > .app-icon {
+  flex-shrink: 0;
+  margin-top: 3px;
+}
+
+.run-document-error > div {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.run-document-error p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.run-document-error .hint {
+  margin-top: 4px;
+}
+
+/* 步骤、进展、产物读取失败：沿用错误提示条，说明与「重试」并排 */
+.run-panel-error {
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.run-panel-error > span {
+  flex: 1 1 180px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .run-validation-note .app-icon {
   flex-shrink: 0;
   margin-top: 3px;

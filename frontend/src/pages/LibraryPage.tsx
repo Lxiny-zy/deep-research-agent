@@ -17,7 +17,7 @@ import {
   useSetSourceStatus,
   useSourceChunks,
 } from '../hooks/useLibrary'
-import type { ImportSourceInput, LibrarySourceKind } from '../types'
+import type { ImportSourceInput, LibrarySource, LibrarySourceKind } from '../types'
 import { DOCUMENT_LIMIT_LABEL, DOCUMENT_MAX_BYTES } from '../lib/uploadLimits'
 
 const SOURCE_MODES: Array<{ value: LibrarySourceKind; label: string; icon: AppIconName }> = [
@@ -38,6 +38,21 @@ const KIND_ICON: Partial<Record<string, AppIconName>> = {
 
 function formatSize(chars: number) {
   return chars >= 10_000 ? `${(chars / 10_000).toFixed(1)} 万字` : `${chars.toLocaleString()} 字符`
+}
+
+/**
+ * 解析说明（如超长 PDF 只读了前若干页）在 metadata.parse_notice 里；后端为了让检索与引用
+ * 也带上它，把同一句拼在了标题末尾。列表里单独显示说明，标题去掉这段重复后缀。
+ */
+function sourceDisplay(source: LibrarySource) {
+  const raw = source.metadata?.parse_notice
+  const notice = typeof raw === 'string' ? raw.trim() : ''
+  const suffix = notice ? `（${notice}）` : ''
+  const title =
+    suffix && source.title.endsWith(suffix) && source.title.length > suffix.length
+      ? source.title.slice(0, -suffix.length)
+      : source.title
+  return { title, notice }
 }
 
 function LoadError({ subject, retry, fetching }: { subject: string; retry: () => void; fetching: boolean }) {
@@ -102,6 +117,43 @@ export default function LibraryPage() {
   const importSource = useImportSource(projectId || undefined)
   const setStatus = useSetSourceStatus(projectId || undefined)
   const deleteSource = useDeleteLibrarySource(projectId || undefined)
+  // 单条来源的纳入/排除、删除失败提示，显示在出错的那一行下面。
+  const [sourceActionError, setSourceActionError] = useState<{ id: string; message: string } | null>(
+    null,
+  )
+  const sourceBusy = (sourceId: string) =>
+    (setStatus.isPending && setStatus.variables?.sourceId === sourceId) ||
+    (deleteSource.isPending && deleteSource.variables === sourceId)
+
+  function toggleSourceStatus(source: LibrarySource) {
+    if (sourceBusy(source.id)) return
+    const action = source.status === 'included' ? '排除' : '纳入'
+    setSourceActionError(null)
+    setStatus.mutate(
+      { sourceId: source.id, status: source.status === 'included' ? 'excluded' : 'included' },
+      {
+        onError: (cause) =>
+          setSourceActionError({
+            id: source.id,
+            message: `${action}失败：${cause instanceof Error ? cause.message : '请求未完成'}。状态未改变，可重试。`,
+          }),
+      },
+    )
+  }
+
+  async function removeSource(source: LibrarySource) {
+    if (sourceBusy(source.id) || !window.confirm(`删除来源“${source.title}”？`)) return
+    setSourceActionError(null)
+    try {
+      await deleteSource.mutateAsync(source.id)
+      if (selectedSourceId === source.id) setSelectedSourceId('')
+    } catch (cause) {
+      setSourceActionError({
+        id: source.id,
+        message: `删除失败：${cause instanceof Error ? cause.message : '请求未完成'}。来源仍保留，可重试。`,
+      })
+    }
+  }
   const activeProject = projects.data?.find((item) => item.id === projectId)
   const selectedSource = sources.data?.find((item) => item.id === selectedSourceId)
   const busy = createProject.isPending || createCorpus.isPending || importSource.isPending
@@ -608,6 +660,10 @@ export default function LibraryPage() {
                   {sources.data.map((source) => {
                     const open = source.id === selectedSourceId
                     const hashShort = source.content_hash ? source.content_hash.slice(0, 12) : ''
+                    const display = sourceDisplay(source)
+                    const busy = sourceBusy(source.id)
+                    const actionError =
+                      sourceActionError?.id === source.id ? sourceActionError.message : ''
                     return (
                       <article
                         key={source.id}
@@ -624,7 +680,13 @@ export default function LibraryPage() {
                               <AppIcon name={KIND_ICON[source.kind] ?? 'book'} size={16} />
                             </span>
                             <span className="library-source-text">
-                              <strong>{source.title}</strong>
+                              <strong title={source.title}>{display.title}</strong>
+                              {display.notice && (
+                                <small className="library-source-notice">
+                                  <AppIcon name="alert" size={12} aria-hidden="true" />
+                                  <span>{display.notice}</span>
+                                </small>
+                              )}
                               <small className="library-source-meta">
                                 <span className="library-kind-stamp">
                                   {source.kind.toUpperCase()}
@@ -658,12 +720,9 @@ export default function LibraryPage() {
                               <button
                                 type="button"
                                 className="btn btn-ghost btn-sm"
-                                onClick={() =>
-                                  setStatus.mutate({
-                                    sourceId: source.id,
-                                    status: source.status === 'included' ? 'excluded' : 'included',
-                                  })
-                                }
+                                disabled={busy}
+                                aria-busy={setStatus.isPending && setStatus.variables?.sourceId === source.id}
+                                onClick={() => toggleSourceStatus(source)}
                               >
                                 <AppIcon
                                   name={source.status === 'included' ? 'eye-off' : 'eye'}
@@ -677,19 +736,21 @@ export default function LibraryPage() {
                                 className="btn btn-ghost btn-sm icon-button danger"
                                 title="删除来源"
                                 aria-label={`删除来源 ${source.title}`}
-                                onClick={() => {
-                                  if (window.confirm(`删除来源“${source.title}”？`)) {
-                                    void deleteSource.mutateAsync(source.id).then(() => {
-                                      if (selectedSourceId === source.id) setSelectedSourceId('')
-                                    })
-                                  }
-                                }}
+                                disabled={busy}
+                                aria-busy={deleteSource.isPending && deleteSource.variables === source.id}
+                                onClick={() => void removeSource(source)}
                               >
                                 <AppIcon name="trash" size={14} aria-hidden="true" />
                               </button>
                             </div>
                           )}
                         </div>
+                        {actionError && (
+                          <p className="alert error library-source-error" role="alert">
+                            <AppIcon name="circle-x" size={14} aria-hidden="true" />
+                            <span>{actionError}</span>
+                          </p>
+                        )}
                         {open && selectedSource && (
                           <div
                             className="library-chunks"

@@ -34,6 +34,9 @@ export default function ReportActions({
   onBeforePrint,
   capabilities,
   supportFailed = false,
+  documentError,
+  onRetryDocument,
+  documentRetrying = false,
 }: {
   markdown: string
   query: string
@@ -49,6 +52,10 @@ export default function ReportActions({
   onBeforePrint?: () => void | Promise<void>
   capabilities?: Partial<Record<RunDocumentFormat, boolean>>
   supportFailed?: boolean
+  /** 结构化文档读取失败（区别于「尚未就绪」）；有值时显示错误与重试 */
+  documentError?: unknown
+  onRetryDocument?: () => void
+  documentRetrying?: boolean
 }) {
   const [copied, setCopied] = useState(false)
   const [selectedTableId, setSelectedTableId] = useState('')
@@ -90,11 +97,15 @@ export default function ReportActions({
   // 单表导出还需要真的有表。非 HSI 运行通常一张表都没有，此时 CSV/XLSX 无意义。
   const tableExportDisabled = exportDisabled || tableOptions.length === 0
   // 按钮为什么不能点，要说出来。一个无解释的灰按钮会被当成故障。
+  // 「读取失败」与「尚未就绪」分开说：前者要重试，后者等运行结束即可。
+  const documentFailed = Boolean(documentError) && (!documentReady || !contentVersion)
   const exportHint = !runId
     ? '运行尚未创建'
-    : !documentReady || !contentVersion
-      ? '结构化报告尚未就绪（运行结束后可用）'
-      : undefined
+    : documentFailed
+      ? '结构化报告读取失败，重试成功后可导出'
+      : !documentReady || !contentVersion
+        ? '结构化报告尚未就绪（运行结束后可用）'
+        : undefined
   const tableExportHint =
     exportHint ?? (tableOptions.length === 0 ? '本次运行没有结构化表格' : undefined)
 
@@ -298,6 +309,24 @@ export default function ReportActions({
       {contentVersion && (
         <span className="muted small" title={contentVersion}>
           内容版本 {contentVersion.slice(0, 12)}
+        </span>
+      )}
+      {documentFailed && (
+        <span className="report-export-error" role="alert">
+          结构化报告读取失败：
+          {documentError instanceof Error ? documentError.message : '请求未完成'}
+          。服务端导出暂不可用，正文已按保存的版本显示。
+          {onRetryDocument && (
+            <button
+              type="button"
+              aria-label="重试读取结构化报告"
+              onClick={onRetryDocument}
+              disabled={documentRetrying}
+              aria-busy={documentRetrying}
+            >
+              {documentRetrying ? '正在重试…' : '重试'}
+            </button>
+          )}
         </span>
       )}
       {(exportError || operation.error) && (

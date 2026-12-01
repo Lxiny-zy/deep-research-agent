@@ -38,7 +38,7 @@ import {
 } from '../components/runFinishedPanels'
 import { useDeliverables, useNarrative, useRunTemplate, useWorkspace } from '../hooks/useWorkbench'
 import { AppIcon } from '../components/AppIcon'
-import { useResearchStream } from '../hooks/useResearchStream'
+import { useResearchStream, type StreamStatus } from '../hooks/useResearchStream'
 import { useCancelRun, useResumeRun, useRunDetail, useRunDocument } from '../hooks/useRuns'
 import { countBlockedSources, flattenFindings, reportEvidenceToFindings } from '../lib/evidence'
 import { displayReportTitle } from '../lib/reportTitle'
@@ -182,11 +182,11 @@ function RunWorkspace({ id }: { id?: string }) {
   // 存基线而不是存布尔，是因为"恢复是否已生效"只能靠 attempt 变化判定：
   // 一次立刻再失败的恢复会让 status 停在 error，与恢复前无从区分。
   const [resumeBaseline, setResumeBaseline] = useState<number | null>(null)
-  const shouldSyncDetailRef = useRef(false)
+  const streamStatusRef = useRef<StreamStatus>('idle')
   const cancel = useCancelRun(id)
   const resume = useResumeRun(id)
-  // 详情（query / 已落库报告）：流式中轮询；流断开但未到终态时继续轮询兜底，
-  // 直到 DB 状态本身到达终态才停止
+  // 详情（query / 已落库报告 / 最多 2000 条事件）很重，SSE 正常推送时不重复轮询；
+  // 收到终态事件或断线后再按 4 秒兜底轮询，直到 DB 状态本身到达终态才停止。
   // Keep syncing until the persisted run reaches a terminal state. The stream can
   // report an error before the orchestrator has written that state to the database.
   const detail = useRunDetail(id, {
@@ -196,7 +196,10 @@ function RunWorkspace({ id }: { id?: string }) {
       // 等恢复生效期间要继续轮询，哪怕 DB 状态本身已是终态——那个终态正是
       // 我们在等着被新一次尝试覆盖的旧值。
       const waiting = resumePending(resumeBaseline, s, q.state.data?.orchestration?.attempt)
-      return shouldSyncDetailRef.current && (!finished || waiting) ? 4000 : false
+      const streamStatus = streamStatusRef.current
+      if (streamStatus === 'idle') return false
+      if (streamStatus === 'streaming') return waiting ? 4000 : false
+      return !finished || waiting ? 4000 : false
     },
   })
 
@@ -209,7 +212,7 @@ function RunWorkspace({ id }: { id?: string }) {
   // disable the live stream that was just restarted.
   const dbFinished = persistedTerminal && !resuming
   const stream = useResearchStream(id ?? null, streamRestartToken, { skipReasoning: dbFinished })
-  shouldSyncDetailRef.current = stream.status !== 'idle'
+  streamStatusRef.current = stream.status
   const refetchDetail = detail.refetch
   const persistedIntent = detail.data?.intent
   const executionPolicy = persistedIntent?.execution_policy
@@ -233,11 +236,16 @@ function RunWorkspace({ id }: { id?: string }) {
     includeHsiTables,
   })
   const deliverables = useDeliverables(id, dbFinished && Boolean(detail.data?.report))
+  // 结构化文档「读取失败」与「尚未就绪」分开处理：失败时说明原因并给重试，不让导出、
+  // 阅读导览和人工验收悄悄消失。
+  const documentFailed = dbFinished && !structuredDocument.data && Boolean(structuredDocument.isError)
+  const retryDocument = () => void structuredDocument.refetch()
   const narrative = useNarrative(id, !dbFinished)
   const workspace = useWorkspace(id, !dbFinished)
 
   useEffect(() => {
-    if (!isTerminalRunStatus(stream.status)) return
+    // 终态事件或断线时立刻拉一次详情，之后的兜底轮询由 refetchInterval 接管。
+    if (stream.status !== 'disconnected' && !isTerminalRunStatus(stream.status)) return
     void refetchDetail()
   }, [refetchDetail, stream.status])
 
@@ -666,14 +674,29 @@ function RunWorkspace({ id }: { id?: string }) {
       <div className={`run-columns run-workbench-grid${printPreview ? ' is-print-preview' : ''}`}>
         {/* 左栏：先读人话进展；逐步骤的耗时、重试与补救放在可展开的明细里 */}
         <aside className="run-left-pane" aria-label="运行步骤与进展">
-          <RunNarrative narrative={narrative.data} />
+          <RunNarrative
+            narrative={narrative.data}
+            error={narrative.isError ? narrative.error : undefined}
+            onRetry={() => void narrative.refetch()}
+            retrying={Boolean(narrative.isFetching)}
+          />
           {narrative.data ? (
             <details className="run-step-details">
               <summary>执行明细</summary>
-              <StepRail workspace={workspace.data} />
+              <StepRail
+                workspace={workspace.data}
+                error={workspace.isError ? workspace.error : undefined}
+                onRetry={() => void workspace.refetch()}
+                retrying={Boolean(workspace.isFetching)}
+              />
             </details>
           ) : (
-            <StepRail workspace={workspace.data} />
+            <StepRail
+              workspace={workspace.data}
+              error={workspace.isError ? workspace.error : undefined}
+              onRetry={() => void workspace.refetch()}
+              retrying={Boolean(workspace.isFetching)}
+            />
           )}
         </aside>
         <div
@@ -698,6 +721,9 @@ function RunWorkspace({ id }: { id?: string }) {
                   includeHsiTables={includeHsiTables}
                   tableOptions={tableOptions}
                   documentReady={Boolean(structuredDocument.data)}
+                  documentError={documentFailed ? structuredDocument.error : undefined}
+                  onRetryDocument={retryDocument}
+                  documentRetrying={Boolean(structuredDocument.isFetching)}
                   contentVersion={
                     preferPersistedReport && documentMarkdown
                       ? structuredDocument.data?.content_version
@@ -792,6 +818,42 @@ function RunWorkspace({ id }: { id?: string }) {
           </section>
           {!printPreview && (
             <>
+              {id && documentFailed && (
+                <section
+                  className="panel run-document-error"
+                  role="alert"
+                  aria-label="结构化报告读取失败"
+                >
+                  <AppIcon name="circle-x" size={16} aria-hidden="true" />
+                  <div>
+                    <p>
+                      结构化报告读取失败：
+                      {structuredDocument.error instanceof Error
+                        ? structuredDocument.error.message
+                        : '请求未完成'}
+                      。
+                    </p>
+                    <p className="hint">
+                      阅读导览与人工验收需要它，读取成功后会出现；上方正文已按保存的版本显示。
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    disabled={Boolean(structuredDocument.isFetching)}
+                    aria-busy={Boolean(structuredDocument.isFetching)}
+                    onClick={retryDocument}
+                  >
+                    <AppIcon
+                      name={structuredDocument.isFetching ? 'loader' : 'refresh'}
+                      size={14}
+                      className={structuredDocument.isFetching ? 'spin' : ''}
+                      aria-hidden="true"
+                    />
+                    重试
+                  </button>
+                </section>
+              )}
               {id && dbFinished && structuredDocument.data?.content_version && (
                 <Suspense fallback={<FinishedPanelFallback label="阅读导览" />}>
                   <ReadingMapPanel
@@ -884,7 +946,15 @@ function RunWorkspace({ id }: { id?: string }) {
         {/* 右栏：产物文件树 + 机器事件时间线（排查细节用） */}
         {!printPreview && (
           <aside className="run-right-pane" aria-label="产物与活动">
-            {id && <FileTree runId={id} workspace={workspace.data} />}
+            {id && (
+              <FileTree
+                runId={id}
+                workspace={workspace.data}
+                error={workspace.isError ? workspace.error : undefined}
+                onRetry={() => void workspace.refetch()}
+                retrying={Boolean(workspace.isFetching)}
+              />
+            )}
             <details className="panel run-timeline-panel" open={liveActive}>
               <summary className="run-collapsible-head">
                 <span className="panel-title">

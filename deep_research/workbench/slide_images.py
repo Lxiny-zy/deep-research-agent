@@ -14,7 +14,8 @@ from .attachments import (
     ImageRegion,
     attachments_from_scratch,
     figure_label_key,
-    load_original,
+    original_registered,
+    read_task_original,
 )
 from .support import evidence_id
 
@@ -25,8 +26,11 @@ _FIGURE = re.compile(r"(?:\bFig(?:ure)?\.?\s*\d+[a-z]?\b|图\s*\d+[a-z]?)", re.I
 
 
 def source_image_catalog(results: list[Any], scratch: dict[str, Any]) -> list[dict[str, Any]]:
+    # Only originals the server bound to an upload registration at run creation.
     attachments = {
-        a.id: a for a in attachments_from_scratch(scratch) if a.kind == "pdf" and a.stored
+        a.id: a
+        for a in attachments_from_scratch(scratch)
+        if a.kind == "pdf" and a.stored and original_registered(scratch, a.id)
     }
     catalog = []
     for result in results:
@@ -86,7 +90,7 @@ def freeze_selected_images(
             raise ValueError("原文图片必须从当前任务已登记的图号和发现中选择")
         document_id = source["attachment_id"]
         if document_id not in documents:
-            raw = load_original(settings, document_id)
+            raw = read_task_original(settings, scratch, document_id, None)
             if raw is None:
                 raise ValueError("所选图示的PDF原件不可用，请重新上传")
             total += len(raw)

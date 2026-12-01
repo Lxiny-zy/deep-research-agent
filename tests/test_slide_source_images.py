@@ -11,7 +11,13 @@ from PIL import Image
 from pptx import Presentation
 
 from deep_research.models import ResearchResult
-from deep_research.workbench.attachments import attachment_url, parse_attachment, save_original
+from deep_research.workbench.attachments import (
+    ORIGINALS_SCRATCH_KEY,
+    attachment_url,
+    parse_attachment,
+    register_reader_upload,
+    save_original,
+)
 from deep_research.workbench.delivery_render import render_bundle
 from deep_research.workbench.publish import DeliveryFile
 from deep_research.workbench.slide_content import SlideDeck, compile_deck
@@ -34,6 +40,7 @@ async def source_fixture(tmp_path, settings):
     settings = replace(settings, artifact_root=str(tmp_path))
     attachment = await parse_attachment(raw, "experiment.pdf")
     save_original(settings, attachment.id, raw)
+    register_reader_upload(settings, "alice", attachment.id, raw)
     attachment.stored = True
     source_url = attachment_url(attachment.id, attachment.chunks[0].ordinal)
     finding = verified_finding(
@@ -42,7 +49,14 @@ async def source_fixture(tmp_path, settings):
         "Figure 1. Experimental apparatus.",
     )
     results = [ResearchResult(sub_question="Apparatus", findings=[finding])]
-    scratch = {"attachments": [attachment.model_dump(mode="json")]}
+    scratch = {
+        "attachments": [attachment.model_dump(mode="json")],
+        ORIGINALS_SCRATCH_KEY: {
+            attachment.id: {
+                "owner": "alice", "sha256": hashlib.sha256(raw).hexdigest(), "size": len(raw),
+            }
+        },
+    }
     deck = SlideDeck.model_validate(
         {
             "title": "Experiment",

@@ -95,4 +95,44 @@ describe('HistoryPage result rows', () => {
     fireEvent.click(container.querySelector('.history-run-row .history-col-time') as Element)
     expect(screen.getByTestId('run-page')).toBeInTheDocument()
   })
+
+  it('clears the selection on page change so bulk delete never removes rows from another page', async () => {
+    const pageOne = Array.from({ length: 21 }, (_, index) => ({
+      ...RUN,
+      id: `p1-${index}`,
+      query: `第一页任务 ${index}`,
+    }))
+    const pageTwo = [{ ...RUN, id: 'p2-0', query: '第二页任务 0' }]
+    mocks.useRunsList.mockImplementation((params: { offset?: number }) => ({
+      data: params.offset ? pageTwo : pageOne,
+      isLoading: false,
+      isError: false,
+      error: null,
+    }))
+    const batch = vi.fn().mockResolvedValue({ deleted: 1, skipped: 0, deleted_ids: ['p2-0'] })
+    mocks.useBatchDeleteRuns.mockReturnValue({ mutateAsync: batch, isPending: false })
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    try {
+      render(
+        <MemoryRouter>
+          <HistoryPage />
+        </MemoryRouter>,
+      )
+      fireEvent.click(screen.getByRole('checkbox', { name: '选择研究：第一页任务 0' }))
+      fireEvent.click(screen.getByRole('checkbox', { name: '选择研究：第一页任务 1' }))
+      expect(screen.getByText('已选 2 条')).toBeInTheDocument()
+
+      fireEvent.click(screen.getByRole('button', { name: /下一页/ }))
+      expect(screen.queryByText(/已选 \d+ 条/)).not.toBeInTheDocument()
+
+      fireEvent.click(screen.getByRole('checkbox', { name: '选择研究：第二页任务 0' }))
+      expect(screen.getByText('已选 1 条')).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: /删除所选/ }))
+
+      expect(confirm).toHaveBeenCalledWith(expect.stringContaining('1 条'))
+      await vi.waitFor(() => expect(batch).toHaveBeenCalledWith(['p2-0']))
+    } finally {
+      confirm.mockRestore()
+    }
+  })
 })

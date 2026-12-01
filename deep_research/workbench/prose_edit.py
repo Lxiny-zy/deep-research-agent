@@ -22,7 +22,7 @@ from ..prompting import (
 from .delivery.markdown import _parser, parse_blocks
 from .delivery.math_markdown import citation_text
 from .prose_review import ProseReviewer, pointed_reason
-from .support import SupportUnit
+from .support import ABSENCE_WORDING_ONLY, SupportUnit
 
 
 class ProseEdit(BaseModel):
@@ -149,6 +149,25 @@ def _pointer_only(record: dict[str, Any]) -> set[str]:
         and isinstance(decision.get("alignment_review"), dict)
         and decision["alignment_review"].get("status") == "fail"
     }
+
+
+def _wording_only(record: dict[str, Any]) -> set[str]:
+    """全文回查已确认缺失、只是句子没有限定为「本次取得的全文文本中未见」的单元。
+
+    这是措辞要求，不是事实问题：改法唯一且照做即可通过，不是撤回的理由。
+    全文找到反例（原文其实有该内容）的单元不在此列，仍按不支持处理。
+    """
+    return {
+        decision["unit_id"]
+        for decision in record.get("decisions", [])
+        if isinstance(decision, dict)
+        and str(decision.get("reason", "")).startswith(ABSENCE_WORDING_ONLY)
+    }
+
+
+def revision_key(text: str) -> str:
+    """认出「同一段修订稿」的键：忽略空白与程序补上的公式标记。"""
+    return re.sub(r"[\s$]", "", text)
 
 
 def _withdrawable(
@@ -320,7 +339,7 @@ def withdraw_units(
     if not bound:
         return None
     units, locations = reviewer.units(markdown)
-    kept = _pointer_only(record)
+    kept = _pointer_only(record) | _wording_only(record)
     reasons: dict[str, list[str]] = {}
     for finding in findings:
         uid = finding.get("unit")
@@ -513,14 +532,19 @@ async def repair_paragraphs(
     only_units: set[str] | None = None,
     allow_withdrawal: bool = False,
     withdrawn: list[dict[str, str]] | None = None,
+    withdrawable: set[str] | None = None,
+    revised: list[str] | None = None,
 ) -> str | None:
     """只改写未通过核验的段落。
 
     ``allow_withdrawal``：模型可以用空替换撤回一个整段都没有依据的段落（仅单个段落或
     单行列表项，且不清空所在章节）；撤回的段落追加到 ``withdrawn``。
+    ``withdrawable``：给定时只向其中的段落开放撤回（键见 ``revision_key``）——上一轮已经
+    修订过、仍判不支持的段落；第一次修订只能改写。``revised``：采用的替换文字的键追加于此。
     """
     bound, _ = reviewer.check(markdown, record)
-    if not bound or not record.get("can_revise", True):
+    # 唯一的逐段问题是核验没跑完（``incomplete_only``）时，其余已定位的问题照常局部修订
+    if not bound or not (record.get("can_revise", True) or record.get("incomplete_only")):
         return None
     from .prose_review import verification_incomplete
 
@@ -537,13 +561,17 @@ async def repair_paragraphs(
     }
     # 只有核验者判为不支持的段落才向模型开放撤回；只有文体、排版或数值问题的段落必须改好，
     # 核验判支持、只是摘录对不上的段落也必须改好（改引或改写专名），不能一删了之。
-    pointer_only = _pointer_only(record)
+    # 全文回查已确认缺失、只差限定写法的句子同样必须改写（``_wording_only``）。
+    pointer_only = _pointer_only(record) | _wording_only(record)
     removable = (
         {uid: span for uid, span in _withdrawable(markdown, units, locations).items()
          if uid in decisions and uid not in pointer_only}
         if allow_withdrawal
         else {}
     )
+    if withdrawable is not None:
+        texts = {unit.id: revision_key(unit.text) for unit in units}
+        removable = {uid: span for uid, span in removable.items() if texts[uid] in withdrawable}
     prose_issues = record.get("prose_issues", record.get("issues", []))
     if len(prose_issues) != len(failing):
         return None
@@ -726,6 +754,7 @@ async def repair_paragraphs(
         return start, end, indent + replacement + trailing
 
     dropped: list[str] = []
+    accepted: list[str] = []
     for edit in proposals:
         try:
             start, end, replacement = checked(edit)
@@ -734,6 +763,7 @@ async def repair_paragraphs(
             continue
         if replacement:
             edits.append((start, end, replacement))
+            accepted.append(edit.replacement.strip())
         else:
             dropped.append(edit.unit_id)
     # 模型提出的撤回同样不能清空章节；超出的那一段保留原文，留给下一轮核验。
@@ -756,4 +786,6 @@ async def repair_paragraphs(
             for uid in dropped
             if uid in kept
         )
+    if revised is not None:
+        revised.extend(revision_key(text) for text in accepted)
     return _apply(lines, edits)

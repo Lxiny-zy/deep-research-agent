@@ -51,6 +51,10 @@ INTENT_CLARIFY_KEY = "intent_clarification"
 # intentionally independent from the classifier implementation so old
 # checkpoints can omit it without changing behavior.
 INTENT_POLICY_KEY = "intent_execution_policy"
+# 异步段已补跑过的付费判定（L3 复判、实体补抽）。进 checkpoint：结果为空或
+# 调用失败也算「已尝试」，续跑只读不重算——否则每次让出/恢复都会重新付费一次。
+# 旧 checkpoint 没有这个键，按「未尝试」处理，至多补跑一次。
+INTENT_COMPLETED_KEY = "intent_llm_completed"
 
 _BLOCK_MESSAGES = {
     "prompt_injection": "该请求试图覆盖系统指令或绕过安全设定",
@@ -145,6 +149,7 @@ class IntentRouter:
         # 已有判定则复用，不重判。两种来源：API 层的预路由（创建 run 前就判过
         # 一次以决定工作流），以及崩溃恢复的 checkpoint。重判既浪费成本，又可能
         # 因模型/阈值变化得到不同结论，让恢复后的运行与原运行不一致。
+        completed = self._completed(bb)
         cached = bb.scratch.get(INTENT_SCRATCH_KEY)
         if cached is not None:
             try:
@@ -158,15 +163,17 @@ class IntentRouter:
                 # 风险门禁不受影响：重判照常可以拒识。
                 self.tracer.emit("INTENT", "info", "已有判定无法解析，重新识别")
                 decision = await self._classify(bb.query)
+                self._mark_classified(completed)
                 decision.clarification = None
             else:
-                if self._should_complete(decision):
+                if self._should_complete(decision) and not completed.get("classify"):
                     # 预路由跑在 HTTP 同步段上，刻意用 enable_llm=False 换响应时间，
                     # 因此它的弃权只代表「便宜的两级没定夺」，不代表 L3 也定不了。
                     # 这里是异步执行段，补跑 L3 既不影响创建研究的延迟，也让
                     # INTENT_LLM_FALLBACK 这个开关在 HTTP 路径上真正有意义。
                     self.tracer.emit("INTENT", "start", "前序判定弃权，升级到 LLM 复判…")
                     fresh = await self._classify(bb.query)
+                    self._mark_classified(completed)
                     # 复判只该刷新分类结论，不该把已受理的 run 中途改判成
                     # 「请补充信息」（理由同上面的损坏重判分支）。
                     fresh.clarification = None
@@ -178,17 +185,21 @@ class IntentRouter:
                     fresh.context_resolved = decision.context_resolved
                     fresh.context_resolution = decision.context_resolution
                     decision = fresh
-                elif self._needs_entities(decision):
+                elif self._needs_entities(decision) and not completed.get("entities"):
                     # 预路由同样跳过了实体抽取（延迟敏感）。这里补上——Planner
                     # 马上就要用它拆子问题，而这一段不在用户的等待路径上。
                     self.tracer.emit("INTENT", "start", "补充抽取对比实体…")
                     decision = await self._complete_entities(decision, bb.query)
+                    completed["entities"] = True
                 else:
                     self.tracer.emit("INTENT", "info", "复用已有的意图判定")
         else:
             self.tracer.emit("INTENT", "start", "识别请求意图…")
             decision = await self._classify(bb.query)
+            self._mark_classified(completed)
         bb.scratch[INTENT_SCRATCH_KEY] = decision.model_dump(mode="json")
+        if completed:
+            bb.scratch[INTENT_COMPLETED_KEY] = completed
 
         if decision.blocked:
             bb.scratch[INTENT_BLOCKED_KEY] = True
@@ -285,6 +296,19 @@ class IntentRouter:
             },
         )
         return bb
+
+    def _completed(self, bb: Blackboard) -> dict[str, bool]:
+        raw = bb.scratch.get(INTENT_COMPLETED_KEY)
+        if not isinstance(raw, dict):
+            return {}
+        return {key: True for key in ("classify", "entities") if raw.get(key) is True}
+
+    def _mark_classified(self, completed: dict[str, bool]) -> None:
+        """完整级联判定已跑：L3 与（适用时的）实体抽取都已尝试过，结果为空也不再补跑。"""
+        if self.settings.intent_llm_fallback:
+            completed["classify"] = True
+            if self._extract_entities:
+                completed["entities"] = True
 
     def _should_complete(self, decision: IntentDecision) -> bool:
         """既有判定是否值得补跑 L3？

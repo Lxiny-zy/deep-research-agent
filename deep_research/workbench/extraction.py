@@ -369,9 +369,12 @@ async def extract_with_context_budget(
     except (LeaseLostError, ResearchProgressError):
         raise
     except Exception as exc:
-        from ..execution_policy import automatic_retry_blocked, resource_busy
+        from ..execution_policy import resource_busy
 
-        if automatic_retry_blocked(exc) or resource_busy(exc) is not None:
+        # 名额繁忙时请求从未发出：上抛让出，前面已保存的批次续跑时复用。
+        # 输出中途断开（计费状态未知）不重放，也不连累其他子问题：只记到本子问题，
+        # 已完成批次照常合并。
+        if resource_busy(exc) is not None:
             raise
         researcher.tracer.emit(
             "RESEARCHER",

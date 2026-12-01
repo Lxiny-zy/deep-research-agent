@@ -73,7 +73,8 @@ async def test_disconnect_finishes_sql_read_and_returns_connection(
                 released.set()
         assert scopes[0].cancelled_caught
         assert read_finished, "Disconnect interrupted the SQL query or session cleanup"
-        assert not chunks, "A disconnected stream emitted another frame"
+        # Only the immediate connection frame precedes the interrupted read.
+        assert chunks == [": connected\n\n"], "A disconnected stream emitted another frame"
         assert engine.pool.checkedout() == 0
         assert not any("connection" in record.message.lower() for record in caplog.records)
         async with sessions() as session:

@@ -118,8 +118,8 @@ async def test_workflow_never_retries_or_falls_back_after_visible_output(setting
     assert calls == ["writer"]
 
 
-async def test_interrupted_subquestion_does_not_admit_successors_or_leave_peers_running():
-    started, cancelled = asyncio.Event(), asyncio.Event()
+async def test_interrupted_subquestion_is_recorded_without_cancelling_peers():
+    started, peer_done = asyncio.Event(), asyncio.Event()
     calls = []
 
     async def work(question, context):
@@ -128,25 +128,28 @@ async def test_interrupted_subquestion_does_not_admit_successors_or_leave_peers_
             await started.wait()
             raise interrupted()
         started.set()
-        try:
-            await asyncio.Event().wait()
-        finally:
-            cancelled.set()
+        await asyncio.sleep(0.01)  # the peer's paid generation is still running
+        peer_done.set()
+        return None
 
-    with pytest.raises(ModelStreamInterrupted):
-        await asyncio.wait_for(
-            research_dag(
-                [
-                    SubQuestion(question="interrupted"),
-                    SubQuestion(question="peer"),
-                    SubQuestion(question="successor", depends_on=[0]),
-                ],
-                work,
-                Tracer(),
-            ),
-            2,
-        )
-    assert cancelled.is_set() and "successor" not in calls
+    results = await asyncio.wait_for(
+        research_dag(
+            [
+                SubQuestion(question="interrupted"),
+                SubQuestion(question="peer"),
+                SubQuestion(question="successor", depends_on=[0]),
+            ],
+            work,
+            Tracer(),
+        ),
+        2,
+    )
+    # Unknown billing state is never replayed, but only this sub-question is
+    # affected: the peer finishes and the failure enters the F32 grading.
+    assert peer_done.is_set() and calls.count("interrupted") == 1
+    failed = next(result for result in results if result.sub_question == "interrupted")
+    assert failed.extraction_audit is not None
+    assert failed.extraction_audit.issues == ["extraction_call_failed:ModelStreamInterrupted"]
 
 
 async def test_prefetch_does_not_swallow_interrupted_checks_and_repeat_them():

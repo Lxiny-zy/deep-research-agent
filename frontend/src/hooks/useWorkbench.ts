@@ -93,7 +93,8 @@ export function useNarrative(runId: string | undefined, live: boolean) {
     queryFn: ({ signal }) => getNarrative(runId as string, signal),
     enabled: Boolean(runId),
     refetchInterval: live ? 5000 : false,
-    retry: false,
+    // 运行中靠轮询自然恢复；终态不再轮询，偶发失败自动再试一次，其余交给界面上的「重试」。
+    retry: live ? false : 1,
   })
   const refetch = query.refetch
   useEffect(() => {
@@ -111,7 +112,8 @@ export function useWorkspace(runId: string | undefined, live: boolean) {
     queryFn: ({ signal }) => getWorkspace(runId as string, signal),
     enabled: Boolean(runId),
     refetchInterval: live ? 6000 : false,
-    retry: false,
+    // 同上：终态失败自动再试一次，界面另给「重试」。
+    retry: live ? false : 1,
   })
 }
 

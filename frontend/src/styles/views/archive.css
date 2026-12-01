@@ -1362,6 +1362,28 @@
   gap: 4px;
 }
 
+/* 解析说明（如超长 PDF 只解析了前若干页）：标题下单独一行，完整显示不截断 */
+.library-source-notice {
+  align-items: flex-start;
+  color: var(--warning-text);
+  display: flex;
+  font-family: var(--font-sans);
+  font-size: var(--text-xs);
+  gap: 5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.library-source-notice .app-icon {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+/* 单条来源的纳入 / 排除、删除失败提示，贴在出错的那一行下方 */
+.library-source-error {
+  margin: 0 18px 14px;
+}
+
 /* 原文分块检视内凹槽 */
 .library-chunks {
   background: var(--z1-well);

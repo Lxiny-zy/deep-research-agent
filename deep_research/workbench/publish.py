@@ -256,7 +256,8 @@ def delivery_fingerprint(detail: RunDetail) -> str:
     from .support import SUPPORT_POLICY_VERSION
 
     payload = {
-        "format_version": 74,
+        # 75：F32 交付门只把可入报告的发现算作「其余子问题有素材」
+        "format_version": 75,
         "support_policy": SUPPORT_POLICY_VERSION,
         "mindmap_policy": MINDMAP_POLICY_VERSION,
         "query": detail.query,

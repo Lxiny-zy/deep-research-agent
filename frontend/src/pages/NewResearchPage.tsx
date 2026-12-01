@@ -16,7 +16,7 @@ import TierSelector from '../components/TierSelector'
 import { useContractPreview, useTemplates, useTiers, useUsage } from '../hooks/useWorkbench'
 import type { StrategyKey, TierKey } from '../types'
 import { useConfig } from '../hooks/useConfig'
-import { useResearchDraft } from '../hooks/useResearchDraft'
+import { PAPER_DRAFT_MAX_CHARS, useResearchDraft } from '../hooks/useResearchDraft'
 import { useProjects } from '../hooks/useLibrary'
 import { assessIntent, createRun } from '../api/client'
 import { advance, emptySlots, isSkip, type ClarifyState } from '../lib/clarification'
@@ -28,6 +28,12 @@ import { useRunningHead } from '../lib/runningHead'
 import { prefetchPage } from '../lib/routeModules'
 
 const DEFAULT_TEMPLATE = 'autoResearch'
+/** 与后端 CreateRunRequest.query 的 QUESTION_LIMIT 一致 */
+const QUERY_LIMIT = 2000
+/** 剩余不足这么多字时显示字数 */
+const QUERY_COUNT_FROM = QUERY_LIMIT - 200
+/** 仅指定材料的模板：与后端 provided_material() 的判定一致 */
+const PROVIDED_MATERIAL_TEMPLATES = ['litReview', 'slides', 'mindmap']
 const UploadedPaperReader = lazy(() => import('../components/UploadedPaperReader'))
 const DEFAULT_QUERY = '快照式高光谱成像中，深度展开网络相比端到端网络的优势与局限是什么？'
 const SAMPLES = [
@@ -110,7 +116,9 @@ function ResearchComposer() {
   const effectiveProjectId = supportsLibrary ? projectId : ''
   const attachments = useAttachments()
   const isPaperRead = templateKey === 'paperRead'
-  const [pastedText, setPastedText] = useState('')
+  const pastedText = draft.paper_text
+  // 恢复出草稿正文时默认展开正文栏；之后的展开 / 收起交给用户。
+  const [paperTrayOpen] = useState(() => Boolean(draft.paper_text))
   const paperText = isPaperTask ? pastedText.trim() : ''
   const hasPaperUpload = isPaperTask && attachments.payloads.length > 0
   const uploadedPdfs = attachments.items.flatMap(({ status, summary }) =>
@@ -118,6 +126,13 @@ function ResearchComposer() {
   const readId = searchParams.get('template') === 'paperRead' ? searchParams.get('read') : null
   const contract = useContractPreview(templateKey, query, templateOwnsWorkflow && !readId, strategy, paperText)
   const missingPaper = isPaperTask && !hasPaperUpload && !paperText && contract.data?.papers?.length === 0
+  // 「仅指定材料」与后端 paper_required 同一规则：没有已解析的附件、输入里也识别不出论文链接时不能开始。
+  const providedMaterialTask =
+    PROVIDED_MATERIAL_TEMPLATES.includes(templateKey) && strategy === 'none'
+  const missingMaterial =
+    providedMaterialTask &&
+    attachments.payloads.length === 0 &&
+    contract.data?.papers?.length === 0
   // 工作流完全由「模板 × 取证策略」决定；这里只把它交给运行前的配置检查。
   const plannedWorkflow =
     strategies.find((item) => item.key === strategy)?.workflow ?? activeTemplate?.workflow ?? ''
@@ -181,7 +196,55 @@ function ResearchComposer() {
   }, [contract.data])
 
   const [clarify, setClarify] = useState<ClarifyState | null>(null)
+  // 追问期间只锁主输入、任务设置与提交；追问区本身必须保持可操作。
   const busy = submitting || clarify !== null
+
+  // 任务类型列表没到（加载中或失败）时不能提交：否则会以 template: null 建任务。
+  const templatesUnavailable = !templates.data && Boolean(templates.isError)
+  const templatesLoading = !templates.data && !templates.isError && Boolean(templates.isPending)
+  const projectsUnavailable = !projects.data && Boolean(projects.isError)
+  const [projectNotice, setProjectNotice] = useState('')
+  // 草稿里存过、但已被删除的项目：自动改为不使用项目资料库，并说明原因。
+  // 从运行页带来的项目（initialProjectId）保留给用户确认，提交时再提示。
+  useEffect(() => {
+    if (!projects.data || !projectId || projectId === initialProjectId) return
+    if (projects.data.some((project) => project.id === projectId)) return
+    draft.update({ project_id: '' })
+    setProjectNotice('上次草稿里的资料库项目已不存在，已改为不使用项目资料库。')
+  }, [draft, initialProjectId, projectId, projects.data])
+
+  const queryTooLong = query.length > QUERY_LIMIT
+  const resetsAt = usage.data?.resets_at ? new Date(usage.data.resets_at) : null
+  const resetsLabel =
+    resetsAt && !Number.isNaN(resetsAt.getTime())
+      ? resetsAt.toLocaleString('zh-CN', {
+          month: '2-digit',
+          day: '2-digit',
+          hour: '2-digit',
+          minute: '2-digit',
+          hour12: false,
+        })
+      : ''
+  // 按钮为什么不能点要说出来；附件解析中由操作栏的进度提示说明。
+  const submitBlock = templatesUnavailable
+    ? '任务类型未能加载，请先点上方「重试」。'
+    : templatesLoading
+      ? '正在加载任务类型…'
+      : usage.data?.exhausted
+        ? `今日额度已用完，额度重置后可再开始${resetsLabel ? `（${resetsLabel} 重置）` : ''}。`
+        : attachments.uploading
+          ? '正在解析附件…'
+          : queryTooLong
+            ? `${isPaperTask ? '关注点' : '研究问题'}超过 ${QUERY_LIMIT} 字（当前 ${query.length} 字），请精简后再开始。`
+            : missingMaterial
+              ? `${strategies.find((item) => item.key === 'none')?.label ?? '仅指定材料'}需要至少一份上传文件，或在输入框里贴上论文链接（arXiv / DOI / 网址）。`
+              : missingPaper
+                ? '还没有论文：请上传论文文件、贴论文链接，或粘贴论文正文。'
+                : effectiveProjectId && !projects.data
+                  ? projectsUnavailable
+                    ? '资料库项目列表未能加载，无法确认所选资料库项目。请重试，或改为不使用项目资料库。'
+                    : '正在加载资料库项目…'
+                  : null
   const requestRef = useRef<AbortController | null>(null)
   useEffect(() => () => requestRef.current?.abort(), [])
   function beginRequest() {
@@ -291,13 +354,23 @@ function ResearchComposer() {
 
   function failed(cause: unknown) {
     if (requestRef.current?.signal.aborted) return
-    setError(cause instanceof Error ? cause.message : '提交失败，请重试')
+    const message = cause instanceof Error ? cause.message : ''
+    if (
+      (cause as { code?: unknown } | null)?.code === 'project_not_found' ||
+      /project not found/i.test(message)
+    ) {
+      // 项目在提交前一刻被删除：清掉无效选择，避免用户对着英文报错原样重试。
+      draft.update({ project_id: '' })
+      setError('所选资料库项目已不存在，已改为不使用项目资料库，请确认后重新提交')
+    } else {
+      setError(message || '提交失败，请重试')
+    }
     setSubmitting(false)
   }
 
   async function start() {
     const value = query.trim()
-    if ((!value && !hasPaperUpload && !paperText) || missingPaper || busy || attachments.uploading) return
+    if ((!value && !hasPaperUpload && !paperText) || submitBlock || busy) return
     if (
       effectiveProjectId &&
       projects.data &&
@@ -445,8 +518,35 @@ function ResearchComposer() {
         </p>
       </header>
 
-      <fieldset className="composer-stage" disabled={busy}>
+      <fieldset className="composer-stage" disabled={submitting}>
         <div className="research-composer-body">
+          {templatesUnavailable && (
+            <div className="alert error home-load-error" role="alert">
+              <AppIcon name="circle-x" size={15} aria-hidden="true" />
+              <span>
+                任务类型加载失败
+                {templates.error instanceof Error ? `：${templates.error.message}` : ''}
+                。重新加载成功前暂不能开始任务，已填写的内容会保留。
+              </span>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                aria-label="重试加载任务类型"
+                disabled={templates.isFetching}
+                aria-busy={templates.isFetching}
+                onClick={() => void templates.refetch()}
+              >
+                <AppIcon
+                  name={templates.isFetching ? 'loader' : 'refresh'}
+                  size={14}
+                  className={templates.isFetching ? 'spin' : ''}
+                  aria-hidden="true"
+                />
+                重试
+              </button>
+            </div>
+          )}
+
           {primaryTemplates.length > 1 && thread.length === 0 && (
             <TaskTemplatePicker
               templates={primaryTemplates}
@@ -488,7 +588,12 @@ function ResearchComposer() {
                     <AppIcon name="history" size={14} aria-hidden="true" />
                     追问上下文（{thread.length} 轮）
                   </span>
-                  <button type="button" className="btn btn-ghost btn-sm" onClick={dropThread}>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    disabled={busy}
+                    onClick={dropThread}
+                  >
                     开始新话题
                   </button>
                 </div>
@@ -507,6 +612,15 @@ function ResearchComposer() {
               <label className="composer-query-label" htmlFor="query">
                 {isPaperRead ? '论文链接或关注点（上传后选填）' : activeTemplate?.input_label ?? '研究问题'}
               </label>
+
+              {query.length >= QUERY_COUNT_FROM && (
+                <span
+                  className={`composer-query-count${queryTooLong ? ' is-over' : ''}`}
+                  aria-live="polite"
+                >
+                  {query.length} / {QUERY_LIMIT} 字
+                </span>
+              )}
 
               {draft.status !== 'idle' && (
                 <div className={'home-draft is-' + draft.status}>
@@ -548,6 +662,8 @@ function ResearchComposer() {
               className={`composer-query${isDataTask ? ' is-dataset' : ''}`}
               rows={isDataTask ? 5 : 3}
               value={query}
+              maxLength={QUERY_LIMIT}
+              disabled={busy}
               onChange={(event) => draft.update({ query: event.target.value })}
               spellCheck={!isDataTask}
               placeholder={
@@ -559,12 +675,23 @@ function ResearchComposer() {
               }
             />
 
-            {isPaperTask && <details className="monolith-tray">
+            {isPaperTask && <details className="monolith-tray" open={paperTrayOpen}>
               <summary>粘贴论文正文（也可直接上传文件）</summary>
               <label htmlFor="paper-text" className="field-label">论文正文或摘要</label>
               <textarea id="paper-text" className="composer-query" rows={5} value={pastedText}
-                onChange={event => setPastedText(event.target.value)}
+                maxLength={PAPER_DRAFT_MAX_CHARS} disabled={busy}
+                onChange={event => draft.update({ paper_text: event.target.value })}
                 placeholder="仅粘贴原文，最多 20 万字；关注点和评审要求请填在上方。" />
+              {draft.paperStatus === 'too_large' && (
+                <p className="hint composer-paper-draft is-warning" role="status">
+                  正文过长，未存入草稿；提交前请不要关闭或刷新页面。
+                </p>
+              )}
+              {draft.paperStatus === 'unavailable' && (
+                <p className="hint composer-paper-draft is-warning" role="status">
+                  浏览器未允许保存草稿，正文只保留在当前页面；提交前请不要关闭或刷新。
+                </p>
+              )}
             </details>}
 
             <div className="monolith-tray">
@@ -650,7 +777,11 @@ function ResearchComposer() {
                     <select
                       id="research-project"
                       value={projectId}
-                      onChange={(event) => draft.update({ project_id: event.target.value })}
+                      disabled={busy}
+                      onChange={(event) => {
+                        setProjectNotice('')
+                        draft.update({ project_id: event.target.value })
+                      }}
                     >
                       <option value="">不使用项目资料库</option>
                       {projectId && !projects.data.some((project) => project.id === projectId) && (
@@ -676,17 +807,63 @@ function ResearchComposer() {
                     <span>高级调校</span>
                   </summary>
                   <div className="home-config" aria-label="研究配置">
-                    <SettingsPanel
-                      value={params}
-                      onChange={(next) => draft.update({ params: next })}
-                      globalRequireCorroboration={config?.require_corroboration ?? false}
-                      autoExpand={drawerOpen}
-                      singlePaperMode={isPaperTask}
-                    />
-                    <ResourcePreflightPanel key={plannedWorkflow} workflow={plannedWorkflow} />
+                    {/* 追问期间同样锁住设置；单独的 fieldset 不影响追问区 */}
+                    <fieldset className="home-config-lock" disabled={busy}>
+                      <SettingsPanel
+                        value={params}
+                        onChange={(next) => draft.update({ params: next })}
+                        globalRequireCorroboration={config?.require_corroboration ?? false}
+                        autoExpand={drawerOpen}
+                        singlePaperMode={isPaperTask}
+                      />
+                      <ResourcePreflightPanel key={plannedWorkflow} workflow={plannedWorkflow} />
+                    </fieldset>
                   </div>
                 </details>
               </div>
+
+              {supportsLibrary && projectsUnavailable && (
+                <div className="alert error home-load-error" role="alert">
+                  <AppIcon name="circle-x" size={15} aria-hidden="true" />
+                  <span>
+                    资料库项目列表加载失败
+                    {projects.error instanceof Error ? `：${projects.error.message}` : ''}
+                    。可重试，或本次不使用项目资料库。
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    aria-label="重试加载项目"
+                    disabled={projects.isFetching}
+                    aria-busy={projects.isFetching}
+                    onClick={() => void projects.refetch()}
+                  >
+                    <AppIcon
+                      name={projects.isFetching ? 'loader' : 'refresh'}
+                      size={14}
+                      className={projects.isFetching ? 'spin' : ''}
+                      aria-hidden="true"
+                    />
+                    重试
+                  </button>
+                  {projectId && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      disabled={busy}
+                      onClick={() => draft.update({ project_id: '' })}
+                    >
+                      不使用项目资料库
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {projectNotice && supportsLibrary && (
+                <p className="hint home-project-notice" role="status">
+                  {projectNotice}
+                </p>
+              )}
 
               <div className={`home-actionbar${isPaperRead ? ' paper-actions' : ''}`}>
                 {(submitting || attachments.uploading) && (
@@ -704,13 +881,21 @@ function ResearchComposer() {
                 <button
                   className="btn btn-primary btn-lg monolith-submit"
                   onClick={start}
-                  disabled={busy || missingPaper || (isPaperTask && attachments.uploading) || (!query.trim() && !hasPaperUpload && !paperText)}
+                  disabled={busy || Boolean(submitBlock) || (!query.trim() && !hasPaperUpload && !paperText)}
+                  aria-describedby={submitBlock && !attachments.uploading ? 'home-submit-reason' : undefined}
                   type="button"
                 >
                   {submitLabel}
                   {!submitting && <AppIcon name="arrow-right" size={16} aria-hidden="true" />}
                 </button>
               </div>
+
+              {submitBlock && !attachments.uploading && !submitting && (
+                <p className="hint home-submit-reason" id="home-submit-reason">
+                  <AppIcon name="alert" size={13} aria-hidden="true" />
+                  <span>{submitBlock}</span>
+                </p>
+              )}
 
               {isPaperRead && hasPaperUpload && !uploadedPdfs.length && !attachments.uploading && (
                 <p className="hint">{attachments.items.some(item => item.summary?.kind === 'pdf')
@@ -734,6 +919,7 @@ function ResearchComposer() {
                   type="button"
                   key={example}
                   className="home-example"
+                  disabled={busy}
                   onClick={() => {
                     draft.update({ query: example })
                     if (isDataTask && !dataset) setDemoData(true)

@@ -189,3 +189,27 @@ it('keeps a server failure terminal on refresh and starts a new operation only a
   expect(create).toHaveBeenCalledTimes(2)
   expect(create.mock.calls[1][1].request_id).not.toBe(failedId)
 })
+
+it('tells a failed structured document apart from one that is not ready yet and offers a retry', async () => {
+  const onRetryDocument = vi.fn()
+  renderActions({
+    documentReady: false,
+    contentVersion: undefined,
+    documentError: new Error('网关超时'),
+    onRetryDocument,
+  })
+  const alert = screen.getByRole('alert')
+  expect(alert).toHaveTextContent('结构化报告读取失败：网关超时')
+  const pdf = screen.getByRole('button', { name: '下载 PDF' })
+  expect(pdf).toBeDisabled()
+  expect(pdf.getAttribute('title')).toContain('读取失败')
+  expect(pdf.getAttribute('title')).not.toContain('尚未就绪')
+  await userEvent.click(screen.getByRole('button', { name: '重试读取结构化报告' }))
+  expect(onRetryDocument).toHaveBeenCalledTimes(1)
+})
+
+it('keeps the not-ready hint while the run is still producing its document', () => {
+  renderActions({ documentReady: false, contentVersion: undefined })
+  expect(screen.getByRole('button', { name: '下载 PDF' }).getAttribute('title')).toContain('尚未就绪')
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+})

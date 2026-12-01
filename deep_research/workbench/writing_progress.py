@@ -109,12 +109,15 @@ class WritingProgress:
         capture: Callable[[], dict[str, Any]] | None = None,
         restore: Callable[[dict[str, Any]], Any] | None = None,
         tracer: Tracer | None = None,
+        scratch: dict[str, Any] | None = None,
     ) -> None:
         self.store = store
         self.scope = digest({"version": 1, **scope})
         self.capture = capture
         self.restore = restore
         self.tracer = tracer
+        # 黑板 scratch（进 checkpoint）：保存成功后写入进度摘要，供无进展判定使用。
+        self.scratch = scratch
         # 按进展继续修订的保底轮数（``quality.revision_floor``）；None 为固定轮数。
         self.min_revisions: int | None = None
         self._state: WritingState | None = None
@@ -162,7 +165,18 @@ class WritingProgress:
                 data={"category": "writing_progress", "reused": True},
             )
         self._state = state
+        self._mark_committed(key, state)
         return state
+
+    def _mark_committed(self, key: str, state: WritingState) -> None:
+        if self.scratch is None:
+            return
+        from ..execution_policy import COMMITTED_WRITING_PROGRESS_KEY
+
+        committed = self.scratch.get(COMMITTED_WRITING_PROGRESS_KEY)
+        if not isinstance(committed, dict):
+            committed = self.scratch[COMMITTED_WRITING_PROGRESS_KEY] = {}
+        committed[key] = progress_summary_digest(state)
 
     def snapshot(self) -> dict[str, Any]:
         return deepcopy(self.capture()) if self.capture else {}
@@ -214,6 +228,37 @@ class WritingProgress:
         except Exception as exc:
             raise WritingProgressError("写作进度保存失败，已停止继续调用模型") from exc
         self._state = state
+        self._mark_committed(digest([self.scope, state.max_revisions]), state)
+
+
+# Cumulative metrics change on every save; they are accounting, not progress.
+_SUMMARY_EXCLUDE = frozenset({"total_tokens", "estimated_tokens", "elapsed"})
+
+
+def progress_summary(state: WritingState) -> dict[str, Any]:
+    """Readable writing progress (draft count, revisions used, completion)."""
+    return {
+        "drafts": len(state.drafts),
+        "assessed": sum(draft.assessment is not None for draft in state.drafts),
+        "revisions_used": state.revisions_used,
+        "complete": state.complete,
+        "final": state.final is not None,
+        "stop_reason": state.stop_reason,
+    }
+
+
+def progress_summary_digest(state: WritingState) -> str:
+    """Content digest of saved drafts, reviews and preparation, without metrics.
+
+    Review substeps saved for the current draft change its context, so they
+    count as progress too even before the draft count moves.
+    """
+    return digest(
+        {
+            "summary": progress_summary(state),
+            "state": state.model_dump(mode="json", exclude=set(_SUMMARY_EXCLUDE)),
+        }
+    )
 
 
 OUTPUT_KEYS = frozenset(
@@ -310,6 +355,7 @@ def for_writer(
             **({"slide_policy": SLIDE_POLICY_VERSION} if role == "slide_writer" else {}),
         },
         tracer=ctx.tracer,
+        scratch=bb.scratch,
     )
     # 保底轮数只决定何时停，不进入草稿身份：同一份进度在恢复时按同一口径继续。
     from .contract import contract_from_scratch

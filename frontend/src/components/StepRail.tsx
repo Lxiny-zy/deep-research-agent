@@ -23,7 +23,49 @@ function duration(seconds: number | null): string {
  * 左栏：运行步骤轨道。每步显示状态、耗时与重试；重规划插入的补救紧跟在
  * 被补救的步骤后面，用户能看到「部分完成 → 补救 → 结果」的完整链条。
  */
-export default function StepRail({ workspace }: { workspace: RunWorkspace | undefined }) {
+export default function StepRail({
+  workspace,
+  error,
+  onRetry,
+  retrying = false,
+}: {
+  workspace: RunWorkspace | undefined
+  /** 步骤读取失败；有旧数据时继续显示旧数据 */
+  error?: unknown
+  onRetry?: () => void
+  retrying?: boolean
+}) {
+  if (!workspace && error) {
+    return (
+      <section className="panel step-rail" aria-label="运行步骤">
+        <h2 className="panel-title">运行步骤</h2>
+        <div className="alert error run-panel-error" role="alert">
+          <AppIcon name="circle-x" size={15} aria-hidden="true" />
+          <span>
+            运行步骤读取失败：{error instanceof Error ? error.message : '请求未完成'}。步骤记录仍在服务端保存，可重试。
+          </span>
+          {onRetry && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              aria-label="重试读取运行步骤"
+              disabled={retrying}
+              aria-busy={retrying}
+              onClick={onRetry}
+            >
+              <AppIcon
+                name={retrying ? 'loader' : 'refresh'}
+                size={14}
+                className={retrying ? 'spin' : ''}
+                aria-hidden="true"
+              />
+              重试
+            </button>
+          )}
+        </div>
+      </section>
+    )
+  }
   if (!workspace || workspace.steps.length === 0) {
     return (
       <section className="panel step-rail" aria-label="运行步骤">

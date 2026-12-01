@@ -31,7 +31,23 @@ class TextBlock:
 
 
 _REF_HEADING = re.compile(r"(?:\d+\.?\s*)?(?:references|bibliography|参考文献)[:：]?", re.I)
-_REF_ENTRY = re.compile(r"^(?:\[\d+[a-z]?\]|\d+\.)\s+[A-Z][\w'.-]+[ ,]")
+# A bracketed number opening a line is a citation-list marker.
+_REF_BRACKET_ENTRY = re.compile(r"^\[\d+[a-z]?\]\s+[A-Z][\w'.-]+[ ,]")
+# "1." also opens numbered headings and contribution lists ("2. Related Work",
+# "1. We propose ..."): outside a references section it needs an author-list shape.
+_NUMBERED = re.compile(r"^(?:\[\d+[a-z]?\]|\d+\.)\s+")
+_NAME = r"[A-Z][\w'’-]+"
+_INITIALS = r"(?:[A-Z]\.[\s-]?){1,3}"
+_FULL_NAME = rf"{_NAME}\s+(?:[A-Z]\.\s+)*{_NAME}"
+_AUTHOR_START = re.compile(
+    rf"{_INITIALS}\s?{_NAME}"  # J. Smith, J.-H. Kim, A. B. Smith
+    rf"|{_NAME},\s+{_INITIALS}"  # Smith, J.
+    rf"|{_NAME}\s+[A-Z]{{1,2}}[,.]\s+{_NAME}\s+[A-Z]{{1,2}}\b"  # Wang X, Li Y
+    rf"|{_NAME}(?:\s+{_NAME})?\s+et\s+al\."  # Smith et al.
+)
+_NAME_LIST = re.compile(rf"{_FULL_NAME}(?:,|\s+and\s)")
+_NAME_SERIES = re.compile(rf"{_FULL_NAME}(?:,\s+(?:and\s+)?{_FULL_NAME})+(?:,|\.|\s+and\s)")
+_CITATION_CUE = re.compile(rf"\b(?:19|20)\d{{2}}[a-z]?\b|\bet\s+al\.|{_NAME}\s+[A-Z]\.\s+{_NAME}")
 _WORD = re.compile(r"[A-Za-z]{2,}|[\u3400-\u9fff]{2,}")
 _MATH = re.compile(r"[=≈≠≤≥∑∫∏√]|\\(?:frac|sqrt|sum)\b")
 
@@ -140,6 +156,20 @@ def _ordered(lines: list[PdfLine], width: float) -> list[PdfLine]:
     return ordered
 
 
+def _reference_entry(text: str) -> bool:
+    """A citation-list entry recognisable by itself, e.g. on a continued references page."""
+    if _REF_BRACKET_ENTRY.match(text):
+        return True
+    marker = _NUMBERED.match(text)
+    if marker is None or text.startswith("["):
+        return False
+    rest = text[marker.end() :]
+    return bool(
+        _AUTHOR_START.match(rest)
+        or (_NAME_LIST.match(rest) and (_CITATION_CUE.search(rest) or _NAME_SERIES.match(rest)))
+    )
+
+
 def _blocks(lines: list[PdfLine], width: float) -> list[TextBlock]:
     result: list[TextBlock] = []
     prior: PdfLine | None = None
@@ -154,7 +184,7 @@ def _blocks(lines: list[PdfLine], width: float) -> list[TextBlock]:
         # entries intact. Prose around inline expressions is handled separately.
         fixed = (
             references
-            or bool(_REF_ENTRY.match(text))
+            or _reference_entry(text)
             or not _WORD.search(text)
             or bool(_MATH.search(text) and len(re.findall(r"[A-Za-z]{3,}", text)) < 3)
         )
@@ -167,7 +197,8 @@ def _blocks(lines: list[PdfLine], width: float) -> list[TextBlock]:
             and abs(line.size - prior.size) <= 0.6
             and line.bold == prior.bold
             and abs(line.box[0] - prior.box[0]) <= max(18, line.size * 1.5)
-            and not _REF_ENTRY.match(text)
+            # A numbered marker opens a new item or heading, never a continuation.
+            and not _NUMBERED.match(text)
         )
         if adjacent:
             result[-1] = TextBlock(f"{result[-1].text}\n{text}", False)

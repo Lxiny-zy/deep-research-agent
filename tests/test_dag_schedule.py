@@ -8,7 +8,7 @@ import pytest
 
 from deep_research.models import Finding, ResearchResult, SubQuestion
 from deep_research.orchestrator import DeepResearchAgent
-from tests.fakes import FakeLLM, FakeSearch
+from tests.fakes import FakeLLM, FakeSearch, verified_finding
 
 
 class ProbeResearcher:
@@ -122,7 +122,8 @@ async def test_failed_dependency_settles_and_successor_receives_remaining_contex
         if question == "failed":
             raise ValueError("source unavailable")
         assert context is None
-        return ResearchResult(sub_question=question, findings=[Finding(
+        # 其余子问题要有可入报告的发现，F32 才按少数失败标注后交付（gates.processing_coverage）
+        return ResearchResult(sub_question=question, findings=[verified_finding(
             statement="available", source_url="https://example.org/available",
         )])
 

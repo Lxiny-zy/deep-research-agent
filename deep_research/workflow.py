@@ -26,7 +26,9 @@ from pydantic import BaseModel, Field, TypeAdapter
 
 from .execution_policy import (
     COMMITTED_EXTRACTION_PROGRESS_KEY,
+    COMMITTED_PROGRESS_KEYS,
     COMMITTED_RESEARCH_PROGRESS_KEY,
+    COMMITTED_WRITING_PROGRESS_KEY,
     TaskYield,
     automatic_retry_blocked,
     committed_research_progress,
@@ -57,7 +59,7 @@ if TYPE_CHECKING:
 
 def _carry_committed_research_progress(target: Blackboard, source: Blackboard) -> None:
     """Preserve durable progress without committing a failed candidate's content."""
-    for key in (COMMITTED_RESEARCH_PROGRESS_KEY, COMMITTED_EXTRACTION_PROGRESS_KEY):
+    for key in COMMITTED_PROGRESS_KEYS:
         if progress := committed_research_progress(source.scratch, key):
             existing = committed_research_progress(target.scratch, key)
             target.scratch[key] = {**existing, **progress}
@@ -136,6 +138,7 @@ _GRAPH_CONTROL_KEYS = frozenset(
         "_orchestration_run",
         COMMITTED_RESEARCH_PROGRESS_KEY,
         COMMITTED_EXTRACTION_PROGRESS_KEY,
+        COMMITTED_WRITING_PROGRESS_KEY,
     }
 )
 _DELTA_ADAPTER = TypeAdapter(dict[str, tuple[Any, Any]])
@@ -593,11 +596,17 @@ class WorkflowEngine:
         require_report: bool = False,
         terminal_roles: set[str] | None = None,
         recover_transient: bool = False,
+        yield_probe: Callable[[], Awaitable[bool]] | None = None,
     ) -> None:
         self.ctx = ctx
         self._recover_transient = recover_transient
         self._slice_started = time.monotonic()
         self._yielded = False
+        # 时间片到期后是否真的让出：None 保持旧语义（到期即让出）；托管执行注入
+        # 「是否有其他任务在等名额」的探针，无人等待时继续跑，省掉一次
+        # 重建 agent / 连接池 / 恢复 checkpoint 的完整续跑。
+        self._yield_probe = yield_probe
+        self._yield_wanted = False
         # 角色解析器：默认从代码注册表取；编排器可注入「先查 DB 角色卡片，再回退注册表」
         # 的解析器，实现数据驱动角色与内置角色统一调度。
         self._resolve = resolver or create
@@ -724,6 +733,32 @@ class WorkflowEngine:
             return await self._invoke_step(step, bb, agent_override=agent_override)
         async with asyncio.timeout(step.timeout_seconds):
             return await self._invoke_step(step, bb, agent_override=agent_override)
+
+    async def _slice_yield_due(self) -> bool:
+        """Yield at a durable boundary only when the slice expired and someone waits."""
+        quantum = self.ctx.settings.run_slice_seconds
+        if not self._recover_transient or quantum <= 0:
+            return False
+        if self._yield_wanted:
+            return True
+        if time.monotonic() - self._slice_started < quantum:
+            return False
+        if self._yield_probe is None:
+            self._yield_wanted = True
+            return True
+        try:
+            wanted = await self._yield_probe()
+        except (asyncio.CancelledError, LeaseLostError):
+            raise
+        except Exception:
+            # 读不到队列状态时保守让出：与改动前的行为一致。
+            wanted = True
+        if wanted:
+            self._yield_wanted = True
+            return True
+        # 无人等待：开启下一个时间片，到期再问一次，探针每片至多一次。
+        self._slice_started = time.monotonic()
+        return False
 
     async def _execute_with_policy(
         self, step: Step, bb: Blackboard, step_run: StepRun
@@ -1002,12 +1037,7 @@ class WorkflowEngine:
                         raise
                 if is_root:
                     await self._checkpoint(wf, bb)
-                    quantum = self.ctx.settings.run_slice_seconds
-                    if (
-                        self._recover_transient and quantum > 0
-                        and index + 1 < len(wf.steps)
-                        and time.monotonic() - self._slice_started >= quantum
-                    ):
+                    if index + 1 < len(wf.steps) and await self._slice_yield_due():
                         self._yielded = True
                         raise TaskYield("stage checkpoint saved")
             if is_root and self._require_report and bb.report is None:
@@ -1406,12 +1436,7 @@ class WorkflowEngine:
                 while ready or running:
                     snapshots: dict[frozenset[str], tuple[Blackboard, dict[str, list[str]]]] = {}
                     dispatched: dict[int, list[str]] = {}
-                    quantum = self.ctx.settings.run_slice_seconds
-                    slice_due = (
-                        self._recover_transient and quantum > 0
-                        and time.monotonic() - self._slice_started >= quantum
-                        and bool(completed)
-                    )
+                    slice_due = bool(completed) and await self._slice_yield_due()
                     while ready and len(running) < limit and not slice_due:
                         _, node_id = heapq.heappop(ready)
                         scope = ancestors[node_id]
@@ -1768,10 +1793,9 @@ class WorkflowEngine:
                     "ORCHESTRATOR", "info", "本轮未新增合格证据，保留缺口并停止补洞"
                 )
                 break
-            quantum = self.ctx.settings.run_slice_seconds
             if (
-                progress is not None and self._recover_transient and quantum > 0
+                progress is not None
                 and rnd + 1 < rounds
-                and time.monotonic() - self._slice_started >= quantum
+                and await self._slice_yield_due()
             ):
                 raise TaskYield("reflection round saved")

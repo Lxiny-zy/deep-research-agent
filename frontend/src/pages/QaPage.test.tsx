@@ -289,6 +289,29 @@ describe('QaPage', () => {
     expect(mocks.createConversation).not.toHaveBeenCalled()
   })
 
+  it('offers a retry when task material cannot be read and unlocks the input after it succeeds', async () => {
+    mocks.getReader.mockRejectedValueOnce(new Error('网关超时'))
+    renderAt('/qa?run=run-1')
+    const notice = await screen.findByText(/无法读取任务材料/)
+    expect(notice).toHaveTextContent('网关超时')
+    expect(screen.getByLabelText('输入问题')).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: '重试读取任务材料' }))
+    await waitFor(() => expect(screen.getByLabelText('输入问题')).toBeEnabled())
+    expect(mocks.getReader).toHaveBeenCalledTimes(2)
+  })
+
+  it('shows a project list failure with retry instead of claiming there are no projects', async () => {
+    mocks.listProjects
+      .mockRejectedValueOnce(new Error('服务暂不可用'))
+      .mockResolvedValue([{ id: 'p1', name: '光谱项目', source_count: 1, corpus_count: 1 }])
+    renderAt('/qa')
+    fireEvent.click(screen.getByRole('checkbox', { name: /私有知识库/ }))
+    expect(await screen.findByText(/知识库项目列表加载失败/)).toBeInTheDocument()
+    expect(screen.queryByText('还没有知识库项目')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '重试加载项目' }))
+    expect(await screen.findByRole('option', { name: '光谱项目' })).toBeInTheDocument()
+  })
+
   it('continues a failed answer with the original message id and no additional search', async () => {
     const parent = {
       ...conversation.messages[0],

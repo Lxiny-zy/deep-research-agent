@@ -140,7 +140,7 @@ function QaWorkspace({ id, requestedRunId, fresh }: { id?: string; requestedRunI
   const scopeNotice = !runId
     ? ''
     : taskScope.isError
-      ? '无法读取任务材料，请刷新后重试。'
+      ? `无法读取任务材料：${taskScope.error instanceof Error ? taskScope.error.message : '请求未完成'}。读取成功前暂不能提问，可点「重试」。`
       : !taskScope.data
         ? '正在读取任务材料…'
         : taskScope.data.can_ask
@@ -452,11 +452,32 @@ function QaWorkspace({ id, requestedRunId, fresh }: { id?: string; requestedRunI
                 </p>
               </div>
             )}
-            {scopeNotice && (
+            {scopeNotice && (runId && taskScope.isError ? (
+              <div className="alert error qa-scope-notice" role="alert">
+                <AppIcon name="circle-x" size={15} aria-hidden="true" />
+                <span>{scopeNotice}</span>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  aria-label="重试读取任务材料"
+                  disabled={taskScope.isFetching}
+                  aria-busy={taskScope.isFetching}
+                  onClick={() => void taskScope.refetch()}
+                >
+                  <AppIcon
+                    name={taskScope.isFetching ? 'loader' : 'refresh'}
+                    size={14}
+                    className={taskScope.isFetching ? 'spin' : ''}
+                    aria-hidden="true"
+                  />
+                  重试
+                </button>
+              </div>
+            ) : (
               <p className="hint qa-scope-notice" role="status">
                 {scopeNotice}
               </p>
-            )}
+            ))}
             {messages.map((message) => (
               <QaMessageView
                 key={message.id}
@@ -667,18 +688,48 @@ function QaWorkspace({ id, requestedRunId, fresh }: { id?: string; requestedRunI
                 </div>
               </div>
 
-              {withLibrary && (
+              {withLibrary && projects.isError && !projects.data && (
+                <div className="alert error qa-scope-project-error" role="alert">
+                  <AppIcon name="circle-x" size={15} aria-hidden="true" />
+                  <span>
+                    知识库项目列表加载失败
+                    {projects.error instanceof Error ? `：${projects.error.message}` : ''}
+                    。可重试，或取消勾选私有知识库后直接提问。
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    aria-label="重试加载项目"
+                    disabled={projects.isFetching}
+                    aria-busy={projects.isFetching}
+                    onClick={() => void projects.refetch()}
+                  >
+                    <AppIcon
+                      name={projects.isFetching ? 'loader' : 'refresh'}
+                      size={14}
+                      className={projects.isFetching ? 'spin' : ''}
+                      aria-hidden="true"
+                    />
+                    重试
+                  </button>
+                </div>
+              )}
+              {withLibrary && !(projects.isError && !projects.data) && (
                 <div className="qa-scope-project">
                   <label htmlFor="qa-scope-project">知识库项目</label>
                   <select
                     id="qa-scope-project"
-                    disabled={ask.isPending}
+                    disabled={ask.isPending || !projects.data}
                     aria-label="选择知识库项目"
                     value={projectId}
                     onChange={(event) => setProjectId(event.target.value)}
                   >
                     <option value="">
-                      {projects.data?.length ? '选择项目' : '还没有知识库项目'}
+                      {!projects.data
+                        ? '正在加载项目…'
+                        : projects.data.length
+                          ? '选择项目'
+                          : '还没有知识库项目'}
                     </option>
                     {(projects.data ?? []).map((project) => (
                       <option key={project.id} value={project.id}>

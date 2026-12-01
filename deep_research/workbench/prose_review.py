@@ -360,19 +360,32 @@ def can_revise(decisions: list[SupportDecision]) -> bool:
     return not any(verification_incomplete(d.reason) for d in decisions)
 
 
-def revisable(decisions: list[SupportDecision]) -> bool:
+def revisable(decisions: list[SupportDecision], *, other_problems: int = 0) -> bool:
     """个别段落的核验没跑完时，其余有结论的段落照常修订。
 
     线上以「核验未完成」结束修订的任务里，有 10 个真正没有核验结论的只有 1–15 个段落
     （每份 31–101 个），其余有明确结论的问题段落因此一轮都没有再改，最近一份综述是 101 段里
     1 段没跑完。只有全部问题都是核验没跑完、或过半段落都没有结论（核验服务整体不可用）时，
     改写才无济于事；没跑完的段落不交给写作者（``unverified_issues``），只重新核验。
+
+    ``other_problems``：逐段核验之外的问题数（缺章节、公式、表格、任务要求等）。它们同样是
+    「全部问题」的一部分：唯一的逐段问题是核验没跑完、但缺一个章节时，照常修订。
     """
     problems = [d for d in decisions if d.verdict not in {"supported", "non_factual"}]
     incomplete = sum(verification_incomplete(d.reason) for d in problems)
     return not incomplete or (
-        incomplete < len(problems) and incomplete * 2 <= len(decisions)
+        incomplete < len(problems) + max(0, other_problems)
+        and incomplete * 2 <= len(decisions)
     )
+
+
+def incomplete_only(decisions: list[SupportDecision]) -> bool:
+    """逐段核验不能修订、只因为它的问题全都是核验没跑完（不是核验服务整体不可用）。
+
+    这时逐段核验之外还有问题（缺章节、表格、任务要求等）就照常修订，由调用方按全部问题
+    判定（``revisable(..., other_problems=...)``）；记录里没有这一项的旧核验记录按原行为停下。
+    """
+    return not revisable(decisions) and revisable(decisions, other_problems=1)
 
 
 class ProseReviewer:
@@ -466,6 +479,8 @@ class ProseReviewer:
                       "status": "fail" if peer["status"] == "fail" else original_status,
                       "can_revise": peer["can_revise"] and (
                           original_status == "pass" or original_revise)}
+            if not peer["can_revise"]:
+                record.pop("incomplete_only", None)
         return record
 
     def check_requirements(self, markdown: str, record: Any) -> list[str]:
@@ -782,6 +797,8 @@ class ProseReviewer:
                 issue_line(positions[d.unit_id], by_id[d.unit_id], d) for d in problems
             ],
             "can_revise": revisable(decisions),
+            # 只因问题全是核验没跑完而不能修订：逐段核验之外另有问题时由写作者照常修订
+            **({"incomplete_only": True} if incomplete_only(decisions) else {}),
             "require_corroboration": self.corroboration,
             "uncited_sections": list(self.uncited_sections),
             "protocol_repairs": list(self.reviewer.protocol_repairs),
@@ -809,6 +826,7 @@ class ProseReviewer:
         if self.translation_citations == []:
             record["status"] = "fail"
             record["can_revise"] = False
+            record.pop("incomplete_only", None)
             if not any("缺少完整摘要原文" in issue for issue in record["issues"]):
                 record["issues"].append("缺少完整摘要原文，不能核验摘要翻译")
         if self.statistics is not None:

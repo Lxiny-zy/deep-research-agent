@@ -42,8 +42,21 @@ from .contract import TaskContract, contract_from_scratch, open_evidence, provid
 from .mindmap_contract import Mindmap, MindmapNode, review_record, structural_issues
 from .paper_abstract import abstract_section_support, checked_abstracts, prepare_abstracts
 from .prose_review import PROSE_REVIEW_KEY, ProseReviewer
-from .quality import QualityPolicy, completion_blocking, completion_feedback, writer_policy
-from .revision import Assessment, RevisionLog, assess_draft, write_with_revisions
+from .quality import (
+    QualityPolicy,
+    completion_blocking,
+    completion_feedback,
+    staged_withdrawal,
+    writer_policy,
+)
+from .revision import (
+    STALLED_STOPS,
+    Assessment,
+    RevisionLog,
+    assess_draft,
+    countable_issues,
+    write_with_revisions,
+)
 from .scholarly import abstract_sections, writing_rules
 from .support import SupportReviewer, evidence_records
 from .tables import (
@@ -193,6 +206,111 @@ def eligible_material(
                 )
             )
     return "\n".join(blocks).strip(), url_to_idx
+
+
+def _coverage_note(results: list[ResearchResult]) -> str:
+    """少数子问题抽取失败、其余照常写作时，告诉写作者缺了哪些子问题（F32）。
+
+    交付门会标注「交付内容只用了其余 N 个子问题的素材」，但写作者此前不知道缺的是哪一个，
+    局限一节写不出来。整份交付被拦下时不写正文，这里也不会被用到。
+    """
+    from .gates import missing_subquestions
+
+    missing = missing_subquestions(results)
+    if not missing:
+        return ""
+    listed = "\n".join(f"- {question}" for question in missing)
+    return (
+        "\n\n## 未覆盖的子问题\n以下子问题的材料处理没有完成，本次没有它们的已核验素材：\n"
+        f"{listed}\n在局限或范围说明里写明这些方面本次未覆盖，不为它们补写内容，也不推测结论。"
+    )
+
+
+_MATERIAL_ENTRY = re.compile(r"- \[(\d+)\] ")
+_CITED_GROUP = re.compile(r"\[(\d+(?:\s*[,，]\s*\d+)*)\]")
+# 分段估算与整体估算有出入：素材只用到剩余预算的这一比例
+_MATERIAL_BUDGET_SHARE = 0.95
+
+
+def _cited(text: str) -> set[int]:
+    return {
+        int(number)
+        for group in _CITED_GROUP.findall(text)
+        for number in re.split(r"\s*[,，]\s*", group)
+    }
+
+
+def _fit_material(
+    llm: Any,
+    system: str,
+    material: str,
+    compose: Any,
+    revision: str | None,
+    fallback_chars: int,
+) -> tuple[int, int, str] | None:
+    """按模型上下文预算裁剪素材（``eligible_material`` 的格式），返回（保留条数, 总条数, 素材）。
+
+    保留顺序：返工问题清单里提到的编号 → 上一版正文引用过的编号 → 其余；同一优先级内各子问题
+    轮流保留靠前的条目，不让某个子问题整段消失。编号与原文不变，被舍去的素材只是这一次没有
+    交给写作者，核验仍对照全部素材。上下文容量未知、素材无法拆分或裁剪后仍放不下时返回 None。
+    """
+    from ..context_budget import ContextBudget, estimate_tokens
+
+    budget = ContextBudget.from_model(llm, fallback_chars)
+    if not budget.enforced:
+        return None
+    sections: list[tuple[str, list[tuple[int, str]]]] = []
+    for line in material.splitlines():
+        if line.startswith("### "):
+            sections.append((line, []))
+        elif (match := _MATERIAL_ENTRY.match(line)) is not None:
+            if not sections:
+                sections.append(("", []))
+            sections[-1][1].append((int(match[1]), line))
+        elif line.strip() and sections and sections[-1][1]:
+            citation, text = sections[-1][1][-1]
+            sections[-1][1][-1] = (citation, text + "\n" + line)
+        elif line.strip():
+            return None
+    total = sum(len(entries) for _, entries in sections)
+    if total < 2:
+        return None
+    issues, _, previous = (revision or "").partition("## 上一版全文")
+    flagged, cited = _cited(issues), _cited(previous)
+    ranked = sorted(
+        (
+            (-(2 if citation in flagged else 1 if citation in cited else 0), rank, index)
+            for index, (_, entries) in enumerate(sections)
+            for rank, (citation, _) in enumerate(entries)
+        )
+    )
+    available = budget.remaining(system, str(compose(""))) * _MATERIAL_BUDGET_SHARE
+    used = 0
+    chosen: set[tuple[int, int]] = set()
+    opened: set[int] = set()
+    for _, rank, index in ranked:
+        heading, entries = sections[index]
+        cost = estimate_tokens(entries[rank][1] + "\n")
+        if index not in opened:
+            cost += estimate_tokens("\n" + heading + "\n")
+        if used + cost <= available:
+            used += cost
+            chosen.add((index, rank))
+            opened.add(index)
+    if not chosen or len(chosen) == total:
+        return None
+    parts: list[str] = []
+    for index, (heading, entries) in enumerate(sections):
+        kept = [text for rank, (_, text) in enumerate(entries) if (index, rank) in chosen]
+        if not kept:
+            continue
+        if heading:
+            parts.append(("\n" if parts else "") + heading)
+        parts.extend(kept)
+    text = "\n".join(parts).strip()
+    if not budget.fits(system, str(compose(text))):
+        return None
+    return len(chosen), total, text
 
 
 def _skeleton(template: TaskTemplate) -> str:
@@ -396,13 +514,19 @@ class TemplateWriter:
         material: str,
         revision: str | None = None,
     ) -> str:
-        from ..llm import ModelOutputTruncated, lower_reasoning_effort
+        from ..llm import InputCapacityError, ModelOutputTruncated, lower_reasoning_effort
 
         system = ctx.content_prompt(self.system_prompt(template, contract))
-        user = self.user_prompt(bb, template, contract, material) + (revision or "")
+        coverage = _coverage_note(bb.results)
+
+        def compose(text: str) -> str:
+            return self.user_prompt(bb, template, contract, text) + coverage + (revision or "")
+
+        user = compose(material)
         llm = ctx.llm_for(self.name)
         effort: str | None = None
         retried = False
+        trimmed = False
         while True:
             chunks: list[str] = []
             first = True
@@ -448,6 +572,23 @@ class TemplateWriter:
                     data={"truncation_retry": {"from": current, "to": lower}},
                 )
                 effort, retried = lower, True
+            except InputCapacityError:
+                # 写作或修订的输入超过模型上下文容量：按预算裁剪素材后重试一次，优先保留问题清单
+                # 涉及与上一版引用过的素材；仍放不下（或已裁剪过）就按原方式报错。
+                fitted = None if trimmed else _fit_material(
+                    llm, system, material, compose, revision, ctx.settings.llm_max_input_chars
+                )
+                if fitted is None:
+                    raise
+                kept, total, text = fitted
+                ctx.tracer.emit(
+                    "SYNTHESIZER",
+                    "info",
+                    f"写作输入超过模型上下文容量，按预算保留 {kept}/{total} 条素材"
+                    "（优先保留问题清单涉及与已引用的）后重写",
+                    data={"category": "material_trimmed", "kept": kept, "total": total},
+                )
+                user, trimmed, retried = compose(text), True, True
 
     # 报告及幻灯片的文字投影都核对引用和数值；概念导图有独立的结构流程。
     check_citations: bool = True
@@ -480,12 +621,22 @@ class TemplateWriter:
         withdrawn_by_body: dict[str, list[dict[str, str]]] = {}
         reverified: set[str] = set()
         can_withdraw = policy.withdraw_unresolved and template.key not in {"slides", "mindmap"}
+        # 撤回只作最后手段：局部修订改过一次、仍判不支持的段落，下一轮才向模型开放撤回。
+        # 冻结策略早于这一规则的任务每一轮都开放撤回（``quality.staged_withdrawal``）。
+        staged = staged_withdrawal(
+            contract.quality if contract is not None else ctx.settings.quality
+        )
+        # 局部修订采用过的替换文字（规整空白与公式标记后）；下一轮据此认出「已修订过」的段落。
+        revised_units: set[str] = set()
+        # 上一次质量检查只剩表格单元格问题：段落修订改不了，整篇重写只会重掷已通过的正文。
+        cells_pending = False
         prior_work = bb.scratch.get("workbench")
         prior_extras = prior_work.get("extras") if isinstance(prior_work, dict) else None
         prior_revision = prior_extras.get("revision") if isinstance(prior_extras, dict) else None
         prior_revision = prior_revision if isinstance(prior_revision, dict) else {}
         # 交付前修复接着同一份正文继续：上一轮在局部修订上停滞时，这一轮换成整篇重写。
-        stalled_before = prior_revision.get("stop_reason") in {"no_progress", "revision_failed"}
+        # 「停滞」与交付前修复共用一份定义（``revision.STALLED_STOPS``）。
+        stalled_before = prior_revision.get("stop_reason") in STALLED_STOPS
         if reviewer is None and url_to_idx:
             reviewer = ProseReviewer.research(
                 ctx.llm_for("evidence_verifier"),
@@ -568,10 +719,12 @@ class TemplateWriter:
 
         async def write(revision: str | None) -> str:
             nonlocal seed_pending, current_body, local_revision, local_revision_failed
+            nonlocal cells_pending
             body = None
             base = last_body
             rewritten = False
             fresh_withdrawn: list[dict[str, str]] = []
+            fresh_revised: list[str] = []
             if seed_pending and seed is not None and reviewer is not None:
                 seed_pending = False
                 reviewer.prime(seed.markdown, seed_review)
@@ -608,7 +761,10 @@ class TemplateWriter:
                     # 带上这些问题整篇重写。
                     initial.hard.extend(feedback)
                     local_revision = False
-                if initial.clean or not initial.can_revise:
+                    cells_pending = cells_pending and not feedback
+                # 只剩表格单元格问题：段落修订改不了，整篇重写只会把已通过的正文重掷一遍，
+                # 原稿原样保留，单元格问题标注后交付。
+                if initial.clean or not initial.can_revise or cells_pending:
                     body = seed.markdown
                 else:
                     from .revision import revision_prompt
@@ -650,7 +806,10 @@ class TemplateWriter:
                             local_problems=local_problems,
                             allow_withdrawal=can_withdraw,
                             withdrawn=fresh_withdrawn,
+                            withdrawable=revised_units if staged else None,
+                            revised=fresh_revised,
                         )
+                        revised_units.update(fresh_revised)
                 except (LeaseLostError, TokenBudgetExceeded, WritingProgressError):
                     raise
                 except Exception as exc:
@@ -671,6 +830,10 @@ class TemplateWriter:
                     )
                 if body is not None:
                     ctx.tracer.emit("SYNTHESIZER", "token", data={"delta": body, "replace": True})
+            if body is None and revision is not None and cells_pending and base:
+                # 只剩表格单元格问题时局部修订找不到要改的段落：不退回整篇重写（那会把已通过的
+                # 正文重掷一遍，换来的仍是同样的单元格问题），保留原稿，单元格标注后交付。
+                body = base
             if body is None:
                 if revision is None and (feedback := completion_feedback(bb.scratch)):
                     revision = "\n\n【交付前检查问题】\n" + "\n".join(feedback)
@@ -722,6 +885,7 @@ class TemplateWriter:
 
         async def assess(body: str) -> Assessment:
             nonlocal last_body, last_audit, local_revision, local_problems, current_body
+            nonlocal cells_pending
             current_body = body
             assessment = assess_draft(
                 peer_factual_body(body) if template.key == "peerReview" else body,
@@ -834,7 +998,10 @@ class TemplateWriter:
                     audit = await reviewer.review(body)
                 assessment.hard.extend(audit["issues"])
                 assessment.unverified = list(audit.get("unverified_issues") or [])
-                assessment.can_revise = audit["can_revise"]
+                # 逐段核验只因它的问题全是核验没跑完而不能修订：缺章节、公式、表格、任务要求等
+                # 其余问题照常修订（``prose_review.revisable``），下面按全部问题再判一次。
+                waiting_only = not audit["can_revise"] and bool(audit.get("incomplete_only"))
+                assessment.can_revise = audit["can_revise"] or waiting_only
                 peer = audit.get("peer_review") or {}
                 if peer.get("status") == "fail":
                     local_problems.extend(tuple(item) for item in peer.get("local_problems", []))
@@ -848,12 +1015,17 @@ class TemplateWriter:
                     )
                     assessment.local_problems = None
                     local_revision = False
+                if waiting_only and not countable_issues(assessment):
+                    # 全部问题都是核验没跑完：改写无济于事，以「核验未完成」停下
+                    assessment.can_revise = False
                 last_body, last_audit = body, audit
+            # 只剩单元格问题（核验没跑完的条目不算内容问题）：段落修订改不了表格，
+            # 整篇重写又会把已通过的正文重掷一遍。
+            cells_pending = cells_only and countable_issues(assessment) == len(table_problems)
             if local_revision_failed:
                 assessment.can_revise = False
                 assessment.stop_reason = "revision_failed"
-            elif cells_only and len(assessment.hard) == len(table_problems):
-                # 只剩单元格问题：段落修订改不了表格，整篇重写又会把已通过的正文重掷一遍。
+            elif cells_pending:
                 assessment.stop_reason = "table_cells"
             return assessment
 
@@ -877,6 +1049,7 @@ class TemplateWriter:
                 "local_problems": local_problems,
                 "local_revision_failed": local_revision_failed,
                 "withdrawn": withdrawn_for(current_body),
+                "revised_units": sorted(revised_units),
             }
 
         def restore(value: dict[str, Any]) -> bool:
@@ -902,6 +1075,10 @@ class TemplateWriter:
             local_revision_failed = value.get("local_revision_failed", False)
             if "withdrawn" in value:
                 withdrawn_by_body[current_body] = list(value["withdrawn"])
+            # 旧进度没有这一项：恢复后视为都还没修订过，第一次修订仍只能改写
+            revised_units.update(
+                item for item in value.get("revised_units") or [] if isinstance(item, str)
+            )
             return restore_prose(reviewer, current_body, last_audit)
 
         async def settle(body: str, log: RevisionLog) -> str:
@@ -1004,15 +1181,22 @@ class TemplateWriter:
         body: str,
         url_to_idx: dict[str, int],
         corroboration: bool,
+        *,
+        progress: Any | None = None,
     ) -> str:
         """修订后仍渲染不了的表格，先只放弃出问题的单元格重渲染一次，保不住才整表省略。
 
         线上两份综述各有一张对比表因个别单元格（漏列、指标不符）整表被省略，一份还因此没有
         正式文件。保住的表格照常逐格核验；任何一步失败都退回原样，交给后面的整表省略。
+        控制流异常不算「保不住」：让出执行槽（``TaskYield``）、租约丢失照常上抛；模型名额
+        排队超时在有持久写作进度时上抛给执行层走 resource_wait，恢复后从已保存的写作进度续上
+        （``revision._busy_yield``），而不是直接整表省略。
         """
         record = bb.scratch.get(TABLES_KEY)
         if not isinstance(record, dict) or not record.get("errors"):
             return body
+        from ..execution_policy import TaskYield
+        from .revision import _busy_yield
         from .tables import salvage_tables
 
         trial = deepcopy(record)
@@ -1032,9 +1216,11 @@ class TemplateWriter:
                 ctx.settings.llm_max_input_chars,
                 corroboration=corroboration,
             )
-        except (LeaseLostError, WritingProgressError):
+        except (LeaseLostError, WritingProgressError, TaskYield):
             raise
         except Exception as exc:  # noqa: BLE001 - 保不住（含预算不足）就按原流程整表省略
+            if _busy_yield(exc, progress):
+                raise
             ctx.tracer.emit(
                 "SYNTHESIZER",
                 "info",
@@ -1119,7 +1305,9 @@ class TemplateWriter:
                 body = "预算不足，以下仅提供已核验素材摘要。"
         citations = [url for url, _ in sorted(url_to_idx.items(), key=lambda item: item[1])]
         if template.key not in {"slides", "mindmap"}:
-            body = await self._salvage_tables(bb, ctx, body, url_to_idx, corroboration)
+            body = await self._salvage_tables(
+                bb, ctx, body, url_to_idx, corroboration, progress=progress
+            )
             # 第十二轮线上综述：修订用尽后唯一的机械问题是一张表规格无法渲染，整篇被判部分回退、
             # 不生成任何正式文件。表格是排版件，删去该表并在原处注明即可，不拦截整份交付。
             body, dropped = drop_unrendered_tables(body)

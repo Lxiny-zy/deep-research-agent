@@ -326,6 +326,80 @@ def read_uploaded_pdf(settings: Any, owner: str, attachment_id: str) -> bytes | 
     return data if data is not None and hashlib.sha256(data).hexdigest() == digest else None
 
 
+# Server-written at run creation: {id: {"owner", "sha256", "size"}} for every stored PDF the
+# creating principal provably uploaded. Clients never supply it; an empty dict marks a run
+# created under this rule, its absence marks a legacy run.
+ORIGINALS_SCRATCH_KEY = "attachment_originals"
+
+
+def verify_submitted_originals(
+    settings: Any, owner: str, items: list[Attachment]
+) -> tuple[list[Attachment], dict[str, dict[str, Any]]]:
+    """Keep ``stored`` only for PDFs this principal uploaded; size comes from the file itself.
+
+    ``stored``、``size`` 都由建任务的请求体携带，属于客户端可控数据。没有本人上传登记的
+    原件降为「未保存」，任务照常用已解析的文本；在这样的文件上选图片区域则直接拒绝。
+    """
+    kept: list[Attachment] = []
+    registry: dict[str, dict[str, Any]] = {}
+    for item in items:
+        if not item.stored:
+            kept.append(item)
+            continue
+        data = read_uploaded_pdf(settings, owner, item.id) if item.kind == "pdf" else None
+        if data is None:
+            if item.image_regions:
+                raise AttachmentError(
+                    f"未能确认「{item.filename}」的 PDF 原件由你上传，不能在其上选择图片区域；"
+                    "请重新上传该文件后再创建任务"
+                )
+            kept.append(item.model_copy(update={"stored": False}))
+            continue
+        registry[item.id] = {
+            "owner": owner,
+            "sha256": hashlib.sha256(data).hexdigest(),
+            "size": len(data),
+        }
+        kept.append(item.model_copy(update={"size": len(data)}))
+    return kept, registry
+
+
+def original_registered(scratch: dict[str, Any], attachment_id: str) -> bool | None:
+    """True/False for runs created under the registry rule; None for legacy runs."""
+    registry = scratch.get(ORIGINALS_SCRATCH_KEY)
+    if registry is None:
+        return None
+    return isinstance(registry, dict) and isinstance(registry.get(attachment_id), dict)
+
+
+def read_task_original(
+    settings: Any, scratch: dict[str, Any], attachment_id: str, run_owner: str | None
+) -> bytes | None:
+    """The only way task code reads a stored PDF: an upload registration must back it.
+
+    New runs use the owner frozen by the server at creation (also after revision by an
+    administrator); legacy runs fall back to the run owner's own upload registration, so a
+    run forged before this rule existed still cannot open someone else's file.
+    """
+    registry = scratch.get(ORIGINALS_SCRATCH_KEY)
+    expected: str | None = None
+    if registry is None:
+        owner = run_owner
+    else:
+        entry = registry.get(attachment_id) if isinstance(registry, dict) else None
+        if not isinstance(entry, dict):
+            return None
+        owner, expected = entry.get("owner"), entry.get("sha256")
+        if not isinstance(expected, str):
+            return None
+    if not isinstance(owner, str) or not owner:
+        return None
+    data = read_uploaded_pdf(settings, owner, attachment_id)
+    if data is None or (expected is not None and hashlib.sha256(data).hexdigest() != expected):
+        return None
+    return data
+
+
 def load_original(settings: Any, attachment_id: str) -> bytes | None:
     """读取已保存的 PDF 原文件，并按清单哈希复核；不存在或校验失败时返回 None。"""
     from ..artifacts import ArtifactError
@@ -401,7 +475,11 @@ def attachments_from_scratch(scratch: dict[str, Any]) -> list[Attachment]:
 __all__ = [
     "ATTACHMENTS_SCRATCH_KEY",
     "ATTACHMENT_URL_PREFIX",
+    "ORIGINALS_SCRATCH_KEY",
     "load_original",
+    "original_registered",
+    "read_task_original",
+    "verify_submitted_originals",
     "save_original",
     "attachment_url",
     "Attachment",

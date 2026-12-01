@@ -80,13 +80,19 @@ async def research_dag(
     pending = set(dag)
     finished: set[int] = set()
     running: dict[asyncio.Task[tuple[int, ResearchResult | None]], int] = {}
+    # 名额繁忙 / 阶段让出 / 预算停止：不再启动新子问题，但在途子问题照常跑完——
+    # 它们的生成已经计费，结果由 research_one 落盘后，续跑直接复用。
+    deferred: Exception | None = None
     try:
         while pending or running:
-            for index in sorted(pending):
-                if all(parent in finished for parent in dag[index]):
-                    running[asyncio.create_task(_run_idx(index))] = index
-                    pending.remove(index)
+            if deferred is None:
+                for index in sorted(pending):
+                    if all(parent in finished for parent in dag[index]):
+                        running[asyncio.create_task(_run_idx(index))] = index
+                        pending.remove(index)
             if not running:
+                if deferred is not None:
+                    break
                 raise RuntimeError("子问题依赖无法继续调度")
             completed, _ = await asyncio.wait(running, return_when=asyncio.FIRST_COMPLETED)
             # Process this completion set before admitting successors, so a
@@ -100,23 +106,40 @@ async def research_dag(
                     raise
                 except Exception as exc:
                     from .execution_policy import TaskYield, automatic_retry_blocked, resource_busy
+                    from .token_budget import TokenBudgetExceeded
 
                     if (
-                        isinstance(exc, TaskYield)
-                        or automatic_retry_blocked(exc)
+                        isinstance(exc, (TaskYield, TokenBudgetExceeded))
                         or resource_busy(exc) is not None
                     ):
-                        raise
+                        if deferred is None:
+                            deferred = exc
+                            if running:
+                                tracer.emit(
+                                    "ORCHESTRATOR",
+                                    "info",
+                                    f"暂停启动新的子问题，等待 {len(running)} 个在途"
+                                    "子问题完成后让出",
+                                    data={"category": "research_deferred", "running": len(running)},
+                                )
+                        continue
                     # 不能静默丢弃：丢掉的子问题既不计失败、也不在交付物里注明缺口，
                     # 读者会把「没跑完」误读为「来源里没有」。记成抽取调用失败，进入
                     # F32 的分级（少数失败标注后交付、过半失败才拦截）。只记异常类名，
                     # 异常消息可能含服务商私有内容，不进结果、事件与交付物。
+                    # 输出中途断开（计费状态未知、不可重放）同样只记在本子问题上，
+                    # 不取消其余子问题，也不让整个任务进入错误终态。
                     kind = type(exc).__name__
                     question = sub_questions[index].question
                     tracer.emit(
                         "RESEARCHER",
                         "error",
-                        f"子问题执行出现未预期异常（{kind}），已记为处理未完成：{question}",
+                        (
+                            f"子问题的模型输出中途断开（{kind}），计费状态未知，未重放，"
+                            f"已记为处理未完成：{question}"
+                            if automatic_retry_blocked(exc)
+                            else f"子问题执行出现未预期异常（{kind}），已记为处理未完成：{question}"
+                        ),
                         data={"category": "extraction_failure", "error": kind},
                     )
                     collected[index] = ResearchResult(
@@ -135,4 +158,6 @@ async def research_dag(
         await asyncio.gather(*running, return_exceptions=True)
         raise
 
+    if deferred is not None:
+        raise deferred
     return [collected[i] for i in sorted(collected)]

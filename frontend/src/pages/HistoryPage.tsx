@@ -89,12 +89,22 @@ export default function HistoryPage() {
   const hasNext = (data?.length ?? 0) > PAGE
   const allSelected = rows.length > 0 && rows.every((row) => selected.has(row.id))
   const someSelected = !allSelected && rows.some((row) => selected.has(row.id))
+  const selectedCount = rows.filter((row) => selected.has(row.id)).length
   const filtersActive = Boolean(status || q || tag)
   const pageNumber = Math.floor(offset / PAGE) + 1
 
   useEffect(() => {
-    if (data?.length === 0 && offset > 0) setOffset((value) => Math.max(0, value - PAGE))
+    if (data?.length === 0 && offset > 0) {
+      setOffset((value) => Math.max(0, value - PAGE))
+      setSelected(new Set())
+    }
   }, [data, offset])
+
+  // 勾选只对当前页有效：翻页即清空，避免批量删除删到看不见的记录。
+  function goToOffset(next: number) {
+    setOffset(next)
+    setSelected(new Set())
+  }
 
   function clearFilters() {
     setStatus('')
@@ -132,9 +142,10 @@ export default function HistoryPage() {
   }
 
   async function removeSelected() {
-    const ids = [...selected]
+    // 只删当前页可见的已选项；确认框里写明条数。
+    const ids = rows.filter((row) => selected.has(row.id)).map((row) => row.id)
     if (!ids.length) return
-    if (!window.confirm(`删除选中的 ${ids.length} 条任务记录？此操作不可撤销。`)) return
+    if (!window.confirm(`删除当前页选中的 ${ids.length} 条任务记录？此操作不可撤销。`)) return
     setDeleteError('')
     try {
       const result = await batchDel.mutateAsync(ids)
@@ -207,9 +218,9 @@ export default function HistoryPage() {
           <span className="history-ledger-stamp" aria-hidden="true">
             § 第 {String(pageNumber).padStart(2, '0')} 页
           </span>
-          {selected.size > 0 && (
+          {selectedCount > 0 && (
             <div className="history-bulk-dock">
-              <span className="history-selected-count">已选 {selected.size} 条</span>
+              <span className="history-selected-count">已选 {selectedCount} 条</span>
               <button
                 className="btn btn-sm danger history-bulk-delete"
                 disabled={batchDel.isPending}
@@ -447,7 +458,7 @@ export default function HistoryPage() {
               <button
                 className="btn btn-sm"
                 disabled={offset === 0}
-                onClick={() => setOffset(Math.max(0, offset - PAGE))}
+                onClick={() => goToOffset(Math.max(0, offset - PAGE))}
                 type="button"
               >
                 <AppIcon name="arrow-left" size={14} aria-hidden="true" />
@@ -456,7 +467,7 @@ export default function HistoryPage() {
               <button
                 className="btn btn-sm"
                 disabled={!hasNext}
-                onClick={() => setOffset(offset + PAGE)}
+                onClick={() => goToOffset(offset + PAGE)}
                 type="button"
               >
                 下一页

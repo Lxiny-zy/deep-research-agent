@@ -128,6 +128,13 @@ describe('explicit reader page translation', () => {
     expect(translate).toHaveBeenCalledTimes(1)
   })
 
+  it('keeps the single-page status free of whole-paper controls until asked', () => {
+    render(<ReaderTranslationPanel {...props} />)
+    expect(screen.getByRole('button', { name: '翻译全文' })).toBeEnabled()
+    expect(screen.queryByText(/已完成/)).not.toBeInTheDocument()
+    expect(translate).not.toHaveBeenCalled()
+  })
+
   it('drops previous-identity requests and completed private results on credentials change', async () => {
     let resolve!: (reply: typeof response) => void
     translate.mockResolvedValueOnce(response).mockReturnValueOnce(new Promise(done => { resolve = done }))
@@ -142,5 +149,149 @@ describe('explicit reader page translation', () => {
     expect(screen.queryByText(response.paragraphs[0])).not.toBeInTheDocument()
     view.rerender(<ReaderTranslationPanel {...props} />)
     expect(screen.queryByText(response.paragraphs[0])).not.toBeInTheDocument()
+  })
+})
+
+type Call = { page: number; signal: AbortSignal; resolve: () => void; reject: (error: unknown) => void }
+const pageReply = (page: number) => ({ page, source_sha256: sha, layout_sha256: 'c'.repeat(64), paragraphs: [`第 ${page} 页的译文。`] })
+const apiError = (status: number, code: string, message: string) => Object.assign(new Error(message), { status, code })
+function deferredPages() {
+  const calls: Call[] = []
+  translate.mockImplementation((_run, _doc, body, signal) => new Promise((done, fail) => {
+    calls.push({ page: body.page, signal, resolve: () => done(pageReply(body.page)), reject: fail })
+  }))
+  return calls
+}
+const pages = (calls: Call[]) => calls.map(call => call.page)
+
+describe('whole-paper translation', () => {
+  it('runs one page at a time from the current page, skips cached pages and shows each page when ready', async () => {
+    const calls = deferredPages()
+    const at = { page: 2, total: 4, sourceSha256: sha }
+    const view = render(<ReaderTranslationPanel {...props} location={at} />)
+    fireEvent.click(screen.getByRole('button', { name: '翻译本页' }))
+    await act(async () => calls[0].resolve())
+    fireEvent.click(screen.getByRole('button', { name: '翻译全文' }))
+    expect(pages(calls)).toEqual([2, 3])
+    expect(screen.getByText(/已完成 1\/4 页/)).toHaveTextContent('正在翻译第 3 页')
+    await act(async () => calls[1].resolve())
+    expect(pages(calls)).toEqual([2, 3, 4])
+    view.rerender(<ReaderTranslationPanel {...props} location={{ ...at, page: 3 }} />)
+    expect(screen.getByText('第 3 页的译文。')).toBeVisible()
+    await act(async () => calls[2].resolve())
+    expect(pages(calls)).toEqual([2, 3, 4, 1])
+    await act(async () => calls[3].resolve())
+    expect(translate).toHaveBeenCalledTimes(4)
+    expect(screen.getByText(/全文翻译完成/)).toHaveTextContent('4/4')
+    fireEvent.click(screen.getByRole('button', { name: '翻译全文' }))
+    expect(translate).toHaveBeenCalledTimes(4)
+  })
+
+  it('translates the page the reader scrolled to next', async () => {
+    const calls = deferredPages()
+    const at = { page: 1, total: 5, sourceSha256: sha }
+    const view = render(<ReaderTranslationPanel {...props} location={at} />)
+    fireEvent.click(screen.getByRole('button', { name: '翻译全文' }))
+    view.rerender(<ReaderTranslationPanel {...props} location={{ ...at, page: 4 }} />)
+    expect(screen.getByText(/本页译好后/)).toBeInTheDocument()
+    await act(async () => calls[0].resolve())
+    await act(async () => calls[1].resolve())
+    expect(pages(calls)).toEqual([1, 4, 2])
+    expect(screen.getByText('第 4 页的译文。')).toBeVisible()
+  })
+
+  it('pauses by cancelling the page in flight, ignores its late reply, and continues or stops on request', async () => {
+    const calls = deferredPages()
+    const at = { page: 1, total: 3, sourceSha256: sha }
+    const view = render(<ReaderTranslationPanel {...props} location={at} />)
+    fireEvent.click(screen.getByRole('button', { name: '翻译全文' }))
+    await act(async () => calls[0].resolve())
+    fireEvent.click(screen.getByRole('button', { name: '暂停' }))
+    expect(calls[1].signal.aborted).toBe(true)
+    expect(screen.getByText(/已暂停/)).toHaveTextContent('1/3')
+    await act(async () => calls[1].resolve())
+    view.rerender(<ReaderTranslationPanel {...props} location={{ ...at, page: 2 }} />)
+    expect(screen.queryByText('第 2 页的译文。')).not.toBeInTheDocument()
+    expect(translate).toHaveBeenCalledTimes(2)
+    fireEvent.click(screen.getByRole('button', { name: '继续' }))
+    expect(pages(calls)).toEqual([1, 2, 2])
+    fireEvent.click(screen.getByRole('button', { name: '停止' }))
+    expect(calls[2].signal.aborted).toBe(true)
+    expect(screen.queryByText(/已完成|已暂停/)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '翻译全文' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: '翻译本页' })).toBeEnabled()
+    expect(translate).toHaveBeenCalledTimes(3)
+  })
+
+  it('marks pages without a text layer as skipped, stops on other errors, and can continue from there', async () => {
+    const calls = deferredPages()
+    const at = { page: 1, total: 3, sourceSha256: sha }
+    render(<ReaderTranslationPanel {...props} location={at} />)
+    fireEvent.click(screen.getByRole('button', { name: '翻译全文' }))
+    await act(async () => calls[0].reject(apiError(422, 'translation_no_text', '这页没有足够的可识别文字，当前不支持扫描页 OCR。')))
+    expect(pages(calls)).toEqual([1, 2])
+    await act(async () => calls[1].reject(apiError(502, 'translation_model_error', '本次模型调用未完成，未自动重试。')))
+    expect(pages(calls)).toEqual([1, 2])
+    const status = screen.getByText(/第 2 页没有译完/)
+    expect(status).toHaveTextContent('本次模型调用未完成')
+    expect(status).toHaveTextContent('已跳过第 1 页')
+    expect(screen.getByRole('alert')).toHaveTextContent('扫描页')
+    expect(screen.queryByText('第 1 页的译文。')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '继续' }))
+    expect(pages(calls)).toEqual([1, 2, 2])
+    await act(async () => calls[2].resolve())
+    await act(async () => calls[3].resolve())
+    expect(pages(calls)).toEqual([1, 2, 2, 3])
+    expect(screen.getByText(/全文翻译完成/)).toHaveTextContent('2/3')
+  })
+
+  it('waits after a rate limit and then retries the same page', async () => {
+    vi.useFakeTimers()
+    try {
+      const calls = deferredPages()
+      render(<ReaderTranslationPanel {...props} location={{ page: 1, total: 2, sourceSha256: sha }} />)
+      fireEvent.click(screen.getByRole('button', { name: '翻译全文' }))
+      await act(async () => calls[0].reject(apiError(429, 'translation_busy', '模型当前繁忙，请稍后再试。')))
+      expect(screen.getByText(/限流/)).toHaveTextContent('15 秒')
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+      await act(async () => { await vi.advanceTimersByTimeAsync(14_999) })
+      expect(translate).toHaveBeenCalledTimes(1)
+      await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+      expect(pages(calls)).toEqual([1, 1])
+      await act(async () => calls[1].resolve())
+      await act(async () => calls[2].resolve())
+      expect(screen.getByText(/全文翻译完成/)).toHaveTextContent('2/2')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('stops when the document changes, the reader leaves the PDF, credentials clear or the panel closes', async () => {
+    const calls = deferredPages()
+    const view = render(<ReaderTranslationPanel {...props} />)
+    fireEvent.click(screen.getByRole('button', { name: '翻译全文' }))
+    view.rerender(<ReaderTranslationPanel {...props} documentId="other" />)
+    expect(calls[0].signal.aborted).toBe(true)
+    await act(async () => calls[0].resolve())
+    expect(translate).toHaveBeenCalledTimes(1)
+    expect(screen.queryByText(/已完成/)).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '翻译全文' }))
+    view.rerender(<ReaderTranslationPanel {...props} documentId="other" active={false} />)
+    expect(calls[1].signal.aborted).toBe(true)
+    view.rerender(<ReaderTranslationPanel {...props} documentId="other" />)
+    expect(screen.getByText(/已暂停/)).toBeInTheDocument()
+    expect(translate).toHaveBeenCalledTimes(2)
+
+    fireEvent.click(screen.getByRole('button', { name: '继续' }))
+    act(() => { window.dispatchEvent(new Event('dr:credentials-cleared')) })
+    expect(calls[2].signal.aborted).toBe(true)
+    expect(screen.queryByText(/已暂停|已完成/)).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '翻译全文' }))
+    view.unmount()
+    expect(calls[3].signal.aborted).toBe(true)
+    await act(async () => calls[3].resolve())
+    expect(translate).toHaveBeenCalledTimes(4)
   })
 })
