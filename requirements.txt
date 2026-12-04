@@ -8,7 +8,7 @@ fastapi>=0.110,<1
 # GZipMiddleware 自 0.46 起不压缩 SSE；更早版本会把流式事件攒在 zlib 缓冲里
 starlette>=0.46
 anyio>=4,<5
-uvicorn[standard]>=0.29,<1
+uvicorn[standard]>=0.52.4,<1
 
 # Persistence (PostgreSQL in prod / SQLite locally)
 sqlalchemy[asyncio]>=2.0,<3
