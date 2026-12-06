@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import pytest
+from cryptography.fernet import Fernet
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
 
 from deep_research.catalog.dto import AgentCardCreate, AgentCardUpdate
 from deep_research.catalog.repository import CatalogRepository
+from deep_research.persistence import orm
 from deep_research.persistence.db import create_all
+from deep_research.security import SecretCipher
 
 
 @pytest.fixture
@@ -19,7 +22,10 @@ async def cat():
         connect_args={"check_same_thread": False},
     )
     await create_all(engine)
-    yield CatalogRepository(async_sessionmaker(engine, expire_on_commit=False))
+    yield CatalogRepository(
+        async_sessionmaker(engine, expire_on_commit=False),
+        secret_cipher=SecretCipher(Fernet(Fernet.generate_key())),
+    )
     await engine.dispose()
 
 
@@ -43,6 +49,37 @@ async def test_profile_crud_and_mask(cat):
     await cat.update_profile(v.id, {"api_key": "", "model": "gpt-4o-mini"})
     full2 = await cat.get_profile_full(v.id)
     assert full2.api_key == "sk-secret9999" and full2.model == "gpt-4o-mini"
+
+
+@pytest.mark.asyncio
+async def test_model_profile_key_pool_is_encrypted_masked_and_replaceable(cat):
+    profile = await cat.create_profile(
+        name="translation-pool",
+        base_url="https://models.example/v1",
+        api_key="",
+        api_keys=["account-one-secret", "account-two-secret", "account-one-secret"],
+        model="translation-model",
+        temperature=0.0,
+        is_default=False,
+    )
+    assert profile.api_key_count == 2
+    assert profile.api_key_hints == ["…cret", "…cret"]
+    assert "account-one-secret" not in str(profile.model_dump())
+
+    full = await cat.get_profile_full(profile.id)
+    assert full is not None
+    assert full.api_key == "account-one-secret"
+    assert full.api_key_pool == ["account-one-secret", "account-two-secret"]
+    async with cat._sm() as session:
+        stored = await session.get(orm.ModelProfileRow, profile.id)
+        assert stored is not None
+        assert "account-one-secret" not in stored.api_key
+        assert all("account-two-secret" not in key for key in stored.additional_api_keys or [])
+
+    replaced = await cat.update_profile(profile.id, {"api_keys": ["account-three-secret"]})
+    assert replaced is not None and replaced.api_key_count == 1
+    full = await cat.get_profile_full(profile.id)
+    assert full is not None and full.api_key_pool == ["account-three-secret"]
 
 
 @pytest.mark.asyncio

@@ -22,23 +22,71 @@ describe('WelcomePage', () => {
     vi.unstubAllGlobals()
   })
 
-  it('plays the ring transition before entering', () => {
+  it('plays the GPU curtain transition and notifies shell reveal before entering', () => {
     vi.useFakeTimers()
     mockReducedMotion(false)
     const onEnter = vi.fn()
-    render(<WelcomePage onEnter={onEnter} />)
+    const onLeavingChange = vi.fn()
+    render(<WelcomePage onEnter={onEnter} onLeavingChange={onLeavingChange} />)
 
     fireEvent.click(screen.getByRole('button', { name: /进入/ }))
     expect(screen.getByTestId('welcome')).toHaveClass('is-leaving')
+    expect(onLeavingChange).toHaveBeenCalledWith(true)
     // 过渡期间再次点击不会重复进入
     fireEvent.click(screen.getByRole('button', { name: /进入/ }))
     expect(onEnter).not.toHaveBeenCalled()
 
     act(() => {
-      vi.advanceTimersByTime(1200)
+      vi.advanceTimersByTime(600)
     })
     expect(onEnter).toHaveBeenCalledTimes(1)
+    expect(onLeavingChange).toHaveBeenLastCalledWith(false)
     expect(screen.getByTestId('welcome')).not.toHaveClass('is-leaving')
+  })
+
+  it('supports interactive pillar selection and Enter key entry gesture', () => {
+    vi.useFakeTimers()
+    mockReducedMotion(false)
+    const onEnter = vi.fn()
+    render(<WelcomePage onEnter={onEnter} />)
+
+    const pillar = screen.getByRole('button', { name: /全域寻源/ })
+    expect(pillar).toHaveAttribute('aria-pressed', 'false')
+    fireEvent.click(pillar)
+    expect(pillar).toHaveAttribute('aria-pressed', 'true')
+
+    fireEvent.keyDown(window, { key: 'Enter' })
+    expect(screen.getByTestId('welcome')).toHaveClass('is-leaving')
+    act(() => {
+      vi.advanceTimersByTime(600)
+    })
+    expect(onEnter).toHaveBeenCalledTimes(1)
+  })
+
+  it('supports natural downward wheel scroll peek and entry without snapping back', () => {
+    vi.useFakeTimers()
+    mockReducedMotion(false)
+    const onEnter = vi.fn()
+    render(<WelcomePage onEnter={onEnter} />)
+    const root = screen.getByTestId('welcome')
+
+    // 第一格向下滚动：微掀预览，尚未触发进入
+    fireEvent.wheel(window, { deltaY: 100 })
+    expect(root).not.toHaveClass('is-leaving')
+    expect(root.style.getPropertyValue('--pull-y')).not.toBe('0px')
+
+    // 300ms 内第二格滚动：保持 --pull-y 不回弹并平滑进入掀幕
+    act(() => {
+      vi.advanceTimersByTime(300)
+    })
+    fireEvent.wheel(window, { deltaY: 100 })
+    expect(root).toHaveClass('is-leaving')
+    expect(root.style.getPropertyValue('--pull-y')).toBe('-38.0px')
+
+    act(() => {
+      vi.advanceTimersByTime(600)
+    })
+    expect(onEnter).toHaveBeenCalledTimes(1)
   })
 
   it('enters immediately when reduced motion is requested', () => {
@@ -143,7 +191,7 @@ describe('WelcomePage', () => {
 
     expect(ctx.ellipse).toHaveBeenCalled()
     expect(ctx.createLinearGradient).toHaveBeenCalled()
-    expect(introFocus(1504, 993)).toEqual({ x: Math.max(1504 * 0.055, 52) + 119, y: 993 * 0.78 })
-    expect(introFocus(390, 844)).toEqual({ x: 195, y: 844 * 0.8 })
+    expect(introFocus(1504, 993)).toEqual({ x: Math.max(1504 * 0.06, 56) + 102, y: 993 * 0.62 })
+    expect(introFocus(390, 844)).toEqual({ x: 195, y: 844 * 0.68 })
   })
 })

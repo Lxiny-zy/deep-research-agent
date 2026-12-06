@@ -344,7 +344,12 @@ describe('DeliverablesPanel', () => {
     expect(screen.getByRole('button', { name: '生成思维导图' })).toBeEnabled()
     fireEvent.click(screen.getByRole('button', { name: '生成幻灯片' }))
     await waitFor(() => expect(created).toHaveBeenCalledWith('slides-child'))
-    expect(mocks.reviseRunContent).toHaveBeenCalledWith('survey', 'c'.repeat(64), 'slides')
+    expect(mocks.reviseRunContent).toHaveBeenCalledWith(
+      'survey',
+      'c'.repeat(64),
+      'slides',
+      expect.any(AbortSignal),
+    )
   })
 
   it.each(['paperRead', 'litReview', 'peerReview'] as const)(
@@ -374,7 +379,12 @@ describe('DeliverablesPanel', () => {
       expect(screen.queryByRole('button', { name: '生成幻灯片' })).not.toBeInTheDocument()
       fireEvent.click(screen.getByRole('button', { name: '生成思维导图' }))
       await waitFor(() => expect(created).toHaveBeenCalledWith('mindmap-child'))
-      expect(mocks.reviseRunContent).toHaveBeenCalledWith('parent', 'd'.repeat(64), 'mindmap')
+      expect(mocks.reviseRunContent).toHaveBeenCalledWith(
+        'parent',
+        'd'.repeat(64),
+        'mindmap',
+        expect.any(AbortSignal),
+      )
     },
   )
 

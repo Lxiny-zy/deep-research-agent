@@ -1,8 +1,9 @@
+import { memo } from 'react'
 import type { ResearchEvent } from '../types'
 import { modelCallLabel } from '../lib/modelCalls'
 import { AppIcon } from './AppIcon'
 
-export default function RoleBindingSummary({ events }: { events: ResearchEvent[] }) {
+function RoleBindingSummary({ events }: { events: ResearchEvent[] }) {
   const bindings = new Map<string, Record<string, unknown>>()
   for (const event of events) {
     const value = event.data?.role_binding
@@ -41,3 +42,5 @@ export default function RoleBindingSummary({ events }: { events: ResearchEvent[]
     </details>
   )
 }
+
+export default memo(RoleBindingSummary)

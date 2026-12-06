@@ -1,35 +1,30 @@
 /**
- * CELESTIAL STAGE V2 · 旗舰天球浑仪与色散棱镜引文剧场（IntroPlate 渲染内核）
+ * ATELIER MONOLITH · 典藏三维天球对勘星盘渲染内核（IntroPlate Engine）
  *
- * 视觉结构（7 层光学景深）：
- * 1. 体积星云焦散核（Volumetric Nebula Core）
- * 2. 色散棱镜光谱扇束（Prismatic Spectral Caustic Cone：由天球核心向「进入工作台」快门投射三色微光扇面）
- * 3. 三维倾角天球浑仪后半球环（3D Gimbal Armillary Sphere · Back Hemispheres）
- * 4. 120 分度精密游标星盘外圈与夫琅禾费谱线环（λ 430.8 nm · λ 546.1 nm · λ 656.3 nm）
- * 5. 交互式引文星丛网络、核验冲击波与四芒星衍射锚点（4-Point Astronomical Diffraction Spikes）
- * 6. 三维倾角天球浑仪前半球环与巡天流珠（Front Hemispheres & Gliding Pearl Glints，营造真实前后遮挡景深）
+ * 视觉原则：极致克制、真三维球面透视与高精密光学仪器质感。
+ * - 零穿字杂线、零廉价三色光锥；所有几何收敛于右侧独立光学景深场。
+ * - 真三维 (x, y, z) 球面投影：倾角大圆轨道分前后半球绘制并带景深衰减；
+ *   引文节点按深度排序、以柔和测地弧相连；指针移动带弹簧阻尼视差与精密准直对焦框。
  */
 
-/** 宽屏扉页左文右图的断点，与 views/welcome.css 的 min-width: 980px 严格对齐。 */
+/** 宽屏双栏门户断点，与 views/welcome.css 的 min-width: 980px 对齐。 */
 export const INTRO_WIDE = 980
 
-/**
- * 「进入工作台」胶囊快门几何中心（CSS 像素），引文光路与离场虹膜在此精准汇合：
- * 窄屏居中于 80% 高度；宽屏左对齐于 left: max(5.5vw, 52px)、快门宽 238px（中心 +119px）、高度 78%。
- */
+/** 「进入工作台」主按钮参考焦点（CSS 像素），供未传入实时坐标时回退与离场收束使用。 */
 export function introFocus(W: number, H: number): { x: number; y: number } {
-  if (W >= INTRO_WIDE) return { x: Math.max(W * 0.055, 52) + 119, y: H * 0.78 }
-  return { x: W / 2, y: H * 0.8 }
+  if (W >= INTRO_WIDE) return { x: Math.max(W * 0.06, 56) + 102, y: H * 0.62 }
+  return { x: W / 2, y: H * 0.68 }
 }
 
 export interface IntroNode {
-  /** 归一化坐标（相对插图区域） */
+  /** 归一化球内三维坐标（半径约 0.42..0.92） */
   x: number
   y: number
+  z: number
   /** 出现时刻（毫秒，相对画面出现） */
   delay: number
   verified: boolean
-  /** 节点半径（CSS 像素） */
+  /** 节点基准半径（CSS 像素） */
   r: number
 }
 
@@ -39,63 +34,59 @@ export interface IntroGraph {
   edges: [number, number][]
 }
 
-/** 确定性生成的引文星丛网络，每次打开扉页构图一致。 */
-export function introGraph(count = 38): IntroGraph {
-  let seed = 20261112
+/** 确定性生成的三维斐波那契球面引文星丛：任意旋转视角下均保持均衡构图。 */
+export function introGraph(count = 34): IntroGraph {
+  let seed = 20261204
   const random = () => {
     seed = (seed * 16807) % 2147483647
     return (seed - 1) / 2147483646
   }
+
+  const goldenAngle = Math.PI * (3 - Math.sqrt(5))
   const nodes: IntroNode[] = []
-  let guard = 0
-  while (nodes.length < count && guard < 4000) {
-    guard += 1
-    const angle = random() * Math.PI * 2
-    const radius = Math.sqrt(random()) * 0.46
-    const x = 0.5 + Math.cos(angle) * radius
-    const y = 0.5 + Math.sin(angle) * radius * 0.92
-    if (nodes.some((n) => Math.hypot(n.x - x, n.y - y) < 0.078)) continue
-    const centrality = Math.max(0, 1 - radius * 2.08)
+  for (let i = 0; i < count; i += 1) {
+    const t = (i + 0.5) / count
+    const y0 = 1 - 2 * t
+    const ringR = Math.sqrt(Math.max(0, 1 - y0 * y0))
+    const theta = goldenAngle * i + (random() - 0.5) * 0.34
+    // 外壳与内壳错落分布，形成真实球体体积感
+    const shell = i % 5 === 0 ? 0.52 + random() * 0.16 : 0.74 + random() * 0.19
+    const x = Math.cos(theta) * ringR * shell
+    const y = y0 * shell * 0.94
+    const z = Math.sin(theta) * ringR * shell
+    const centrality = 1 - Math.min(1, Math.hypot(x, y, z))
     nodes.push({
       x,
       y,
-      delay: 140 + (1 - centrality) * 1260 + random() * 420,
-      verified: random() < 0.38 + centrality * 0.5,
-      r: 2.0 + centrality * 2.75 + random() * 0.75,
+      z,
+      delay: 120 + i * 28 + random() * 140,
+      verified: random() < 0.46 + centrality * 0.36,
+      r: 2.1 + centrality * 2.1 + random() * 0.75,
     })
   }
+
+  // 确保至少保留若干已核验与待核节点，形成平衡张力
+  if (nodes.length >= 6) {
+    nodes[0].verified = true
+    nodes[0].r = 3.8
+    nodes[3].verified = true
+    nodes[3].r = 3.6
+  }
+
   const edges: [number, number][] = []
   nodes.forEach((a, i) => {
     const near = nodes
-      .map((b, j) => ({ j, d: Math.hypot(a.x - b.x, a.y - b.y) }))
+      .map((b, j) => ({ j, d: Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) }))
       .filter(({ j }) => j !== i)
       .sort((p, q) => p.d - q.d)
-      .slice(0, 2 + Math.floor(random() * 2))
+      .slice(0, 2 + (i % 3 === 0 ? 1 : 0))
     for (const { j, d } of near) {
-      if (d > 0.25) continue
+      if (d > 0.72) continue
       if (edges.some(([p, q]) => (p === i && q === j) || (p === j && q === i))) continue
       edges.push([i, j])
     }
   })
   return { nodes, edges }
-}
-
-export interface IntroFrame {
-  width: number
-  height: number
-  elapsed: number
-  /** 指针悬停「进入工作台」胶囊快门的程度 0..1：色散光锥与汇聚线加深 */
-  energy: number
-  /** 离场收拢进度 0..1 */
-  gather: number
-  dark: boolean
-  graph: IntroGraph
-  /** 指针位置（CSS 像素）；不在画面上时为 null */
-  pointer?: { x: number; y: number } | null
-  /** 运行中被核验的节点：下标 → 填实的时刻（与 elapsed 同一时钟） */
-  promoted?: ReadonlyMap<number, number>
-  /** 正沿引用边行进的核验脉冲 */
-  pulses?: readonly IntroPulse[]
 }
 
 export interface IntroPulse {
@@ -105,10 +96,38 @@ export interface IntroPulse {
   start: number
 }
 
-/** 核验脉冲走完一条引用边的时长（毫秒） */
-export const PULSE_MS = 820
-/** 指针对节点起作用的半径（CSS 像素） */
-export const POINTER_REACH = 168
+export interface IntroFrame {
+  width: number
+  height: number
+  elapsed: number
+  /** 指针悬停「进入工作台」的聚焦程度 0..1 */
+  energy: number
+  /** 离场收拢进度 0..1（仅访客登录遮罩使用） */
+  gather: number
+  dark: boolean
+  graph: IntroGraph
+  /** 指针位置（CSS 像素）；不在画面上时为 null */
+  pointer?: { x: number; y: number } | null
+  /** 平滑阻尼后的三维视差偏转角（弧度） */
+  tiltX?: number
+  tiltY?: number
+  /** 用户直接拖拽旋转的球面偏转角（弧度） */
+  spinY?: number
+  spinX?: number
+  /** 三栏方法论平滑构型权重：[01 全域寻源, 02 逐字对勘, 03 同源成稿] */
+  pillarWeights?: readonly [number, number, number]
+  /** 实时快门按钮中心坐标（优先于 introFocus 回退值） */
+  focus?: { x: number; y: number } | null
+  /** 运行中被核验的节点：下标 → 填实完成时刻（与 elapsed 同一时钟） */
+  promoted?: ReadonlyMap<number, number>
+  /** 正沿测地弧行进的核验光子脉冲 */
+  pulses?: readonly IntroPulse[]
+}
+
+/** 核验脉冲沿测地弧走完一条边的时长（毫秒） */
+export const PULSE_MS = 860
+/** 指针对节点产生光学准直响应的半径（CSS 像素） */
+export const POINTER_REACH = 148
 
 type RGB = [number, number, number]
 
@@ -116,192 +135,394 @@ const rgba = ([r, g, b]: RGB, a: number) =>
   `rgba(${r}, ${g}, ${b}, ${Math.max(0, Math.min(1, a)).toFixed(3)})`
 const ease = (t: number) => 1 - Math.pow(1 - Math.min(1, Math.max(0, t)), 3)
 
-/** 与 tokens.css V2 的凝脂画廊 / 苍穹黑曜石色彩严格同源。 */
-function palette(dark: boolean): { ink: RGB; primary: RGB; mark: RGB; brass: RGB } {
-  return dark
-    ? {
-        ink: [243, 246, 252],
-        primary: [122, 162, 255],
-        mark: [255, 112, 98],
-        brass: [229, 185, 110],
-      }
-    : {
-        ink: [11, 15, 25],
-        primary: [29, 59, 139],
-        mark: [200, 40, 41],
-        brass: [154, 107, 22],
-      }
+interface Palette {
+  ink: RGB
+  primary: RGB
+  mark: RGB
+  brass: RGB
+  surface: RGB
 }
 
-/** 插图舞台尺度：宽屏扩展至右半幅主装置尺寸（0.46W × 0.76H），窄屏退为背景天球底纹。 */
+const LIGHT_PALETTE: Palette = {
+  ink: [17, 21, 31],
+  primary: [30, 58, 110],
+  mark: [166, 43, 34],
+  brass: [127, 88, 23],
+  surface: [247, 246, 242],
+}
+
+const DARK_PALETTE: Palette = {
+  ink: [236, 240, 248],
+  primary: [148, 182, 255],
+  mark: [228, 128, 110],
+  brass: [217, 178, 112],
+  surface: [10, 12, 16],
+}
+
+let cachedThemeKey = ''
+let cachedPalette: Palette | null = null
+
+function parseRgbTriplet(raw: string, fallback: RGB): RGB {
+  const parts = raw
+    .trim()
+    .split(',')
+    .map((part) => Number.parseInt(part.trim(), 10))
+  if (parts.length === 3 && parts.every((n) => Number.isFinite(n) && n >= 0 && n <= 255)) {
+    return [parts[0], parts[1], parts[2]]
+  }
+  return fallback
+}
+
+/** 从 tokens.css 的 --orbit-* 令牌解析当前色温色板（宣石 / 暖羊皮 / 黑曜），无 DOM 样式时优雅回退。 */
+function palette(dark: boolean): Palette {
+  const fallback = dark ? DARK_PALETTE : LIGHT_PALETTE
+  if (typeof document === 'undefined' || typeof getComputedStyle !== 'function') {
+    return fallback
+  }
+  const root = document.documentElement
+  const rootTheme = root.dataset.theme || (dark ? 'dark' : 'light')
+  if ((rootTheme === 'dark') !== dark) {
+    return fallback
+  }
+  const key = `${rootTheme}:${dark ? '1' : '0'}`
+  if (cachedThemeKey === key && cachedPalette) {
+    return cachedPalette
+  }
+  const style = getComputedStyle(root)
+  const inkRaw = style.getPropertyValue('--orbit-ink')
+  if (!inkRaw.trim()) {
+    return fallback
+  }
+  const resolved: Palette = {
+    ink: parseRgbTriplet(inkRaw, fallback.ink),
+    primary: parseRgbTriplet(style.getPropertyValue('--orbit-primary'), fallback.primary),
+    mark: parseRgbTriplet(style.getPropertyValue('--orbit-accent'), fallback.mark),
+    brass: parseRgbTriplet(style.getPropertyValue('--orbit-secondary'), fallback.brass),
+    surface: parseRgbTriplet(style.getPropertyValue('--orbit-surface'), fallback.surface),
+  }
+  cachedThemeKey = key
+  cachedPalette = resolved
+  return resolved
+}
+
+/** 光学主舞台位置：宽屏安放于右半幅中上黄金区域，给左栏文字与右下铜版图注留足呼吸空间。 */
 function plate(W: number, H: number) {
   if (W >= INTRO_WIDE) {
-    const size = Math.min(W * 0.46, H * 0.76)
-    return { cx: W * 0.72, cy: H * 0.48, size, faint: 1 }
+    const heightScale = H <= 760 ? 0.59 : 0.635
+    const size = Math.min(W * 0.375, H * heightScale, 512)
+    const cy = H <= 760 ? H * 0.445 : H * 0.455
+    return { cx: W * 0.738, cy, size, faint: 1 }
   }
-  const size = Math.min(W * 0.92, H * 0.54)
-  return { cx: W * 0.5, cy: H * 0.39, size, faint: 0.28 }
+  const size = Math.min(W * 0.84, H * 0.46, 400)
+  return { cx: W * 0.5, cy: H * 0.33, size, faint: 0.28 }
 }
 
-/** 节点在画面上的静止位置；供指针命中与绘制共用。 */
-export function introLayout(W: number, H: number, graph: IntroGraph) {
+interface ProjectedPoint {
+  x: number
+  y: number
+  z: number
+  scale: number
+}
+
+function project3D(
+  x: number,
+  y: number,
+  z: number,
+  rotY: number,
+  rotX: number,
+  cx: number,
+  cy: number,
+  radius: number,
+): ProjectedPoint {
+  const cosY = Math.cos(rotY)
+  const sinY = Math.sin(rotY)
+  const x1 = x * cosY + z * sinY
+  const z1 = -x * sinY + z * cosY
+
+  const cosX = Math.cos(rotX)
+  const sinX = Math.sin(rotX)
+  const y2 = y * cosX - z1 * sinX
+  const z2 = y * sinX + z1 * cosX
+
+  const persp = 3.4 / (3.4 - z2)
+  return {
+    x: cx + x1 * radius * persp,
+    y: cy + y2 * radius * persp,
+    z: z2,
+    scale: persp,
+  }
+}
+
+/** 判断屏幕点是否位于三维天球星盘可拖拽交互区域内。 */
+export function hitTestSphere(W: number, H: number, x: number, y: number): boolean {
   const { cx, cy, size, faint } = plate(W, H)
+  if (faint < 0.5) return false
+  return Math.hypot(x - cx, y - cy) <= size * 0.56
+}
+
+function rotationAngles(
+  elapsed: number,
+  tiltX = 0,
+  tiltY = 0,
+  energy = 0,
+  spinY = 0,
+  spinX = 0,
+  searchBoost = 0,
+) {
+  const sec = Math.min(elapsed, 3.6e6) / 1000
+  return {
+    rotY: sec * (0.075 + energy * 0.045 + searchBoost * 0.05) + tiltX * 0.34 + spinY,
+    rotX: 0.24 + Math.sin(sec * 0.16) * 0.045 + tiltY * 0.26 + spinX,
+  }
+}
+
+/** 计算当前时刻三维星丛投影到屏幕上的坐标；供点击命中测试与绘制共用。 */
+export function introLayout(
+  W: number,
+  H: number,
+  graph: IntroGraph,
+  elapsed = 0,
+  tiltX = 0,
+  tiltY = 0,
+  energy = 0,
+  spinY = 0,
+  spinX = 0,
+  pillarWeights: readonly [number, number, number] = [0, 0, 0],
+) {
+  const { cx, cy, size, faint } = plate(W, H)
+  const [wSearch, , wSynthesize] = pillarWeights
+  const radiusScale = 1 - energy * 0.025 + wSearch * 0.055 - wSynthesize * 0.065
+  const radius = size * 0.44 * radiusScale
+  const { rotY, rotX } = rotationAngles(elapsed, tiltX, tiltY, energy, spinY, spinX, wSearch)
   return {
     cx,
     cy,
     size,
+    radius,
     faint,
-    points: graph.nodes.map((n) => ({ x: cx + (n.x - 0.5) * size, y: cy + (n.y - 0.5) * size })),
+    rotY,
+    rotX,
+    points: graph.nodes.map((n) => project3D(n.x, n.y, n.z, rotY, rotX, cx, cy, radius)),
   }
 }
 
-const FRAUNHOFER: readonly { ratio: number; label: string; tone: 'primary' | 'brass' | 'mark' }[] = [
-  { ratio: 0.185, label: 'λ 430.8 nm', tone: 'primary' },
-  { ratio: 0.335, label: 'λ 546.1 nm', tone: 'brass' },
-  { ratio: 0.485, label: 'λ 656.3 nm', tone: 'mark' },
-]
-
-interface GimbalRing {
+interface GreatCircleSpec {
   radiusRatio: number
-  squash: number
-  baseTilt: number
+  tiltA: number
+  tiltB: number
   spinSpeed: number
   beadSpeed: number
   beadPhase: number
-  tone: 'primary' | 'brass' | 'mark'
+  tone: 'primary' | 'brass' | 'ink'
   dashed?: boolean
 }
 
-const GIMBAL_RINGS: readonly GimbalRing[] = [
+const ORBIT_RINGS: readonly GreatCircleSpec[] = [
   {
-    radiusRatio: 0.5,
-    squash: 0.36,
-    baseTilt: -0.42, // ~ -24°
-    spinSpeed: 0.009,
-    beadSpeed: 0.22,
-    beadPhase: 0.6,
+    radiusRatio: 1.04,
+    tiltA: 0.34,
+    tiltB: -0.22,
+    spinSpeed: 0.035,
+    beadSpeed: 0.24,
+    beadPhase: 0.4,
     tone: 'primary',
   },
   {
-    radiusRatio: 0.43,
-    squash: 0.44,
-    baseTilt: 0.56, // ~ +32°
-    spinSpeed: -0.012,
-    beadSpeed: -0.28,
-    beadPhase: 2.4,
+    radiusRatio: 0.96,
+    tiltA: -0.68,
+    tiltB: 0.48,
+    spinSpeed: -0.028,
+    beadSpeed: -0.19,
+    beadPhase: 2.5,
     tone: 'brass',
     dashed: true,
   },
   {
-    radiusRatio: 0.36,
-    squash: 0.31,
-    baseTilt: -1.08, // ~ -62°
-    spinSpeed: 0.014,
-    beadSpeed: 0.34,
-    beadPhase: 4.1,
-    tone: 'mark',
+    radiusRatio: 0.86,
+    tiltA: 1.12,
+    tiltB: 0.32,
+    spinSpeed: 0.022,
+    beadSpeed: 0.31,
+    beadPhase: 4.3,
+    tone: 'ink',
   },
 ]
 
-function drawGimbalHemisphere(
+function ringPoint(spec: GreatCircleSpec, angle: number, drift: number) {
+  const a = angle + drift * spec.spinSpeed
+  const x0 = Math.cos(a) * spec.radiusRatio
+  const z0 = Math.sin(a) * spec.radiusRatio
+  const y0 = 0
+  // 先绕 X 倾角，再绕 Z 倾角
+  const cosA = Math.cos(spec.tiltA)
+  const sinA = Math.sin(spec.tiltA)
+  const y1 = y0 * cosA - z0 * sinA
+  const z1 = y0 * sinA + z0 * cosA
+
+  const cosB = Math.cos(spec.tiltB)
+  const sinB = Math.sin(spec.tiltB)
+  return {
+    x: x0 * cosB - y1 * sinB,
+    y: x0 * sinB + y1 * cosB,
+    z: z1,
+  }
+}
+
+function drawGreatCircles(
   ctx: CanvasRenderingContext2D,
   cx: number,
   cy: number,
-  size: number,
+  radius: number,
+  rotY: number,
+  rotX: number,
   drift: number,
   alpha: number,
   dark: boolean,
-  colors: { ink: RGB; primary: RGB; mark: RGB; brass: RGB },
+  colors: Palette,
   front: boolean,
 ) {
-  if (typeof ctx.ellipse !== 'function' || !ctx.save || !ctx.restore) return
-  for (const ring of GIMBAL_RINGS) {
-    const rx = size * ring.radiusRatio
-    const ry = rx * ring.squash
-    const tilt = ring.baseTilt + drift * ring.spinSpeed
-    const color = colors[ring.tone]
-    const baseAlpha = dark ? 0.32 : 0.24
-    const strokeAlpha = baseAlpha * (front ? 1 : 0.42) * alpha
+  if (!ctx.save || !ctx.restore) return
+  const steps = 84
+
+  for (const spec of ORBIT_RINGS) {
+    const color = colors[spec.tone]
+    const baseAlpha =
+      spec.tone === 'ink'
+        ? dark
+          ? 0.2
+          : 0.14
+        : spec.tone === 'brass'
+          ? dark
+            ? 0.34
+            : 0.28
+          : dark
+            ? 0.38
+            : 0.26
+    const strokeAlpha = baseAlpha * (front ? 1 : 0.36) * alpha
 
     ctx.save()
-    ctx.translate(cx, cy)
-    ctx.rotate(tilt)
-    if (ring.dashed && ctx.setLineDash) {
-      ctx.setLineDash(front ? [5, 6] : [3, 8])
+    if (spec.dashed && ctx.setLineDash) {
+      ctx.setLineDash(front ? [3, 6] : [2, 8])
     }
-    ctx.lineWidth = front ? 1.15 : 0.75
+    ctx.lineWidth = front ? 0.95 : 0.65
     ctx.strokeStyle = rgba(color, strokeAlpha)
-    ctx.beginPath()
-    ctx.ellipse(0, 0, rx, ry, 0, front ? 0 : Math.PI, front ? Math.PI : Math.PI * 2)
-    ctx.stroke()
-    if (ring.dashed && ctx.setLineDash) {
-      ctx.setLineDash([])
+
+    let drawing = false
+    for (let s = 0; s <= steps; s += 1) {
+      const angle = (s / steps) * Math.PI * 2
+      const pt3 = ringPoint(spec, angle, drift)
+      const p = project3D(pt3.x, pt3.y, pt3.z, rotY, rotX, cx, cy, radius)
+      const inHalf = front ? p.z >= 0 : p.z < 0
+      if (inHalf) {
+        if (!drawing) {
+          ctx.beginPath()
+          ctx.moveTo(p.x, p.y)
+          drawing = true
+        } else {
+          ctx.lineTo(p.x, p.y)
+        }
+      } else if (drawing) {
+        ctx.stroke()
+        drawing = false
+      }
     }
+    if (drawing) ctx.stroke()
+    if (spec.dashed && ctx.setLineDash) ctx.setLineDash([])
 
-    // 巡天流珠：当前位于对应半球时绘制高光星珠
-    const beadAngle = (ring.beadPhase + drift * ring.beadSpeed) % (Math.PI * 2)
-    const normalized = beadAngle < 0 ? beadAngle + Math.PI * 2 : beadAngle
-    const isInFront = normalized <= Math.PI
-    if (isInFront === front) {
-      const bx = Math.cos(normalized) * rx
-      const by = Math.sin(normalized) * ry
-      ctx.fillStyle = rgba(color, (front ? 0.92 : 0.45) * alpha)
-      ctx.beginPath()
-      ctx.arc(bx, by, front ? 2.4 : 1.6, 0, Math.PI * 2)
-      ctx.fill()
-
-      if (front) {
-        ctx.strokeStyle = rgba(color, 0.28 * alpha)
-        ctx.lineWidth = 0.9
+    // 巡天微光流珠 + 极细尾迹
+    const beadAngle = spec.beadPhase + drift * spec.beadSpeed
+    const bead3 = ringPoint(spec, beadAngle, drift)
+    const bead = project3D(bead3.x, bead3.y, bead3.z, rotY, rotX, cx, cy, radius)
+    if ((bead.z >= 0) === front) {
+      const trailDir = spec.beadSpeed >= 0 ? -1 : 1
+      const trail3 = ringPoint(spec, beadAngle + trailDir * 0.28, drift)
+      const trail = project3D(trail3.x, trail3.y, trail3.z, rotY, rotX, cx, cy, radius)
+      if (typeof ctx.createLinearGradient === 'function') {
+        const grad = ctx.createLinearGradient(trail.x, trail.y, bead.x, bead.y)
+        grad.addColorStop(0, rgba(color, 0))
+        grad.addColorStop(1, rgba(color, (front ? 0.72 : 0.25) * alpha))
+        ctx.strokeStyle = grad
+        ctx.lineWidth = front ? 1.3 : 0.75
         ctx.beginPath()
-        ctx.arc(bx, by, 5.6, 0, Math.PI * 2)
+        ctx.moveTo(trail.x, trail.y)
+        ctx.lineTo(bead.x, bead.y)
         ctx.stroke()
       }
+      ctx.fillStyle = rgba(color, (front ? 0.92 : 0.36) * alpha)
+      ctx.beginPath()
+      ctx.arc(bead.x, bead.y, (front ? 2.1 : 1.35) * bead.scale, 0, Math.PI * 2)
+      ctx.fill()
     }
     ctx.restore()
   }
 }
 
-function drawDiffractionSpikes(
+/** 计算球面两点间的柔和测地控制点（微向外凸，避免尖锐折线感）。 */
+function geodesicControl(
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+  cx: number,
+  cy: number,
+) {
+  const mx = (ax + bx) * 0.5
+  const my = (ay + by) * 0.5
+  const dx = mx - cx
+  const dy = my - cy
+  return { x: mx + dx * 0.085, y: my + dy * 0.085 }
+}
+
+/** 在二次贝塞尔测地线上插值采样点 */
+function quadPoint(
+  ax: number,
+  ay: number,
+  qx: number,
+  qy: number,
+  bx: number,
+  by: number,
+  t: number,
+) {
+  const u = 1 - t
+  return {
+    x: u * u * ax + 2 * u * t * qx + t * t * bx,
+    y: u * u * ay + 2 * u * t * qy + t * t * by,
+  }
+}
+
+/** 绘制精密光学准直对焦四角框（悬停待核/已核星点时出现）。 */
+function drawFocusReticle(
   ctx: CanvasRenderingContext2D,
   x: number,
   y: number,
-  armLength: number,
+  radius: number,
   color: RGB,
   alpha: number,
 ) {
   if (alpha <= 0.02) return
+  const d = radius + 6.5
+  const arm = 3.6
   ctx.save?.()
-  ctx.lineWidth = 0.85
-  if (typeof ctx.createLinearGradient === 'function') {
-    const hGrad = ctx.createLinearGradient(x - armLength, y, x + armLength, y)
-    hGrad.addColorStop(0, rgba(color, 0))
-    hGrad.addColorStop(0.5, rgba(color, alpha))
-    hGrad.addColorStop(1, rgba(color, 0))
-    ctx.strokeStyle = hGrad
-    ctx.beginPath()
-    ctx.moveTo(x - armLength, y)
-    ctx.lineTo(x + armLength, y)
-    ctx.stroke()
-
-    const vGrad = ctx.createLinearGradient(x, y - armLength, x, y + armLength)
-    vGrad.addColorStop(0, rgba(color, 0))
-    vGrad.addColorStop(0.5, rgba(color, alpha))
-    vGrad.addColorStop(1, rgba(color, 0))
-    ctx.strokeStyle = vGrad
-    ctx.beginPath()
-    ctx.moveTo(x, y - armLength)
-    ctx.lineTo(x, y + armLength)
-    ctx.stroke()
-  } else {
-    ctx.strokeStyle = rgba(color, alpha * 0.6)
-    ctx.beginPath()
-    ctx.moveTo(x - armLength, y)
-    ctx.lineTo(x + armLength, y)
-    ctx.moveTo(x, y - armLength)
-    ctx.lineTo(x, y + armLength)
-    ctx.stroke()
-  }
+  ctx.lineWidth = 0.9
+  ctx.strokeStyle = rgba(color, alpha)
+  ctx.beginPath()
+  // 左上
+  ctx.moveTo(x - d, y - d + arm)
+  ctx.lineTo(x - d, y - d)
+  ctx.lineTo(x - d + arm, y - d)
+  // 右上
+  ctx.moveTo(x + d - arm, y - d)
+  ctx.lineTo(x + d, y - d)
+  ctx.lineTo(x + d, y - d + arm)
+  // 右下
+  ctx.moveTo(x + d, y + d - arm)
+  ctx.lineTo(x + d, y + d)
+  ctx.lineTo(x + d - arm, y + d)
+  // 左下
+  ctx.moveTo(x - d + arm, y + d)
+  ctx.lineTo(x - d, y + d)
+  ctx.lineTo(x - d, y + d - arm)
+  ctx.stroke()
   ctx.restore?.()
 }
 
@@ -311,15 +532,32 @@ export function drawIntro(ctx: CanvasRenderingContext2D, f: IntroFrame) {
   if (W <= 0 || H <= 0) return
 
   const colors = palette(dark)
-  const { ink, primary, mark, brass } = colors
-  const { cx, cy, size, faint, points } = introLayout(W, H, graph)
+  const { ink, primary, mark, brass, surface } = colors
+  const tiltX = f.tiltX ?? 0
+  const tiltY = f.tiltY ?? 0
+  const spinY = f.spinY ?? 0
+  const spinX = f.spinX ?? 0
+  const pillarWeights: readonly [number, number, number] = f.pillarWeights ?? [0, 0, 0]
+  const [wSearch, wVerify, wSynthesize] = pillarWeights
+  const { cx, cy, size, radius, faint, rotY, rotX, points } = introLayout(
+    W,
+    H,
+    graph,
+    f.elapsed,
+    tiltX,
+    tiltY,
+    energy,
+    spinY,
+    spinX,
+    pillarWeights,
+  )
   const keep = 1 - gather
-  const focus = introFocus(W, H)
+  const focus = f.focus ?? introFocus(W, H)
   const fx = focus.x
-  const fy = focus.y - 22
+  const fy = focus.y
   const pointer = gather > 0 ? null : (f.pointer ?? null)
   const promoted = f.promoted
-  const lit = graph.nodes.map((n) => ease((f.elapsed - n.delay) / 680))
+  const lit = graph.nodes.map((n) => ease((f.elapsed - n.delay) / 720))
   const drift = Math.min(f.elapsed, 3.6e6) / 1000
 
   const near = points.map((p) =>
@@ -327,356 +565,329 @@ export function drawIntro(ctx: CanvasRenderingContext2D, f: IntroFrame) {
   )
   let reading = -1
   near.forEach((value, i) => {
-    if (lit[i] >= 1 && value > 0.42 && (reading < 0 || value > near[reading])) reading = i
+    if (lit[i] >= 0.95 && value > 0.45 && (reading < 0 || value > near[reading])) reading = i
   })
 
-  // 指针轻微三维视差摆动
-  const parallaxX = pointer ? ((pointer.x - cx) / Math.max(1, W)) * 12 * keep : 0
-  const parallaxY = pointer ? ((pointer.y - cy) / Math.max(1, H)) * 10 * keep : 0
-  const ocx = cx + parallaxX * 0.45
-  const ocy = cy + parallaxY * 0.45
-
   const pos = points.map((p, i) => {
-    const lean = near[i] * near[i] * 7.5
+    const lean = near[i] * near[i] * 4.5 * keep
     const angle = pointer ? Math.atan2(pointer.y - p.y, pointer.x - p.x) : 0
-    const x =
-      p.x + parallaxX * 0.65 + Math.sin(drift * 0.46 + i * 1.7) * 1.35 + Math.cos(angle) * lean
-    const y =
-      p.y + parallaxY * 0.65 + Math.cos(drift * 0.38 + i * 2.3) * 1.35 + Math.sin(angle) * lean
-    return { x: x + (fx - x) * gather, y: y + (fy - y) * gather }
+    const x = p.x + Math.cos(angle) * lean
+    const y = p.y + Math.sin(angle) * lean
+    return {
+      x: x + (fx - x) * gather,
+      y: y + (fy - y) * gather,
+      z: p.z,
+      scale: p.scale,
+    }
   })
 
   const solid = graph.nodes.map((n, i) => {
     if (n.verified) return 1
     const at = promoted?.get(i)
-    return at == null ? 0 : ease((f.elapsed - at) / 520)
+    return at == null ? 0 : ease((f.elapsed - at) / 560)
   })
 
-  const plateAlpha = ease((f.elapsed - 60) / 1150) * keep * (faint === 1 ? 1 : 0.38)
+  const plateAlpha = ease((f.elapsed - 40) / 1100) * keep * (faint === 1 ? 1 : 0.44)
+  const outerR = size * 0.535 * (1 - energy * 0.015 + wSearch * 0.035 - wSynthesize * 0.025)
 
-  // 1. 体积星云焦散光核 + 色散棱镜光谱扇束（Prismatic Spectral Caustic Cone）
-  if (plateAlpha > 0.01) {
-    if (typeof ctx.createRadialGradient === 'function') {
-      const haloR = size * (0.74 + energy * 0.06)
-      const glow = ctx.createRadialGradient(ocx, ocy, size * 0.02, ocx, ocy, haloR)
-      glow.addColorStop(0, rgba(primary, (dark ? 0.2 : 0.115) * (1 + energy * 0.35) * plateAlpha))
-      glow.addColorStop(0.42, rgba(brass, (dark ? 0.075 : 0.045) * plateAlpha))
-      glow.addColorStop(0.72, rgba(mark, (dark ? 0.045 : 0.025) * plateAlpha))
-      glow.addColorStop(1, rgba(primary, 0))
-      ctx.fillStyle = glow
-      ctx.beginPath()
-      ctx.arc(ocx, ocy, haloR, 0, Math.PI * 2)
-      ctx.fill()
-    }
-
-    // 宽屏专属：从天球核心投向快门中心的色散三棱镜光扇
-    if (
-      faint === 1 &&
-      typeof ctx.createLinearGradient === 'function' &&
-      typeof ctx.save === 'function' &&
-      typeof ctx.restore === 'function'
-    ) {
-      const coneFade = ease((f.elapsed - 900) / 1300) * plateAlpha
-      if (coneFade > 0.01) {
-        const bands: readonly { color: RGB; spreadA: number; spreadB: number; boost: number }[] = [
-          { color: primary, spreadA: -0.13, spreadB: 0.02, boost: 1.0 },
-          { color: brass, spreadA: -0.04, spreadB: 0.07, boost: 0.85 },
-          { color: mark, spreadA: 0.03, spreadB: 0.14, boost: 0.92 },
-        ]
-        const baseAngle = Math.atan2(fy - ocy, fx - ocx)
-        const perpX = -Math.sin(baseAngle)
-        const perpY = Math.cos(baseAngle)
-        const originSpread = size * 0.22
-
-        for (const band of bands) {
-          const beamAlpha = ((dark ? 0.055 : 0.036) + energy * (dark ? 0.095 : 0.068)) * band.boost * coneFade
-          const grad = ctx.createLinearGradient(ocx, ocy, fx, fy)
-          grad.addColorStop(0, rgba(band.color, beamAlpha * 0.85))
-          grad.addColorStop(0.55, rgba(band.color, beamAlpha))
-          grad.addColorStop(1, rgba(band.color, beamAlpha * 0.15))
-          ctx.fillStyle = grad
-          ctx.beginPath()
-          ctx.moveTo(ocx + perpX * originSpread * band.spreadA * 3.2, ocy + perpY * originSpread * band.spreadA * 3.2)
-          ctx.lineTo(ocx + perpX * originSpread * band.spreadB * 3.2, ocy + perpY * originSpread * band.spreadB * 3.2)
-          ctx.lineTo(fx + 54, fy)
-          ctx.lineTo(fx - 54, fy)
-          ctx.closePath()
-          ctx.fill()
-        }
-      }
-    }
-
-    // 2. 三维倾角天球浑仪 —— 后半球环（营造真实空间遮挡景深）
-    drawGimbalHemisphere(ctx, ocx, ocy, size, drift, plateAlpha, dark, colors, false)
-
-    // 3. 120 分度精密游标星盘外圈与夫琅禾费特征波长环
-    ctx.lineWidth = 1.05
-    ctx.strokeStyle = rgba(primary, (dark ? 0.34 : 0.24) * plateAlpha)
+  // 1. 展厅聚光场 + 极细光学镜片菲涅尔球壳边缘（赋予真实玻璃球体体积感）
+  if (plateAlpha > 0.01 && typeof ctx.createRadialGradient === 'function') {
+    const haloR = size * (0.72 + energy * 0.05)
+    const glow = ctx.createRadialGradient(cx, cy, radius * 0.08, cx, cy, haloR)
+    glow.addColorStop(
+      0,
+      rgba(primary, (dark ? 0.16 : 0.075) * (1 + energy * 0.42) * plateAlpha),
+    )
+    glow.addColorStop(0.55, rgba(brass, (dark ? 0.042 : 0.028) * plateAlpha))
+    glow.addColorStop(1, rgba(primary, 0))
+    ctx.fillStyle = glow
     ctx.beginPath()
-    ctx.arc(ocx, ocy, size * 0.555, 0, Math.PI * 2)
-    ctx.stroke()
+    ctx.arc(cx, cy, haloR, 0, Math.PI * 2)
+    ctx.fill()
+
+    // 光学玻璃镜片内缘菲涅尔折光环
+    const lensR = radius * 1.01
+    const lens = ctx.createRadialGradient(
+      cx - lensR * 0.22,
+      cy - lensR * 0.24,
+      lensR * 0.12,
+      cx,
+      cy,
+      lensR,
+    )
+    lens.addColorStop(0, rgba(dark ? [255, 255, 255] : [255, 255, 255], (dark ? 0.035 : 0.32) * plateAlpha))
+    lens.addColorStop(0.74, rgba(primary, (dark ? 0.025 : 0.012) * plateAlpha))
+    lens.addColorStop(0.95, rgba(primary, (dark ? 0.12 : 0.08) * plateAlpha))
+    lens.addColorStop(1, rgba(primary, 0))
+    ctx.fillStyle = lens
+    ctx.beginPath()
+    ctx.arc(cx, cy, lensR, 0, Math.PI * 2)
+    ctx.fill()
 
     ctx.lineWidth = 0.75
-    ctx.strokeStyle = rgba(brass, (dark ? 0.26 : 0.2) * plateAlpha)
+    ctx.strokeStyle = rgba(primary, (dark ? 0.22 : 0.15) * plateAlpha)
     ctx.beginPath()
-    ctx.arc(ocx, ocy, size * 0.522, 0, Math.PI * 2)
+    ctx.arc(cx, cy, lensR, 0, Math.PI * 2)
     ctx.stroke()
-
-    // 120 分度游标刻线（每 3° 一格；每 15° 中刻线；每 30° 香槟金主刻线）
-    for (let k = 0; k < 120; k += 1) {
-      const a = (k / 120) * Math.PI * 2
-      const major = k % 10 === 0
-      const medium = k % 5 === 0
-      const inner = size * (major ? 0.522 : medium ? 0.535 : 0.544)
-      const outer = size * 0.555
-      ctx.lineWidth = major ? 1.15 : medium ? 0.8 : 0.55
-      ctx.strokeStyle = major
-        ? rgba(brass, (dark ? 0.58 : 0.46) * plateAlpha)
-        : medium
-          ? rgba(primary, (dark ? 0.32 : 0.24) * plateAlpha)
-          : rgba(ink, (dark ? 0.16 : 0.11) * plateAlpha)
-      ctx.beginPath()
-      ctx.moveTo(ocx + Math.cos(a) * inner, ocy + Math.sin(a) * inner)
-      ctx.lineTo(ocx + Math.cos(a) * outer, ocy + Math.sin(a) * outer)
-      ctx.stroke()
-    }
-
-    // 三道夫琅禾费谱线环（λ 430.8 nm · λ 546.1 nm · λ 656.3 nm）
-    for (const ring of FRAUNHOFER) {
-      const toneColor = colors[ring.tone]
-      ctx.lineWidth = 0.75
-      ctx.strokeStyle = rgba(toneColor, (dark ? 0.19 : 0.135) * plateAlpha)
-      ctx.beginPath()
-      ctx.arc(ocx, ocy, size * ring.ratio, 0, Math.PI * 2)
-      ctx.stroke()
-    }
-
-    // 十字天球子午准直丝 + 核心对位菱标
-    const arm = size * 0.582
-    const gap = size * 0.036
-    ctx.lineWidth = 0.65
-    ctx.strokeStyle = rgba(ink, (dark ? 0.13 : 0.09) * plateAlpha)
-    ctx.beginPath()
-    ctx.moveTo(ocx - arm, ocy)
-    ctx.lineTo(ocx - gap, ocy)
-    ctx.moveTo(ocx + gap, ocy)
-    ctx.lineTo(ocx + arm, ocy)
-    ctx.moveTo(ocx, ocy - arm)
-    ctx.lineTo(ocx, ocy - gap)
-    ctx.moveTo(ocx, ocy + gap)
-    ctx.lineTo(ocx, ocy + arm)
-    ctx.stroke()
-
-    const d = 4.2
-    ctx.strokeStyle = rgba(brass, (dark ? 0.55 : 0.44) * plateAlpha)
-    ctx.lineWidth = 0.9
-    ctx.beginPath()
-    ctx.moveTo(ocx, ocy - d)
-    ctx.lineTo(ocx + d, ocy)
-    ctx.lineTo(ocx, ocy + d)
-    ctx.lineTo(ocx - d, ocy)
-    ctx.closePath()
-    ctx.stroke()
-
-    // 宽屏天文学与光谱铜版刻字（0° / 90° / 180° / 270° + 特征波长）
-    if (faint === 1 && typeof ctx.fillText === 'function') {
-      ctx.font = 'italic 10.5px "Source Serif 4 Variable", Georgia, serif'
-      ctx.textAlign = 'left'
-      ctx.textBaseline = 'bottom'
-      for (const ring of FRAUNHOFER) {
-        ctx.fillStyle = rgba(colors[ring.tone], (dark ? 0.76 : 0.66) * plateAlpha)
-        ctx.fillText(ring.label, ocx + 7, ocy - size * ring.ratio - 3)
-      }
-
-      ctx.fillStyle = rgba(brass, (dark ? 0.64 : 0.52) * plateAlpha)
-      ctx.textAlign = 'center'
-      ctx.textBaseline = 'bottom'
-      ctx.fillText('0°', ocx, ocy - arm - 4)
-      ctx.textBaseline = 'top'
-      ctx.fillText('180°', ocx, ocy + arm + 4)
-      ctx.textBaseline = 'middle'
-      ctx.textAlign = 'left'
-      ctx.fillText('90°', ocx + arm + 5, ocy)
-      ctx.textAlign = 'right'
-      ctx.fillText('270°', ocx - arm - 5, ocy)
-    }
   }
 
-  // 4. 引用边：未核验为清透星丝，两端已核验为蓝宝石准直光路，聚焦时点亮朱砂
+  // 2. 精密外圈测微游标盘（72 分度微刻，静谧克制）
+  if (plateAlpha > 0.01) {
+    ctx.lineWidth = 0.85
+    ctx.strokeStyle = rgba(ink, (dark ? 0.14 : 0.11) * plateAlpha)
+    ctx.beginPath()
+    ctx.arc(cx, cy, outerR, 0, Math.PI * 2)
+    ctx.stroke()
+
+    ctx.lineWidth = 0.6
+    ctx.strokeStyle = rgba(brass, (dark ? 0.22 : 0.17) * plateAlpha)
+    ctx.beginPath()
+    ctx.arc(cx, cy, outerR * 0.945, 0, Math.PI * 2)
+    ctx.stroke()
+
+    // 优雅的光学光阑椭圆参考环（随 energy 轻柔微收）
+    if (typeof ctx.ellipse === 'function' && ctx.save && ctx.restore) {
+      ctx.save()
+      ctx.translate(cx, cy)
+      ctx.rotate(-0.36 + drift * 0.012)
+      ctx.lineWidth = 0.65
+      ctx.strokeStyle = rgba(primary, (dark ? 0.18 : 0.13) * (1 + energy * 0.35) * plateAlpha)
+      ctx.beginPath()
+      ctx.ellipse(0, 0, outerR * 0.99, outerR * 0.34, 0, 0, Math.PI * 2)
+      ctx.stroke()
+      ctx.restore()
+    }
+
+    // 72 分度游标刻线（每 5° 一格；每 30° 黄铜主刻线）
+    for (let k = 0; k < 72; k += 1) {
+      const a = (k / 72) * Math.PI * 2
+      const cardinal = k % 18 === 0
+      const major = k % 6 === 0
+      const inner = outerR * (cardinal ? 0.925 : major ? 0.945 : 0.968)
+      ctx.lineWidth = cardinal ? 1.05 : major ? 0.75 : 0.5
+      ctx.strokeStyle = cardinal
+        ? rgba(brass, (dark ? 0.56 : 0.46) * plateAlpha)
+        : major
+          ? rgba(ink, (dark ? 0.24 : 0.18) * plateAlpha)
+          : rgba(ink, (dark ? 0.11 : 0.08) * plateAlpha)
+      ctx.beginPath()
+      ctx.moveTo(cx + Math.cos(a) * inner, cy + Math.sin(a) * inner)
+      ctx.lineTo(cx + Math.cos(a) * outerR, cy + Math.sin(a) * outerR)
+      ctx.stroke()
+    }
+
+    // 极细十字子午参考丝与中心光学菱标
+    const arm = outerR * 1.055
+    const gap = outerR * 0.87
+    ctx.lineWidth = 0.65
+    ctx.strokeStyle = rgba(ink, (dark ? 0.12 : 0.09) * plateAlpha)
+    ctx.beginPath()
+    ctx.moveTo(cx - arm, cy)
+    ctx.lineTo(cx - gap, cy)
+    ctx.moveTo(cx + gap, cy)
+    ctx.lineTo(cx + arm, cy)
+    ctx.moveTo(cx, cy - arm)
+    ctx.lineTo(cx, cy - gap)
+    ctx.moveTo(cx, cy + gap)
+    ctx.lineTo(cx, cy + arm)
+    ctx.stroke()
+
+    // 四极方位微刻字（仅宽屏，低饱和铜版感）
+    if (faint === 1 && typeof ctx.fillText === 'function') {
+      ctx.font = '500 9.5px "Inter Variable", system-ui, sans-serif'
+      ctx.fillStyle = rgba(ink, (dark ? 0.34 : 0.28) * plateAlpha)
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'bottom'
+      ctx.fillText('00°', cx, cy - arm - 5)
+      ctx.textBaseline = 'top'
+      ctx.fillText('180°', cx, cy + arm + 5)
+      ctx.textBaseline = 'middle'
+      ctx.textAlign = 'left'
+      ctx.fillText('90°', cx + arm + 6, cy)
+      ctx.textAlign = 'right'
+      ctx.fillText('270°', cx - arm - 6, cy)
+    }
+
+    // 03 同源成稿态：核心聚能黄铜内环（柔和显现）
+    if (wSynthesize > 0.02) {
+      const coreR = radius * (0.34 - wSynthesize * 0.06)
+      ctx.lineWidth = 1.05
+      ctx.strokeStyle = rgba(brass, (dark ? 0.62 : 0.5) * wSynthesize * plateAlpha)
+      ctx.beginPath()
+      ctx.arc(cx, cy, coreR, 0, Math.PI * 2)
+      ctx.stroke()
+
+      ctx.lineWidth = 0.65
+      ctx.strokeStyle = rgba(primary, (dark ? 0.34 : 0.24) * wSynthesize * plateAlpha)
+      ctx.beginPath()
+      ctx.arc(cx, cy, coreR * 0.62, 0, Math.PI * 2)
+      ctx.stroke()
+    }
+
+    // 3. 真三维后半球大圆轨道
+    drawGreatCircles(ctx, cx, cy, radius, rotY, rotX, drift, plateAlpha, dark, colors, false)
+  }
+
+  // 4. 三维球面测地引文边（按平均深度衰减，无穿字杂线）
   for (const [i, j] of graph.edges) {
     const t = Math.min(lit[i], lit[j])
     if (t <= 0) continue
+    const pi = pos[i]
+    const pj = pos[j]
+    const depth = Math.max(0.25, Math.min(1, ((pi.z + pj.z) * 0.5 + 1.05) * 0.52))
     const both = Math.min(solid[i], solid[j])
     const touched = reading === i || reading === j ? 1 : 0
-    const hover = Math.max(near[i], near[j]) * 0.5
-    ctx.lineWidth = 0.85 + touched * 0.65
-    const inkAlpha = (dark ? 0.16 : 0.115) * (1 + hover * 1.8 + touched * 2)
-    const verifiedAlpha = (dark ? 0.48 : 0.36) * both * (1 + hover + touched * 0.9)
-    const edgeColor = touched ? mark : primary
+    const hover = Math.max(near[i], near[j]) * 0.45
+
+    const ctrl = geodesicControl(pi.x, pi.y, pj.x, pj.y, cx, cy)
+    const end = t < 1 ? quadPoint(pi.x, pi.y, ctrl.x, ctrl.y, pj.x, pj.y, t) : pj
+
+    ctx.lineWidth = (0.7 + depth * 0.42 + touched * 0.55 + wVerify * 0.38 * both) * (1 + energy * 0.15)
+    const inkAlpha = (dark ? 0.15 : 0.105) * depth * (1 + hover * 1.4 + touched * 1.6 + wSearch * 0.45)
+    const verifiedAlpha =
+      (dark ? 0.48 : 0.36) *
+      depth *
+      both *
+      (1 + hover * 0.9 + touched * 0.8 + energy * 0.28 + wVerify * 0.62 + wSynthesize * 0.22)
+    const edgeColor = touched ? mark : wVerify > 0.5 && both > 0.5 ? mark : primary
+
     ctx.strokeStyle =
       both > 0.5
         ? rgba(edgeColor, verifiedAlpha * t * keep * faint)
         : rgba(ink, inkAlpha * t * keep * faint)
     ctx.beginPath()
-    ctx.moveTo(pos[i].x, pos[i].y)
-    ctx.lineTo(pos[i].x + (pos[j].x - pos[i].x) * t, pos[i].y + (pos[j].y - pos[i].y) * t)
+    ctx.moveTo(pi.x, pi.y)
+    if (typeof ctx.quadraticCurveTo === 'function' && t >= 1) {
+      ctx.quadraticCurveTo(ctrl.x, ctrl.y, pj.x, pj.y)
+    } else {
+      ctx.lineTo(end.x, end.y)
+    }
     ctx.stroke()
   }
 
-  // 5. 准直汇聚束：所有已核验节点引出贝塞尔星流收束至「进入工作台」快门中心
-  if (faint === 1) {
-    const converge = ease((f.elapsed - 1600) / 1200)
-    if (converge > 0) {
-      ctx.lineWidth = 0.7 + energy * 0.35
-      graph.nodes.forEach((n, i) => {
-        if (solid[i] <= 0 || lit[i] < 1) return
-        const isAnchor = n.r > 3.5
-        const rayColor = energy > 0.38 || isAnchor ? mark : primary
-        const a = (dark ? 0.13 : 0.09) + energy * (dark ? 0.28 : 0.2) + near[i] * 0.14
-        ctx.strokeStyle = rgba(rayColor, a * converge * keep * solid[i])
-        const { x, y } = pos[i]
-        const ex = fx + (x - ocx) * 0.05
-        ctx.beginPath()
-        ctx.moveTo(x, y)
-        ctx.bezierCurveTo(x, y + (fy - y) * 0.54, ex, fy - (fy - y) * 0.26, ex, fy)
-        ctx.stroke()
-      })
-    }
-  }
-
-  // 6. 核验光子脉冲
+  // 5. 核验光子脉冲（沿测地弧滑行，带线性渐变微光尾迹）
   for (const pulse of f.pulses ?? []) {
     const t = (f.elapsed - pulse.start) / PULSE_MS
     if (t <= 0 || t >= 1) continue
     const a = pos[pulse.from]
     const b = pos[pulse.to]
-    const head = ease(t)
-    const tail = Math.max(0, head - 0.3)
-    const hx = a.x + (b.x - a.x) * head
-    const hy = a.y + (b.y - a.y) * head
-    ctx.lineWidth = 1.85
+    const ctrl = geodesicControl(a.x, a.y, b.x, b.y, cx, cy)
+    const headT = ease(t)
+    const tailT = Math.max(0, headT - 0.28)
+    const head = quadPoint(a.x, a.y, ctrl.x, ctrl.y, b.x, b.y, headT)
+    const tail = quadPoint(a.x, a.y, ctrl.x, ctrl.y, b.x, b.y, tailT)
+
+    if (typeof ctx.createLinearGradient === 'function') {
+      const grad = ctx.createLinearGradient(tail.x, tail.y, head.x, head.y)
+      grad.addColorStop(0, rgba(mark, 0))
+      grad.addColorStop(1, rgba(mark, 0.92 * keep * faint))
+      ctx.strokeStyle = grad
+    } else {
+      ctx.strokeStyle = rgba(mark, 0.88 * keep * faint)
+    }
+    ctx.lineWidth = 1.65
     ctx.lineCap = 'round'
-    ctx.strokeStyle = rgba(mark, 0.94 * keep * faint)
     ctx.beginPath()
-    ctx.moveTo(a.x + (b.x - a.x) * tail, a.y + (b.y - a.y) * tail)
-    ctx.lineTo(hx, hy)
+    ctx.moveTo(tail.x, tail.y)
+    ctx.lineTo(head.x, head.y)
     ctx.stroke()
     ctx.lineCap = 'butt'
 
-    ctx.fillStyle = rgba(brass, 0.98 * keep * faint)
+    ctx.fillStyle = rgba(brass, 0.96 * keep * faint)
     ctx.beginPath()
-    ctx.arc(hx, hy, 2.5, 0, Math.PI * 2)
+    ctx.arc(head.x, head.y, 2.3, 0, Math.PI * 2)
     ctx.fill()
   }
 
-  // 7. 文献星点、四芒星衍射锚点与双环核验冲击波
-  graph.nodes.forEach((n, i) => {
+  // 6. 深度排序后的三维星点、锚点细丝与单环核验涟漪
+  const order = graph.nodes.map((_, i) => i).sort((a, b) => pos[a].z - pos[b].z)
+  for (const i of order) {
+    const n = graph.nodes[i]
     const t = lit[i]
-    if (t <= 0) return
-    const { x, y } = pos[i]
-    const r = n.r * (0.62 + 0.38 * t) * (1 - gather * 0.5) * (1 + near[i] * 0.34)
-    const isAnchor = n.r > 3.5
+    if (t <= 0) continue
+    const p = pos[i]
+    const depth = Math.max(0.32, Math.min(1, (p.z + 1.05) * 0.54))
+    const r =
+      n.r *
+      p.scale *
+      (0.65 + 0.35 * t) *
+      (1 - gather * 0.45) *
+      (1 + near[i] * 0.28)
+    const isAnchor = n.r >= 3.45
 
-    // 已核验节点的柔和体积星晕
-    if (solid[i] > 0.4 && gather < 0.5 && typeof ctx.createRadialGradient === 'function') {
-      const coreColor = isAnchor ? mark : primary
-      const glowR = r * (isAnchor ? 4.4 : 3.1)
-      const nodeGlow = ctx.createRadialGradient(x, y, r * 0.4, x, y, glowR)
-      nodeGlow.addColorStop(0, rgba(coreColor, (dark ? 0.32 : 0.2) * t * keep * faint * solid[i]))
+    // 柔和体积光晕（仅前景高已核节点，极致节制）
+    if (
+      solid[i] > 0.5 &&
+      depth > 0.55 &&
+      gather < 0.5 &&
+      typeof ctx.createRadialGradient === 'function'
+    ) {
+      const coreColor = isAnchor ? brass : primary
+      const glowR = r * (isAnchor ? 4.2 : 2.8)
+      const nodeGlow = ctx.createRadialGradient(p.x, p.y, r * 0.3, p.x, p.y, glowR)
+      nodeGlow.addColorStop(
+        0,
+        rgba(coreColor, (dark ? 0.34 : 0.16) * depth * t * keep * faint * solid[i]),
+      )
       nodeGlow.addColorStop(1, rgba(coreColor, 0))
       ctx.fillStyle = nodeGlow
       ctx.beginPath()
-      ctx.arc(x, y, glowR, 0, Math.PI * 2)
+      ctx.arc(p.x, p.y, glowR, 0, Math.PI * 2)
       ctx.fill()
     }
 
-    // 核心高权重锚点星：四芒天体衍射星芒 + 双同心光环
+    // 关键锚点：极细同心光环（取代笨重大星芒）
     if (isAnchor && solid[i] > 0.6 && gather < 0.4) {
-      drawDiffractionSpikes(
-        ctx,
-        x,
-        y,
-        r * 4.2 + near[i] * 5,
-        brass,
-        (dark ? 0.62 : 0.48) * t * keep * faint * solid[i],
-      )
-      ctx.lineWidth = 0.9
-      ctx.strokeStyle = rgba(brass, (dark ? 0.6 : 0.46) * t * keep * faint * solid[i])
+      ctx.lineWidth = 0.75
+      ctx.strokeStyle = rgba(brass, (dark ? 0.58 : 0.44) * depth * t * keep * faint * solid[i])
       ctx.beginPath()
-      ctx.arc(x, y, r + 2.6, 0, Math.PI * 2)
-      ctx.stroke()
-
-      ctx.lineWidth = 0.65
-      ctx.strokeStyle = rgba(primary, (dark ? 0.34 : 0.24) * t * keep * faint * solid[i])
-      ctx.beginPath()
-      ctx.arc(x, y, r + 5.2, 0, Math.PI * 2)
+      ctx.arc(p.x, p.y, r + 3.4, 0, Math.PI * 2)
       ctx.stroke()
     }
 
     ctx.beginPath()
-    ctx.arc(x, y, r, 0, Math.PI * 2)
+    ctx.arc(p.x, p.y, r, 0, Math.PI * 2)
     if (solid[i] > 0) {
       const coreColor = isAnchor ? mark : primary
-      ctx.fillStyle = rgba(coreColor, (dark ? 0.96 : 0.9) * t * faint * solid[i])
+      ctx.fillStyle = rgba(coreColor, (dark ? 0.94 : 0.88) * depth * t * faint * solid[i])
       ctx.fill()
     }
     if (solid[i] < 1) {
+      // 空心待核节点内部填入底色，避免背面线条穿刺，呈现干净仪器质感
+      ctx.fillStyle = rgba(surface, 0.86 * t * keep * faint * (1 - solid[i]))
+      ctx.fill()
       ctx.lineWidth = 1.15
       ctx.strokeStyle = rgba(
-        near[i] > 0.22 ? brass : ink,
-        (dark ? 0.54 : 0.42) * t * faint * (1 - solid[i]) * (1 + near[i] * 0.9),
+        near[i] > 0.25 ? brass : ink,
+        (dark ? 0.62 : 0.48) * depth * t * faint * (1 - solid[i]) * (1 + near[i] * 0.7),
       )
       ctx.stroke()
-
-      // 指针靠近待核空心星点时浮现四向准直耳标，提示可点按核验
-      if (near[i] > 0.3 && faint === 1) {
-        const tick = r + 3.2
-        ctx.lineWidth = 0.85
-        ctx.strokeStyle = rgba(brass, 0.65 * near[i] * keep)
-        ctx.beginPath()
-        ctx.moveTo(x - tick - 2, y)
-        ctx.lineTo(x - tick, y)
-        ctx.moveTo(x + tick, y)
-        ctx.lineTo(x + tick + 2, y)
-        ctx.moveTo(x, y - tick - 2)
-        ctx.lineTo(x, y - tick)
-        ctx.moveTo(x, y + tick)
-        ctx.lineTo(x, y + tick + 2)
-        ctx.stroke()
-      }
     }
 
-    // 点按/自动核验到站时的双环干涉冲击波
+    // 核验完成时的单环光学余波
     const at = promoted?.get(i)
     if (at != null) {
-      const ripple = (f.elapsed - at) / 960
+      const ripple = (f.elapsed - at) / 920
       if (ripple > 0 && ripple < 1) {
-        ctx.lineWidth = 1.2
-        ctx.strokeStyle = rgba(primary, 0.64 * (1 - ripple) * keep * faint)
+        ctx.lineWidth = 1.05
+        ctx.strokeStyle = rgba(brass, 0.65 * (1 - ripple) * keep * faint)
         ctx.beginPath()
-        ctx.arc(x, y, r + ease(ripple) * 22, 0, Math.PI * 2)
-        ctx.stroke()
-
-        ctx.lineWidth = 0.85
-        ctx.strokeStyle = rgba(mark, 0.48 * (1 - ripple) * keep * faint)
-        ctx.beginPath()
-        ctx.arc(x, y, r + ease(ripple) * 12, 0, Math.PI * 2)
+        ctx.arc(p.x, p.y, r + ease(ripple) * 20, 0, Math.PI * 2)
         ctx.stroke()
       }
     }
 
-    if (reading === i) {
-      ctx.lineWidth = 1.05
-      ctx.strokeStyle = rgba(solid[i] > 0.5 ? mark : primary, 0.8 * keep * faint)
-      ctx.beginPath()
-      ctx.arc(x, y, r + 6.2, 0, Math.PI * 2)
-      ctx.stroke()
+    // 指针准直锁定（或 02 逐字对勘态下锁定核心锚点）：四角光学取景框
+    if ((reading === i || (wVerify > 0.35 && isAnchor && solid[i] > 0.6)) && faint === 1) {
+      const reticleAlpha =
+        reading === i ? (dark ? 0.82 : 0.72) * keep : (dark ? 0.62 : 0.52) * wVerify * keep
+      drawFocusReticle(ctx, p.x, p.y, r, solid[i] > 0.5 ? primary : brass, reticleAlpha)
     }
-  })
+  }
 
-  // 8. 三维倾角天球浑仪 —— 前半球环与高光流珠（跨越星丛前方，完成立体闭环）
+  // 7. 真三维前半球大圆轨道与高光流珠（跨越星丛前方，形成完整空间闭环）
   if (plateAlpha > 0.01) {
-    drawGimbalHemisphere(ctx, ocx, ocy, size, drift, plateAlpha, dark, colors, true)
+    drawGreatCircles(ctx, cx, cy, radius, rotY, rotX, drift, plateAlpha, dark, colors, true)
   }
 }
 

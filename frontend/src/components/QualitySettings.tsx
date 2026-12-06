@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import InfoTip from './InfoTip'
 import type { QualityField, QualityPolicy } from '../types'
 
@@ -15,6 +16,7 @@ interface Props {
  * 版式：每个分组一张卡片；数字阈值排成网格，开关排成「标签 + 说明图标 / 开关」行。
  */
 export default function QualitySettings({ fields, value, onChange, disabled }: Props) {
+  const [drafts, setDrafts] = useState<Record<string, { raw: string; base: unknown }>>({})
   const groups = [...new Set(fields.map((field) => field.group))]
   return (
     <div className="quality-settings">
@@ -29,8 +31,14 @@ export default function QualitySettings({ fields, value, onChange, disabled }: P
               <div className="quality-numbers">
                 {numbers.map((field) => {
                   const helpId = `quality-help-${field.key}`
-                  const numeric = Number(value[field.key] ?? field.default)
+                  const baseVal = value[field.key] ?? field.default
+                  const draftEntry = drafts[field.key]
+                  const activeDraft =
+                    draftEntry && draftEntry.base === baseVal ? draftEntry.raw : undefined
+                  const numeric = Number(activeDraft ?? baseVal)
                   const invalid =
+                    (activeDraft !== undefined && activeDraft.trim() === '') ||
+                    Number.isNaN(numeric) ||
                     (field.min != null && numeric < field.min) ||
                     (field.max != null && numeric > field.max)
                   return (
@@ -52,10 +60,31 @@ export default function QualitySettings({ fields, value, onChange, disabled }: P
                         aria-label={field.label}
                         aria-describedby={helpId}
                         aria-invalid={invalid || undefined}
-                        value={Number.isFinite(numeric) ? numeric : ''}
+                        value={activeDraft !== undefined ? activeDraft : Number.isFinite(numeric) ? numeric : ''}
                         onChange={(event) => {
-                          const next = Number(event.target.value)
-                          if (!Number.isNaN(next)) onChange({ ...value, [field.key]: next })
+                          const raw = event.target.value
+                          if (raw.trim() === '') {
+                            setDrafts((current) => ({
+                              ...current,
+                              [field.key]: { raw, base: baseVal },
+                            }))
+                            return
+                          }
+                          const next = Number(raw)
+                          if (Number.isNaN(next)) {
+                            setDrafts((current) => ({
+                              ...current,
+                              [field.key]: { raw, base: baseVal },
+                            }))
+                            return
+                          }
+                          setDrafts((current) => {
+                            if (!(field.key in current)) return current
+                            const copy = { ...current }
+                            delete copy[field.key]
+                            return copy
+                          })
+                          onChange({ ...value, [field.key]: next })
                         }}
                       />
                       <span className={`quality-range${invalid ? ' is-invalid' : ''}`}>

@@ -325,7 +325,7 @@ def _quota_message(response: httpx.Response) -> str:
     parts = ["OpenAlex 每日免费配额已耗尽（HTTP 429）"]
     if limit:
         parts.append(f"日配额 {limit} 次")
-    if reset.isdigit():
+    if reset.isascii() and reset.isdigit():
         parts.append(f"约 {int(reset) // 3600} 小时后（UTC 午夜）重置")
     parts.append("可改用其他检索后端，或配置 OPENALEX_MAILTO 进礼貌池")
     message = "；".join(parts)

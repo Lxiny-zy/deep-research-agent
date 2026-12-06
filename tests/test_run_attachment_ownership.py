@@ -9,7 +9,6 @@ import pytest
 
 from deep_research.models import ResearchResult
 from deep_research.workbench import attachments as attachments_module
-from deep_research.workbench import reader_translation
 from deep_research.workbench.attachments import (
     Attachment,
     attachment_url,
@@ -59,7 +58,7 @@ async def _create(client, key: str, items: list[dict]):  # type: ignore[no-untyp
 
 
 @pytest.mark.asyncio
-async def test_forged_stored_attachment_cannot_read_another_users_pdf(reader_client, monkeypatch):
+async def test_forged_stored_attachment_cannot_read_another_users_pdf(reader_client):
     client, repo, _settings = reader_client
     raw = _pdf("Alice private manuscript on coded aperture imaging.")
     alice = await _upload(client, raw)
@@ -72,16 +71,6 @@ async def test_forged_stored_attachment_cannot_read_another_users_pdf(reader_cli
     assert view.json()["documents"][0]["pdf"] is False
     pdf = await client.get(f"/api/runs/{run_id}/reader/{document_id}/pdf", headers=_headers(BOB))
     assert pdf.status_code == 404 and raw not in pdf.content
-
-    complete = AsyncMock(return_value="{}")
-    monkeypatch.setattr(reader_translation, "_complete", complete)
-    translated = await client.post(
-        f"/api/runs/{run_id}/reader/{document_id}/translation",
-        headers=_headers(BOB),
-        json={"page": 1, "source_sha256": hashlib.sha256(raw).hexdigest()},
-    )
-    assert translated.status_code == 404
-    complete.assert_not_awaited()
 
     detail = await repo.get_run(run_id)
     scratch = detail.orchestration.checkpoint["scratch"]

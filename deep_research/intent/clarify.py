@@ -19,6 +19,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 
 from .model import normalize
 from .types import ClarificationRequest, IntentDecision, IntentSlots
@@ -43,6 +44,11 @@ MIN_SELF_SUFFICIENT_CHARS = 6
 # 现在的取舍：只在用户**自己说了「看看」「随便」**这类无方向措辞时才问。
 # 代价是「向量数据库」这类裸主题不会被澄清（走默认流程研究一遍），
 # 这是刻意选择的失败方向——多跑一次研究的代价，远低于打断一个本来清楚的用户。
+_MULTI_TARGET_MARKERS = (
+    r"和|与|跟|及|同|对|或者|还是|、|,|，|/|\bvs\.?\b|\bversus\b|\band\b|\bor\b"
+    r"|主流|常见|各|几种|几类|不同|多个|多种|各大|两篇|三篇|多篇|现有"
+)
+
 _AMBIGUITY_PATTERNS: tuple[tuple[str, str, re.Pattern[str]], ...] = (
     (
         "vague_directive",
@@ -56,15 +62,12 @@ _AMBIGUITY_PATTERNS: tuple[tuple[str, str, re.Pattern[str]], ...] = (
     ),
     (
         "underspecified_comparison",
-        "希望从哪个维度对比？",
-        # 只在**说了要对比但没说对比谁**时才问。早期版本匹配任意「区别/对比」，
-        # 于是「Rust 和 Go 的区别」这种再清楚不过的提问也会被反问维度——
-        # 用户已经指明了对象，缺维度不构成歧义（默认全维度对比即可）。
-        # 因此要求：有对比动词，且**没有**并列连词把两个对象串起来。
+        "想对比哪几个对象？",
+        # 只在**说了要对比但没给齐对比双方**时才问（含单实体模糊比较，如「对比一下 Transformer」）。
         re.compile(
-            r"^(?:帮我|请)?(?:对比|比较)(?:一?下)?[^。！？\n]{0,4}$"
+            rf"^(?:帮我|请)?(?:对比|比较)(?:一?下)?(?:\s*(?!.*(?:{_MULTI_TARGET_MARKERS}))[^。！？\n]{{0,36}})?$"
             r"|^(?:选|用)哪(?:个|种)(?:好|比较好)?[？?]?$"
-            r"|^(?:哪个更好|怎么选|如何选择)[？?]?$"
+            r"|^(?:哪个更好|怎么选|如何选择|怎么选择)[？?]?$"
         ),
     ),
 )
@@ -95,7 +98,13 @@ def _comparison_options(slots: IntentSlots) -> list[str]:
     return [f"{prefix}性能与效率", f"{prefix}成本与投入", f"{prefix}生态与易用性", "以上都要"]
 
 
-def plan_clarification(decision: IntentDecision, query: str) -> ClarificationRequest | None:
+def plan_clarification(
+    decision: IntentDecision,
+    query: str,
+    *,
+    template: str | None = None,
+    attachment_titles: Sequence[str] | None = None,
+) -> ClarificationRequest | None:
     """判断是否需要澄清；需要则给出问题与候选选项。
 
     四道闸门（任一不满足就不澄清）：拒识优先、上下文已消解、置信度足够低、
@@ -115,23 +124,31 @@ def plan_clarification(decision: IntentDecision, query: str) -> ClarificationReq
     code, question = signal
 
     # 第②道闸门（与 readiness 同一判据）：下游是不是真的缺这一样。
-    # 判据必须从下游动作反推，不能只看正则——「帮我看看医疗方向」命中模糊句式，
-    # 但领域槽位已经抽到了，Planner 拆得动。曾经这里只有正则一道闸，于是
-    # /api/intent/assess（走 readiness，看槽位）放行的问题，create_run（走这里）
-    # 却 422 打回——同一句话两把尺子，用户被夹在「已补全」与「先补全」之间。
     if code == "underspecified_comparison" and len(decision.slots.entities) >= 2:
         return None
     if code == "vague_directive" and not decision.slots.is_empty():
         return None
 
-    # 极短输入若已抽到实体，说明用户至少指明了对象，降级为不澄清。
-    if len(normalize(query)) < MIN_SELF_SUFFICIENT_CHARS and decision.slots.entities:
+    # 极短输入若已抽到非比较类实体，说明用户至少指明了对象，降级为不澄清。
+    if (
+        code != "underspecified_comparison"
+        and len(normalize(query)) < MIN_SELF_SUFFICIENT_CHARS
+        and decision.slots.entities
+    ):
         return None
 
     if code == "underspecified_comparison":
         options = _comparison_options(decision.slots)
     else:
-        options = ["某项技术的原理", "几个方案的对比选型", "某个领域的现状调研", "最新进展与趋势"]
+        from .readiness import SKIP_OPTION, rule_options
+
+        options = [
+            opt
+            for opt in rule_options(
+                "direction", template=template, attachment_titles=attachment_titles
+            )
+            if opt != SKIP_OPTION
+        ]
 
     return ClarificationRequest(
         question=question,

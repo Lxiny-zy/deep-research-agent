@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { clearApiKey, getApiKey, setApiKey } from './api/client'
@@ -12,15 +12,25 @@ vi.mock('./components/LoginGate', () => ({
   default: () => <div data-testid="login-gate">login</div>,
 }))
 
-function renderApp() {
+vi.mock('./components/OnboardingTour', () => ({
+  default: ({ onClose }: { onClose: () => void }) => (
+    <div data-testid="onboarding-tour">
+      <button onClick={onClose}>close tour</button>
+    </div>
+  ),
+}))
+
+function renderApp(initialPath = '/') {
   return render(
     <QueryClientProvider
       client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
     >
-      <MemoryRouter initialEntries={['/']}>
+      <MemoryRouter initialEntries={[initialPath]}>
         <Routes>
           <Route path="/" element={<App />}>
             <Route index element={<div data-testid="console">console</div>} />
+            <Route path="welcome" element={<div data-testid="console">console</div>} />
+            <Route path="runs/:id" element={<div data-testid="run-view">run detail</div>} />
           </Route>
         </Routes>
       </MemoryRouter>
@@ -28,10 +38,13 @@ function renderApp() {
   )
 }
 
-describe('App authentication bootstrap', () => {
+describe('App authentication bootstrap & Atelier Monolith V2 shell', () => {
   afterEach(() => {
     clearApiKey()
+    localStorage.clear()
     sessionStorage.clear()
+    delete document.documentElement.dataset.theme
+    vi.useRealTimers()
     vi.restoreAllMocks()
   })
 
@@ -46,8 +59,10 @@ describe('App authentication bootstrap', () => {
     expect(fetchMock.mock.calls[0][0]).toBe('/api/config')
     expect(new Headers(fetchMock.mock.calls[0][1]?.headers).has('Authorization')).toBe(false)
     expect(screen.queryByTestId('login-gate')).not.toBeInTheDocument()
-    expect(container.querySelector('header.celestial-dock.sidebar')).toBeInTheDocument()
-    expect(container.querySelector('canvas.celestial-canvas')).toBeInTheDocument()
+    expect(
+      container.querySelector('header.editorial-masthead.celestial-dock.sidebar'),
+    ).toBeInTheDocument()
+    expect(container.querySelector('canvas.celestial-canvas')).not.toBeInTheDocument()
   })
 
   it('clears a stored key and opens login only for a 401 response', async () => {
@@ -100,7 +115,7 @@ describe('App authentication bootstrap', () => {
     fireEvent.click(screen.getByRole('button', { name: '重试' }))
 
     expect(await screen.findByTestId('console')).toBeInTheDocument()
-    // 配置检查恰好发生两次（失败一次 + 重试一次）；胶囊栏的最近任务列表是另一个请求
+    // 配置检查恰好发生两次（失败一次 + 重试一次）；顶栏最近任务列表是另一个请求
     const configCalls = fetchMock.mock.calls.filter(([input]) =>
       String(input).includes('/api/config'),
     )
@@ -134,5 +149,82 @@ describe('App authentication bootstrap', () => {
     expect(
       fetchMock.mock.calls.filter(([input]) => String(input).includes('/api/runs?limit=6')),
     ).toHaveLength(1)
+  })
+
+  it('prefetches recent runs when idle and surfaces active running count in the masthead', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      if (String(input).includes('/api/runs')) {
+        return new Response(
+          JSON.stringify([
+            { id: 'r1', query: '量子传感综述', status: 'running' },
+            { id: 'r2', query: '超导比特标定', status: 'running' },
+            { id: 'r3', query: '腔量子电动力学', status: 'done' },
+          ]),
+          { status: 200 },
+        )
+      }
+      return new Response('{}', { status: 200 })
+    })
+
+    renderApp('/runs/r1')
+
+    expect(await screen.findByTestId('run-view')).toBeInTheDocument()
+    const badge = await screen.findByLabelText('2 项进行中', {}, { timeout: 2000 })
+    expect(badge).toHaveTextContent('2')
+  })
+
+  it('bypasses the welcome frontispiece on deep links and persists sr_intro_seen across sessions', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(
+      async () => new Response('{}', { status: 200 }),
+    )
+
+    const deep = renderApp('/runs/r-deep')
+    expect(await screen.findByTestId('run-view')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'open login' })).not.toBeInTheDocument()
+    expect(deep.container.querySelector('.app-shell')).not.toHaveAttribute('data-intro-stage')
+    deep.unmount()
+
+    const root = renderApp('/')
+    const enterBtn = await screen.findByRole('button', { name: 'open login' })
+    expect(root.container.querySelector('.app-shell')).toHaveAttribute('data-intro-stage', 'covered')
+    fireEvent.click(enterBtn)
+    expect(localStorage.getItem('sr_intro_seen')).toBe('1')
+    expect(root.container.querySelector('.app-shell')).not.toHaveAttribute('data-intro-stage')
+
+    fireEvent.click(screen.getAllByRole('button', { name: '欢迎扉页' })[0])
+    expect(await screen.findByRole('button', { name: 'open login' })).toBeInTheDocument()
+  })
+
+  it('switches across light, sepia, and dark temperatures and syncs external dataset.theme changes', async () => {
+    localStorage.setItem('sr_intro_seen', '1')
+    localStorage.setItem('dr_welcome_tour_seen', '1')
+    vi.spyOn(globalThis, 'fetch').mockImplementation(
+      async () => new Response('{}', { status: 200 }),
+    )
+
+    renderApp('/')
+    expect(await screen.findByTestId('console')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /角色与模型/ })).toBeInTheDocument()
+
+    const sepiaBtn = screen.getByRole('button', { name: '切换到暖羊皮护眼主题' })
+    fireEvent.click(sepiaBtn)
+    expect(document.documentElement.dataset.theme).toBe('sepia')
+    expect(localStorage.getItem('sr_theme')).toBe('sepia')
+    expect(sepiaBtn).toHaveAttribute('aria-pressed', 'true')
+
+    const darkBtn = screen.getByRole('button', { name: '切换到黑曜暗室主题' })
+    fireEvent.click(darkBtn)
+    expect(document.documentElement.dataset.theme).toBe('dark')
+    expect(localStorage.getItem('sr_theme')).toBe('dark')
+    expect(darkBtn).toHaveAttribute('aria-pressed', 'true')
+
+    document.documentElement.dataset.theme = 'light'
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '切换到宣石亮色主题' })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      )
+    })
+    expect(localStorage.getItem('sr_theme')).toBe('light')
   })
 })

@@ -9,6 +9,9 @@ readable while new UI flows can stop depending on agent names.
 
 from __future__ import annotations
 
+import json
+import os
+from pathlib import Path
 from typing import Any, Literal
 
 PhaseStatus = Literal["pending", "active", "done", "needs_review", "blocked", "skipped"]
@@ -212,10 +215,105 @@ def _phase(
     }
 
 
+def _extract_writing_state(payload: Any) -> dict[str, Any] | None:
+    if not isinstance(payload, dict):
+        return None
+    inner = payload.get("state")
+    candidate = inner if isinstance(inner, dict) else payload
+    if isinstance(candidate.get("drafts"), list) or "revisions_used" in candidate:
+        return candidate
+    return None
+
+
+def _read_writing_progress(
+    detail: Any,
+    scratch: dict[str, Any],
+    artifact_root: str | os.PathLike[str] | None = None,
+) -> dict[str, Any] | None:
+    """Read durable writing progress from scratch or run-scoped control files."""
+    for key in ("writing_progress", "_writing_progress"):
+        direct = _extract_writing_state(scratch.get(key))
+        if direct is not None:
+            return direct
+
+    explicit_root = (
+        artifact_root
+        or getattr(detail, "artifact_root", None)
+        or scratch.get("_artifact_root")
+    )
+    run_id = getattr(detail, "id", None)
+    roots: list[Path] = []
+    if isinstance(explicit_root, (str, os.PathLike)) and str(explicit_root).strip():
+        base = Path(explicit_root)
+        if isinstance(run_id, str) and run_id and scratch.get("_artifact_run_scoped"):
+            roots.append(base / "runs" / run_id)
+        roots.append(base)
+    elif isinstance(run_id, str) and run_id:
+        from ..config import Settings
+
+        env_root = os.environ.get("ARTIFACT_ROOT", "").strip()
+        default_base = Path(env_root) if env_root else Path(Settings().artifact_root)
+        roots.append(default_base / "runs" / run_id)
+
+    for workspace in roots:
+        for direct_rel in (
+            Path("writing") / "progress.json",
+            Path("work") / "writing" / "progress.json",
+            Path(".framework") / "writing" / "progress.json",
+        ):
+            direct_file = workspace / direct_rel
+            if direct_file.is_file():
+                try:
+                    parsed = _extract_writing_state(
+                        json.loads(direct_file.read_text(encoding="utf-8"))
+                    )
+                except (OSError, UnicodeError, json.JSONDecodeError):
+                    parsed = None
+                if parsed is not None:
+                    return parsed
+        control_dir = workspace / ".framework" / "writing"
+        if not control_dir.is_dir():
+            continue
+        try:
+            candidates = sorted(
+                (p for p in control_dir.glob("*.json") if p.is_file()),
+                key=lambda p: p.stat().st_mtime_ns,
+                reverse=True,
+            )
+        except OSError:
+            candidates = []
+        for path in candidates:
+            try:
+                parsed = _extract_writing_state(json.loads(path.read_text(encoding="utf-8")))
+            except (OSError, UnicodeError, json.JSONDecodeError):
+                continue
+            if parsed is not None:
+                return parsed
+    return None
+
+
+def _event_writing_substage(detail: Any) -> Literal["review", "repair"] | None:
+    events = getattr(detail, "events", None)
+    if not isinstance(events, list):
+        return None
+    substage: Literal["review", "repair"] | None = None
+    for ev in events:
+        if getattr(ev, "stage", None) != "SYNTHESIZER" or getattr(ev, "type", None) != "info":
+            continue
+        msg = str(getattr(ev, "message", "") or "")
+        if "修订正文" in msg or "修订未通过核验" in msg:
+            substage = "repair"
+        elif "核对终稿" in msg or "核对导图" in msg or "支持关系" in msg:
+            substage = "review"
+    return substage
+
+
 def derive_workflow_state(
     detail: Any,
     bundle: Any | None = None,
     completion_issues: list[str] | None = None,
+    *,
+    artifact_root: str | os.PathLike[str] | None = None,
 ) -> dict[str, Any]:
     """Build a stable phase view from a run detail and its latest delivery."""
     scratch = (
@@ -244,6 +342,33 @@ def derive_workflow_state(
     results = getattr(detail, "results", []) or []
     report = getattr(detail, "report", None)
     has_report = report is not None and bool(getattr(report, "markdown", "").strip())
+    run_status = getattr(detail, "status", None)
+    writing_state = (
+        _read_writing_progress(detail, scratch, artifact_root)
+        if isinstance(scratch, dict) and not has_report and bundle is None
+        else None
+    )
+    saved_drafts = (
+        writing_state.get("drafts", [])
+        if isinstance(writing_state, dict) and isinstance(writing_state.get("drafts"), list)
+        else []
+    )
+    revisions_used = (
+        int(writing_state.get("revisions_used", 0) or 0)
+        if isinstance(writing_state, dict)
+        else 0
+    )
+    writing_complete = (
+        bool(writing_state.get("complete")) if isinstance(writing_state, dict) else False
+    )
+    has_draft_in_progress = bool(saved_drafts) and not writing_complete
+    event_substage = (
+        _event_writing_substage(detail)
+        if not has_report and bundle is None and not has_draft_in_progress and (results or scratch)
+        else None
+    )
+    if event_substage is not None:
+        has_draft_in_progress = True
     revision = extras.get("revision", {}) if isinstance(extras, dict) else {}
     revision_remaining = revision.get("remaining", []) if isinstance(revision, dict) else []
     if not isinstance(revision_remaining, list):
@@ -333,14 +458,23 @@ def derive_workflow_state(
             ),
         )
     )
+    has_draft = has_report or has_draft_in_progress
     phases.append(
         _phase(
             "draft",
             "正文生成",
-            "done" if has_report else "active",
-            detail="已生成正文" if has_report else "正在生成正文",
+            "done" if has_draft else "active",
+            detail=(
+                "已生成正文"
+                if has_report
+                else f"已生成第 {len(saved_drafts)} 版草稿"
+                if saved_drafts
+                else "已生成初稿"
+                if has_draft_in_progress
+                else "正在生成正文"
+            ),
             issues=by_action["rewrite"],
-            action="rewrite" if not has_report else "none",
+            action="rewrite" if not has_draft else "none",
         )
     )
     review_gate = next(
@@ -359,15 +493,44 @@ def derive_workflow_state(
         ),
         None,
     )
-    review_status: PhaseStatus = "pending" if not has_report else "done"
+    latest_draft = saved_drafts[-1] if saved_drafts and isinstance(saved_drafts[-1], dict) else {}
+    latest_assessed = latest_draft.get("assessment") is not None if latest_draft else False
+    unit_verdicts = (
+        latest_draft.get("unit_verdicts", {})
+        if isinstance(latest_draft.get("unit_verdicts"), dict)
+        else {}
+    )
+    live_repair_active = has_draft_in_progress and (
+        revisions_used > 0 or latest_assessed or event_substage == "repair"
+    )
+    live_review_active = has_draft_in_progress and not live_repair_active
+
+    review_status: PhaseStatus = (
+        "done"
+        if has_report or live_repair_active
+        else ("active" if live_review_active else "pending")
+    )
     if review_gate is not None:
         review_status = "needs_review"
+    review_detail = (
+        "正文已完成支持关系检查"
+        if review_status == "done" and has_report
+        else "已完成首轮支持关系核验，转入定向修订"
+        if review_status == "done" and live_repair_active
+        else (
+            f"正在核验正文支持关系（已完成 {len(unit_verdicts)} 个核验单元）"
+            if unit_verdicts
+            else "正在核验正文支持关系"
+        )
+        if review_status == "active"
+        else "正文存在待处理核验项"
+    )
     phases.append(
         _phase(
             "review",
             "内容核验",
             review_status,
-            detail="正文已完成支持关系检查" if review_status == "done" else "正文存在待处理核验项",
+            detail=review_detail,
             issues=(
                 by_action["review"]
                 + by_action["security"]
@@ -386,7 +549,7 @@ def derive_workflow_state(
             ),
         )
     )
-    repair_status: PhaseStatus = "pending"
+    repair_status: PhaseStatus = "active" if live_repair_active else "pending"
     revision_gate = _gate(gates, "revision")
     if revision_gate:
         current_remaining = revision_gate.get("metrics", {}).get("remaining_issues")
@@ -395,19 +558,29 @@ def derive_workflow_state(
     if revision_remaining:
         repair_status = "needs_review"
     elif has_report and review_status == "done":
-        repair_status = "skipped"
+        repair_status = "done" if revisions_used > 0 else "skipped"
+    repair_round = max(1, revisions_used + (1 if latest_assessed else 0))
+    repair_detail = (
+        f"剩余 {len(revision_remaining)} 项待修订"
+        if revision_remaining
+        else (
+            f"正在复核第 {revisions_used} 轮修订稿"
+            if live_repair_active and not latest_assessed and revisions_used > 0
+            else f"正在执行第 {repair_round} 轮定向修订"
+        )
+        if repair_status == "active"
+        else "已完成定向修订"
+        if repair_status == "done"
+        else "当前无待执行修订"
+    )
     phases.append(
         _phase(
             "repair",
             "定向修订",
             repair_status,
-            detail=(
-                f"剩余 {len(revision_remaining)} 项待修订"
-                if revision_remaining
-                else "当前无待执行修订"
-            ),
+            detail=repair_detail,
             issues=[str(item) for item in revision_remaining if isinstance(item, str)],
-            action="rewrite" if revision_remaining else "none",
+            action="rewrite" if revision_remaining or repair_status == "active" else "none",
         )
     )
     render_gate = next(
@@ -461,14 +634,39 @@ def derive_workflow_state(
             for phase in phases[first_open + 1 :]:
                 if phase["status"] in {"active", "done", "skipped"}:
                     phase["status"] = "pending"
+
+    # 终态任务严禁继续展示任何 active「进行中」阶段：按失败/取消/待复核收敛。
+    stopped_phase: dict[str, Any] | None = None
+    if run_status in {"error", "cancelled", "needs_review"}:
+        settled_first = False
+        for phase in phases:
+            if phase["status"] != "active":
+                continue
+            if not settled_first:
+                settled_first = True
+                if run_status == "error":
+                    phase["status"] = "blocked"
+                    phase["detail"] = "运行异常中止，未完成此阶段"
+                elif run_status == "cancelled":
+                    phase["status"] = "skipped"
+                    phase["detail"] = "运行已取消，未继续执行"
+                    phase["action"] = "none"
+                    stopped_phase = phase
+                else:
+                    phase["status"] = "needs_review"
+                    phase["detail"] = "运行已结束，此阶段待人工复核"
+            else:
+                phase["status"] = "pending"
+                phase["action"] = "none"
+
     current = next(
         (phase for phase in phases if phase["status"] in {"active", "needs_review", "blocked"}),
-        phases[-1],
+        stopped_phase or phases[-1],
     )
-    next_action = current["action"]
+    next_action = "none" if run_status == "cancelled" else current["action"]
     if next_action == "none" and current["status"] == "done":
         next_action = "none"
-    return {
+    result_state: dict[str, Any] = {
         "version": 1,
         "current_phase": current["id"],
         "current_label": current["label"],
@@ -479,3 +677,8 @@ def derive_workflow_state(
         "issue_groups": {kind: list(items) for kind, items in by_action.items() if items},
         "issue_total": len(all_issues),
     }
+    if run_status == "error":
+        result_state["terminal_outcome"] = "failed"
+    elif run_status == "cancelled":
+        result_state["terminal_outcome"] = "stopped"
+    return result_state

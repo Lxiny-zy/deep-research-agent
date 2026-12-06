@@ -67,6 +67,35 @@ describe('LibraryPage batch import', () => {
     expect(api.importLibrarySource).toHaveBeenCalledTimes(4)
     expect(api.importLibrarySource.mock.calls[3][1].title).toBe('two')
   })
+
+  it('allows aborting an in-flight batch PDF import and preserves remaining files', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const { container } = render(
+      <QueryClientProvider client={client}>
+        <LibraryPage />
+      </QueryClientProvider>,
+    )
+    fireEvent.click(await screen.findByRole('button', { name: 'PDF' }))
+    const files = ['first.pdf', 'second.pdf'].map((name) => {
+      const file = new File(['%PDF'], name, { type: 'application/pdf' })
+      Object.defineProperty(file, 'arrayBuffer', {
+        value: async () => new TextEncoder().encode('%PDF').buffer,
+      })
+      return file
+    })
+    const input = container.querySelector('input[type="file"]') as HTMLInputElement
+    fireEvent.change(input, { target: { files } })
+    api.importLibrarySource.mockImplementationOnce(() => new Promise(() => undefined))
+
+    fireEvent.click(screen.getByRole('button', { name: '导入资料库' }))
+    const stopBtn = await screen.findByRole('button', { name: '停止导入' })
+    fireEvent.click(stopBtn)
+    expect(
+      await screen.findByText('已停止导入：已完成 0 个文件，剩余 2 个未导入文件已保留。'),
+    ).toBeInTheDocument()
+    expect(screen.getByText('first.pdf')).toBeInTheDocument()
+    expect(screen.getByText('second.pdf')).toBeInTheDocument()
+  })
 })
 
 const NOTICE = '原文共 320 页，仅解析前 200 页'
@@ -99,12 +128,37 @@ function renderLibrary() {
 }
 
 describe('LibraryPage source actions', () => {
-  it('shows the parse notice on its own line and keeps the full title in a tooltip', async () => {
+  it('shows the parse notice on its own line, hides raw SHA-256 from main row, and filters chunks', async () => {
     api.listLibrarySources.mockResolvedValue([SOURCE] as never)
-    renderLibrary()
+    api.listSourceChunks.mockResolvedValue([
+      {
+        id: 'ck1',
+        ordinal: 0,
+        locator: '第 2 页',
+        section: '方法架构',
+        content: '编码孔径矩阵采用二值随机掩模。',
+        content_hash: 'b'.repeat(64),
+      },
+      {
+        id: 'ck2',
+        ordinal: 1,
+        locator: '第 6 页',
+        section: '消融实验',
+        content: '峰值信噪比提升 2.4 dB。',
+        content_hash: 'c'.repeat(64),
+      },
+    ] as never)
+    const { container } = renderLibrary()
     const title = await screen.findByText('光谱重建综述')
     expect(title).toHaveAttribute('title', SOURCE.title)
     expect(screen.getByText(NOTICE)).toBeInTheDocument()
+    expect(container.querySelector('.library-source-meta')).not.toHaveTextContent('SHA-256')
+
+    fireEvent.click(title)
+    expect(await screen.findByText('编码孔径矩阵采用二值随机掩模。')).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('筛选原文片段'), { target: { value: '信噪比' } })
+    expect(screen.queryByText('编码孔径矩阵采用二值随机掩模。')).not.toBeInTheDocument()
+    expect(screen.getByText('峰值信噪比提升 2.4 dB。')).toBeInTheDocument()
   })
 
   it('reports a failed include/exclude toggle and blocks repeat clicks while it runs', async () => {
@@ -133,9 +187,9 @@ describe('LibraryPage source actions', () => {
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
     try {
       renderLibrary()
-      fireEvent.click(await screen.findByRole('button', { name: /删除来源/ }))
+      fireEvent.click(await screen.findByRole('button', { name: /删除文献资料/ }))
       expect(await screen.findByText(/删除失败：来源正在被任务使用/)).toBeInTheDocument()
-      expect(screen.getByRole('button', { name: /删除来源/ })).toBeEnabled()
+      expect(screen.getByRole('button', { name: /删除文献资料/ })).toBeEnabled()
     } finally {
       confirm.mockRestore()
     }

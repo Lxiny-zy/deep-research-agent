@@ -1,5 +1,8 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { useConfirm } from './ConfirmDialog'
+import { useToast } from './ToastProvider'
 import { useSearchProfileMutations, useSearchProfiles } from '../hooks/useSearchProfiles'
+import { smoothScrollBehavior } from '../lib/motion'
 import { SEARCH_PROVIDERS } from '../lib/searchProfiles'
 import type { SearchKey, SearchProfile, SearchProfileInput, SearchProvider } from '../types'
 
@@ -19,13 +22,24 @@ export default function SearchProfilesManager({
   keys: SearchKey[]
   references?: Record<string, string[]>
 }) {
+  const confirm = useConfirm()
+  const toast = useToast()
   const profiles = useSearchProfiles()
   const mutations = useSearchProfileMutations()
-  const [session, setSession] = useState<{ id?: string; form: SearchProfileInput } | null>(null)
+  const [session, setSession] = useState<{ token: number; id?: string; form: SearchProfileInput } | null>(null)
+  const sessionSeq = useRef(0)
+  const formSectionRef = useRef<HTMLElement>(null)
+  const nameInputRef = useRef<HTMLInputElement>(null)
   const [formError, setFormError] = useState('')
   const [testing, setTesting] = useState<string | null>(null)
   const [results, setResults] = useState<Record<string, string>>({})
   const form = session?.form
+  const sessionToken = session?.token ?? null
+  useEffect(() => {
+    if (sessionToken === null) return
+    formSectionRef.current?.scrollIntoView?.({ behavior: smoothScrollBehavior(), block: 'nearest' })
+    nameInputRef.current?.focus({ preventScroll: true })
+  }, [sessionToken])
   const patch = (value: Partial<SearchProfileInput>) => {
     setFormError('')
     setSession((current) =>
@@ -35,6 +49,7 @@ export default function SearchProfilesManager({
   function edit(profile?: SearchProfile) {
     setFormError('')
     setSession({
+      token: ++sessionSeq.current,
       id: profile?.builtin ? undefined : profile?.id,
       form: profile
         ? {
@@ -56,7 +71,10 @@ export default function SearchProfilesManager({
     mutations.save.mutate(
       { id: session.id, body: form },
       {
-        onSuccess: () => setSession((current) => (current === savedSession ? null : current)),
+        onSuccess: () => {
+          setSession((current) => (current === savedSession ? null : current))
+          toast.show({ tone: 'success', title: session.id ? '检索档案已更新' : '已新建检索档案' })
+        },
         onError: (error) => setFormError(error.message),
       },
     )
@@ -77,13 +95,16 @@ export default function SearchProfilesManager({
     <div className="stack search-profile-manager">
       <div className="row between">
         <div>
+          <span className="atelier-kicker" aria-hidden="true">
+            § 第 2 步 · 检索服务编排
+          </span>
           <h3 className="panel-title">检索档案</h3>
           <p className="hint">
             设置默认服务或为研究角色绑定专属服务。同一档案中的 Key 按优先级切换，多个档案并发检索。
           </p>
         </div>
         <button
-          className="btn btn-primary"
+          className="btn btn-primary btn-sm"
           type="button"
           onClick={() => edit()}
           disabled={mutations.save.isPending}
@@ -160,7 +181,18 @@ export default function SearchProfilesManager({
                   <button
                     className="btn btn-ghost btn-sm danger"
                     type="button"
-                    onClick={() => mutations.remove.mutate(profile.id)}
+                    onClick={() => {
+                      void confirm({
+                        title: `删除检索档案「${profile.name}」？`,
+                        message: references[profile.id]?.length
+                          ? `当前使用位置：${references[profile.id].join('、')}。删除后对应配置将不再使用此档案。`
+                          : '此操作不可撤销。',
+                        confirmLabel: '确认删除',
+                        tone: 'danger',
+                      }).then((ok) => {
+                        if (ok) mutations.remove.mutate(profile.id)
+                      })
+                    }}
                     disabled={mutations.remove.isPending}
                   >
                     删除
@@ -172,18 +204,26 @@ export default function SearchProfilesManager({
         })}
       </div>
       {form && (
-        <section className="panel stack search-profile-form" aria-label="编辑检索档案">
+        <section ref={formSectionRef} className="panel stack search-profile-form" aria-label="编辑检索档案">
           <h3 className="panel-title">{session?.id ? '编辑检索档案' : '新建检索档案'}</h3>
-          <div className="settings-grid">
-            <label className="field-label">
-              档案名称
-              <input
-                className="input"
-                value={form.name}
-                onChange={(e) => patch({ name: e.target.value })}
-                placeholder="例如：新闻检索 / 学术检索"
-              />
-            </label>
+          <form
+            className="stack"
+            onSubmit={(event) => {
+              event.preventDefault()
+              if (!mutations.save.isPending && form.name.trim()) save()
+            }}
+          >
+            <div className="settings-grid">
+              <label className="field-label">
+                档案名称
+                <input
+                  ref={nameInputRef}
+                  className="input"
+                  value={form.name}
+                  onChange={(e) => patch({ name: e.target.value })}
+                  placeholder="例如：新闻检索 / 学术检索"
+                />
+              </label>
             <label className="field-label">
               检索协议
               <select
@@ -265,7 +305,7 @@ export default function SearchProfilesManager({
                   </label>
                 ))}
               {!keys.some((k) => k.provider === form.provider) && (
-                <p className="hint">此渠道还没有 Key，请先在下方 Key 池添加。</p>
+                <p className="hint">此渠道还没有 Key，请先在上方「第 1 步：API 密钥池」中添加。</p>
               )}
             </fieldset>
           )}
@@ -285,24 +325,24 @@ export default function SearchProfilesManager({
               {formError}
             </p>
           )}
-          <div className="row gap-sm">
-            <button
-              className="btn btn-primary"
-              type="button"
-              onClick={save}
-              disabled={mutations.save.isPending || !form.name.trim()}
-            >
-              保存检索档案
-            </button>
-            <button
-              className="btn btn-ghost"
-              type="button"
-              onClick={() => setSession(null)}
-              disabled={mutations.save.isPending}
-            >
-              取消
-            </button>
-          </div>
+            <div className="row gap-sm">
+              <button
+                className="btn btn-primary"
+                type="submit"
+                disabled={mutations.save.isPending || !form.name.trim()}
+              >
+                保存检索档案
+              </button>
+              <button
+                className="btn btn-ghost"
+                type="button"
+                onClick={() => setSession(null)}
+                disabled={mutations.save.isPending}
+              >
+                取消
+              </button>
+            </div>
+          </form>
         </section>
       )}
     </div>

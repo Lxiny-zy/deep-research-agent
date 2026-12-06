@@ -523,6 +523,7 @@ class InMemoryRepository:
             rec.orchestration.checkpoint = renewed_checkpoint(
                 rec.orchestration.checkpoint, restart_seconds
             )
+            rec.claim_attempts = 0
         rec.status = "running"
         rec.claimable_at = now
         rec.lease_owner = None

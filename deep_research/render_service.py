@@ -77,7 +77,8 @@ class RenderService:
         self.progress_poll = getattr(settings, "render_progress_poll_seconds", 1.0)
         self.requires_hard_exit = False
         self._shutdown_deadline: float | None = None
-        self._inflight: dict[str, tuple[str, asyncio.Task]] = {}
+        self._inflight: dict[str, tuple[str, str, asyncio.Task]] = {}
+        self._waiters: set[asyncio.Task] = set()
         self._changed = 0
         self._listeners: set[asyncio.Future] = set()
         self.stopping = False
@@ -329,10 +330,10 @@ class RenderService:
     ) -> Any:
         fingerprint = _hash(self.pool, run_id, kind, payload)
         existing = self._inflight.get(key)
-        if existing is not None and not existing[1].done() and request_token is None:
+        if existing is not None and not existing[2].done() and request_token is None:
             if existing[0] != fingerprint:
                 raise RenderConflict("同一渲染请求不能用于不同输入")
-            return await asyncio.shield(existing[1])
+            return await asyncio.shield(existing[2])
         job = await self.reserve(
             kind,
             run_id,
@@ -341,11 +342,21 @@ class RenderService:
             restart_failed=restart_failed,
             request_token=request_token,
         )
+        existing_after = self._inflight.get(key)
+        if (
+            existing_after is not None
+            and not existing_after[2].done()
+            and existing_after[1] == job.id
+        ):
+            self.wake()
+            return await asyncio.shield(existing_after[2])
         waiter = asyncio.create_task(self._wait(job.id))
-        self._inflight[key] = (fingerprint, waiter)
+        self._waiters.add(waiter)
+        self._inflight[key] = (fingerprint, job.id, waiter)
 
         def finished(task: asyncio.Task) -> None:
-            if self._inflight.get(key, (None, None))[1] is task:
+            self._waiters.discard(task)
+            if self._inflight.get(key, (None, None, None))[2] is task:
                 self._inflight.pop(key, None)
             if not task.cancelled():
                 task.exception()
@@ -485,7 +496,7 @@ class RenderService:
                 fence.set()
             for process in self._processes:
                 process.abort()
-            tasks = [*self._active, *(item[1] for item in self._inflight.values())]
+            tasks = [*self._active, *self._waiters]
             if self._drainer is not None:
                 tasks.append(self._drainer)
             cancel(tasks)

@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 
 from ..document_corpus import content_hash
 from ..persistence.repository import LeaseLostError
-from ..prompting import structured_system_prompt
+from ..prompting import leaf_system_prompt, structured_system_prompt
 from .delivery.markdown import parse_blocks, plain
 from .requested_content import (
     REQUIREMENTS_VERSION,
@@ -496,7 +496,8 @@ class CoverageReviewer:
             record.update(status="pass", issues=[])
             return record
         available = regions(markdown)
-        overhead = len(structured_system_prompt(_SYSTEM, CoverageDecisions))
+        system = leaf_system_prompt(_SYSTEM)
+        overhead = len(structured_system_prompt(system, CoverageDecisions))
         base = {"request": contract.request_instructions, "material_limits": bases}
 
         def payload(
@@ -520,7 +521,7 @@ class CoverageReviewer:
                 raise ValueError("要求与覆盖候选超过核验容量，未截断要求")
 
             async def ask(text: str) -> list[CoverageDecision]:
-                response = await self.llm.parse(_SYSTEM, text, CoverageDecisions, temperature=0.0)
+                response = await self.llm.parse(system, text, CoverageDecisions, temperature=0.0)
                 ids = [decision.requirement_id for decision in response.decisions]
                 if len(ids) != len(items) or set(ids) != {item.id for item in items}:
                     raise ValueError("覆盖核验遗漏、重复或添加了要求编号")

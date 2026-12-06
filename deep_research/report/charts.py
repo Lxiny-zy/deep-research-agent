@@ -41,9 +41,16 @@ benchmark 的 SOTA 差异常常是 35 dB 基座上的 0.5–2 dB——零基线�
 from __future__ import annotations
 
 import math
-from html import escape
+import re
+from html import escape as _html_escape
 
 from .document import MAX_CHART_SERIES, ChartBlock, TableBlock, TableCell, TableRow
+
+_XML_ILLEGAL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
+
+
+def escape(value: str, quote: bool = True) -> str:
+    return _html_escape(_XML_ILLEGAL.sub("", str(value)), quote=quote)
 
 # --- 版面常量（viewBox 单位；SVG 按 CSS width:100% 自适应） ---
 _WIDTH = 720

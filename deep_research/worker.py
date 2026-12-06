@@ -30,8 +30,10 @@ from uuid import uuid4
 
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from . import runtime_config
 from .catalog.repository import CatalogRepository
 from .config import Settings
+from .config_service import effective_settings, sync_effective_settings
 from .execution import ExecutionContext, RunExecutor, settings_for_resume
 from .library.repository import SqlLibraryRepository
 from .observability import Event
@@ -187,10 +189,25 @@ class Worker:
             finally:
                 await self._remove_registration()
 
+    async def _refresh_settings(self) -> None:
+        executor_ctx = getattr(self.executor, "ctx", None)
+        catalog = getattr(executor_ctx, "catalog", None)
+        if catalog is None:
+            return
+        try:
+            self.settings = await sync_effective_settings(self.settings, catalog)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.warning(
+                "worker %s failed to sync runtime config; retaining current settings", self.name
+            )
+
     async def _tick(self) -> float:
         """领取并派发至多一个任务；返回下一次领取前应等待的秒数。"""
         if self._stopping.is_set():
             return self.settings.worker_poll_seconds
+        await self._refresh_settings()
         if not await self._heartbeat():
             return self.settings.worker_poll_seconds
         await self.settle_cancellations()
@@ -376,9 +393,12 @@ class Worker:
                     },
                 )
                 try:
-                    await self.repo.append_events(
+                    stored = await self.repo.append_events(
                         claimed.run_id, [event], lease_owner=claimed.lease_owner
                     )
+                    hub = self.executor.ctx.live.get(claimed.run_id)
+                    if hub is not None and stored:
+                        hub.publish(stored[0])
                 except LeaseLostError:
                     raise
                 except Exception:
@@ -522,6 +542,7 @@ async def _build_worker(settings: Settings) -> tuple[Worker, AsyncEngine]:
     catalog = CatalogRepository(sessionmaker)
     # live 为空字典：worker 没有 SSE 订阅者，事件经仓储落库供 API 侧读取。
     library = SqlLibraryRepository(sessionmaker)
+    settings = await effective_settings(settings, catalog)
     executor = RunExecutor(ExecutionContext(repo=repo, catalog=catalog, library=library, live={}))
     return Worker(repo, executor, settings), engine
 
@@ -543,6 +564,18 @@ async def main_async(argv: list[str] | None = None) -> int:
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
     )
     settings = Settings()
+    overrides = {
+        k: v
+        for k, v in runtime_config.load_overrides().items()
+        if v is not None or k == "llm_base_url"
+    }
+    if overrides:
+        try:
+            settings = runtime_config.apply_overrides(settings, overrides)
+        except Exception:
+            logger.exception(
+                "worker failed to apply persisted runtime overrides; using env defaults"
+            )
     settings.validate_deployment()
     if args.check:
         from datetime import UTC, datetime, timedelta
@@ -557,9 +590,14 @@ async def main_async(argv: list[str] | None = None) -> int:
                 seen = await session.scalar(
                     select(WorkerHeartbeatRow.seen_at).where(WorkerHeartbeatRow.name == args.name)
                 )
+                seen_utc = (
+                    seen.astimezone(UTC)
+                    if seen and seen.tzinfo
+                    else (seen.replace(tzinfo=UTC) if seen else None)
+                )
                 return (
                     0
-                    if seen and seen.replace(tzinfo=UTC) > datetime.now(UTC) - timedelta(seconds=30)
+                    if seen_utc and seen_utc > datetime.now(UTC) - timedelta(seconds=30)
                     else 1
                 )
         finally:

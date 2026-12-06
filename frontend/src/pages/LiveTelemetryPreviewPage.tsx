@@ -7,14 +7,14 @@ export default function LiveTelemetryPreviewPage() {
   const demo = useLiveTelemetryDemo()
 
   return (
-    <main className="live-preview-page">
+    <main className="run-page live-preview-page">
       <div className="live-preview-content stack">
         <header className="page-header">
           <div>
             <h1>研究进度动态效果</h1>
             <p>这是无真实模型消耗的模拟运行，展示生产组件的实际动画与状态切换。</p>
           </div>
-          <button className="btn btn-primary" onClick={demo.replay}>
+          <button type="button" className="btn btn-primary" onClick={demo.replay}>
             重新播放
           </button>
         </header>

@@ -8,8 +8,15 @@ import RouteProgress from './components/RouteProgress'
 import { lazyPage } from './lib/routeModules'
 import './styles/index.css'
 
-// 思源宋体的分片索引不进首屏样式：单独成块，首屏之后再取
-void import('./styles/fonts-cjk.css')
+// 思源宋体的分片索引不进首屏样式：单独成块，首屏空闲后再取
+const loadCjkFonts = () => {
+  void import('./styles/fonts-cjk.css')
+}
+if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
+  window.requestIdleCallback(loadCjkFonts, { timeout: 1500 })
+} else {
+  setTimeout(loadCjkFonts, 0)
+}
 import ErrorPage, { NotFoundPage } from './pages/ErrorPage'
 
 const queryClient = new QueryClient({

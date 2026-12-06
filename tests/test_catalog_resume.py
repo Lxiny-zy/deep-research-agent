@@ -97,7 +97,9 @@ async def test_create_run_persists_role_snapshot_before_background_start(catalog
         )
     )
     repo = InMemoryRepository()
-    monkeypatch.setattr(api.app.state, "settings", Settings(), raising=False)
+    monkeypatch.setattr(
+        api.app.state, "settings", Settings(tavily_api_key="test-tavily-key"), raising=False
+    )
     monkeypatch.setattr(api.app.state, "repo", repo, raising=False)
     monkeypatch.setattr(api.app.state, "catalog", catalog, raising=False)
     monkeypatch.setattr(api.app.state, "live", {}, raising=False)

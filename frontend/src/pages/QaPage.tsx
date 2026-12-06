@@ -4,10 +4,13 @@ import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'reac
 import '../styles/views/dialogue.css'
 import { groupSources } from '../lib/sourceLabel'
 import { AppIcon } from '../components/AppIcon'
+import { useConfirm } from '../components/ConfirmDialog'
 import { OpticalMark } from '../components/OpticalMark'
 import QaMessageView from '../components/QaMessage'
 import QaStreamingAnswer from '../components/QaStreamingAnswer'
 import { preloadQaAnswerBody } from '../components/qaAnswerBodyLoader'
+import { useToast } from '../components/ToastProvider'
+import { smoothScrollBehavior } from '../lib/motion'
 import {
   deleteConversation,
   getConversation,
@@ -22,8 +25,10 @@ import {
   pendingConversationId,
 } from '../lib/qaRequest'
 import { PAGE_VOICE } from '../lib/pageVoice'
+import { safeHref } from '../lib/safeHref'
 import type {
   QaEvidence,
+  QaMessage,
   QaSourceOption,
 } from '../types'
 
@@ -54,7 +59,7 @@ const STARTERS: {
 /** 阅读提示与回答内的核验记录分工：这里说明如何使用和判断回答。 */
 const STEPS = [
   { title: '核查原文出处', text: '点击正文引用编号，对照原始文献段落确认结论与实验前提。' },
-  { title: '限定范围追问', text: '结合私有文献库或指定任务材料，围绕方法细节与基线差异连续深挖。' },
+  { title: '限定范围追问', text: '结合资料库或指定任务材料，围绕方法细节与基线差异连续深挖。' },
   { title: '甄别证据边界', text: '缺乏可靠文献支撑时，回答会明确交代局限，不做无依据外推。' },
 ]
 
@@ -69,20 +74,7 @@ function formatSessionStamp(value: string | null | undefined): string {
   return `${month}.${day} ${hours}:${minutes}`
 }
 
-function safeHref(raw: string | null | undefined): string | null {
-  const trimmed = raw?.trim()
-  if (!trimmed || !/^https?:\/\//i.test(trimmed)) return null
-  try {
-    const parsed = new URL(trimmed)
-    const host = parsed.hostname.toLowerCase()
-    if (host === 'workspace.invalid' || host.endsWith('.invalid')) return null
-    return trimmed
-  } catch {
-    return null
-  }
-}
-
-const MODE_LABEL = { verified: '循证核验', direct: '直接解答', mixed: '混合模式', unknown: '模式未记录' }
+const MODE_LABEL = { verified: '循证核验', direct: '快速回答', mixed: '混合模式', unknown: '模式未记录' }
 
 export default function QaPage() {
   const location = useLocation()
@@ -103,12 +95,20 @@ export default function QaPage() {
 function QaWorkspace({ id, requestedRunId, fresh }: { id?: string; requestedRunId?: string; fresh?: string }) {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
+  const confirm = useConfirm()
+  const toast = useToast()
   const [withLibrary, setWithLibrary] = useState(false)
   const [projectId, setProjectId] = useState('')
   const [withWeb, setWithWeb] = useState(false)
   const [strictVerification, setStrictVerification] = useState(false)
+  const [sidebarOpen, setSidebarOpen] = useState(false)
+  const [collapsedIds, setCollapsedIds] = useState<Set<string>>(() => new Set())
   const [contextOpen, setContextOpen] = useState(false)
   const [highlightedSourceIndex, setHighlightedSourceIndex] = useState<number | null>(null)
+  const inputRef = useRef<HTMLTextAreaElement>(null)
+  const contextCloseRef = useRef<HTMLButtonElement>(null)
+  const contextTriggerRef = useRef<HTMLButtonElement>(null)
+  const contextReturnFocusRef = useRef<HTMLElement | null>(null)
   const starterSourcesRef = useRef<QaSourceOption[]>([])
   // A fresh draft may reconnect only to the conversation created by that same history entry.
   const targetStorage = fresh ? `dr_pending_qa_draft_target:${fresh}` : null
@@ -203,6 +203,7 @@ function QaWorkspace({ id, requestedRunId, fresh }: { id?: string; requestedRunI
     onSuccess: async (_, target) => {
       await queryClient.invalidateQueries({ queryKey: ['qa-conversations'] })
       if (target === id) navigate(newConversationPath)
+      toast.show({ tone: 'success', title: '已删除会话' })
     },
   })
 
@@ -240,9 +241,68 @@ function QaWorkspace({ id, requestedRunId, fresh }: { id?: string; requestedRunI
     ask.mutate(value)
   }
 
+  function fillStarter(starter: (typeof STARTERS)[number]) {
+    setDraft(starter.text)
+    if (starter.sources?.includes('web') && !withWeb) {
+      setWithWeb(true)
+    }
+    requestAnimationFrame(() => {
+      inputRef.current?.focus()
+    })
+  }
+
+  const toggleTurnCollapse = useCallback((messageId: string) => {
+    setCollapsedIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(messageId)) next.delete(messageId)
+      else next.add(messageId)
+      return next
+    })
+  }, [])
+
+  const jumpToTurn = useCallback((position: number) => {
+    setSidebarOpen(false)
+    document
+      .getElementById(`qa-turn-${position}`)
+      ?.scrollIntoView?.({ behavior: smoothScrollBehavior(), block: 'start' })
+  }, [])
+
   const empty = !id && messages.length === 0 && !pending
   const hasReferenceSource = Boolean(runId || withLibrary || withWeb)
   const verifiedSelected = strictVerification && hasReferenceSource
+
+  useEffect(() => {
+    if (!hasReferenceSource && strictVerification) setStrictVerification(false)
+  }, [hasReferenceSource, strictVerification])
+
+  useEffect(() => {
+    if (!contextOpen) return
+    const narrow =
+      typeof window !== 'undefined' && Boolean(window.matchMedia?.('(max-width: 1280px)').matches)
+    const fallbackTrigger = contextTriggerRef.current
+    contextReturnFocusRef.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : fallbackTrigger
+    if (narrow) {
+      requestAnimationFrame(() => contextCloseRef.current?.focus())
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.stopPropagation()
+        setContextOpen(false)
+      }
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('keydown', onKeyDown)
+      if (narrow) {
+        const target = contextReturnFocusRef.current
+        if (target?.isConnected) target.focus()
+        else if (fallbackTrigger?.isConnected) fallbackTrigger.focus()
+      }
+    }
+  }, [contextOpen])
 
   // 本会话所有回答引用过的来源，按首次出现去重，并提取首条原文摘录供右栏边注展示
   const allEvidence = useMemo(() => messages.flatMap((message) => message.evidence), [messages])
@@ -257,6 +317,55 @@ function QaWorkspace({ id, requestedRunId, fresh }: { id?: string; requestedRunI
   const groupedSources = useMemo(() => groupSources(sources), [sources])
   const groupedSourcesRef = useRef(groupedSources)
   groupedSourcesRef.current = groupedSources
+
+  const allMessages = useMemo(() => conversation.data?.messages ?? [], [conversation.data?.messages])
+  const allMessagesRef = useRef(allMessages)
+  allMessagesRef.current = allMessages
+  const askPendingRef = useRef(ask.isPending)
+  askPendingRef.current = ask.isPending
+  const askMutate = ask.mutate
+  const stopMutate = stop.mutate
+
+  const handleReconnect = useCallback(
+    (message: QaMessage) => {
+      if (!askPendingRef.current) {
+        resumeRef.current = message
+        askMutate(message.query)
+      }
+    },
+    [askMutate, resumeRef],
+  )
+  const handleStopMessage = useCallback(
+    (message: QaMessage) => {
+      const target = targetRef.current || id
+      if (target && message.request_id) {
+        stopMutate({ conversationId: target, requestId: message.request_id })
+      }
+    },
+    [id, stopMutate, targetRef],
+  )
+  const handleResumeMessage = useCallback(
+    (message: QaMessage) => {
+      if (
+        !askPendingRef.current &&
+        message.recovery?.available &&
+        !latestQaContinuation(message.id, allMessagesRef.current)
+      ) {
+        recoveryRef.current = message
+        askMutate(message.request_payload?.query ?? message.query)
+      }
+    },
+    [askMutate, recoveryRef],
+  )
+  const handleReviseMessage = useCallback(
+    (message: QaMessage) => {
+      if (!askPendingRef.current) {
+        revisionRef.current = message
+        askMutate(message.query)
+      }
+    },
+    [askMutate, revisionRef],
+  )
 
   const locateSource = useCallback((item: QaEvidence) => {
     const label = item.source_reference || item.source_title || item.source_url
@@ -273,71 +382,134 @@ function QaWorkspace({ id, requestedRunId, fresh }: { id?: string; requestedRunI
       requestAnimationFrame(() => {
         document
           .getElementById(`qa-session-source-${matchIndex}`)
-          ?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' })
+          ?.scrollIntoView?.({ behavior: smoothScrollBehavior(), block: 'nearest' })
       })
     }
   }, [])
 
   return (
     <div className="qa-layout">
-      <aside className="qa-sidebar" aria-label="问答会话">
+      {sidebarOpen && (
+        <div
+          className="qa-sidebar-scrim"
+          aria-hidden="true"
+          onClick={() => setSidebarOpen(false)}
+        />
+      )}
+      <aside
+        id="qa-sidebar-panel"
+        className={'qa-sidebar' + (sidebarOpen ? ' is-drawer-open' : '')}
+        aria-label="问答会话"
+      >
         <div className="qa-sidebar-head">
-          <span className="qa-sidebar-kicker" aria-hidden="true">
-            § 研讨卷宗
-          </span>
+          <div className="qa-sidebar-head-top">
+            <span className="qa-sidebar-kicker" aria-hidden="true">
+              SEMINAR FOLIOS · 历史会话
+            </span>
+            {sidebarOpen && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm icon-button qa-sidebar-close"
+                aria-label="收起会话列表"
+                onClick={() => setSidebarOpen(false)}
+              >
+                <AppIcon name="x" size={14} aria-hidden="true" />
+              </button>
+            )}
+          </div>
           <button
             type="button"
             className="btn btn-secondary btn-block qa-new-session"
-            disabled={ask.isPending}
-            onClick={() => navigate(newConversationPath, { state: { freshQa: true } })}
+            onClick={() => {
+              setSidebarOpen(false)
+              navigate(newConversationPath, { state: { freshQa: true } })
+            }}
           >
             <AppIcon name="plus" size={15} aria-hidden="true" /> 新会话
           </button>
         </div>
 
-        <span className="qa-sidebar-title">历史会话</span>
+        <span className="qa-sidebar-title">会话目录</span>
         <ul className="qa-conversation-list">
           {(conversations.data ?? []).map((item) => {
             const isCurrent = item.id === id
             const mode = item.answer_mode_summary ?? 'unknown'
             const stamp = formatSessionStamp(item.updated_at || item.created_at)
             return (
-              <li key={item.id} className={isCurrent ? 'is-active' : ''}>
-                <button
-                  type="button"
-                  className="qa-conversation-open"
-                  onClick={() => navigate(`/qa/${item.id}`)}
-                >
-                  <span className="qa-conversation-title">{item.title || '未命名会话'}</span>
-                  <span className="qa-conversation-meta">
-                    <span
-                      className={`qa-session-stamp is-${mode}`}
-                    >
-                      {item.message_count ? MODE_LABEL[mode] : '尚无提问'}
-                    </span>
-                    <span>{item.message_count} 轮</span>
-                    {stamp && (
-                      <span className="qa-session-time" aria-hidden="true">
-                        {stamp}
+              <li
+                key={item.id}
+                className={
+                  (isCurrent ? 'is-active' : '') +
+                  (isCurrent && messages.length > 0 ? ' has-outline' : '')
+                }
+              >
+                <div className="qa-conversation-row">
+                  <button
+                    type="button"
+                    className="qa-conversation-open"
+                    onClick={() => {
+                      setSidebarOpen(false)
+                      navigate(`/qa/${item.id}`)
+                    }}
+                  >
+                    <span className="qa-conversation-title">{item.title || '未命名会话'}</span>
+                    <span className="qa-conversation-meta">
+                      <span className={`qa-session-stamp is-${mode}`}>
+                        {item.message_count ? MODE_LABEL[mode] : '尚无提问'}
                       </span>
-                    )}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm icon-button qa-conversation-delete"
-                  aria-label={`删除会话 ${item.title}`}
-                  title="删除会话"
-                  disabled={
-                    remove.isPending || (ask.isPending && item.id === (id || targetRef.current))
-                  }
-                  onClick={() => {
-                    if (window.confirm(`删除会话“${item.title || '未命名会话'}”？此操作不可撤销。`))
-                      remove.mutate(item.id)
-                  }}
-                >
-                  <AppIcon name="trash" size={13} aria-hidden="true" />
-                </button>
+                      <span>{item.message_count} 轮</span>
+                      {stamp && (
+                        <span className="qa-session-time" aria-hidden="true">
+                          {stamp}
+                        </span>
+                      )}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm icon-button qa-conversation-delete"
+                    aria-label={`删除会话 ${item.title}`}
+                    title="删除会话"
+                    disabled={
+                      remove.isPending || (ask.isPending && item.id === (id || targetRef.current))
+                    }
+                    onClick={() => {
+                      void confirm({
+                        title: '删除会话？',
+                        message: `删除会话「${item.title || '未命名会话'}」？此操作不可撤销。`,
+                        confirmLabel: '确认删除',
+                        tone: 'danger',
+                      }).then((ok) => {
+                        if (ok) remove.mutate(item.id)
+                      })
+                    }}
+                  >
+                    <AppIcon name="trash" size={13} aria-hidden="true" />
+                  </button>
+                </div>
+                {isCurrent && messages.length > 0 && (
+                  <ol className="qa-turn-outline" aria-label="本会话轮次速跳">
+                    {messages.map((turnMsg) => {
+                      const code = String(turnMsg.position + 1).padStart(2, '0')
+                      const turnCollapsed = collapsedIds.has(turnMsg.id)
+                      return (
+                        <li key={turnMsg.id}>
+                          <button
+                            type="button"
+                            className="qa-turn-anchor"
+                            onClick={() => jumpToTurn(turnMsg.position)}
+                          >
+                            <span className="qa-turn-anchor-code">Q·{code}</span>
+                            <span className="qa-turn-anchor-text">{turnMsg.query}</span>
+                            <span className="qa-turn-anchor-state">
+                              {turnCollapsed ? '已收合' : '展开中'}
+                            </span>
+                          </button>
+                        </li>
+                      )
+                    })}
+                  </ol>
+                )}
               </li>
             )
           })}
@@ -380,9 +552,21 @@ function QaWorkspace({ id, requestedRunId, fresh }: { id?: string; requestedRunI
       <section className={'qa-main' + (empty ? ' is-empty' : '')} aria-label="学术问答">
         <header className="qa-header">
           <div className="qa-header-main">
-            <span className="qa-header-kicker" aria-hidden="true">
-              {runId ? '§ 任务原文追问' : '§ 典藏学术研讨'}
-            </span>
+            <div className="qa-header-top-row">
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm qa-sidebar-toggle"
+                aria-expanded={sidebarOpen}
+                aria-controls="qa-sidebar-panel"
+                onClick={() => setSidebarOpen((open) => !open)}
+              >
+                <AppIcon name="panel-open" size={14} aria-hidden="true" />
+                会话目录
+              </button>
+              <span className="qa-header-kicker" aria-hidden="true">
+                {runId ? '§ 任务原文追问' : '§ 02 · 学术问答'}
+              </span>
+            </div>
             <h1>{conversation.data?.title || (runId ? '任务追问' : '学术问答')}</h1>
             {runId ? (
               <p className="hint">
@@ -391,7 +575,7 @@ function QaWorkspace({ id, requestedRunId, fresh }: { id?: string; requestedRunI
               </p>
             ) : (
               <p className="hint">
-                辨析学术概念、检索代表文献、对比方法机制，支持挂载知识库或联网来源多轮深挖。
+                辨析学术概念、检索代表文献、对比方法机制，支持挂载资料库或联网来源多轮深挖。
               </p>
             )}
           </div>
@@ -402,6 +586,7 @@ function QaWorkspace({ id, requestedRunId, fresh }: { id?: string; requestedRunI
               </span>
               {groupedSources.length > 0 && (
                 <button
+                  ref={contextTriggerRef}
                   type="button"
                   className="qa-telemetry-pill is-accent qa-context-toggle"
                   aria-expanded={contextOpen}
@@ -482,57 +667,32 @@ function QaWorkspace({ id, requestedRunId, fresh }: { id?: string; requestedRunI
               <QaMessageView
                 key={message.id}
                 message={message}
+                collapsed={collapsedIds.has(message.id)}
+                onToggleCollapse={toggleTurnCollapse}
                 onLocate={locateSource}
                 continuationStatus={
-                  latestQaContinuation(message.id, conversation.data?.messages ?? [])?.status
+                  latestQaContinuation(message.id, allMessages)?.status
                 }
-                onReconnect={() => {
-                  if (!ask.isPending) {
-                    resumeRef.current = message
-                    ask.mutate(message.query)
-                  }
-                }}
+                onReconnect={handleReconnect}
                 revisionPending={ask.isPending}
-                onStop={
-                  message.request_id
-                    ? () => {
-                        const target = targetRef.current || id
-                        if (target)
-                          stop.mutate({ conversationId: target, requestId: message.request_id! })
-                      }
-                    : undefined
-                }
+                onStop={handleStopMessage}
                 stopping={stop.isPending}
-                onResume={() => {
-                  if (
-                    !ask.isPending &&
-                    message.recovery?.available &&
-                    !latestQaContinuation(message.id, conversation.data?.messages ?? [])
-                  ) {
-                    recoveryRef.current = message
-                    ask.mutate(message.request_payload?.query ?? message.query)
-                  }
-                }}
-                onRevise={() => {
-                  if (!ask.isPending) {
-                    revisionRef.current = message
-                    ask.mutate(message.query)
-                  }
-                }}
+                onResume={handleResumeMessage}
+                onRevise={handleReviseMessage}
               />
             ))}
             {pending && (
-              <article className="qa-turn is-pending">
-                <div className="qa-question">
+              <article className="qa-turn qa-folio is-pending">
+                <header className="qa-question">
                   <div className="qa-question-rubric">
-                    <span className="qa-question-index" aria-hidden="true">
-                      § 问 · {String(messages.length + 1).padStart(2, '0')}
+                    <span className="qa-turn-badge is-q" aria-hidden="true">
+                      Q·{String(messages.length + 1).padStart(2, '0')}
                     </span>
                     <span
                       className={`qa-mode-stamp ${activeVerification ? 'is-verified' : 'is-direct'}`}
                       aria-hidden="true"
                     >
-                      {activeVerification ? '循证核验' : '直接解答'}
+                      {activeVerification ? '循证核验' : '快速回答'}
                     </span>
                     {activeRequestId && (
                       <button
@@ -551,7 +711,7 @@ function QaWorkspace({ id, requestedRunId, fresh }: { id?: string; requestedRunI
                     )}
                   </div>
                   <p className="qa-question-text">{pending}</p>
-                </div>
+                </header>
                 <QaStreamingAnswer
                   text={streamingAnswer}
                   activity={activity}
@@ -594,6 +754,7 @@ function QaWorkspace({ id, requestedRunId, fresh }: { id?: string; requestedRunI
             输入问题
           </label>
           <textarea
+            ref={inputRef}
             id="qa-input"
             className="qa-input"
             rows={2}
@@ -604,7 +765,11 @@ function QaWorkspace({ id, requestedRunId, fresh }: { id?: string; requestedRunI
             }
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+              if (
+                event.key === 'Enter' &&
+                (!event.shiftKey || event.metaKey || event.ctrlKey) &&
+                !event.nativeEvent.isComposing
+              ) {
                 event.preventDefault()
                 submit()
               }
@@ -631,7 +796,7 @@ function QaWorkspace({ id, requestedRunId, fresh }: { id?: string; requestedRunI
                     />
                     <span className="qa-scope-option">
                       <AppIcon name="library" size={14} aria-hidden="true" />
-                      私有知识库
+                      资料库
                       <AppIcon
                         name={withLibrary ? 'check' : 'plus'}
                         size={12}
@@ -671,20 +836,29 @@ function QaWorkspace({ id, requestedRunId, fresh }: { id?: string; requestedRunI
                   >
                     快速回答
                   </button>
-                  <label
-                    className={`qa-mode-keycap${verifiedSelected ? ' is-selected' : ''}${!hasReferenceSource ? ' is-disabled' : ''}`}
-                    title="额外检查事实、公式和引用，可能增加多次模型请求与等待；默认关闭。"
+                  <button
+                    type="button"
+                    className={verifiedSelected ? 'is-selected' : ''}
+                    aria-pressed={verifiedSelected}
+                    disabled={ask.isPending}
+                    title={
+                      hasReferenceSource
+                        ? '额外检查事实、公式和引用，可能增加多次模型请求与等待；默认关闭。'
+                        : '点击后将自动勾选「联网检索」并开启循证核验。'
+                    }
+                    onClick={() => {
+                      if (verifiedSelected) {
+                        setStrictVerification(false)
+                        return
+                      }
+                      if (!hasReferenceSource) {
+                        setWithWeb(true)
+                      }
+                      setStrictVerification(true)
+                    }}
                   >
-                    <input
-                      className="visually-hidden"
-                      type="checkbox"
-                      aria-label="严格核验（较慢）"
-                      checked={verifiedSelected}
-                      disabled={ask.isPending || !hasReferenceSource}
-                      onChange={(event) => setStrictVerification(event.target.checked)}
-                    />
-                    <span>循证核验</span>
-                  </label>
+                    循证核验
+                  </button>
                 </div>
               </div>
 
@@ -692,9 +866,9 @@ function QaWorkspace({ id, requestedRunId, fresh }: { id?: string; requestedRunI
                 <div className="alert error qa-scope-project-error" role="alert">
                   <AppIcon name="circle-x" size={15} aria-hidden="true" />
                   <span>
-                    知识库项目列表加载失败
+                    资料库项目列表加载失败
                     {projects.error instanceof Error ? `：${projects.error.message}` : ''}
-                    。可重试，或取消勾选私有知识库后直接提问。
+                    。可重试，或取消勾选资料库后直接提问。
                   </span>
                   <button
                     type="button"
@@ -716,11 +890,12 @@ function QaWorkspace({ id, requestedRunId, fresh }: { id?: string; requestedRunI
               )}
               {withLibrary && !(projects.isError && !projects.data) && (
                 <div className="qa-scope-project">
-                  <label htmlFor="qa-scope-project">知识库项目</label>
+                  <label htmlFor="qa-scope-project">资料库项目</label>
                   <select
                     id="qa-scope-project"
+                    className="input input-sm"
                     disabled={ask.isPending || !projects.data}
-                    aria-label="选择知识库项目"
+                    aria-label="选择资料库项目"
                     value={projectId}
                     onChange={(event) => setProjectId(event.target.value)}
                   >
@@ -729,7 +904,7 @@ function QaWorkspace({ id, requestedRunId, fresh }: { id?: string; requestedRunI
                         ? '正在加载项目…'
                         : projects.data.length
                           ? '选择项目'
-                          : '还没有知识库项目'}
+                          : '还没有资料库项目'}
                     </option>
                     {(projects.data ?? []).map((project) => (
                       <option key={project.id} value={project.id}>
@@ -741,15 +916,17 @@ function QaWorkspace({ id, requestedRunId, fresh }: { id?: string; requestedRunI
               )}
               <p id="qa-scope-hint" className="qa-scope-hint">
                 {runId
-                  ? '默认使用本次任务材料；可按需添加知识库或联网来源。'
-                  : '按需添加参考来源；未选择时，使用模型自身知识回答。'}
+                  ? '默认使用本次任务材料；可按需添加资料库或联网来源。'
+                  : hasReferenceSource
+                    ? '按需添加参考来源；已选来源支持开启「循证核验」。'
+                    : '按需添加参考来源；未选择时使用模型自身知识回答（点选「循证核验」将自动开启联网检索）。'}
               </p>
             </fieldset>
 
             <div className="qa-composer-foot">
               <span className="hint">
                 {withLibrary && !projectId
-                  ? '勾选知识库后请选择项目'
+                  ? '勾选资料库后请选择项目'
                   : 'Enter 发送，Shift + Enter 换行'}
               </span>
               <button
@@ -776,22 +953,31 @@ function QaWorkspace({ id, requestedRunId, fresh }: { id?: string; requestedRunI
                 type="button"
                 key={starter.text}
                 className="qa-starter"
-                onClick={() => submit(starter.text, starter.sources)}
+                onClick={() => fillStarter(starter)}
               >
                 <span className="qa-starter-head">
                   <span className="qa-starter-index" aria-hidden="true">
                     {String(index + 1).padStart(2, '0')}
                   </span>
                   <span className="qa-starter-tag">{starter.tag}</span>
-                  <AppIcon name="arrow-up-right" size={14} aria-hidden="true" />
                 </span>
                 <span className="qa-starter-text">{starter.text}</span>
+                <span className="qa-starter-fill" aria-hidden="true">
+                  填入草稿 ↵
+                </span>
               </button>
             ))}
           </div>
         )}
       </section>
 
+      {contextOpen && (
+        <div
+          className="qa-context-scrim"
+          aria-hidden="true"
+          onClick={() => setContextOpen(false)}
+        />
+      )}
       <aside
         id="qa-context-panel"
         className={'qa-context' + (contextOpen ? ' is-open' : '')}
@@ -804,6 +990,7 @@ function QaWorkspace({ id, requestedRunId, fresh }: { id?: string; requestedRunI
             </div>
             {contextOpen && (
               <button
+                ref={contextCloseRef}
                 type="button"
                 className="btn btn-ghost btn-sm qa-context-close"
                 onClick={() => setContextOpen(false)}
@@ -870,7 +1057,7 @@ function QaWorkspace({ id, requestedRunId, fresh }: { id?: string; requestedRunI
                       {(group.locations.length > 0 || !groupHref) && (
                         <span className="qa-context-source-locations">
                           {!groupHref && isLibrarySource && (
-                            <span className="qa-context-location-badge is-origin">私有知识库</span>
+                            <span className="qa-context-location-badge is-origin">资料库</span>
                           )}
                           {!groupHref && !isLibrarySource && isTaskAttachment && (
                             <span className="qa-context-location-badge is-origin">任务材料</span>

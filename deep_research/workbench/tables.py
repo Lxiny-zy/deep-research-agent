@@ -6,7 +6,7 @@ import json
 import math
 import re
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 from typing import Any
@@ -28,6 +28,7 @@ from .support import (
     digest,
     evidence_id,
     evidence_records,
+    finding_short_id_map,
 )
 
 TABLES_KEY = "_evidence_tables"
@@ -102,14 +103,15 @@ TABLE_INSTRUCTIONS = (
     '规格格式：{"id":"t1","title":"表 1 比较",'
     '"columns":[{"key":"m","label":"指标","field":"quantity",'
     '"metric":"原始指标名"}],"rows":[{"label":"原始对象名",'
-    '"cells":{"m":["发现ID"]}}]}。每格只填发现 ID 数组，不填数值、单位或自编结论。'
+    '"cells":{"m":["F1"]}}]}。每格只填素材给出的短发现ID数组（如 F1、F2，也兼容原完整哈希），'
+    "不填数值、单位或自编结论。"
     "field 可为 quantity、statement、conditions 或 conditions.字段名；"
     "quantity 必须填写原始 metric。条件字段见素材结构，不能重命名条件含义。"
     "同指标的不同实验条件用列的 scope 对象限定，键为 conditions 中的字段，值须与素材完全相同。"
     "空数组表示本次已核验发现未列，该范围内已有的同对象同指标数值会由代码补入。"
     "单位、数值、误差和条件由代码取值。定性列从 statement 取完整已核验陈述。"
     '要重现引文中的整张原始表，使用 {"id":"t1","title":"表 1 …",'
-    '"source_finding_id":"发现ID","source_table_index":0}，保留原表全部行列。'
+    '"source_finding_id":"F1","source_table_index":0}，保留原表全部行列。'
     "如果原文结构无法解析，返回问题说明并修订规格，不得手抄数值绕过检查。"
 )
 
@@ -346,6 +348,14 @@ def render_table(
     ledger_columns: bool = False,
 ) -> RenderedTable:
     findings = admitted_findings(results, mapping, corroboration)
+    short_to_canonical = {
+        alias.upper(): eid
+        for eid, alias in finding_short_id_map(
+            results, require_corroboration=corroboration
+        ).items()
+        if eid in findings
+    }
+    spec = resolve_finding_ids(spec, findings, short_to_canonical)
     rendered = RenderedTable(TableBlock(id=spec.id, title=spec.title))
     block = rendered.block
     if spec.ledger_path:
@@ -624,32 +634,53 @@ def _one_edit(left: str, right: str) -> bool:
     return short[index:] == long[index + 1 :]
 
 
-def _known_id(key: str, known: list[str]) -> str:
-    if key in known or len(key) < 32:
+def _known_id(
+    key: str,
+    known: list[str],
+    short_to_canonical: Mapping[str, str] | None = None,
+) -> str:
+    stripped = key.strip()
+    if short_to_canonical:
+        mapped = short_to_canonical.get(stripped.upper())
+        if mapped is not None and mapped in known:
+            return mapped
+    if stripped in known or len(stripped) < 32:
         return key
-    close = [item for item in known if _one_edit(key.strip().lower(), item)]
+    close = [item for item in known if _one_edit(stripped.lower(), item)]
     return close[0] if len(close) == 1 else key
 
 
-def resolve_finding_ids(spec: TableSpec, findings: dict[str, Finding]) -> TableSpec:
-    """模型抄写 64 位发现编号时偶尔漏、多或错一个字符，整张表因此无法渲染。
+def resolve_finding_ids(
+    spec: TableSpec,
+    findings: dict[str, Finding],
+    short_to_canonical: Mapping[str, str] | None = None,
+) -> TableSpec:
+    """将模型填写的短代号（F1..Fn）或相差 1 字符的 64 位哈希解析为规范发现编号。
 
-    只与唯一一个已核验编号相差一个字符时才视为同一发现；数值仍取该发现的结构化
-    字段，行标签、指标与范围照常核对，存下的规格写回正确编号。
+    数值仍严格取自该发现的结构化字段，行标签、指标与范围照常核对，落库规格统一写回规范编号。
     """
     known = list(findings)
+    effective_map = (
+        {k.upper(): v for k, v in short_to_canonical.items()}
+        if short_to_canonical is not None
+        else {f"F{index}": eid for index, eid in enumerate(known, 1)}
+    )
     rows = [
         row.model_copy(
             update={
                 "cells": {
-                    column: [_known_id(key, known) for key in keys]
+                    column: [_known_id(key, known, effective_map) for key in keys]
                     for column, keys in row.cells.items()
                 }
             }
         )
         for row in spec.rows
     ]
-    source = _known_id(spec.source_finding_id, known) if spec.source_finding_id else ""
+    source = (
+        _known_id(spec.source_finding_id, known, effective_map)
+        if spec.source_finding_id
+        else ""
+    )
     return spec.model_copy(update={"rows": rows, "source_finding_id": source})
 
 
@@ -688,12 +719,20 @@ def render_specs(
         ),
         **({"ledger_columns_version": LEDGER_COLUMNS_VERSION} if ledger_columns else {}),
     }
+    admitted = admitted_findings(results, mapping, corroboration)
+    short_to_canonical = {
+        alias.upper(): eid
+        for eid, alias in finding_short_id_map(
+            results, require_corroboration=corroboration
+        ).items()
+        if eid in admitted
+    }
     replacements: list[tuple[int, int, str]] = []
     for token in tokens:
         assert token.map is not None
         try:
             spec = TableSpec.model_validate_json(token.content)
-            spec = resolve_finding_ids(spec, admitted_findings(results, mapping, corroboration))
+            spec = resolve_finding_ids(spec, admitted, short_to_canonical)
             table = render_table(
                 spec, results, mapping, corroboration=corroboration, ledger=ledger,
                 comparison_context=comparison_context, statement_citations=statement_citations,
@@ -906,7 +945,11 @@ async def review_tables(
     )
 
 
-def lenient_spec(content: str, findings: dict[str, Finding]) -> tuple[TableSpec, list[str]]:
+def lenient_spec(
+    content: str,
+    findings: dict[str, Finding],
+    short_to_canonical: Mapping[str, str] | None = None,
+) -> tuple[TableSpec, list[str]]:
     """修订轮次用尽后仍不能渲染的规格：只放弃出问题的单元格，保住整张表。
 
     补全漏列的单元格、丢掉没有对应列的单元格，去掉不存在、未通过核验或指标不符的发现编号。
@@ -927,7 +970,7 @@ def lenient_spec(content: str, findings: dict[str, Finding]) -> tuple[TableSpec,
                 continue
             row["cells"] = {key: cells.get(key, []) for key in keys}
             notes.append(f"行「{row.get('label', '')}」的单元格与列不一致，漏列的格按未列出处理")
-    spec = resolve_finding_ids(TableSpec.model_validate(raw), findings)
+    spec = resolve_finding_ids(TableSpec.model_validate(raw), findings, short_to_canonical)
     by_key = {column.key: column for column in spec.columns}
 
     def usable(key: str, column: ColumnSpec) -> bool:
@@ -982,13 +1025,20 @@ def salvage_tables(
     if not tokens:
         return markdown, 0
     findings = admitted_findings(results, mapping, corroboration)
+    short_to_canonical = {
+        alias.upper(): eid
+        for eid, alias in finding_short_id_map(
+            results, require_corroboration=corroboration
+        ).items()
+        if eid in findings
+    }
     known = {spec.get("id") for spec in record.get("specs", []) if isinstance(spec, dict)}
     errors: list[str] = []
     replacements: list[tuple[int, int, str]] = []
     for token in tokens:
         assert token.map is not None
         try:
-            spec, notes = lenient_spec(token.content, findings)
+            spec, notes = lenient_spec(token.content, findings, short_to_canonical)
             if spec.id in known:
                 raise ValueError("表格规格编号重复")
             table = render_table(

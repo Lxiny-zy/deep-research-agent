@@ -1,10 +1,12 @@
 import '../styles/views/archive.css'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { AppIcon, type AppIconName } from '../components/AppIcon'
+import { useConfirm } from '../components/ConfirmDialog'
 import EmptyState from '../components/EmptyState'
 import OpticalMark from '../components/OpticalMark'
 import PageHeader from '../components/PageHeader'
 import Skeleton from '../components/Skeleton'
+import { useToast } from '../components/ToastProvider'
 import { useConfig } from '../hooks/useConfig'
 import {
   useCorpora,
@@ -73,7 +75,29 @@ function bytesToBase64(bytes: Uint8Array): string {
   return btoa(binary)
 }
 
+function raceWithAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) {
+    return Promise.reject(new DOMException('导入已停止', 'AbortError'))
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new DOMException('导入已停止', 'AbortError'))
+    signal.addEventListener('abort', onAbort, { once: true })
+    promise.then(
+      (val) => {
+        signal.removeEventListener('abort', onAbort)
+        resolve(val)
+      },
+      (err) => {
+        signal.removeEventListener('abort', onAbort)
+        reject(err)
+      },
+    )
+  })
+}
+
 export default function LibraryPage() {
+  const confirm = useConfirm()
+  const toast = useToast()
   const config = useConfig()
   const canEdit = config.data?.access?.role !== 'reader'
   const projects = useProjects()
@@ -90,9 +114,13 @@ export default function LibraryPage() {
   const [origin, setOrigin] = useState('')
   const [sourceText, setSourceText] = useState('')
   const [files, setFiles] = useState<File[]>([])
+  const [pdfDragging, setPdfDragging] = useState(false)
   const [importing, setImporting] = useState(false)
   const [importProgress, setImportProgress] = useState('')
+  const [importError, setImportError] = useState('')
+  const [chunkQuery, setChunkQuery] = useState('')
   const [error, setError] = useState('')
+  const importAbortRef = useRef<AbortController | null>(null)
 
   useEffect(() => {
     if (!projectId && projects.data?.length) setProjectId(projects.data[0].id)
@@ -142,21 +170,31 @@ export default function LibraryPage() {
   }
 
   async function removeSource(source: LibrarySource) {
-    if (sourceBusy(source.id) || !window.confirm(`删除来源“${source.title}”？`)) return
+    if (sourceBusy(source.id)) return
+    const ok = await confirm({
+      title: '删除文献资料？',
+      message: `删除文献资料「${source.title}」及其分块索引，此操作不可撤销。`,
+      confirmLabel: '确认删除',
+      tone: 'danger',
+    })
+    if (!ok) return
     setSourceActionError(null)
     try {
       await deleteSource.mutateAsync(source.id)
-      if (selectedSourceId === source.id) setSelectedSourceId('')
+      if (selectedSourceId === source.id) {
+        setSelectedSourceId('')
+        setChunkQuery('')
+      }
+      toast.show({ tone: 'success', title: '已删除文献资料' })
     } catch (cause) {
       setSourceActionError({
         id: source.id,
-        message: `删除失败：${cause instanceof Error ? cause.message : '请求未完成'}。来源仍保留，可重试。`,
+        message: `删除失败：${cause instanceof Error ? cause.message : '请求未完成'}。资料仍保留，可重试。`,
       })
     }
   }
   const activeProject = projects.data?.find((item) => item.id === projectId)
   const selectedSource = sources.data?.find((item) => item.id === selectedSourceId)
-  const busy = createProject.isPending || createCorpus.isPending || importSource.isPending
   const importNeedsFile = mode === 'pdf'
   const importNeedsUrl = mode === 'url' || mode === 'doi'
   const importNeedsText = mode === 'text' || mode === 'markdown'
@@ -195,48 +233,78 @@ export default function LibraryPage() {
       setCorpusId(created.id)
       setCorpusName('')
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : '资料库创建失败')
+      setError(cause instanceof Error ? cause.message : '文献分组创建失败')
     }
+  }
+
+  function stopImport() {
+    importAbortRef.current?.abort()
   }
 
   async function importCurrentSource() {
     if (!projectId || !corpusId || importing) return
-    setError('')
+    const controller = new AbortController()
+    importAbortRef.current = controller
+    setImportError('')
     setImporting(true)
     setImportProgress('')
     try {
       if (importNeedsFile) {
         const failed: File[] = []
+        const stopped: File[] = []
         const errors: string[] = []
         let succeeded = 0
         for (const [index, file] of files.entries()) {
+          if (controller.signal.aborted) {
+            stopped.push(...files.slice(index))
+            break
+          }
           setImportProgress(`正在导入 ${index + 1}/${files.length}：${file.name}`)
           try {
             if (file.size > DOCUMENT_MAX_BYTES)
               throw new Error(`文件超过 ${DOCUMENT_LIMIT_LABEL} 限制`)
-            const created = await importSource.mutateAsync({
-              corpus_id: corpusId,
-              kind: 'pdf',
-              title:
-                files.length === 1 && sourceTitle.trim()
-                  ? sourceTitle.trim()
-                  : file.name.replace(/\.pdf$/i, ''),
-              data_base64: bytesToBase64(new Uint8Array(await file.arrayBuffer())),
-              mime_type: file.type || 'application/pdf',
-            })
+            const bytes = await raceWithAbort(file.arrayBuffer(), controller.signal)
+            const created = await raceWithAbort(
+              importSource.mutateAsync({
+                corpus_id: corpusId,
+                kind: 'pdf',
+                title:
+                  files.length === 1 && sourceTitle.trim()
+                    ? sourceTitle.trim()
+                    : file.name.replace(/\.pdf$/i, ''),
+                data_base64: bytesToBase64(new Uint8Array(bytes)),
+                mime_type: file.type || 'application/pdf',
+              }),
+              controller.signal,
+            )
             setSelectedSourceId(created.id)
+            setChunkQuery('')
             succeeded += 1
           } catch (cause) {
+            if (
+              controller.signal.aborted ||
+              (cause instanceof DOMException && cause.name === 'AbortError')
+            ) {
+              stopped.push(...files.slice(index))
+              break
+            }
             failed.push(file)
             errors.push(`${file.name}：${cause instanceof Error ? cause.message : '导入失败'}`)
           }
         }
-        setFiles(failed)
-        setError(errors.join('；'))
-        setImportProgress(
-          `成功导入 ${succeeded} 个文件，失败 ${failed.length} 个${failed.length ? '，可重试失败文件' : ''}。`,
-        )
-        if (!failed.length) setSourceTitle('')
+        const remaining = [...failed, ...stopped]
+        setFiles(remaining)
+        setImportError(errors.join('；'))
+        if (controller.signal.aborted) {
+          setImportProgress(
+            `已停止导入：已完成 ${succeeded} 个文件，剩余 ${remaining.length} 个未导入文件已保留。`,
+          )
+        } else {
+          setImportProgress(
+            `成功导入 ${succeeded} 个文件，失败 ${failed.length} 个${failed.length ? '，可重试失败文件' : ''}。`,
+          )
+          if (!failed.length) setSourceTitle('')
+        }
         return
       }
       const body: ImportSourceInput = {
@@ -246,14 +314,25 @@ export default function LibraryPage() {
       }
       if (importNeedsUrl) body.origin_url = origin.trim()
       if (importNeedsText) body.text = sourceText
-      const created = await importSource.mutateAsync(body)
+      const created = await raceWithAbort(importSource.mutateAsync(body), controller.signal)
       setSelectedSourceId(created.id)
+      setChunkQuery('')
       setSourceTitle('')
       setOrigin('')
       setSourceText('')
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : '来源导入失败')
+      if (
+        controller.signal.aborted ||
+        (cause instanceof DOMException && cause.name === 'AbortError')
+      ) {
+        setImportProgress('已停止当前文献资料导入。')
+      } else {
+        setImportError(cause instanceof Error ? cause.message : '文献资料导入失败')
+      }
     } finally {
+      if (importAbortRef.current === controller) {
+        importAbortRef.current = null
+      }
       setImporting(false)
     }
   }
@@ -301,15 +380,15 @@ export default function LibraryPage() {
         <button
           type="submit"
           className="btn btn-primary btn-sm"
-          disabled={busy || !projectName.trim()}
+          disabled={createProject.isPending || !projectName.trim()}
         >
           <AppIcon
-            name={busy ? 'loader' : 'plus'}
+            name={createProject.isPending ? 'loader' : 'plus'}
             size={14}
-            className={busy ? 'spin' : ''}
+            className={createProject.isPending ? 'spin' : ''}
             aria-hidden="true"
           />
-          {busy ? '正在创建' : '创建项目'}
+          {createProject.isPending ? '正在创建' : '创建项目'}
         </button>
       </div>
     </form>
@@ -333,36 +412,36 @@ export default function LibraryPage() {
           <Skeleton rows={5} />
         </section>
       ) : projects.isError && !activeProject ? null : !activeProject ? (
-        <section className="panel library-onboarding has-crop-marks">
+        <section className="panel library-onboarding">
           <div className="library-onboarding-copy">
             <span className="library-onboarding-icon" aria-hidden="true">
               <OpticalMark size={32} variant="emblem" />
             </span>
             <span className="atelier-kicker" aria-hidden="true">
-              § 私有语料典藏馆
+              § 04 · 研究项目与文献管理
             </span>
-            <h2>创建首个课题文献库</h2>
+            <h2>创建首个研究项目</h2>
             <p className="hint">
-              按研究项目统一管理原始文献、分块摘录与纳入状态，为专题综述、课题调研与学术问答提供可信私有语料。
+              按「研究项目 → 文献分组 → 文献资料」三级结构归集论文与网页；纳入的片段将与开放检索结果同权参与逐字核验。
             </p>
             <ol className="library-steps">
               <li>
-                <strong>立项归档</strong>
-                <span>定义课题名称、研究边界与预期目标。</span>
+                <strong>建立研究项目</strong>
+                <span>定义课题名称、研究边界与文献分组。</span>
               </li>
               <li>
-                <strong>导入文献</strong>
+                <strong>导入文献资料</strong>
                 <span>支持 PDF、DOI、网页、Markdown 与纯文本，自动解析页码与章节分块。</span>
               </li>
               <li>
-                <strong>筛选入证</strong>
-                <span>逐条控制文献纳入或排除，在工作台与问答中直接参与证据核验。</span>
+                <strong>筛选纳入核验</strong>
+                <span>逐条控制文献资料纳入或排除，在工作台与学术问答中直接参与证据核验。</span>
               </li>
             </ol>
           </div>
           {canEdit ? (
             <div className="library-onboarding-form">
-              <h3>新建项目</h3>
+              <h3>新建研究项目</h3>
               {projectForm}
             </div>
           ) : (
@@ -375,11 +454,11 @@ export default function LibraryPage() {
         </section>
       ) : (
         <div className="library-layout">
-          <aside className="atelier-loupe library-projects" aria-label="研究项目">
+          <aside className="library-projects" aria-label="研究项目">
             <div className="library-projects-head">
               <div>
                 <span className="atelier-kicker" aria-hidden="true">
-                  § 课题目录
+                  PROJECTS · 项目目录
                 </span>
                 <h2 className="panel-title">
                   研究项目 <small>{projects.data?.length ?? 0}</small>
@@ -413,6 +492,11 @@ export default function LibraryPage() {
                     setProjectId(project.id)
                     setCorpusId('')
                     setSelectedSourceId('')
+                    setChunkQuery('')
+                    setError('')
+                    setImportError('')
+                    setImportProgress('')
+                    setSourceActionError(null)
                   }}
                 >
                   <span className="library-project-pin" aria-hidden="true">
@@ -420,7 +504,7 @@ export default function LibraryPage() {
                   </span>
                   <span className="library-project-text">
                     <strong>{project.name}</strong>
-                    <small>{project.source_count} 个来源</small>
+                    <small>{project.source_count} 份文献资料</small>
                   </span>
                 </button>
               ))}
@@ -428,11 +512,11 @@ export default function LibraryPage() {
           </aside>
 
           <div className="library-main">
-            <section className="panel library-summary has-crop-marks">
+            <section className="panel library-summary">
               <div className="library-summary-head">
                 <div>
                   <span className="atelier-kicker" aria-hidden="true">
-                    § 课题语料总览
+                    § 研究项目概览
                   </span>
                   <h2>{activeProject.name}</h2>
                   <p className="hint">{activeProject.description || '尚未填写项目说明'}</p>
@@ -443,11 +527,11 @@ export default function LibraryPage() {
               </div>
               <dl className="library-stats">
                 <div>
-                  <dt>资料库</dt>
+                  <dt>文献分组</dt>
                   <dd>{projectStats.corpora}</dd>
                 </div>
                 <div>
-                  <dt>来源</dt>
+                  <dt>文献资料</dt>
                   <dd>{projectStats.sources}</dd>
                 </div>
                 <div>
@@ -455,10 +539,10 @@ export default function LibraryPage() {
                   <dd>{projectStats.included}</dd>
                 </div>
               </dl>
-              <div className="library-corpus-bar" aria-label="资料库选择">
-                {corpora.isError && <LoadError subject="资料库目录" fetching={corpora.isFetching} retry={() => void corpora.refetch()} />}
+              <div className="library-corpus-bar" aria-label="文献分组选择">
+                {corpora.isError && <LoadError subject="文献分组" fetching={corpora.isFetching} retry={() => void corpora.refetch()} />}
                 <label className="field-label library-corpus-select" htmlFor="corpus-select">
-                  当前资料库
+                  当前文献分组
                   <span className="select-with-icon">
                     <AppIcon name="database" size={15} aria-hidden="true" />
                     <select
@@ -469,6 +553,11 @@ export default function LibraryPage() {
                       onChange={(event) => {
                         setCorpusId(event.target.value)
                         setSelectedSourceId('')
+                        setChunkQuery('')
+                        setError('')
+                        setImportError('')
+                        setImportProgress('')
+                        setSourceActionError(null)
                       }}
                     >
                       {corpora.data?.map((corpus) => (
@@ -480,26 +569,31 @@ export default function LibraryPage() {
                   </span>
                 </label>
                 {canEdit && (
-                  <div className="library-add-corpus">
+                  <form
+                    className="library-add-corpus"
+                    onSubmit={(event) => {
+                      event.preventDefault()
+                      void addCorpus()
+                    }}
+                  >
                     <input
                       className="input"
                       value={corpusName}
                       onChange={(event) => setCorpusName(event.target.value)}
-                      placeholder="新资料库名称"
-                      aria-label="新资料库名称"
+                      placeholder="新文献分组名称"
+                      aria-label="新文献分组名称"
                     />
                     <button
-                      type="button"
-                      className="btn"
-                      title="创建资料库"
-                      aria-label="创建资料库"
+                      type="submit"
+                      className="btn btn-secondary"
+                      title="创建文献分组"
+                      aria-label="创建文献分组"
                       disabled={!corpusName.trim() || createCorpus.isPending}
-                      onClick={() => void addCorpus()}
                     >
                       <AppIcon name="plus" size={15} aria-hidden="true" />
-                      新建
+                      新建分组
                     </button>
-                  </div>
+                  </form>
                 )}
               </div>
             </section>
@@ -509,12 +603,12 @@ export default function LibraryPage() {
                 <div className="panel-header">
                   <div>
                     <span className="atelier-kicker" aria-hidden="true">
-                      § 文献采集与入库
+                      § 文献资料导入
                     </span>
                     <h2 className="panel-title" id="library-import-title">
-                      导入来源
+                      导入文献资料
                     </h2>
-                    <span className="hint">导入后自动提取正文、分块并生成定位信息。</span>
+                    <span className="hint">导入后自动提取正文、分块并生成页码与章节定位。</span>
                   </div>
                 </div>
                 <div className="segmented-control library-modes" aria-label="来源类型">
@@ -529,6 +623,7 @@ export default function LibraryPage() {
                         setMode(item.value)
                         setFiles([])
                         setImportProgress('')
+                        setImportError('')
                       }}
                     >
                       <AppIcon name={item.icon} size={14} aria-hidden="true" />
@@ -536,102 +631,191 @@ export default function LibraryPage() {
                     </button>
                   ))}
                 </div>
-                <div className="library-import-grid">
-                  <label className="field-label">
-                    标题
-                    <input
-                      className="input"
-                      value={sourceTitle}
-                      disabled={importing || files.length > 1}
-                      onChange={(event) => setSourceTitle(event.target.value)}
-                      placeholder="可留空，系统会尝试识别"
-                    />
-                  </label>
-                  {importNeedsUrl && (
+                <form
+                  onSubmit={(event) => {
+                    event.preventDefault()
+                    void importCurrentSource()
+                  }}
+                >
+                  <div className="library-import-grid">
                     <label className="field-label">
-                      {mode === 'doi' ? 'DOI' : 'HTTPS 地址'}
+                      标题
                       <input
                         className="input"
-                        value={origin}
-                        onChange={(event) => setOrigin(event.target.value)}
-                        placeholder={
-                          mode === 'doi' ? '10.xxxx/xxxxx' : 'https://example.org/report'
-                        }
+                        value={sourceTitle}
+                        disabled={importing || files.length > 1}
+                        onChange={(event) => setSourceTitle(event.target.value)}
+                        placeholder="可留空，系统会尝试识别"
                       />
                     </label>
-                  )}
-                  {importNeedsText && (
-                    <label className="field-label library-import-wide">
-                      正文
-                      <textarea
-                        className="input textarea"
-                        rows={6}
-                        value={sourceText}
-                        onChange={(event) => setSourceText(event.target.value)}
-                        placeholder="粘贴完整正文，导入后自动分块并生成定位信息"
-                      />
-                    </label>
-                  )}
-                  {importNeedsFile && (
-                    <label className="field-label library-import-wide library-file-drop">
-                      PDF 文件（支持多选，每个最大 {DOCUMENT_LIMIT_LABEL}；批量按文件名命名）
-                      <span className={`library-file-box${files.length ? ' has-files' : ''}`}>
-                        <span className="library-file-emblem" aria-hidden="true">
-                          <AppIcon name="download" size={18} />
-                        </span>
-                        <span className="library-file-copy">
-                          <strong>
-                            {files.length
-                              ? files.map((file) => file.name).join('、')
-                              : '选择或拖入 PDF 标本文件'}
-                          </strong>
-                          <small>
-                            {files.length
-                              ? `已就绪 ${files.length} 份 PDF · 逐份提取章节与页码锚点`
-                              : `上限 ${DOCUMENT_LIMIT_LABEL}/份 · 自动计算 SHA-256 指纹`}
-                          </small>
-                        </span>
+                    {importNeedsUrl && (
+                      <label className="field-label">
+                        {mode === 'doi' ? 'DOI' : 'HTTPS 地址'}
                         <input
-                          type="file"
-                          multiple
+                          className="input"
+                          value={origin}
                           disabled={importing}
-                          accept="application/pdf,.pdf"
-                          onChange={(event) => {
-                            setFiles(Array.from(event.target.files ?? []))
-                            setImportProgress('')
-                            event.target.value = ''
-                          }}
+                          onChange={(event) => setOrigin(event.target.value)}
+                          placeholder={
+                            mode === 'doi' ? '10.xxxx/xxxxx' : 'https://example.org/report'
+                          }
                         />
+                      </label>
+                    )}
+                    {importNeedsText && (
+                      <label className="field-label library-import-wide">
+                        正文
+                        <textarea
+                          className="input textarea"
+                          rows={6}
+                          value={sourceText}
+                          disabled={importing}
+                          onChange={(event) => setSourceText(event.target.value)}
+                          placeholder="粘贴完整正文，导入后自动分块并生成定位信息"
+                        />
+                      </label>
+                    )}
+                    {importNeedsFile && (
+                      <div className="library-import-wide stack">
+                        <label className="field-label library-file-drop">
+                          PDF 文件（支持多选，每个最大 {DOCUMENT_LIMIT_LABEL}；批量按文件名命名）
+                          <span
+                            className={`library-file-box${files.length ? ' has-files' : ''}${pdfDragging ? ' is-dragging' : ''}`}
+                            onDragOver={(event) => {
+                              if (importing) return
+                              if (event.dataTransfer.types.includes('Files')) {
+                                event.preventDefault()
+                                setPdfDragging(true)
+                              }
+                            }}
+                            onDragLeave={(event) => {
+                              if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                                setPdfDragging(false)
+                              }
+                            }}
+                            onDrop={(event) => {
+                              if (importing || !event.dataTransfer.files.length) return
+                              event.preventDefault()
+                              setPdfDragging(false)
+                              const dropped = Array.from(event.dataTransfer.files).filter(
+                                (file) => file.type === 'application/pdf' || /\.pdf$/i.test(file.name),
+                              )
+                              if (!dropped.length) {
+                                setImportError('仅支持拖入 PDF 格式文件。')
+                                return
+                              }
+                              setImportError('')
+                              setFiles(dropped)
+                              setImportProgress('')
+                            }}
+                          >
+                            <span className="library-file-emblem" aria-hidden="true">
+                              <AppIcon name="download" size={18} />
+                            </span>
+                            <span className="library-file-copy">
+                              <strong>
+                                {files.length
+                                  ? files.map((file) => file.name).join('、')
+                                  : '选择或拖入 PDF 文献文件'}
+                              </strong>
+                              <small>
+                                {files.length
+                                  ? `已就绪 ${files.length} 份 PDF · 逐份提取章节与页码锚点`
+                                  : `单文件上限 ${DOCUMENT_LIMIT_LABEL} · 自动提取正文与定位`}
+                              </small>
+                            </span>
+                            <input
+                              type="file"
+                              multiple
+                              disabled={importing}
+                              accept="application/pdf,.pdf"
+                              onChange={(event) => {
+                                setImportError('')
+                                setFiles(Array.from(event.target.files ?? []))
+                                setImportProgress('')
+                                event.target.value = ''
+                              }}
+                            />
+                          </span>
+                        </label>
+                        {files.length > 0 && (
+                          <div className="row between gap-sm" aria-label="已选 PDF 文件">
+                            <div className="row gap-sm" style={{ flexWrap: 'wrap' }}>
+                              {files.map((file, idx) => (
+                                <span key={`${file.name}-${idx}`} className="chip">
+                                  {file.name}
+                                  <button
+                                    type="button"
+                                    className="btn btn-ghost btn-sm icon-button"
+                                    aria-label={`移除文件 ${file.name}`}
+                                    disabled={importing}
+                                    onClick={() =>
+                                      setFiles((current) => current.filter((_, i) => i !== idx))
+                                    }
+                                  >
+                                    <AppIcon name="x" size={12} aria-hidden="true" />
+                                  </button>
+                                </span>
+                              ))}
+                            </div>
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-sm"
+                              disabled={importing}
+                              onClick={() => {
+                                setFiles([])
+                                setImportProgress('')
+                                setImportError('')
+                              }}
+                            >
+                              清空已选
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                  {importError && (
+                    <div className="alert error" role="alert">
+                      <AppIcon name="circle-x" size={15} aria-hidden="true" /> {importError}
+                    </div>
+                  )}
+                  <div className="library-form-actions">
+                    {importProgress && (
+                      <span className="library-import-status" role="status">
+                        {importProgress}
                       </span>
-                    </label>
-                  )}
-                </div>
-                <div className="library-form-actions">
-                  {importProgress && (
-                    <span className="library-import-status" role="status">
-                      {importProgress}
-                    </span>
-                  )}
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    disabled={
-                      importing ||
-                      (importNeedsUrl && !origin.trim()) ||
-                      (importNeedsText && !sourceText.trim()) ||
-                      (importNeedsFile && !files.length)
-                    }
-                    onClick={() => void importCurrentSource()}
-                  >
-                    <AppIcon
-                      name={importing ? 'loader' : 'plus'}
-                      size={15}
-                      className={importing ? 'spin' : ''}
-                      aria-hidden="true"
-                    />
-                    {importing ? '正在提取与分块…' : '导入资料库'}
-                  </button>
-                </div>
+                    )}
+                    {importing && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={stopImport}
+                      >
+                        <AppIcon name="stop" size={14} aria-hidden="true" />
+                        停止导入
+                      </button>
+                    )}
+                    <button
+                      type="submit"
+                      className="btn btn-primary"
+                      disabled={
+                        importing ||
+                        (importNeedsUrl && !origin.trim()) ||
+                        (importNeedsText && !sourceText.trim()) ||
+                        (importNeedsFile && !files.length)
+                      }
+                    >
+                      <AppIcon
+                        name={importing ? 'loader' : 'plus'}
+                        size={15}
+                        className={importing ? 'spin' : ''}
+                        aria-hidden="true"
+                      />
+                      {importing ? '正在提取与分块…' : '导入资料库'}
+                    </button>
+                  </div>
+                </form>
               </section>
             )}
 
@@ -639,31 +823,41 @@ export default function LibraryPage() {
               <div className="panel-header">
                 <div>
                   <span className="atelier-kicker" aria-hidden="true">
-                    § 文献标本台账
+                    § 文献资料列表
                   </span>
                   <h2 className="panel-title" id="library-sources-title">
-                    来源审核 <small>{sources.data?.length ?? 0}</small>
+                    文献资料 <small>{sources.data?.length ?? 0}</small>
                   </h2>
                 </div>
               </div>
               {sources.isLoading && <Skeleton rows={3} />}
-              {sources.isError && <LoadError subject="文献列表" fetching={sources.isFetching} retry={() => void sources.refetch()} />}
+              {sources.isError && <LoadError subject="文献资料" fetching={sources.isFetching} retry={() => void sources.refetch()} />}
               {!sources.isLoading && !sources.isError && !corpora.isError && sources.data?.length === 0 && (
                 <EmptyState
                   icon="file-search"
-                  title="当前资料库为空"
-                  description="导入网页、DOI、文本、Markdown 或 PDF。"
+                  title="当前文献分组为空"
+                  description="在上方导入网页、DOI、文本、Markdown 或 PDF 文献资料。"
                 />
               )}
               {sources.data && sources.data.length > 0 && (
-                <div className="library-source-list">
+                <div className="library-source-list booktabs">
                   {sources.data.map((source) => {
                     const open = source.id === selectedSourceId
-                    const hashShort = source.content_hash ? source.content_hash.slice(0, 12) : ''
                     const display = sourceDisplay(source)
                     const busy = sourceBusy(source.id)
                     const actionError =
                       sourceActionError?.id === source.id ? sourceActionError.message : ''
+                    const normalizedChunkQuery = chunkQuery.trim().toLowerCase()
+                    const allChunks = open ? (chunks.data ?? []) : []
+                    const filteredChunks = normalizedChunkQuery
+                      ? allChunks.filter(
+                          (chunk) =>
+                            chunk.content.toLowerCase().includes(normalizedChunkQuery) ||
+                            (chunk.section ?? '').toLowerCase().includes(normalizedChunkQuery) ||
+                            chunk.locator.toLowerCase().includes(normalizedChunkQuery),
+                        )
+                      : allChunks
+
                     return (
                       <article
                         key={source.id}
@@ -674,7 +868,10 @@ export default function LibraryPage() {
                             type="button"
                             className="library-source-open"
                             aria-expanded={open}
-                            onClick={() => setSelectedSourceId(open ? '' : source.id)}
+                            onClick={() => {
+                              setSelectedSourceId(open ? '' : source.id)
+                              setChunkQuery('')
+                            }}
                           >
                             <span className="library-source-icon" aria-hidden="true">
                               <AppIcon name={KIND_ICON[source.kind] ?? 'book'} size={16} />
@@ -693,14 +890,6 @@ export default function LibraryPage() {
                                 </span>
                                 <span>{formatSize(source.char_count)}</span>
                                 <span>{source.chunk_count} 个片段</span>
-                                {hashShort && (
-                                  <code
-                                    className="library-hash-stamp"
-                                    title={`SHA-256: ${source.content_hash}`}
-                                  >
-                                    SHA-256 · {hashShort}
-                                  </code>
-                                )}
                               </small>
                             </span>
                             <AppIcon
@@ -734,8 +923,8 @@ export default function LibraryPage() {
                               <button
                                 type="button"
                                 className="btn btn-ghost btn-sm icon-button danger"
-                                title="删除来源"
-                                aria-label={`删除来源 ${source.title}`}
+                                title="删除文献资料"
+                                aria-label={`删除文献资料 ${source.title}`}
                                 disabled={busy}
                                 aria-busy={deleteSource.isPending && deleteSource.variables === source.id}
                                 onClick={() => void removeSource(source)}
@@ -756,34 +945,63 @@ export default function LibraryPage() {
                             className="library-chunks"
                             aria-label={`${selectedSource.title} 的原文片段`}
                           >
-                            <div className="library-chunks-head" aria-hidden="true">
-                              <span>§ 原文分块检视</span>
-                              {selectedSource.origin_url && (
-                                <span className="library-chunks-origin">
-                                  {selectedSource.origin_url}
-                                </span>
-                              )}
+                            <div className="library-chunks-head">
+                              <div className="library-chunks-title-group">
+                                <span>原文片段预览</span>
+                                {chunks.data && (
+                                  <small className="muted tabular">
+                                    {filteredChunks.length}/{chunks.data.length} 段
+                                  </small>
+                                )}
+                              </div>
+                              <div className="library-chunks-controls">
+                                <input
+                                  type="search"
+                                  className="input input-sm library-chunks-filter"
+                                  aria-label="筛选原文片段"
+                                  placeholder="输入关键词过滤片段或章节…"
+                                  value={chunkQuery}
+                                  onChange={(event) => setChunkQuery(event.target.value)}
+                                />
+                                {(selectedSource.origin_url || selectedSource.content_hash) && (
+                                  <details className="library-source-tech-meta">
+                                    <summary>技术元数据</summary>
+                                    <div className="library-source-tech-popover">
+                                      {selectedSource.origin_url && (
+                                        <div>原始地址：{selectedSource.origin_url}</div>
+                                      )}
+                                      {selectedSource.content_hash && (
+                                        <div>内容校验指纹：{selectedSource.content_hash}</div>
+                                      )}
+                                    </div>
+                                  </details>
+                                )}
+                              </div>
                             </div>
-                            {chunks.isLoading && <Skeleton rows={3} />}
-                            {chunks.isError && <LoadError subject="原文片段" fetching={chunks.isFetching} retry={() => void chunks.refetch()} />}
-                            {!chunks.isError && chunks.data?.length === 0 && (
-                              <p className="hint">这个来源还没有可用的原文片段。</p>
-                            )}
-                            {chunks.data?.map((chunk) => (
-                              <article key={chunk.id} className="source-chunk">
-                                <header>
-                                  <span className="source-chunk-locator">
-                                    <b>#{String(chunk.ordinal + 1).padStart(2, '0')}</b>
-                                    <span>{chunk.locator}</span>
-                                    {chunk.section && <em>{chunk.section}</em>}
-                                  </span>
-                                  <code title={`SHA-256: ${chunk.content_hash}`}>
-                                    SHA-256 · {chunk.content_hash.slice(0, 10)}
-                                  </code>
-                                </header>
-                                <p>{chunk.content}</p>
-                              </article>
-                            ))}
+                            <div className="library-chunks-scroll">
+                              {chunks.isLoading && <Skeleton rows={3} />}
+                              {chunks.isError && <LoadError subject="原文片段" fetching={chunks.isFetching} retry={() => void chunks.refetch()} />}
+                              {!chunks.isError && chunks.data?.length === 0 && (
+                                <p className="hint">这份文献资料还没有可用的原文片段。</p>
+                              )}
+                              {!chunks.isError &&
+                                (chunks.data?.length ?? 0) > 0 &&
+                                filteredChunks.length === 0 && (
+                                  <p className="hint">未找到包含「{chunkQuery}」的原文片段。</p>
+                                )}
+                              {filteredChunks.map((chunk) => (
+                                <article key={chunk.id} className="source-chunk">
+                                  <header>
+                                    <span className="source-chunk-locator">
+                                      <b>#{String(chunk.ordinal + 1).padStart(2, '0')}</b>
+                                      <span>{chunk.locator}</span>
+                                      {chunk.section && <em>{chunk.section}</em>}
+                                    </span>
+                                  </header>
+                                  <p>{chunk.content}</p>
+                                </article>
+                              ))}
+                            </div>
                           </div>
                         )}
                       </article>

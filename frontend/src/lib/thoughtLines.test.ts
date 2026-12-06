@@ -1,12 +1,5 @@
 import type { ResearchEvent } from '../types'
-import {
-  deriveThoughtLines,
-  lineGlow,
-  stripFromSummary,
-  tallyLines,
-  thoughtHue,
-  thoughtNm,
-} from './thoughtLines'
+import { deriveThoughtLines, lineGlow, stripFromSummary, tallyLines } from './thoughtLines'
 
 const event = (stage: string, type: string, data: Record<string, unknown>): ResearchEvent => ({
   stage,
@@ -68,7 +61,7 @@ describe('research spectrum', () => {
     ])
   })
 
-  it('reads the list fingerprint and keeps positions and brightness in range', () => {
+  it('reads the list fingerprint and keeps brightness in range', () => {
     expect(stripFromSummary([2, 0, -1], false).map((line) => line.state)).toEqual([
       'lit',
       'dark',
@@ -76,18 +69,8 @@ describe('research spectrum', () => {
     ])
     expect(stripFromSummary([-1], true)[0].state).toBe('dark')
     expect(stripFromSummary(undefined, true)).toEqual([])
-    expect(thoughtNm(0, 1)).toBe(550)
-    expect(thoughtNm(0, 4)).toBeGreaterThanOrEqual(410)
-    expect(thoughtNm(3, 4)).toBeLessThanOrEqual(690)
     expect(lineGlow(0)).toBe(0)
     expect(lineGlow(1)).toBeCloseTo(0.55)
     expect(lineGlow(9)).toBe(1)
-  })
-
-  it('colours list lines from violet to red in order', () => {
-    const hues = Array.from({ length: 8 }, (_, index) => thoughtHue(index, 8))
-    expect(hues[0]).toBeGreaterThan(270)
-    expect(hues[7]).toBeLessThan(50)
-    expect(hues.every((hue, index) => index === 0 || hue < hues[index - 1])).toBe(true)
   })
 })

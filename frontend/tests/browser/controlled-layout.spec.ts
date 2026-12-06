@@ -81,9 +81,9 @@ for (const theme of ['light', 'dark']) {
           }
           await expect(configPanel).toBeVisible()
 
-          // 高级调校里只剩研究参数与运行前配置检查；编排流程不再由用户选择。
+          // 高级调校里平铺展示研究参数与运行前配置检查；编排流程不再由用户选择。
           await expect(page.locator('#workflow')).toHaveCount(0)
-          await page.locator('.run-params-toggle').click()
+          await expect(page.locator('.run-params-body')).toBeVisible()
           await page.locator('.preflight-button').click()
           await expect(page.locator('.preflight-result')).toBeVisible()
 

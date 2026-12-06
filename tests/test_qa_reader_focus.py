@@ -17,7 +17,7 @@ from deep_research.workbench.qa_requests import MemoryQaRequests
 from tests.fakes import FakeLLM, FakeSearch
 from tests.test_paper_reader import ALICE, BOB, _headers
 from tests.test_paper_reader import reader_client as reader_client
-from tests.test_reader_translation import _upload
+from tests.test_pdf_reader_lookup import _upload
 
 NOTE = "不是原文中的值：888 秒"
 
@@ -116,7 +116,7 @@ async def test_snapshot_and_note_reach_right_parts_of_actual_model_input(
     client, path, ctx, model = bound
     if anchored:
         from deep_research.workbench.translation_page import layout_digest, page_blocks
-        from tests.test_reader_translation import _paper
+        from tests.test_pdf_reader_lookup import _paper
 
         ctx["layout_sha256"] = layout_digest(page_blocks(_paper(), ctx["page"]))
     if index is not None:

@@ -8,14 +8,14 @@ import { fetchReaderPdf } from '../api/client'
 import { findQuote, normalizeForMatch } from '../lib/pdfMatch'
 import { quoteRects, type PdfRect as Rect } from '../lib/pdfHighlight'
 import {
-  usePdfTranslationLocation,
-  type PdfTranslationLocation,
-} from '../hooks/usePdfTranslationLocation'
+  usePdfPageLocation,
+  type PdfPageLocation,
+} from '../hooks/usePdfPageLocation'
 import { AppIcon } from './AppIcon'
 import PdfSelectableText from './PdfSelectableText'
 import PdfWordLookup from './PdfWordLookup'
 
-export type { PdfTranslationLocation } from '../hooks/usePdfTranslationLocation'
+export type { PdfPageLocation } from '../hooks/usePdfPageLocation'
 
 GlobalWorkerOptions.workerSrc = workerUrl
 
@@ -45,6 +45,39 @@ export interface PdfHighlight {
   token: number
 }
 
+export interface PdfRegionHighlight {
+  page: number
+  box: [number, number, number, number]
+  mode: 'hover' | 'pin'
+  token?: number
+}
+
+export interface PdfInteractiveBlock {
+  index: number
+  box: [number, number, number, number]
+}
+
+function hitTestBlock(
+  blocks: PdfInteractiveBlock[] | null | undefined,
+  nx: number,
+  ny: number,
+): number | null {
+  if (!blocks || blocks.length === 0) return null
+  let bestIndex: number | null = null
+  let bestArea = Infinity
+  for (const block of blocks) {
+    const [x0, y0, x1, y1] = block.box
+    if (nx >= x0 && nx <= x1 && ny >= y0 && ny <= y1) {
+      const area = Math.max(0.0001, (x1 - x0) * (y1 - y0))
+      if (area < bestArea) {
+        bestArea = area
+        bestIndex = block.index
+      }
+    }
+  }
+  return bestIndex
+}
+
 function textRuns(items: unknown[]): TextRun[] {
   return items.filter(
     (item): item is TextRun => typeof item === 'object' && item !== null && 'str' in item,
@@ -57,7 +90,12 @@ const PdfPage = memo(function PdfPage({
   size,
   scale,
   rects,
+  highlightToken,
   selectable,
+  syncRegion,
+  interactiveBlocks,
+  onBoxHover,
+  onBoxSelect,
   registerPageRef,
 }: {
   doc: PDFDocumentProxy
@@ -65,11 +103,17 @@ const PdfPage = memo(function PdfPage({
   size: PageSize
   scale: number
   rects: Rect[]
+  highlightToken?: number
   selectable: boolean
+  syncRegion?: PdfRegionHighlight | null
+  interactiveBlocks?: PdfInteractiveBlock[] | null
+  onBoxHover?: (index: number | null) => void
+  onBoxSelect?: (index: number) => void
   registerPageRef: (number: number, element: HTMLDivElement | null) => void
 }) {
   const holder = useRef<HTMLDivElement | null>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
+  const hoveredBlockRef = useRef<number | null>(null)
   const [visible, setVisible] = useState(typeof IntersectionObserver === 'undefined')
   const [actualSize, setActualSize] = useState<PageSize | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -164,29 +208,85 @@ const PdfPage = memo(function PdfPage({
     }
   }, [doc, number, scale, visible, attempt])
 
+  const normalizedCoords = (clientX: number, clientY: number): [number, number] | null => {
+    const rect = holder.current?.getBoundingClientRect()
+    if (!rect || rect.width <= 0 || rect.height <= 0) return null
+    return [(clientX - rect.left) / rect.width, (clientY - rect.top) / rect.height]
+  }
+
   return (
     <div
       ref={setHolderRef}
-      className="pdf-page"
+      className="pdf-page pdf-page-shell"
       style={{
         width: (actualSize ?? size).width * scale,
         height: (actualSize ?? size).height * scale,
       }}
       aria-label={`第 ${number} 页`}
+      onPointerMove={
+        interactiveBlocks && onBoxHover
+          ? (event) => {
+              const coords = normalizedCoords(event.clientX, event.clientY)
+              const hit = coords ? hitTestBlock(interactiveBlocks, coords[0], coords[1]) : null
+              if (hoveredBlockRef.current !== hit) {
+                hoveredBlockRef.current = hit
+                onBoxHover(hit)
+              }
+            }
+          : undefined
+      }
+      onPointerLeave={
+        interactiveBlocks && onBoxHover
+          ? () => {
+              if (hoveredBlockRef.current !== null) {
+                hoveredBlockRef.current = null
+                onBoxHover(null)
+              }
+            }
+          : undefined
+      }
+      onClick={
+        interactiveBlocks && onBoxSelect
+          ? (event) => {
+              // Never intercept drag-to-select text lookup.
+              const selection = window.getSelection()
+              if (selection && !selection.isCollapsed && selection.toString().trim().length > 0) {
+                return
+              }
+              const coords = normalizedCoords(event.clientX, event.clientY)
+              if (!coords) return
+              const hit = hitTestBlock(interactiveBlocks, coords[0], coords[1])
+              if (hit !== null) onBoxSelect(hit)
+            }
+          : undefined
+      }
     >
       <canvas ref={canvas} style={{ width: '100%', height: '100%' }} aria-hidden="true" />
       {visible && selectable && !error && <PdfSelectableText doc={doc} number={number} scale={scale} />}
       {error && (
         <div className="pdf-page-error" role="alert">
           <p>{error}</p>
-          <button className="btn btn-secondary" onClick={() => setAttempt((value) => value + 1)}>
+          <button type="button" className="btn btn-secondary" onClick={() => setAttempt((value) => value + 1)}>
             重试这一页
           </button>
         </div>
       )}
+      {syncRegion && (
+        <span
+          key={`sync-${syncRegion.mode}-${syncRegion.token ?? 0}`}
+          className={`pdf-sync-box is-${syncRegion.mode}`}
+          aria-hidden="true"
+          style={{
+            left: `${syncRegion.box[0] * 100}%`,
+            top: `${syncRegion.box[1] * 100}%`,
+            width: `${Math.max(0.01, syncRegion.box[2] - syncRegion.box[0]) * 100}%`,
+            height: `${Math.max(0.01, syncRegion.box[3] - syncRegion.box[1]) * 100}%`,
+          }}
+        />
+      )}
       {rects.map((rect, index) => (
         <span
-          key={index}
+          key={`${highlightToken ?? 0}-${index}`}
           className="pdf-highlight"
           style={{
             left: rect.x * scale,
@@ -204,14 +304,28 @@ export default function PdfViewer({
   runId,
   documentId,
   highlight,
-  onTranslationLocation,
-  onTranslationLocationError,
+  onPageLocation,
+  onPageLocationError,
+  onDocumentLoaded,
+  activeRegion,
+  interactiveBoxes,
+  onBoxHover,
+  onBoxSelect,
+  enableWordLookup = false,
+  allowModelExplain = true,
 }: {
   runId: string | null
   documentId: string
   highlight?: PdfHighlight | null
-  onTranslationLocation?: (value: PdfTranslationLocation | null) => void
-  onTranslationLocationError?: (message: string | null) => void
+  onPageLocation?: (value: PdfPageLocation | null) => void
+  onPageLocationError?: (message: string | null) => void
+  onDocumentLoaded?: (doc: PDFDocumentProxy | null) => void
+  activeRegion?: PdfRegionHighlight | null
+  interactiveBoxes?: { page: number; blocks: PdfInteractiveBlock[] } | null
+  onBoxHover?: (index: number | null) => void
+  onBoxSelect?: (index: number) => void
+  enableWordLookup?: boolean
+  allowModelExplain?: boolean
 }) {
   const scroller = useRef<HTMLDivElement>(null)
   const pageRefs = useRef<(HTMLDivElement | null)[]>([])
@@ -239,9 +353,25 @@ export default function PdfViewer({
     loaded?.runId === runId && loaded.documentId === documentId && loaded.attempt === attempt
       ? loaded.pdf
       : null
-  usePdfTranslationLocation(
-    doc, error, scroller, pageRefs, onTranslationLocation, onTranslationLocationError,
+  const [currentPage, setCurrentPage] = useState<number | null>(null)
+  const locationCallback = useMemo(
+    () =>
+      onPageLocation
+        ? (loc: PdfPageLocation | null) => {
+            setCurrentPage(loc?.page ?? null)
+            onPageLocation(loc)
+          }
+        : undefined,
+    [onPageLocation],
   )
+  usePdfPageLocation(doc, error, scroller, pageRefs, locationCallback, onPageLocationError)
+
+  useEffect(() => {
+    onDocumentLoaded?.(doc)
+    return () => {
+      if (doc) onDocumentLoaded?.(null)
+    }
+  }, [doc, onDocumentLoaded])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -309,7 +439,8 @@ export default function PdfViewer({
       if (element.clientWidth > 0) {
         const style = getComputedStyle(element)
         const padding = (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0)
-        setWidth(Math.max(element.clientWidth - padding, 0))
+        const nextWidth = Math.max(element.clientWidth - padding, 0)
+        setWidth((prev) => (prev === 0 || Math.abs(prev - nextWidth) > 3 ? nextWidth : prev))
       }
       if (element.clientHeight > 0) setHeight(element.clientHeight)
     }
@@ -527,6 +658,25 @@ export default function PdfViewer({
     centeredMarks.current = marks
   }, [marks, scale, height])
 
+  const pinnedRegionToken = useRef<number | undefined>(undefined)
+  useLayoutEffect(() => {
+    if (!activeRegion || activeRegion.mode !== 'pin') return
+    if (activeRegion.token !== undefined && pinnedRegionToken.current === activeRegion.token) return
+    const pageEl = pageRefs.current[activeRegion.page - 1]
+    const container = scroller.current
+    if (!pageEl || !container) return
+    pinnedRegionToken.current = activeRegion.token
+    const pageRect = pageEl.getBoundingClientRect()
+    const containerRect = container.getBoundingClientRect()
+    const pageTop = pageRect.top - containerRect.top + container.scrollTop
+    const centerRatio = (activeRegion.box[1] + activeRegion.box[3]) / 2
+    const targetTop = Math.max(0, pageTop + centerRatio * pageRect.height - container.clientHeight / 2)
+    container.scrollTo?.({
+      top: targetTop,
+      behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+    })
+  }, [activeRegion])
+
   const pages = useMemo(() => sizes.map((size, index) => ({ size, number: index + 1 })), [sizes])
   const registerPageRef = useCallback((number: number, element: HTMLDivElement | null) => {
     pageRefs.current[number - 1] = element
@@ -536,7 +686,24 @@ export default function PdfViewer({
     setZoom([...ZOOM_STEPS].reverse().find((step) => step < scale - 0.01) ?? scale)
 
   return (
-    <div className="pdf-viewer">
+    <div
+      className="pdf-viewer"
+      onKeyDown={(event) => {
+        if (!doc || event.ctrlKey || event.metaKey || event.altKey) return
+        const target = event.target
+        if (target instanceof HTMLElement && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return
+        if (event.key === '+' || event.key === '=') {
+          event.preventDefault()
+          zoomIn()
+        } else if (event.key === '-') {
+          event.preventDefault()
+          zoomOut()
+        } else if (event.key === '0') {
+          event.preventDefault()
+          setZoom('fit')
+        }
+      }}
+    >
       <div className="pdf-toolbar" role="toolbar" aria-label="原文工具栏">
         <span className="pdf-toolbar-count">{doc ? `共 ${doc.numPages} 页` : '原版 PDF'}</span>
         {locateStatus && (
@@ -576,13 +743,21 @@ export default function PdfViewer({
           </button>
         </div>
       </div>
-      {doc && onTranslationLocation && <PdfWordLookup scroller={scroller} />}
-      <div ref={scroller} className="pdf-scroller">
+      {doc && enableWordLookup && (
+        <PdfWordLookup scroller={scroller} allowModelExplain={allowModelExplain} currentPage={currentPage} />
+      )}
+      <div
+        ref={scroller}
+        className="pdf-scroller"
+        tabIndex={0}
+        role="region"
+        aria-label="PDF 页面内容"
+      >
         {error ? (
           <div className="alert error" role="alert">
             <AppIcon name="circle-x" size={14} aria-hidden="true" />
             {error}
-            <button className="btn btn-secondary" onClick={() => setAttempt((value) => value + 1)}>
+            <button type="button" className="btn btn-secondary" onClick={() => setAttempt((value) => value + 1)}>
               重新加载
             </button>
           </div>
@@ -606,7 +781,12 @@ export default function PdfViewer({
               size={size}
               scale={scale}
               rects={marks?.get(number - 1) ?? EMPTY_RECTS}
-              selectable={Boolean(onTranslationLocation)}
+              highlightToken={token}
+              selectable={enableWordLookup}
+              syncRegion={activeRegion?.page === number ? activeRegion : null}
+              interactiveBlocks={interactiveBoxes?.page === number ? interactiveBoxes.blocks : null}
+              onBoxHover={onBoxHover}
+              onBoxSelect={onBoxSelect}
               registerPageRef={registerPageRef}
             />
           ))

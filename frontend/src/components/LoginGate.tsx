@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { clearApiKey, getApiKey, isApiKeyRemembered, setApiKey } from '../api/client'
+import { useFocusTrap } from '../hooks/useFocusTrap'
 import { AppIcon } from './AppIcon'
 import { OpticalMark } from './OpticalMark'
 import { verifyAccessKey } from '../api/transport'
@@ -20,15 +22,12 @@ export default function LoginGate({ onClose, onAuthenticated }: Props) {
   const dialogRef = useRef<HTMLDivElement>(null)
   const requestRef = useRef<AbortController | null>(null)
 
+  useFocusTrap(dialogRef, onClose)
+
   useEffect(() => {
-    const previousFocus = document.activeElement as HTMLElement | null
-    const previousOverflow = document.body.style.overflow
-    document.body.style.overflow = 'hidden'
-    dialogRef.current?.querySelector<HTMLInputElement>('input')?.focus()
+    dialogRef.current?.querySelector<HTMLInputElement>('#api-key-input')?.focus()
     return () => {
       requestRef.current?.abort()
-      document.body.style.overflow = previousOverflow
-      previousFocus?.focus()
     }
   }, [])
 
@@ -60,7 +59,7 @@ export default function LoginGate({ onClose, onAuthenticated }: Props) {
     }
   }
 
-  return (
+  return createPortal(
     <div className="modal-backdrop auth-backdrop" onClick={onClose}>
       <div
         ref={dialogRef}
@@ -69,25 +68,8 @@ export default function LoginGate({ onClose, onAuthenticated }: Props) {
         aria-modal="true"
         aria-labelledby="api-key-title"
         aria-describedby="api-key-description"
+        tabIndex={-1}
         onClick={(event) => event.stopPropagation()}
-        onKeyDown={(event) => {
-          if (event.key === 'Escape') onClose()
-          if (event.key !== 'Tab') return
-          const elements = [
-            ...(dialogRef.current?.querySelectorAll<HTMLElement>(
-              'button:not(:disabled), input:not(:disabled)',
-            ) ?? []),
-          ]
-          const first = elements[0]
-          const last = elements[elements.length - 1]
-          if (event.shiftKey && document.activeElement === first) {
-            event.preventDefault()
-            last?.focus()
-          } else if (!event.shiftKey && document.activeElement === last) {
-            event.preventDefault()
-            first?.focus()
-          }
-        }}
       >
         <div className="auth-modal-inner">
           <div className="auth-topline">
@@ -101,7 +83,7 @@ export default function LoginGate({ onClose, onAuthenticated }: Props) {
             </div>
             <button
               type="button"
-              className="btn btn-ghost icon-button"
+              className="btn btn-ghost btn-sm icon-button"
               onClick={onClose}
               aria-label="关闭"
               title="关闭"
@@ -111,7 +93,7 @@ export default function LoginGate({ onClose, onAuthenticated }: Props) {
           </div>
           <h2 id="api-key-title">连接你的研究工作台</h2>
           <p className="auth-copy" id="api-key-description">
-            使用服务端的访问密钥（API_KEY）验证身份。这里无需填写模型服务的密钥。
+            请输入工作台访问密钥以验证身份。此处无需填写大模型平台密钥。
           </p>
           <form
             className="auth-form"
@@ -130,13 +112,15 @@ export default function LoginGate({ onClose, onAuthenticated }: Props) {
                 type={visible ? 'text' : 'password'}
                 value={key}
                 onChange={(event) => setKey(event.target.value)}
-                placeholder="输入 API_KEY"
+                placeholder="输入工作台访问密钥"
                 autoComplete="current-password"
+                aria-invalid={Boolean(error)}
+                aria-describedby={error ? 'api-key-error' : undefined}
                 disabled={pending || Boolean(storageNotice)}
               />
               <button
                 type="button"
-                className="btn btn-ghost icon-button"
+                className="btn btn-ghost btn-sm icon-button"
                 onClick={() => setVisible(!visible)}
                 title={visible ? '隐藏密钥' : '显示密钥'}
                 aria-label={visible ? '隐藏密钥' : '显示密钥'}
@@ -157,7 +141,7 @@ export default function LoginGate({ onClose, onAuthenticated }: Props) {
               </span>
             </label>
             {error && (
-              <p className="alert error auth-error" role="alert">
+              <p id="api-key-error" className="alert error auth-error" role="alert">
                 <AppIcon name="circle-x" size={16} aria-hidden="true" />
                 {error}
               </p>
@@ -198,7 +182,7 @@ export default function LoginGate({ onClose, onAuthenticated }: Props) {
           </div>
           {existing && (
             <button
-              className="btn btn-ghost auth-logout"
+              className="btn btn-ghost btn-danger auth-logout"
               type="button"
               disabled={pending}
               onClick={() => {
@@ -212,6 +196,7 @@ export default function LoginGate({ onClose, onAuthenticated }: Props) {
           )}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   )
 }

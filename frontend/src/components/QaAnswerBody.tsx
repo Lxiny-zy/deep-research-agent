@@ -28,16 +28,18 @@ function safeHref(raw: string | null | undefined): string | null {
 
 interface CitationContextValue {
   citations: string[]
-  evidence: QaEvidence[]
+  evidenceByUrl: Map<string, QaEvidence[]>
   onLocate?: (item: QaEvidence) => void
   streaming: boolean
   referenceOnly: boolean
   binding?: ReportBibliography
 }
 
+const EMPTY_EVIDENCE_MAP = new Map<string, QaEvidence[]>()
+
 const CitationContext = createContext<CitationContextValue>({
   citations: [],
-  evidence: [],
+  evidenceByUrl: EMPTY_EVIDENCE_MAP,
   streaming: false,
   referenceOnly: false,
 })
@@ -57,7 +59,7 @@ const components: Components = {
   },
   pre: ({ children }) => <pre tabIndex={0}>{children}</pre>,
   a: function CitationLink({ href, children }) {
-    const { citations, evidence, onLocate, streaming, binding, referenceOnly } = useContext(CitationContext)
+    const { citations, evidenceByUrl, onLocate, streaming, binding, referenceOnly } = useContext(CitationContext)
     const [choosing, setChoosing] = useState(false)
     useEffect(() => setChoosing(false), [href])
     if (!href?.startsWith(CITE_HREF_PREFIX)) {
@@ -74,11 +76,20 @@ const components: Components = {
     const number = locations[0]
     const url = citations[number - 1]
     const scoped = occurrence && occurrence.scope !== 'source_location'
-    const candidates = evidence.filter(
-      (item) =>
-        locations.some((index) => citations[index - 1] === item.source_url) &&
-        (!scoped || (item.support_id && occurrence.evidence_ids.includes(item.support_id))),
-    )
+    const seenUrls = new Set<string>()
+    const candidates: QaEvidence[] = []
+    for (const index of locations) {
+      const locUrl = citations[index - 1]
+      if (!locUrl || seenUrls.has(locUrl)) continue
+      seenUrls.add(locUrl)
+      const list = evidenceByUrl.get(locUrl)
+      if (!list) continue
+      for (const item of list) {
+        if (!scoped || (item.support_id && occurrence.evidence_ids.includes(item.support_id))) {
+          candidates.push(item)
+        }
+      }
+    }
     const source = candidates[0]
     if (streaming || !url) return <span className="qa-inline-cite is-unavailable">{children}</span>
     const label = source?.source_reference || source?.source_title || url
@@ -218,9 +229,18 @@ function QaAnswerBody({
     [text, citations, binding, streaming],
   )
   const markdown = useMemo(() => normalizeMathMarkdown(catalog?.body ?? text), [catalog, text])
+  const evidenceByUrl = useMemo(() => {
+    const map = new Map<string, QaEvidence[]>()
+    for (const item of evidence) {
+      const bucket = map.get(item.source_url)
+      if (bucket) bucket.push(item)
+      else map.set(item.source_url, [item])
+    }
+    return map
+  }, [evidence])
   const context = useMemo(
-    () => ({ citations, evidence, onLocate, streaming, binding: catalog, referenceOnly }),
-    [citations, evidence, onLocate, streaming, catalog, referenceOnly],
+    () => ({ citations, evidenceByUrl, onLocate, streaming, binding: catalog, referenceOnly }),
+    [citations, evidenceByUrl, onLocate, streaming, catalog, referenceOnly],
   )
   return (
     <CitationContext.Provider
@@ -269,7 +289,7 @@ function EvidenceChoice({
         <div className="evidence-drawer-inner">
           <div className="evidence-drawer-head">
             <h3>{fulltextNote ? '全文核查记录' : bound ? '选择论文依据' : referenceOnly ? '本轮参考原文' : '浏览来源记录'}</h3>
-            <button type="button" className="btn btn-ghost" onClick={onClose}>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={onClose}>
               关闭
             </button>
           </div>
@@ -284,7 +304,7 @@ function EvidenceChoice({
               <article className="evidence-card" key={`${item.support_id}-${index}`}>
                 <p>{item.statement}</p>
                 <blockquote>{item.evidence_quote}</blockquote>
-                <button type="button" className="btn btn-ghost" onClick={() => onLocate(item)}>
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => onLocate(item)}>
                   {referenceOnly ? '定位这段原文' : bound ? '定位这条依据' : '定位这条记录'}
                 </button>
               </article>

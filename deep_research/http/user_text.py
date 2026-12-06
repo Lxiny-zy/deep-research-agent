@@ -10,8 +10,13 @@ from __future__ import annotations
 import re
 
 _INVISIBLE = re.compile(
-    "[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f​⁠﻿‪-‮⁦-⁩]"
+    "[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u200b\u2060\ufeff\u202a-\u202e\u2066-\u2069\ud800-\udfff\ufffe\uffff]"
 )
+
+
+def strip_nul_and_surrogates(value: str) -> str:
+    """Drop NUL bytes and lone UTF-16 surrogates / non-characters that break UTF-8 or PostgreSQL."""
+    return re.sub(r"[\x00\ud800-\udfff\ufffe\uffff]", "", value)
 
 
 def clean_user_text(value: str) -> str:

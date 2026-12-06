@@ -115,6 +115,30 @@ def build_workspace(detail: RunDetail, artifact_root: str) -> dict[str, Any]:
     }
 
 
+def _trim_utf8_prefix(data: bytes, limit: int) -> bytes:
+    """在不超过 limit 字节的前提下回退掉截断的不完整 UTF-8 多字节字符。"""
+    if len(data) <= limit:
+        return data
+    end = limit
+    # 跳过截断点末尾的 UTF-8 续字节 (10xxxxxx)
+    while end > 0 and (data[end - 1] & 0xC0) == 0x80:
+        end -= 1
+    if end > 0:
+        lead = data[end - 1]
+        if lead >= 0xC0:
+            if (lead & 0xE0) == 0xC0:
+                expected = 2
+            elif (lead & 0xF0) == 0xE0:
+                expected = 3
+            elif (lead & 0xF8) == 0xF0:
+                expected = 4
+            else:
+                expected = 1
+            if (end - 1) + expected > limit:
+                end -= 1
+    return data[:end]
+
+
 def read_workspace_file(
     detail: RunDetail, artifact_root: str, path: str
 ) -> tuple[bytes, str, bool]:
@@ -125,7 +149,7 @@ def read_workspace_file(
     if delivery is not None:
         data, mime = delivery
         truncated = mime.startswith(_TEXT_MIMES) and len(data) > MAX_TEXT_PREVIEW
-        return data[:MAX_TEXT_PREVIEW] if truncated else data, mime, truncated
+        return _trim_utf8_prefix(data, MAX_TEXT_PREVIEW) if truncated else data, mime, truncated
     located = artifact_store_for(detail, artifact_root)
     if located is None:
         raise FileNotFoundError(path)
@@ -139,7 +163,7 @@ def read_workspace_file(
     data = store.read_bytes(path)
     truncated = False
     if record.mime_type.startswith(_TEXT_MIMES) and len(data) > MAX_TEXT_PREVIEW:
-        data, truncated = data[:MAX_TEXT_PREVIEW], True
+        data, truncated = _trim_utf8_prefix(data, MAX_TEXT_PREVIEW), True
     return data, record.mime_type, truncated
 
 

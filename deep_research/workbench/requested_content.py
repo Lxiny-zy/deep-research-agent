@@ -63,18 +63,75 @@ def _hash(value: Any) -> str:
     ).hexdigest()
 
 
-def _items(text: str) -> list[str]:
+_EXPLICIT_LIST_SEP = re.compile(r"[、，,|]|以及|并且")
+_CONJUNCTION_SEP = re.compile(r"^(?P<left>.+?)(?:及|与|和|\band\b)(?P<right>.+)$", re.I)
+_PREPOSITION_START = re.compile(r"^(?:在|对|从|向|将|把|随|按|围绕|针对|关于|基于|当|若|如果)")
+_QUESTION_MARKER = re.compile(
+    r"如何|为何|为什么|是否|能否|什么|区别|[?？]|\b(?:what|why|how|whether|difference)\b",
+    re.I,
+)
+_PRONOUN_START = re.compile(r"^(?:它|其|这|那|该|二者|两者|\bit\b|\bthey\b)", re.I)
+
+
+def _clean_piece(value: str) -> str:
+    value = value.strip(" \t\r\n：:。.;；‘’“”\"'「」【】（）()")
+    return re.sub(r"(?:等内容|等方面|等)$", "", value).strip()
+
+
+def _can_split_conjunction(segment: str, *, allow_internal: bool) -> list[str]:
+    """Split binary '与/和/及/and' only for standalone parallel noun phrases.
+
+    Compound academic clauses such as '在真实噪声与跨场景迁移下的表现',
+    'A 和 B 的推理速度与显存开销', or '它与给定特征值的条件覆盖有什么区别'
+    bind a shared preposition, possessive head ('的'), or question predicate
+    across the conjunction; splitting them creates ungrammatical fragments
+    that fail downstream coverage checks and force full-report rewrites.
+    """
+    if not allow_internal:
+        return [segment]
+    if _PREPOSITION_START.search(segment) or _QUESTION_MARKER.search(segment):
+        return [segment]
+    match = _CONJUNCTION_SEP.match(segment)
+    if not match:
+        return [segment]
+    left = _clean_piece(match.group("left"))
+    right = _clean_piece(match.group("right"))
+    if not left or not right:
+        return [segment]
+    if _PRONOUN_START.search(left) or _PRONOUN_START.search(right):
+        return [segment]
+    if _PREPOSITION_START.search(left) or _PREPOSITION_START.search(right):
+        return [segment]
+    # '[A 和 B] 的 [Head]' shares '的' only on the right branch -> keep as one clause.
+    if "的" in right and "的" not in left:
+        return [segment]
+    return [left, right]
+
+
+def _items(text: str, *, explicit_list_only: bool = False) -> list[str]:
     text = re.sub(
         r"^(?:以下|这些|至少|包括|包含|如下|the following)\s*[:：]?\s*", "", text, flags=re.I
     )
-    values = re.split(r"[、，,|]|以及|并且|及|与|和|\band\b", text)
-    cleaned = []
-    for value in values:
-        value = value.strip(" \t\r\n：:。.;；‘’“”\"'「」【】（）()")
-        value = re.sub(r"(?:等内容|等方面|等)$", "", value).strip()
-        if value:
-            cleaned.append(value)
-    return cleaned
+    primary = [_clean_piece(part) for part in _EXPLICIT_LIST_SEP.split(text)]
+    primary = [part for part in primary if part]
+    if not primary:
+        return []
+    if explicit_list_only:
+        # Inside an explicit comma/dunhao list (e.g. '输入与任务、核心机制、实验条件及证据'),
+        # keep internal '与/和' intact on earlier items and only split a trailing '及/与/和'
+        # on the final enumerated item when syntactically independent.
+        if len(primary) > 1:
+            return [
+                *primary[:-1],
+                *_can_split_conjunction(primary[-1], allow_internal=True),
+            ]
+        return _can_split_conjunction(primary[0], allow_internal=True)
+    if len(primary) > 1:
+        return [
+            *primary[:-1],
+            *_can_split_conjunction(primary[-1], allow_internal=True),
+        ]
+    return _can_split_conjunction(primary[0], allow_internal=True)
 
 
 def extract_requested_items(

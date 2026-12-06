@@ -306,8 +306,10 @@ function ModelReasoningPanel({ events, live = false }: { events: ResearchEvent[]
               const atBottom = element.scrollHeight - element.clientHeight - element.scrollTop <= 24
               following.current = atBottom
               // Freeze the view while reading earlier text. A sliding tail must
-              // not remove the very sentence the user is reading.
+              // not remove the very sentence the user is reading, and live→done
+              // must not suddenly fold the panel under the reader's eyes.
               if (!atBottom) {
+                setExpanded((current) => current ?? true)
                 setPaused((current) =>
                   current ?? { segments: liveSegments, totalLength: liveTotalChars },
                 )

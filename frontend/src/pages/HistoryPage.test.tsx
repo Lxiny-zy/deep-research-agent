@@ -135,4 +135,39 @@ describe('HistoryPage result rows', () => {
       confirm.mockRestore()
     }
   })
+
+  it('filters by inline tag button without row navigation and offers follow-up & workbench quick actions', () => {
+    mocks.useRunsList.mockReturnValue({
+      data: [{ ...RUN, tags: ['固态电池'] }],
+      isLoading: false,
+      isError: false,
+      error: null,
+    })
+    localStorage.clear()
+    render(
+      <MemoryRouter initialEntries={['/history']}>
+        <Routes>
+          <Route path="/history" element={<HistoryPage />} />
+          <Route path="/runs/:id" element={<div data-testid="run-page">run</div>} />
+          <Route path="/" element={<div data-testid="workbench-page">workbench</div>} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    const inlineTagBtn = screen.getByRole('button', { name: '按标签筛选：固态电池' })
+    fireEvent.click(inlineTagBtn)
+    expect(screen.queryByTestId('run-page')).not.toBeInTheDocument()
+    expect(mocks.useRunsList).toHaveBeenLastCalledWith(
+      expect.objectContaining({ tag: '固态电池' }),
+    )
+
+    expect(screen.getByRole('link', { name: '继续追问' })).toHaveAttribute(
+      'href',
+      '/qa?run=run-1',
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: '带入工作台' }))
+    expect(screen.getByTestId('workbench-page')).toBeInTheDocument()
+    expect(localStorage.getItem('dr_research_draft')).toContain('高光谱图像拼接算法')
+  })
 })

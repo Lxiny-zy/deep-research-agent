@@ -1,5 +1,5 @@
 /* ============================================================================
-   ATELIER OPTIQUE · 基础重置、全局排版、主题虹膜揭幕与无障碍
+   ATELIER OPTIQUE · 基础重置、全局排版、主题虹膜揭幕、基础动效原语与无障碍
    ========================================================================== */
 
 @layer base {
@@ -76,7 +76,7 @@ a {
   color: var(--primary-text);
   text-decoration: none;
   text-underline-offset: 3px;
-  transition: color var(--duration) var(--ease);
+  transition: color var(--dur-fast) var(--ease);
 }
 
 a:hover {
@@ -175,10 +175,10 @@ table {
   color: var(--text);
 }
 
+/* 使用 outline 替代易被高层 box-shadow 覆盖的焦点环，确保全站所有按钮/链接键盘聚焦清晰可见 */
 :focus-visible {
-  border-radius: var(--radius-xs);
-  box-shadow: var(--focus-ring);
-  outline: none;
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
 }
 
 /* 切页后承接焦点的主标题 / 主区域不是可操作控件，不画焦点框，避免每次切页闪一下 */
@@ -226,26 +226,27 @@ table {
 }
 
 .skip-link {
-  background: var(--primary);
-  border-radius: var(--radius-md);
-  box-shadow: var(--z3-shadow);
-  color: var(--on-primary);
+  background: var(--cta-bg);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-popover);
+  color: var(--cta-fg);
   font-size: var(--text-sm);
   font-weight: 500;
   left: var(--space-4);
   padding: var(--space-2) var(--space-4);
   position: fixed;
-  top: -64px;
-  transition: top var(--duration) var(--ease);
+  top: var(--space-4);
+  transform: translateY(-160%);
+  transition: transform var(--dur-normal) var(--ease-out);
   z-index: var(--z-skip);
 }
 
 .skip-link:focus {
-  top: var(--space-4);
   text-decoration: none;
+  transform: translateY(0);
 }
 
-/* ---- 主题切换光学虹膜揭开（View Transitions） ---- */
+/* ---- 主题切换光学虹膜揭开（View Transitions · 520ms 利落过渡） ---- */
 ::view-transition-old(root),
 ::view-transition-new(root) {
   animation: none;
@@ -253,7 +254,7 @@ table {
 }
 
 ::view-transition-old(root) {
-  animation: atelier-theme-recede 820ms var(--ease-out) both;
+  animation: atelier-theme-recede 520ms var(--ease-out) both;
   z-index: 1;
 }
 
@@ -263,8 +264,8 @@ table {
 
 @keyframes atelier-theme-recede {
   to {
-    filter: brightness(0.84) saturate(0.82);
-    scale: 0.988;
+    filter: brightness(0.88) saturate(0.88);
+    scale: 0.992;
   }
 }
 
@@ -273,22 +274,22 @@ html.theme-fading *,
 html.theme-fading *::before,
 html.theme-fading *::after {
   transition:
-    background-color 480ms var(--ease),
-    border-color 480ms var(--ease),
-    color 480ms var(--ease),
-    fill 480ms var(--ease),
-    box-shadow 480ms var(--ease) !important;
+    background-color 380ms var(--ease),
+    border-color 380ms var(--ease),
+    color 380ms var(--ease),
+    fill 380ms var(--ease),
+    box-shadow 380ms var(--ease) !important;
 }
 
 .theme-toggle .app-icon {
-  transition: transform 640ms var(--ease-out);
+  transition: transform 420ms var(--ease-out);
 }
 
 .theme-toggle:active .app-icon {
-  transform: rotate(120deg) scale(0.86);
+  transform: rotate(90deg) scale(0.88);
 }
 
-/* ---- 基础动效原语 ---- */
+/* ---- 统一基础动效原语（收口于 base 层，杜绝跨视图引用失效） ---- */
 .spin {
   animation: atelier-spin 0.95s linear infinite;
 }
@@ -310,13 +311,45 @@ html.theme-fading *::after {
   }
 }
 
-@keyframes atelier-collimate {
+@keyframes atelier-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes atelier-pulse-dot {
   0%,
   100% {
-    transform: rotate(0deg) scale(1);
+    opacity: 1;
   }
   50% {
-    transform: rotate(180deg) scale(1.04);
+    opacity: 0.34;
+  }
+}
+
+@keyframes atelier-locate-pulse {
+  0% {
+    opacity: 0.92;
+  }
+  45% {
+    opacity: 0.45;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes atelier-shimmer-slide {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(100%);
   }
 }
 
@@ -334,6 +367,11 @@ html.theme-fading *::after {
   ::view-transition-old(root),
   ::view-transition-new(root) {
     animation: none !important;
+  }
+
+  .btn:hover,
+  .btn:active {
+    transform: none !important;
   }
 }
 }

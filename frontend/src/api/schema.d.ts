@@ -649,6 +649,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/reader/lookup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Explain Selected Reader Term
+         * @description Translate a selected term with its PDF context only after an explicit UI request.
+         */
+        post: operations["explain_selected_reader_term_api_reader_lookup_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/reader/uploads/{document_id}/pdf": {
         parameters: {
             query?: never;
@@ -679,10 +699,10 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Translate Uploaded Page
-         * @description 只翻译本人上传 PDF 的指定物理页，不执行精读工作流。
+         * Translate Uploaded Reader Page
+         * @description 对本人上传的独立 PDF 执行按页版面对照翻译（显式触发，不创建研究任务）。
          */
-        post: operations["translate_uploaded_page_api_reader_uploads__document_id__translation_post"];
+        post: operations["translate_uploaded_reader_page_api_reader_uploads__document_id__translation_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1355,10 +1375,10 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Translate Reader Page
-         * @description 按需翻译当前原版的一页。沿用 run 属主与研究权限，不接受上传的任意文本。
+         * Translate Run Reader Page
+         * @description 按页提取原版 PDF 空间版面并执行视觉保真对照翻译（显式触发）。
          */
-        post: operations["translate_reader_page_api_runs__run_id__reader__document_id__translation_post"];
+        post: operations["translate_run_reader_page_api_runs__run_id__reader__document_id__translation_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2324,6 +2344,8 @@ export interface components {
          *     密钥空/省略＝保持不变（避免脱敏表单回写清空）；llm_base_url 显式空串＝清空。
          */
         ConfigUpdate: {
+            /** Brave Api Key */
+            brave_api_key?: string | null;
             /** Fulltext Enabled */
             fulltext_enabled?: boolean | null;
             /** Fulltext Max Chars */
@@ -2376,6 +2398,16 @@ export interface components {
             access?: {
                 [key: string]: string;
             };
+            /**
+             * Brave Api Key Hint
+             * @default
+             */
+            brave_api_key_hint?: string;
+            /**
+             * Brave Api Key Set
+             * @default false
+             */
+            brave_api_key_set?: boolean;
             /** Fulltext Enabled */
             fulltext_enabled: boolean;
             /** Fulltext Max Chars */
@@ -3028,12 +3060,8 @@ export interface components {
          * ExperimentConditions
          * @description 数值成立的实验条件。
          *
-         *     这不是可选的元数据，而是数值可比性的前提：同一个 PSNR 数字在 28 波段与 31
-         *     波段、256×256 裁剪与全图、不同 mask 与训练集下并不可比。抄了数字不抄条件，
-         *     对照表越整齐越误导。
-         *
-         *     字段按本项目面向的高光谱计算成像领域挑选，但都是通用形状（数据集 / 划分 /
-         *     规模 / 协议 / 训练数据 / 硬件），换领域不需要改结构。
+         *     这不是可选的元数据，而是数值可比性的前提：抄了数字不抄条件，对照表越整齐越误导。
+         *     通用实验条件适用于所有学科；高光谱/光学专属字段仅在光学课题原文明确给出时填写。
          */
         ExperimentConditions: {
             /**
@@ -3044,30 +3072,30 @@ export interface components {
             acquisition?: string;
             /**
              * Bands
-             * @description 光谱波段数
+             * @description 光谱波段数（仅光学/光谱课题填写）
              */
             bands?: number | null;
             /**
              * Calibration
-             * @description 标定信息；原文未报告时留空
+             * @description 标定信息（仅光学/传感课题原文明确报告时填写）
              * @default
              */
             calibration?: string;
             /**
              * Coding Mode
-             * @description 编码方式，如 CASSI / coded mask
+             * @description 光学编码方式（仅光学课题填写，非光学留空）
              * @default
              */
             coding_mode?: string;
             /**
              * Dataset
-             * @description KAIST / CAVE / ICVL / 真实采集…
+             * @description 评测数据集或队列，如 ImageNet / MMLU / KAIST
              * @default
              */
             dataset?: string;
             /**
              * Dispersive Element
-             * @description 色散元件，如 prism / grating
+             * @description 色散元件（仅光学课题填写，非光学留空）
              * @default
              */
             dispersive_element?: string;
@@ -3083,37 +3111,37 @@ export interface components {
             notes?: string;
             /**
              * Protocol
-             * @description 其他关键口径：mask 类型、位移步长…
+             * @description 评测协议或关键实验口径，如 5-shot / scaffold split
              * @default
              */
             protocol?: string;
             /**
              * Prototype Validation
-             * @description 原型/真实系统验证信息；原文未报告时留空
+             * @description 原型/真实系统验证信息（仅原文明确报告时填写）
              * @default
              */
             prototype_validation?: string;
             /**
              * Scenes
-             * @description 场景数量或编号，如 10 scenes / S1–S10
+             * @description 场景数量或编号（仅光学/视觉场景评测明确给出时填写）
              * @default
              */
             scenes?: string;
             /**
              * Spatial Size
-             * @description 空间尺寸，如 256×256
+             * @description 输入或空间尺寸，如 224×224 / 256×256
              * @default
              */
             spatial_size?: string;
             /**
              * Spectral Range
-             * @description 光谱范围，如 400–700 nm；原文未写则留空
+             * @description 光谱范围（仅光学/光谱课题原文明确给出时填写）
              * @default
              */
             spectral_range?: string;
             /**
              * Split
-             * @description 测试划分，如 10 scenes / test set
+             * @description 数据划分，如 test split / 5-fold / 10 scenes
              * @default
              */
             split?: string;
@@ -3219,7 +3247,7 @@ export interface components {
             confidence?: number;
             /**
              * Entity
-             * @description 论断描述的对象，如 MST-L / SD-CASSI
+             * @description 论断描述的对象，如 ResNet-50 / GraphNet / MST-L
              * @default
              */
             entity?: string;
@@ -3256,7 +3284,7 @@ export interface components {
             confidence?: number;
             /**
              * Entity
-             * @description 论断描述的对象，如 MST-L / SD-CASSI
+             * @description 论断描述的对象，如 ResNet-50 / GraphNet / MST-L
              * @default
              */
             entity?: string;
@@ -3590,8 +3618,15 @@ export interface components {
          * @description 对外视图：api_key 脱敏，只露是否已设置 + 尾部 hint。
          */
         ModelProfileView: {
+            /**
+             * Api Key Count
+             * @default 0
+             */
+            api_key_count?: number;
             /** Api Key Hint */
             api_key_hint: string;
+            /** Api Key Hints */
+            api_key_hints?: string[];
             /** Api Key Set */
             api_key_set: boolean;
             /** Base Url */
@@ -3688,6 +3723,8 @@ export interface components {
              * @default
              */
             api_key?: string;
+            /** Api Keys */
+            api_keys?: string[];
             /** Base Url */
             base_url?: string | null;
             /** Context Window Tokens */
@@ -3751,6 +3788,8 @@ export interface components {
         ProfileUpdate: {
             /** Api Key */
             api_key?: string | null;
+            /** Api Keys */
+            api_keys?: string[] | null;
             /** Base Url */
             base_url?: string | null;
             /** Context Window Tokens */
@@ -4022,16 +4061,35 @@ export interface components {
             /** Text */
             text: string;
         };
-        /** ReaderPageTranslation */
-        ReaderPageTranslation: {
-            /** Layout Sha256 */
-            layout_sha256: string;
+        /** ReaderPageTranslateRequest */
+        ReaderPageTranslateRequest: {
+            /**
+             * Force
+             * @default false
+             */
+            force?: boolean;
             /** Page */
             page: number;
-            /** Paragraphs */
-            paragraphs: string[];
             /** Source Sha256 */
             source_sha256: string;
+        };
+        /** ReaderPageTranslation */
+        ReaderPageTranslation: {
+            /** Blocks */
+            blocks: components["schemas"]["ReaderTranslatedBlock"][];
+            /**
+             * Cached
+             * @default false
+             */
+            cached?: boolean;
+            /** Layout Digest */
+            layout_digest: string;
+            /** Page */
+            page: number;
+            /** Source Sha256 */
+            source_sha256: string;
+            /** Total Pages */
+            total_pages: number;
         };
         /** ReaderQuestionContext */
         ReaderQuestionContext: {
@@ -4048,12 +4106,53 @@ export interface components {
             /** Source Sha256 */
             source_sha256: string;
         };
-        /** ReaderTranslationRequest */
-        ReaderTranslationRequest: {
-            /** Page */
-            page: number;
-            /** Source Sha256 */
-            source_sha256: string;
+        /** ReaderTermExplanation */
+        ReaderTermExplanation: {
+            /** Gloss */
+            gloss: string;
+            /** Lemma */
+            lemma: string;
+            /** Pos */
+            pos: string;
+            /** Sentence */
+            sentence: string;
+            /** Term */
+            term: string;
+        };
+        /** ReaderTermRequest */
+        ReaderTermRequest: {
+            /** Context */
+            context: string;
+            /** Term */
+            term: string;
+        };
+        /** ReaderTranslatedBlock */
+        ReaderTranslatedBlock: {
+            /** Box */
+            box: [
+                number,
+                number,
+                number,
+                number
+            ];
+            /**
+             * Column
+             * @enum {string}
+             */
+            column: "full" | "left" | "right";
+            /** Index */
+            index: number;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "heading" | "prose" | "formula" | "figure" | "table" | "caption" | "reference";
+            /** Text */
+            text: string;
+            /** Translated */
+            translated: string;
+            /** Verbatim */
+            verbatim: boolean;
         };
         /** ReadingAnchor */
         ReadingAnchor: {
@@ -6889,6 +6988,42 @@ export interface operations {
             };
         };
     };
+    explain_selected_reader_term_api_reader_lookup_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-api-key"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReaderTermRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReaderTermExplanation"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_uploaded_reader_pdf_api_reader_uploads__document_id__pdf_get: {
         parameters: {
             query?: never;
@@ -6923,7 +7058,7 @@ export interface operations {
             };
         };
     };
-    translate_uploaded_page_api_reader_uploads__document_id__translation_post: {
+    translate_uploaded_reader_page_api_reader_uploads__document_id__translation_post: {
         parameters: {
             query?: never;
             header?: {
@@ -6937,7 +7072,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ReaderTranslationRequest"];
+                "application/json": components["schemas"]["ReaderPageTranslateRequest"];
             };
         };
         responses: {
@@ -8335,7 +8470,7 @@ export interface operations {
             };
         };
     };
-    translate_reader_page_api_runs__run_id__reader__document_id__translation_post: {
+    translate_run_reader_page_api_runs__run_id__reader__document_id__translation_post: {
         parameters: {
             query?: never;
             header?: {
@@ -8350,7 +8485,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ReaderTranslationRequest"];
+                "application/json": components["schemas"]["ReaderPageTranslateRequest"];
             };
         };
         responses: {

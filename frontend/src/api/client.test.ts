@@ -1,4 +1,5 @@
 import {
+  ApiError,
   clearApiKey,
   createRun,
   downloadRunDocument,
@@ -8,6 +9,7 @@ import {
   resumeRun,
   setApiKey,
   streamRun,
+  testModelConfig,
   uploadAttachment,
   reviseRunContent,
   askQuestion,
@@ -268,6 +270,65 @@ describe('request error formatting', () => {
     )
 
     await expect(askQuestion('conv-1', ' ')).rejects.toThrow(message)
+  })
+
+  it('converts bare Failed to fetch, 401, 429 Retry-After, 502/503/504 and probe errors into actionable Chinese', async () => {
+    vi.spyOn(globalThis, 'fetch').mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    await expect(createRun({ query: 'network down' })).rejects.toThrow('无法连接后端服务')
+
+    vi.spyOn(globalThis, 'fetch').mockRejectedValueOnce(new TypeError('Load failed'))
+    await expect(testModelConfig({ model: 'gpt-4o' })).rejects.toThrow('连通性探测')
+
+    const expectApiError = (promise: Promise<unknown>): Promise<ApiError> =>
+      promise.then(
+        () => {
+          throw new Error('expected ApiError rejection')
+        },
+        (cause: unknown) => {
+          if (!(cause instanceof ApiError)) throw cause
+          return cause
+        },
+      )
+
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(null, { status: 401, statusText: 'Unauthorized' }),
+    )
+    const err401 = await expectApiError(resumeRun('run-1'))
+    expect(err401).toBeInstanceOf(ApiError)
+    expect(err401.status).toBe(401)
+    expect(err401.message).toContain('HTTP 401')
+    expect(err401.message).toContain('重新输入访问密钥')
+
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({ code: 'provider_busy', message: '模型请求过于频繁，请稍后再试。' }),
+        { status: 429, headers: { 'Retry-After': '14' } },
+      ),
+    )
+    const err429 = await expectApiError(resumeRun('run-1'))
+    expect(err429).toBeInstanceOf(ApiError)
+    expect(err429.status).toBe(429)
+    expect(err429.code).toBe('provider_busy')
+    expect(err429.retryAfterSeconds).toBe(14)
+    expect(err429.message).toContain('14 秒')
+
+    for (const status of [502, 503, 504]) {
+      vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+        new Response(null, { status, statusText: 'Gateway Error' }),
+      )
+      const gwErr = await expectApiError(resumeRun('run-1'))
+      expect(gwErr.status).toBe(status)
+      expect(gwErr.message).toContain(`HTTP ${status}`)
+    }
+
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(JSON.stringify({ ok: false, latency_ms: 12, detail: 'Connection refused' }), {
+        status: 200,
+      }),
+    )
+    const probe = await testModelConfig({ model: 'gpt-4o' })
+    expect(probe.ok).toBe(false)
+    expect(probe.detail).toContain('检查接口地址')
   })
 })
 

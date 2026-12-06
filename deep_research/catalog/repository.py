@@ -53,7 +53,14 @@ def mask(secret: str) -> str:
 
 
 def _profile_view(r: orm.ModelProfileRow, cipher: SecretCipher) -> ModelProfileView:
-    secret = cipher.decrypt(r.api_key)
+    secrets = [
+        value
+        for value in [
+            cipher.decrypt(r.api_key),
+            *(cipher.decrypt(key) for key in (r.additional_api_keys or [])),
+        ]
+        if value
+    ]
     return ModelProfileView(
         id=r.id,
         name=r.name,
@@ -65,17 +72,28 @@ def _profile_view(r: orm.ModelProfileRow, cipher: SecretCipher) -> ModelProfileV
         context_window_tokens=r.context_window_tokens,
         max_output_tokens=r.max_output_tokens,
         is_default=bool(r.is_default),
-        api_key_set=bool(secret),
-        api_key_hint=mask(secret),
+        api_key_set=bool(secrets),
+        api_key_hint=mask(secrets[0]) if secrets else "",
+        api_key_count=len(secrets),
+        api_key_hints=[mask(value) for value in secrets],
     )
 
 
 def _profile_full(r: orm.ModelProfileRow, cipher: SecretCipher) -> ModelProfileFull:
+    secrets = [
+        value
+        for value in [
+            cipher.decrypt(r.api_key),
+            *(cipher.decrypt(key) for key in (r.additional_api_keys or [])),
+        ]
+        if value
+    ]
     return ModelProfileFull(
         id=r.id,
         name=r.name,
         base_url=r.base_url,
         api_key=cipher.decrypt(r.api_key),
+        api_key_pool=secrets,
         model=r.model,
         temperature=r.temperature,
         parameter_mode=r.parameter_mode,
@@ -134,22 +152,32 @@ class CatalogRepository:
             profiles = (await s.scalars(select(orm.ModelProfileRow))).all()
             keys = (await s.scalars(select(orm.SearchKeyRow))).all()
             for profile in profiles:
-                if not profile.api_key:
-                    continue
-                # Decrypt first so a wrong deployment key fails at startup.
-                plaintext = self._cipher.decrypt(profile.api_key)
-                encrypted = self._cipher.encrypt(plaintext)
-                if encrypted != profile.api_key:
-                    profile.api_key = encrypted
-                    changed += 1
+                if profile.api_key:
+                    # Decrypt first so a wrong deployment key fails at startup.
+                    plaintext = self._cipher.decrypt(profile.api_key)
+                    if not self._cipher.is_encrypted(profile.api_key):
+                        profile.api_key = self._cipher.encrypt(plaintext)
+                        changed += 1
+                stored_additional = list(profile.additional_api_keys or [])
+                encrypted_additional: list[str] = []
+                additional_changed = False
+                for stored in stored_additional:
+                    plaintext = self._cipher.decrypt(stored)
+                    if self._cipher.is_encrypted(stored):
+                        encrypted_additional.append(stored)
+                    else:
+                        encrypted_additional.append(self._cipher.encrypt(plaintext))
+                        additional_changed = True
+                        changed += 1
+                if additional_changed:
+                    profile.additional_api_keys = encrypted_additional
             for key in keys:
                 if not key.api_key:
                     continue
                 # Decrypt first so a wrong deployment key fails at startup.
                 plaintext = self._cipher.decrypt(key.api_key)
-                encrypted = self._cipher.encrypt(plaintext)
-                if encrypted != key.api_key:
-                    key.api_key = encrypted
+                if not self._cipher.is_encrypted(key.api_key):
+                    key.api_key = self._cipher.encrypt(plaintext)
                     changed += 1
         return changed
 
@@ -239,6 +267,7 @@ class CatalogRepository:
         name: str,
         base_url: str | None,
         api_key: str,
+        api_keys: list[str] | None = None,
         model: str,
         temperature: float,
         parameter_mode: str = "temperature",
@@ -251,10 +280,14 @@ class CatalogRepository:
             if is_default:  # 单一默认：先清掉其他默认标记
                 await transaction_lock(s, "model-default")
                 await s.execute(update(orm.ModelProfileRow).values(is_default=0))
+            secrets = list(dict.fromkeys(key.strip() for key in (api_keys or []) if key.strip()))
+            if not secrets and api_key.strip():
+                secrets = [api_key.strip()]
             row = orm.ModelProfileRow(
                 name=name,
                 base_url=base_url or None,
-                api_key=self._cipher.encrypt(api_key),
+                api_key=self._cipher.encrypt(secrets[0]) if secrets else "",
+                additional_api_keys=[self._cipher.encrypt(key) for key in secrets[1:]],
                 model=model,
                 temperature=temperature,
                 parameter_mode=parameter_mode,
@@ -281,13 +314,27 @@ class CatalogRepository:
             if fields.get("is_default"):
                 await transaction_lock(s, "model-default")
                 await s.execute(update(orm.ModelProfileRow).values(is_default=0))
+            has_api_keys = "api_keys" in fields
+            raw_api_key = str(fields.get("api_key") or "").strip() if "api_key" in fields else ""
+            if has_api_keys or raw_api_key:
+                secrets = (
+                    list(
+                        dict.fromkeys(
+                            key.strip() for key in (fields.get("api_keys") or []) if key.strip()
+                        )
+                    )
+                    if has_api_keys
+                    else []
+                )
+                if not secrets and raw_api_key:
+                    secrets = [raw_api_key]
+                row.api_key = self._cipher.encrypt(secrets[0]) if secrets else ""
+                row.additional_api_keys = [self._cipher.encrypt(key) for key in secrets[1:]]
             for k, v in fields.items():
+                if k in {"api_key", "api_keys"}:
+                    continue
                 if k == "is_default":
                     row.is_default = bool(v)
-                elif k == "api_key" and not v:
-                    continue  # 空＝保持不变（脱敏表单不清空）
-                elif k == "api_key":
-                    row.api_key = self._cipher.encrypt(str(v))
                 elif k == "base_url":
                     row.base_url = v or None
                 else:

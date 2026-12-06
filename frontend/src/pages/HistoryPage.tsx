@@ -1,16 +1,19 @@
 import '../styles/views/archive.css'
-import { useEffect, useMemo, useState } from 'react'
-import { Link, useLocation, useNavigate, useOutletContext } from 'react-router-dom'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Link, useLocation, useNavigate, useOutletContext, useSearchParams } from 'react-router-dom'
 import { AppIcon } from '../components/AppIcon'
+import { useConfirm } from '../components/ConfirmDialog'
 import StatusBadge from '../components/StatusBadge'
 import EmptyState from '../components/EmptyState'
 import Skeleton from '../components/Skeleton'
 import OperationsOverview from '../components/OperationsOverview'
 import PageHeader from '../components/PageHeader'
 import RunFingerprint from '../components/RunFingerprint'
+import { useToast } from '../components/ToastProvider'
 import { useBatchDeleteRuns, useDeleteRun, useRunsList, useTags } from '../hooks/useRuns'
 import type { RunStatus } from '../types'
 import { prefetchPage } from '../lib/routeModules'
+import { saveResearchDraft } from '../lib/researchDraft'
 
 const PAGE = 20
 
@@ -56,24 +59,57 @@ export default function HistoryPage() {
   }, [focusSearch, location.key])
   const access = useOutletContext<{ role: string } | undefined>()
   const navigate = useNavigate()
-  const [offset, setOffset] = useState(0)
-  const [status, setStatus] = useState('')
-  const [qInput, setQInput] = useState('')
-  const [q, setQ] = useState('')
-  const [tag, setTag] = useState('')
+  const [searchParams, setSearchParams] = useSearchParams()
+  const confirm = useConfirm()
+  const toast = useToast()
+  const status = searchParams.get('status') ?? ''
+  const q = searchParams.get('q') ?? ''
+  const tag = searchParams.get('tag') ?? ''
+  const rawOffset = Number(searchParams.get('offset') ?? '0')
+  const offset = Number.isInteger(rawOffset) && rawOffset >= 0 ? rawOffset : 0
+  const [qInput, setQInput] = useState(q)
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [deleteError, setDeleteError] = useState('')
   const canCreate = access?.role !== 'reader'
 
-  useEffect(() => {
-    const id = setTimeout(() => setQ(qInput.trim()), 350)
-    return () => clearTimeout(id)
-  }, [qInput])
+  const updateQuery = useCallback(
+    (patch: { q?: string; status?: string; tag?: string; offset?: number }) => {
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev)
+          const apply = (key: string, val: string | undefined) => {
+            if (val === undefined) return
+            if (val) next.set(key, val)
+            else next.delete(key)
+          }
+          apply('q', patch.q)
+          apply('status', patch.status)
+          apply('tag', patch.tag)
+          if (patch.offset !== undefined) {
+            if (patch.offset > 0) next.set('offset', String(patch.offset))
+            else next.delete('offset')
+          }
+          return next
+        },
+        { replace: true },
+      )
+    },
+    [setSearchParams],
+  )
 
   useEffect(() => {
-    setOffset(0)
-    setSelected(new Set())
-  }, [status, q, tag])
+    setQInput(q)
+  }, [q])
+
+  useEffect(() => {
+    const trimmed = qInput.trim()
+    if (trimmed === q) return
+    const id = setTimeout(() => {
+      setSelected(new Set())
+      updateQuery({ q: trimmed, offset: 0 })
+    }, 350)
+    return () => clearTimeout(id)
+  }, [qInput, q, updateQuery])
 
   const { data, isLoading, isError, error, refetch } = useRunsList({
     limit: PAGE + 1,
@@ -95,21 +131,21 @@ export default function HistoryPage() {
 
   useEffect(() => {
     if (data?.length === 0 && offset > 0) {
-      setOffset((value) => Math.max(0, value - PAGE))
       setSelected(new Set())
+      updateQuery({ offset: Math.max(0, offset - PAGE) })
     }
-  }, [data, offset])
+  }, [data, offset, updateQuery])
 
   // 勾选只对当前页有效：翻页即清空，避免批量删除删到看不见的记录。
   function goToOffset(next: number) {
-    setOffset(next)
     setSelected(new Set())
+    updateQuery({ offset: next })
   }
 
   function clearFilters() {
-    setStatus('')
     setQInput('')
-    setTag('')
+    setSelected(new Set())
+    updateQuery({ q: '', status: '', tag: '', offset: 0 })
   }
 
   function toggle(id: string) {
@@ -126,7 +162,13 @@ export default function HistoryPage() {
   }
 
   async function removeOne(id: string, query: string) {
-    if (!window.confirm(`删除这条任务记录？\n\n「${query}」\n\n此操作不可撤销。`)) return
+    const ok = await confirm({
+      title: '删除这条任务记录？',
+      message: `「${query}」\n\n此操作不可撤销。`,
+      confirmLabel: '确认删除',
+      tone: 'danger',
+    })
+    if (!ok) return
     setDeleteError('')
     try {
       await del.mutateAsync(id)
@@ -139,13 +181,20 @@ export default function HistoryPage() {
       next.delete(id)
       return next
     })
+    toast.show({ tone: 'success', title: '已删除任务记录' })
   }
 
   async function removeSelected() {
     // 只删当前页可见的已选项；确认框里写明条数。
     const ids = rows.filter((row) => selected.has(row.id)).map((row) => row.id)
     if (!ids.length) return
-    if (!window.confirm(`删除当前页选中的 ${ids.length} 条任务记录？此操作不可撤销。`)) return
+    const ok = await confirm({
+      title: `删除选中的 ${ids.length} 条任务记录？`,
+      message: '此操作不可撤销。进行中的研究将自动跳过。',
+      confirmLabel: '删除所选',
+      tone: 'danger',
+    })
+    if (!ok) return
     setDeleteError('')
     try {
       const result = await batchDel.mutateAsync(ids)
@@ -155,6 +204,7 @@ export default function HistoryPage() {
         setDeleteError(
           `已删除 ${result.deleted} 条；${result.skipped} 条未删除，已保留选择。进行中的研究需先取消。`,
         )
+      else toast.show({ tone: 'success', title: `已删除 ${result.deleted} 条任务记录` })
     } catch (cause) {
       setDeleteError(cause instanceof Error ? cause.message : '删除失败，请重试。')
     }
@@ -179,7 +229,7 @@ export default function HistoryPage() {
 
       <OperationsOverview allowWorkspace={access?.role === 'admin'} />
 
-      <div className="history-command-well" role="region" aria-label="档案检索与筛选">
+      <div className="history-command-well" role="region" aria-label="任务检索与筛选">
         <div className="history-toolbar">
           <label className="input-with-icon history-search" htmlFor="search-input">
             <AppIcon name="search" size={15} aria-hidden="true" />
@@ -200,7 +250,10 @@ export default function HistoryPage() {
               id="status-select"
               className="input"
               value={status}
-              onChange={(event) => setStatus(event.target.value)}
+              onChange={(event) => {
+                setSelected(new Set())
+                updateQuery({ status: event.target.value, offset: 0 })
+              }}
             >
               {STATUS_OPTIONS.map((option) => (
                 <option key={option.value} value={option.value}>
@@ -216,9 +269,9 @@ export default function HistoryPage() {
           )}
           <div className="history-toolbar-spacer" />
           <span className="history-ledger-stamp" aria-hidden="true">
-            § 第 {String(pageNumber).padStart(2, '0')} 页
+            第 {pageNumber} 页
           </span>
-          {selectedCount > 0 && (
+          {canCreate && selectedCount > 0 && (
             <div className="history-bulk-dock">
               <span className="history-selected-count">已选 {selectedCount} 条</span>
               <button
@@ -241,14 +294,17 @@ export default function HistoryPage() {
 
         {tags.data && tags.data.length > 0 && (
           <div className="history-tags" role="group" aria-label="标签筛选">
-            <span className="history-tags-label">§ 标签索引</span>
+            <span className="history-tags-label">标签筛选</span>
             {tags.data.map((item) => (
               <button
                 type="button"
                 key={item.tag}
                 className={`history-tag${tag === item.tag ? ' is-active' : ''}`}
                 aria-pressed={tag === item.tag}
-                onClick={() => setTag(tag === item.tag ? '' : item.tag)}
+                onClick={() => {
+                  setSelected(new Set())
+                  updateQuery({ tag: tag === item.tag ? '' : item.tag, offset: 0 })
+                }}
               >
                 {item.tag}
                 <span className="history-tag-count">{item.count}</span>
@@ -258,13 +314,13 @@ export default function HistoryPage() {
         )}
       </div>
 
-      <section className="panel history-panel has-crop-marks" aria-label="任务列表">
+      <section className="panel history-panel" aria-label="任务列表">
         <div className="history-sheet-head" aria-hidden="true">
-          <span className="atelier-kicker">§ 科研档案总账 · 三线台账</span>
+          <span className="atelier-kicker">任务记录列表</span>
           <span className="atelier-index">
             {rows.length > 0
-              ? `卷目 ${String(offset + 1).padStart(2, '0')}–${String(offset + rows.length).padStart(2, '0')}`
-              : '卷目 —'}
+              ? `第 ${offset + 1}–${offset + rows.length} 条`
+              : '暂无记录'}
           </span>
         </div>
 
@@ -284,7 +340,7 @@ export default function HistoryPage() {
         {isError && (
           <div className="history-error" role="alert">
             <p>{error instanceof Error ? error.message : '加载失败'}</p>
-            <button className="btn btn-secondary btn-sm" onClick={() => void refetch()}>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => void refetch()}>
               <AppIcon name="refresh" size={14} aria-hidden="true" />
               重新加载记录
             </button>
@@ -310,7 +366,7 @@ export default function HistoryPage() {
             }
           >
             {filtersActive ? (
-              <button className="btn btn-secondary" onClick={clearFilters}>
+              <button type="button" className="btn btn-secondary" onClick={clearFilters}>
                 清除全部筛选
               </button>
             ) : (
@@ -324,38 +380,46 @@ export default function HistoryPage() {
         )}
 
         {rows.length > 0 && (
-          <div className="history-table" role="table" aria-label="任务记录">
-            <div className="history-table-head" role="row">
-              <span role="columnheader" className="history-col-check">
-                <input
-                  type="checkbox"
-                  checked={allSelected}
-                  ref={(element) => {
-                    if (element) element.indeterminate = someSelected
-                  }}
-                  onChange={toggleAll}
-                  aria-label="全选"
-                />
-              </span>
-              <span role="columnheader">研究命题</span>
-              <span role="columnheader" className="history-col-status">
-                状态
-              </span>
-              <span role="columnheader" className="history-col-time">
-                创建时间
-              </span>
-              <span role="columnheader" className="history-col-num history-col-tokens">
-                Token
-              </span>
-              <span role="columnheader" className="history-col-num history-col-elapsed">
-                耗时
-              </span>
-              <span role="columnheader" className="history-col-print">
-                核验光谱
-              </span>
-              <span role="columnheader" className="history-col-action">
-                <span className="visually-hidden">操作</span>
-              </span>
+          <div
+            className={`history-table booktabs${canCreate ? '' : ' is-readonly'}`}
+            role="table"
+            aria-label="任务记录"
+          >
+            <div role="rowgroup">
+              <div className="history-table-head" role="row">
+                {canCreate && (
+                  <span role="columnheader" className="history-col-check">
+                    <input
+                      type="checkbox"
+                      checked={allSelected}
+                      ref={(element) => {
+                        if (element) element.indeterminate = someSelected
+                      }}
+                      onChange={toggleAll}
+                      aria-label="全选"
+                    />
+                  </span>
+                )}
+                <span role="columnheader">研究命题</span>
+                <span role="columnheader" className="history-col-status">
+                  状态
+                </span>
+                <span role="columnheader" className="history-col-time">
+                  创建时间
+                </span>
+                <span role="columnheader" className="history-col-num history-col-tokens">
+                  Token
+                </span>
+                <span role="columnheader" className="history-col-num history-col-elapsed">
+                  耗时
+                </span>
+                <span role="columnheader" className="history-col-print">
+                  核验进度
+                </span>
+                <span role="columnheader" className="history-col-action">
+                  操作
+                </span>
+              </div>
             </div>
             <div className="history-run-list" role="rowgroup">
               {rows.map((run, rowIndex) => {
@@ -367,27 +431,28 @@ export default function HistoryPage() {
                     className={`history-run-row${isSelected ? ' is-selected' : ''}${active ? ' is-live' : ''}`}
                     key={run.id}
                     role="row"
-                    // 悬停到行上即预取任务页分包，点进去不再等待
                     onPointerEnter={() => prefetchPage('run')}
                     onClick={(event) => {
-                      // 整行可点击进入详情；勾选框、链接与按钮保留各自的行为
                       const target = event.target as HTMLElement
                       if (target.closest('a, button, input, label')) return
+                      if (window.getSelection()?.toString().trim()) return
                       navigate(`/runs/${run.id}`)
                     }}
                   >
-                    <span role="cell" className="history-col-check">
-                      <input
-                        type="checkbox"
-                        checked={isSelected}
-                        onChange={() => toggle(run.id)}
-                        aria-label={`选择研究：${run.query}`}
-                      />
-                    </span>
+                    {canCreate && (
+                      <span role="cell" className="history-col-check">
+                        <input
+                          type="checkbox"
+                          checked={isSelected}
+                          onChange={() => toggle(run.id)}
+                          aria-label={`选择研究：${run.query}`}
+                        />
+                      </span>
+                    )}
                     <span role="cell" className="history-col-main">
                       <span className="history-run-heading">
                         <span className="history-run-folio" aria-hidden="true">
-                          § {folioNo}
+                          {folioNo}
                         </span>
                         <Link
                           to={`/runs/${run.id}`}
@@ -401,9 +466,20 @@ export default function HistoryPage() {
                       {run.tags.length > 0 && (
                         <span className="history-run-tags">
                           {run.tags.map((item) => (
-                            <span key={item} className="chip">
-                              {item}
-                            </span>
+                            <button
+                              type="button"
+                              key={item}
+                              className={`history-inline-tag${tag === item ? ' is-active' : ''}`}
+                              aria-pressed={tag === item}
+                              aria-label={`按标签筛选：${item}`}
+                              onClick={(event) => {
+                                event.stopPropagation()
+                                setSelected(new Set())
+                                updateQuery({ tag: tag === item ? '' : item, offset: 0 })
+                              }}
+                            >
+                              #{item}
+                            </button>
                           ))}
                         </span>
                       )}
@@ -433,16 +509,43 @@ export default function HistoryPage() {
                       />
                     </span>
                     <span role="cell" className="history-col-action">
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-sm icon-button danger"
-                        title={active ? '研究进行中，请先取消后再删除' : '删除'}
-                        disabled={del.isPending || active}
-                        aria-label={`删除研究：${run.query}`}
-                        onClick={() => void removeOne(run.id, run.query)}
+                      <Link
+                        to={`/qa?run=${encodeURIComponent(run.id)}`}
+                        className="btn btn-ghost btn-sm history-quick-btn"
+                        title="基于此任务材料继续追问"
+                        onClick={(event) => event.stopPropagation()}
                       >
-                        <AppIcon name="trash" size={15} aria-hidden="true" />
-                      </button>
+                        继续追问
+                      </Link>
+                      {canCreate && (
+                        <>
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm history-quick-btn"
+                            title="将该命题带入工作台编辑或重新发起"
+                            onClick={(event) => {
+                              event.stopPropagation()
+                              saveResearchDraft({ query: run.query, params: {}, project_id: '' })
+                              navigate('/')
+                            }}
+                          >
+                            带入工作台
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm icon-button danger"
+                            title={active ? '研究进行中，请先取消后再删除' : '删除'}
+                            disabled={del.isPending || active}
+                            aria-label={`删除研究：${run.query}`}
+                            onClick={(event) => {
+                              event.stopPropagation()
+                              void removeOne(run.id, run.query)
+                            }}
+                          >
+                            <AppIcon name="trash" size={14} aria-hidden="true" />
+                          </button>
+                        </>
+                      )}
                     </span>
                   </div>
                 )

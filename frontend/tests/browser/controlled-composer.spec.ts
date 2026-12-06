@@ -72,9 +72,9 @@ test('only primary templates are home entries and other deep links fall back to 
     await expect(page.locator(`.task-card[data-template="${key}"]`)).toHaveCount(1)
   for (const key of hiddenTemplateKeys)
     await expect(page.locator(`.task-card[data-template="${key}"]`)).toHaveCount(0)
-  // 首页说明去向：幻灯片与思维导图从结果继续生成；高光谱题目自动按学科口径取证。
+  // 首页说明去向：幻灯片与思维导图从结果继续生成；已清退常驻高光谱硬编码提示。
   await expect(page.getByText(/幻灯片与思维导图不单独新建/)).toBeVisible()
-  await expect(page.getByText(/会自动按该学科口径取证/)).toBeVisible()
+  await expect(page.getByText(/会自动按该学科口径取证/)).toHaveCount(0)
   // 高级调校里不再有编排流程选择。
   await page.locator('.home-config-trigger').click()
   await expect(page.locator('.home-config')).toBeVisible()

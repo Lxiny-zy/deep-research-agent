@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useDialogFocus } from '../hooks/useDialogFocus'
 import { AGENT_ICON_OPTIONS, agentIconName } from '../lib/agentIcons'
@@ -42,6 +42,7 @@ export default function AgentCardEditor({
   error,
 }: Props) {
   const dialogRef = useDialogFocus(onCancel)
+  const pointerDownOnBackdrop = useRef(false)
   const editing = !!initial
   const defaultBehavior = initial?.behavior ?? preset?.behavior ?? 'research'
   const [name, setName] = useState(initial?.name ?? preset?.name ?? '')
@@ -88,13 +89,23 @@ export default function AgentCardEditor({
   }
 
   return createPortal(
-    <div className="modal-backdrop drawer-backdrop" onClick={onCancel}>
+    <div
+      className="modal-backdrop drawer-backdrop"
+      onPointerDown={(e) => {
+        pointerDownOnBackdrop.current = e.target === e.currentTarget
+      }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget && pointerDownOnBackdrop.current) onCancel()
+        pointerDownOnBackdrop.current = false
+      }}
+    >
       <section
         ref={dialogRef}
         className="drawer editor-modal agent-editor-modal"
         role="dialog"
         aria-modal="true"
         aria-labelledby="agent-editor-title"
+        tabIndex={-1}
         onClick={(event) => event.stopPropagation()}
       >
         <div className="modal-header-row drawer-header">
@@ -319,7 +330,7 @@ export default function AgentCardEditor({
           )}
 
           {error && (
-            <p className="error-text">
+            <p className="error-text" role="alert">
               <AppIcon name="circle-x" size={14} aria-hidden="true" />
               {error}
             </p>

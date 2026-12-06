@@ -88,6 +88,7 @@ export default function DatasetPicker({
               type="button"
               className="btn btn-ghost btn-sm icon-button"
               aria-label="移除数据文件"
+              disabled={disabled || loading}
               onClick={() => onChange(null)}
             >
               <AppIcon name="x" size={13} aria-hidden="true" />

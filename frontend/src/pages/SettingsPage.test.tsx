@@ -163,7 +163,7 @@ describe('SettingsPage 严格双源门禁默认值', () => {
         <SettingsPage />
       </MemoryRouter>,
     )
-    for (const name of ['子问题数上限', '反思补洞轮数', '请求超时（秒）']) {
+    for (const name of ['子问题数上限', '查漏补缺轮数', '请求超时（秒）']) {
       expect(screen.getByRole('spinbutton', { name })).toHaveAccessibleDescription(/.{20,}/)
     }
   })
@@ -205,5 +205,33 @@ describe('SettingsPage 严格双源门禁默认值', () => {
       }),
       expect.objectContaining({ onSuccess: expect.any(Function) }),
     )
+  })
+
+  it('消除 BRAVE_API_KEY 黑话并在有未保存更改时启用吸底提示与离开确认', async () => {
+    const user = userEvent.setup()
+    mocks.useConfig.mockReturnValue({
+      data: { ...CONFIG, search_backends: ['brave'] },
+      isLoading: false,
+      isError: false,
+      error: null,
+    })
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    try {
+      const { container } = render(
+        <MemoryRouter initialEntries={['/settings']}>
+          <SettingsPage />
+        </MemoryRouter>,
+      )
+      expect(container).not.toHaveTextContent('BRAVE_API_KEY')
+      expect(screen.getByText(/未配置可用 Key/)).toBeInTheDocument()
+
+      await user.click(await screen.findByRole('switch', { name: '严格双源门禁' }))
+      expect(container.querySelector('.settings-savebar')).toHaveClass('is-dirty')
+
+      await user.click(screen.getByRole('link', { name: /去角色广场管理/ }))
+      expect(confirmSpy).toHaveBeenCalled()
+    } finally {
+      confirmSpy.mockRestore()
+    }
   })
 })

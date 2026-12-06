@@ -200,9 +200,10 @@ test('real browser uploads parse a PDF attachment and CSV without starting a mod
   const download = page.waitForResponse(r => new URL(r.url()).pathname === directPdf)
   const posts: string[] = []
   page.on('request', r => { if (r.method() === 'POST') posts.push(new URL(r.url()).pathname) })
-  await page.getByRole('button', { name: '原文对照翻译', exact: true }).click()
+  await page.getByRole('button', { name: '双栏精读（免建任务）', exact: true }).click()
   expect(await (await download).body()).toEqual(await original.body())
-  await expect(page.getByRole('button', { name: '翻译本页' })).toBeEnabled()
+  await expect(page.getByRole('heading', { name: 'PDF 阅读器', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: /翻译本页|翻译全文/ })).toHaveCount(0)
   expect((await request.get(directPdf, { headers: headers('bob') })).status()).toBe(404)
   await page.getByRole('button', { name: '返回论文精读' }).click()
   await expect(page.locator('.attach-item.is-ready')).toContainText('browser-upload.pdf')

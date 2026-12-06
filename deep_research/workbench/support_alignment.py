@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Collection
 from typing import Any
 
 from .delivery.math_markdown import replace_citations
@@ -14,14 +15,29 @@ _CITATION_GROUP = re.compile(r"\[\d+(?:\s*[,，]\s*\d+)*\](?:\s*\[\d+(?:\s*[,，
 _NAMES = re.compile(
     r"(?<![A-Za-z0-9\\])(?:[A-Z]{2,}[A-Za-z0-9]*|[A-Z][A-Za-z0-9]{2,})(?:\+\+)?"
 )
-_ORDINARY = frozenset(
-    "the this these those each all using from with without where when which while "
-    "however therefore hence for and but not our figure fig table equation eq "
-    "claim evidence original summary introduction methods method results result "
-    "discussion conclusion conclusions limitation limitations data note given "
-    "according abstract appendix section chapter performance accuracy training optimization "
-    "classification prediction evaluation comparison experimental experiment overall average "
-    "total sample group method model network algorithm input output paragraph slide page".split()
+_GENERIC_STEM_TERMS = frozenset(
+    "cnn cnns rnn rnns lstm gru mlp mlps gnn gnns gcn vae gan gans vit vits "
+    "transformer transformers attention ssm ssms llm llms vlm vlms mllm mllms "
+    "rag kv gpu gpus cpu cpus tpu tpus npu vram ram dram sram flops gflops tflops "
+    "macs fps qps rps api apis sdk cli gui http https json yaml xml sql html css "
+    "pdf csv url urls rgb bgr snr psnr ssim rmse mae mse auc auroc roc bleu rouge "
+    "ppl ood iid sota nlp cv ml dl rl ai sgd adam adamw relu gelu silu softmax "
+    "layernorm batchnorm rmsnorm lora qlora fp16 bf16 fp32 int8 int4 cuda pytorch "
+    "tensorflow numpy scipy".split()
+)
+_ORDINARY = (
+    frozenset(
+        "the this these those each all using from with without where when which while "
+        "however therefore hence for and but not our ours proposed baseline baselines "
+        "figure fig table equation eq "
+        "claim evidence original summary introduction methods method results result "
+        "discussion conclusion conclusions limitation limitations data note given "
+        "according abstract appendix section chapter performance accuracy training optimization "
+        "classification prediction evaluation comparison experimental experiment overall average "
+        "total sample group method model network algorithm input output paragraph slide "
+        "page".split()
+    )
+    | _GENERIC_STEM_TERMS
 )
 _NAME_ALIASES = {
     "hsi": ("hyperspectral imaging", "高光谱成像"),
@@ -34,7 +50,54 @@ _NAME_ALIASES = {
 }
 # Chinese terms whose English names appear in quotes. They only let a quote
 # anchor the sentence; they never make an otherwise anchor-free sentence require one.
-_TRANSLATED_NAMES = {"深度展开": "deep unfolding", "展开网络": "deep unfolding", "即插即用": "pnp"}
+_TRANSLATED_NAMES = {
+    "深度展开": "deep unfolding",
+    "展开网络": "deep unfolding",
+    "即插即用": "pnp",
+    "自注意力": "self-attention",
+    "交叉注意力": "cross-attention",
+    "多头注意力": "multi-head attention",
+    "残差连接": "residual connection",
+    "对比学习": "contrastive learning",
+    "知识蒸馏": "knowledge distillation",
+    "扩散模型": "diffusion",
+    "混合专家": "mixture of experts",
+}
+_INLINE_GLOSS = re.compile(
+    r"(?P<zh>[\u4e00-\u9fff][\u4e00-\u9fff·—\-]{1,24})\s*[（(]\s*"
+    r"(?P<en>[A-Za-z][A-Za-z0-9\s\-/,+]{1,80})\s*[）)]"
+)
+
+
+def _inline_gloss_aliases(
+    text: str,
+) -> tuple[dict[str, tuple[str, ...]], dict[str, tuple[str, ...]]]:
+    """Extract paragraph-local '中文译名（English Name, ACRONYM）' bilingual mappings."""
+    normalized = unicodedata.normalize("NFKC", replace_citations(text, lambda _: ""))
+    zh_to_en: dict[str, list[str]] = {}
+    en_to_en: dict[str, list[str]] = {}
+    for match in _INLINE_GLOSS.finditer(normalized):
+        zh = match.group("zh").strip()
+        parts = [
+            re.sub(r"\s+", " ", part).strip().casefold()
+            for part in re.split(r"[,;/，；]", match.group("en"))
+        ]
+        english = [
+            part
+            for part in dict.fromkeys(parts)
+            if len(part) >= 2 and part not in _FUNCTION_WORDS
+        ]
+        if not zh or not english:
+            continue
+        zh_to_en.setdefault(zh, []).extend(english)
+        for item in english:
+            others = [other for other in english if other != item]
+            if others:
+                en_to_en.setdefault(item, []).extend(others)
+    return (
+        {k: tuple(dict.fromkeys(v)) for k, v in zh_to_en.items()},
+        {k: tuple(dict.fromkeys(v)) for k, v in en_to_en.items()},
+    )
 
 
 def _names(text: str, evidence: list[dict[str, Any]]) -> set[str]:
@@ -57,11 +120,14 @@ def _names(text: str, evidence: list[dict[str, Any]]) -> set[str]:
     return names
 
 
-def _contains(text: str, name: str) -> bool:
+def _contains(
+    text: str, name: str, extra_aliases: dict[str, tuple[str, ...]] | None = None
+) -> bool:
     # 原文常写复数（the HSIs、CASSIs），正文写单数「HSI」仍是同一专名
+    aliases = (name, *_NAME_ALIASES.get(name, ()), *((extra_aliases or {}).get(name, ())))
     return any(
         re.search(r"(?<![a-z0-9])" + re.escape(alias) + r"s?(?![a-z0-9])", text) is not None
-        for alias in (name, *_NAME_ALIASES.get(name, ()))
+        for alias in dict.fromkeys(aliases)
     )
 
 
@@ -188,6 +254,7 @@ def alignment_issue(
     *,
     check_numbers: bool = True,
     anchored_ids: set[str] | None = None,
+    analysis_sentences: Collection[str] = (),
     diagnostics: dict[str, Any] | None = None,
 ) -> str | None:
     """Check actual selected quotes, never other findings or the proposed statement.
@@ -215,6 +282,16 @@ def alignment_issue(
     if not ids or not set(ids).issubset(allowed):
         return fail("invalid_evidence_scope", "核验未提供本单元引用范围内的有效依据")
     selected = [record for record in evidence if record["id"] in ids]
+    zh_glosses, en_glosses = _inline_gloss_aliases(text)
+    compact_analysis = {
+        cleaned
+        for item in analysis_sentences
+        if (
+            cleaned := "".join(replace_citations(item, lambda _: "").split()).strip(
+                "，,。！？；;.!? "
+            )
+        )
+    }
     sentences = [
         (
             sentence,
@@ -270,13 +347,71 @@ def alignment_issue(
                 "unsupported_number_or_calculation",
                 "所选依据不支持句中数值或显式计算" + (f"：{values}" if values else ""),
             )
+        clean_sentence = "".join(replace_citations(sentence, lambda _: "").split()).strip(
+            "，,。！？；;.!? "
+        )
+        is_analysis = bool(
+            clean_sentence
+            and not numbers
+            and any(
+                clean_sentence in approved or approved in clean_sentence
+                for approved in compact_analysis
+            )
+        )
+        if is_analysis:
+            grounded_all = True
+            for name in names:
+                if not any(
+                    str(record.get("entity") or "").casefold() == name
+                    or _contains(
+                        unicodedata.normalize(
+                            "NFKC", normalize_scientific_numbers(str(record.get("quote", "")))
+                        ).casefold(),
+                        name,
+                        en_glosses,
+                    )
+                    or _contains(_entity_text(record), name, en_glosses)
+                    or (
+                        len(name) >= 3
+                        and name.isalpha()
+                        and (
+                            _spelled_out(
+                                unicodedata.normalize(
+                                    "NFKC",
+                                    normalize_scientific_numbers(str(record.get("quote", ""))),
+                                ).casefold(),
+                                name,
+                            )
+                            or _spelled_out(_entity_text(record), name)
+                        )
+                    )
+                    for record in selected
+                ):
+                    grounded_all = False
+                    break
+            if not grounded_all:
+                return fail(
+                    "selected_excerpt_missing_anchor",
+                    "分析归纳句出现了所选依据未提及的具名专名，请收窄为已核验对象",
+                )
+            entry["anchored"] = True
+            if binds:
+                hosted.update(record["id"] for record in records)
+            continue
         if not numbers and not names:
             if binds:
                 hosted.update(record["id"] for record in records)
             continue
-        matches = names | {
-            name for term, name in _TRANSLATED_NAMES.items() if term in sentence
-        }
+        matches = (
+            names
+            | {name for term, name in _TRANSLATED_NAMES.items() if term in sentence}
+            | {
+                alias
+                for term, aliases in zh_glosses.items()
+                if term in sentence
+                for alias in aliases
+            }
+        )
         acronyms = {
             match[0].casefold()
             for match in _ACRONYM.finditer(
@@ -299,7 +434,10 @@ def alignment_issue(
             entity = _entity_text(record)
             name_match = (
                 str(record.get("entity") or "").casefold() in names
-                or any(_contains(quote, name) or _contains(entity, name) for name in matches)
+                or any(
+                    _contains(quote, name, en_glosses) or _contains(entity, name, en_glosses)
+                    for name in matches
+                )
                 or any(_spelled_out(quote, name) or _spelled_out(entity, name) for name in acronyms)
             )
             # Coincidentally equal values must not hide an explicit subject
@@ -326,11 +464,23 @@ def alignment_issue(
 
 
 def alignment_diagnostics(
-    text: str, citations: list[int], ids: list[str], evidence: list[dict[str, Any]],
+    text: str,
+    citations: list[int],
+    ids: list[str],
+    evidence: list[dict[str, Any]],
+    *,
+    analysis_sentences: Collection[str] = (),
 ) -> dict[str, Any]:
     """Explain the existing gate without changing its acceptance criteria."""
     diagnostics: dict[str, Any] = {}
-    issue = alignment_issue(text, citations, ids, evidence, diagnostics=diagnostics)
+    issue = alignment_issue(
+        text,
+        citations,
+        ids,
+        evidence,
+        analysis_sentences=analysis_sentences,
+        diagnostics=diagnostics,
+    )
     diagnostics["status"] = "fail" if issue else "pass"
     return diagnostics
 

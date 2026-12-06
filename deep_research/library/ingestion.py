@@ -14,6 +14,7 @@ from urllib.parse import quote, urljoin, urlsplit, urlunsplit
 import httpx
 
 from ..blocking import run_blocking
+from ..http.user_text import strip_nul_and_surrogates
 from ..security import ProviderURLPolicyError, provider_http_client, validate_provider_url
 from ..tools.oa_pdf_fulltext import OaPdfLimits, OaPdfParseError, parse_oa_pdf
 from ..upload_limits import DOCUMENT_LIMIT_LABEL, DOCUMENT_MAX_BYTES
@@ -25,7 +26,7 @@ CHUNK_CHARS = 3_600
 CHUNK_OVERLAP = 320
 MAX_REDIRECTS = 4
 DOCUMENT_ACCEPT = "text/html,text/plain,text/markdown,application/pdf;q=0.9,*/*;q=0.1"
-_CONTROL_CHARS = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+_CONTROL_CHARS = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ud800-\udfff\ufffe\uffff]")
 
 
 class SourceImportError(ValueError):
@@ -119,6 +120,25 @@ class _ReadableHtml(HTMLParser):
         return re.sub(r"\s+", " ", " ".join(self.title_parts)).strip()
 
 
+def _validate_origin_url(url: str) -> str:
+    """校验随文本/文件附带的来源 URL 元数据：只允许 http/https，禁止控制字符与账号凭据。"""
+    value = _CONTROL_CHARS.sub("", url).strip()
+    if not value:
+        return ""
+    try:
+        parsed = urlsplit(value)
+    except ValueError as exc:
+        raise SourceImportError("来源 URL 格式无效") from exc
+    if parsed.scheme.lower() not in {"http", "https"} or not parsed.hostname:
+        raise SourceImportError("来源 URL 必须使用 HTTP 或 HTTPS")
+    if parsed.username is not None or parsed.password is not None:
+        raise SourceImportError("来源 URL 不允许包含账号信息")
+    if parsed.fragment:
+        parsed = parsed._replace(fragment="")
+        value = urlunsplit(parsed)
+    return value
+
+
 def _validate_document_url(url: str) -> str:
     value = url.strip()
     try:
@@ -169,7 +189,11 @@ async def _fetch(url: str) -> tuple[bytes, str, str]:
                         continue
                     response.raise_for_status()
                     declared = response.headers.get("content-length", "")
-                    if declared.isdigit() and int(declared) > MAX_SOURCE_BYTES:
+                    if (
+                        declared.isascii()
+                        and declared.isdigit()
+                        and int(declared) > MAX_SOURCE_BYTES
+                    ):
                         raise SourceImportError(f"来源文件超过 {DOCUMENT_LIMIT_LABEL} 限制")
                     pieces: list[bytes] = []
                     total = 0
@@ -397,7 +421,7 @@ async def prepare_source(
     raw_bytes: bytes | None = None,
 ) -> PreparedSource:
     resolved_url = origin_url.strip()
-    resolved_mime = mime_type.strip().lower()
+    resolved_mime = strip_nul_and_surrogates(mime_type).strip().lower()[:100]
     raw: bytes
     doi_metadata: dict[str, Any] = {}
     if kind == "doi":
@@ -406,12 +430,18 @@ async def prepare_source(
     if raw_bytes is not None:
         if len(raw_bytes) > MAX_SOURCE_BYTES:
             raise SourceImportError(f"来源文件超过 {DOCUMENT_LIMIT_LABEL} 限制")
+        if resolved_url and kind != "doi":
+            resolved_url = _validate_origin_url(resolved_url)
         raw = raw_bytes
     elif text.strip():
-        raw = text.encode("utf-8")
+        if resolved_url and kind != "doi":
+            resolved_url = _validate_origin_url(resolved_url)
+        raw = strip_nul_and_surrogates(text).encode("utf-8")
         resolved_mime = resolved_mime or ("text/markdown" if kind == "markdown" else "text/plain")
     elif data_base64:
-        raw = _decode_base64(data_base64)
+        if resolved_url and kind != "doi":
+            resolved_url = _validate_origin_url(resolved_url)
+        raw = await run_blocking(_decode_base64, data_base64)
     elif kind in {"url", "doi", "pdf"} and resolved_url:
         if kind == "doi":
             raw, fetched_mime, resolved_url, doi_metadata = await _fetch_with_doi_fallback(
@@ -424,23 +454,32 @@ async def prepare_source(
     else:
         raise SourceImportError("请提供文档内容或可访问的来源地址")
 
-    is_pdf = kind == "pdf" or resolved_mime == "application/pdf" or raw.startswith(b"%PDF")
+    resolved_mime = strip_nul_and_surrogates(resolved_mime).strip().lower()[:100]
+    is_pdf = (
+        kind == "pdf"
+        or resolved_mime == "application/pdf"
+        or (kind not in {"text", "markdown"} and raw.startswith(b"%PDF"))
+    )
     office_kind = None if is_pdf else sniff_office(raw, resolved_mime, filename)
     metadata: dict[str, object] = {}
-    resolved_title = title.strip()
+    resolved_title = strip_nul_and_surrogates(title).strip()
     chunks: list[dict[str, object]]
     if office_kind is not None:
         try:
             office_sections = await run_blocking(parse_office, raw, office_kind)
         except OfficeParseError as exc:
             raise SourceImportError(str(exc)) from exc
-        full_text = "\n\n".join(part.text for part in office_sections)
+        full_text = strip_nul_and_surrogates("\n\n".join(part.text for part in office_sections))
         if len(full_text) > MAX_SOURCE_CHARS:
             raise SourceImportError("提取后的文档超过 100 万字符限制")
         chunks = []
         for part in office_sections:
             chunks.extend(
-                _chunks_for_text(part.text, section=part.title, ordinal_start=len(chunks))
+                _chunks_for_text(
+                    strip_nul_and_surrogates(part.text),
+                    section=strip_nul_and_surrogates(part.title),
+                    ordinal_start=len(chunks),
+                )
             )
         metadata = {"format": office_kind, "sections": len(office_sections)}
         resolved_mime = MIME_BY_KIND[office_kind]
@@ -450,18 +489,18 @@ async def prepare_source(
                 "下载得到的是网页而不是 PDF，常见于需要登录或订阅的下载链接；"
                 "请在浏览器中下载 PDF 后上传"
             )
-        limits =OaPdfLimits(max_input_bytes=MAX_SOURCE_BYTES, max_total_chars=MAX_SOURCE_CHARS)
+        limits = OaPdfLimits(max_input_bytes=MAX_SOURCE_BYTES, max_total_chars=MAX_SOURCE_CHARS)
         try:
             document = await run_blocking(parse_oa_pdf, raw, limits)
         except OaPdfParseError as exc:
             raise SourceImportError(_pdf_failure(exc, limits)) from exc
-        full_text = document.text
+        full_text = strip_nul_and_surrogates(document.text)
         chunks = []
         for section in document.sections:
             chunks.extend(
                 _chunks_for_text(
-                    section.render(),
-                    section=section.title,
+                    strip_nul_and_surrogates(section.render()),
+                    section=strip_nul_and_surrogates(section.title),
                     page_start=section.page_start,
                     page_end=section.page_end,
                     ordinal_start=len(chunks),
@@ -469,8 +508,8 @@ async def prepare_source(
             )
         metadata = {
             "page_count": document.page_count,
-            "document_title": document.title,
-            "authors": list(document.authors),
+            "document_title": strip_nul_and_surrogates(document.title),
+            "authors": [strip_nul_and_surrogates(a) for a in document.authors],
             "scholarly": document.scholarly.model_dump(mode="json") if document.scholarly else None,
         }
         if document.pages_truncated:
@@ -480,18 +519,18 @@ async def prepare_source(
                 pages_truncated=True,
                 parse_notice=document.truncation_notice,
             )
-        resolved_title = resolved_title or document.title
+        resolved_title = resolved_title or strip_nul_and_surrogates(document.title)
         resolved_mime = "application/pdf"
     else:
-        decoded = _decode_text(raw)
+        decoded = strip_nul_and_surrogates(_decode_text(raw))
         if (
             resolved_mime in {"text/html", "application/xhtml+xml"}
             or "<html" in decoded[:1000].casefold()
         ):
             parser = _ReadableHtml()
             parser.feed(decoded)
-            full_text = parser.text()
-            resolved_title = resolved_title or parser.title()
+            full_text = strip_nul_and_surrogates(parser.text())
+            resolved_title = resolved_title or strip_nul_and_surrogates(parser.title())
             resolved_mime = "text/html"
         else:
             full_text = decoded
@@ -509,12 +548,16 @@ async def prepare_source(
         raise SourceImportError("来源中没有可提取的正文（内容为空或只有空白）")
     if doi_metadata:
         metadata = {**metadata, "doi_metadata": doi_metadata}
-        resolved_title = resolved_title or str(doi_metadata.get("title") or "")
-    resolved_title = (
+        resolved_title = resolved_title or strip_nul_and_surrogates(
+            str(doi_metadata.get("title") or "")
+        )
+    resolved_title = strip_nul_and_surrogates(
         resolved_title
         or (urlsplit(resolved_url).hostname if resolved_url else "未命名来源")
         or "未命名来源"
     )
+    resolved_url = strip_nul_and_surrogates(resolved_url)
+    resolved_mime = resolved_mime[:100]
     notice = str(metadata.get("parse_notice") or "")
     suffix = f"（{notice}）" if notice else ""
     return PreparedSource(

@@ -1,16 +1,19 @@
 import '../styles/views/studio.css'
-import { useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { useCallback, useEffect, useState } from 'react'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import Skeleton from '../components/Skeleton'
 import PageHeader from '../components/PageHeader'
 import { AppIcon, type AppIconName } from '../components/AppIcon'
+import { useConfirm } from '../components/ConfirmDialog'
 import { useModels, useSearchKeys } from '../hooks/useCatalog'
 import { useConfig, useUpdateConfig } from '../hooks/useConfig'
 import { useSearchProfiles } from '../hooks/useSearchProfiles'
 import { BUILTIN_SEARCH_PROFILES, searchSelectionNames } from '../lib/searchProfiles'
 import InfoTip from '../components/InfoTip'
 import QualitySettings from '../components/QualitySettings'
+import { useToast } from '../components/ToastProvider'
 import { useQualitySchema } from '../hooks/useWorkbench'
+import { smoothScrollBehavior } from '../lib/motion'
 import { SETTINGS_HELP } from '../lib/settingsHelp'
 import type { ConfigUpdate, ConfigView, QualityPolicy } from '../types'
 
@@ -30,7 +33,7 @@ interface NumField {
 
 const NUM_FIELDS: NumField[] = [
   { key: 'max_sub_questions', label: '子问题数上限', min: 1, max: 12 },
-  { key: 'max_rounds', label: '反思补洞轮数', min: 0, max: 5 },
+  { key: 'max_rounds', label: '查漏补缺轮数', min: 0, max: 5 },
   { key: 'max_concurrency', label: '并行检索上限', min: 1, max: 16 },
   { key: 'provider_max_concurrency', label: '模型同时调用数', min: 1, max: 32 },
   { key: 'results_per_search', label: '每问检索来源数', min: 1, max: 15 },
@@ -92,10 +95,11 @@ function EffectiveConfig({ config }: { config: ConfigView }) {
 
   const modelLine = defaultProfile
     ? `${defaultProfile.name} · ${defaultProfile.model} · ${defaultProfile.base_url || '官方端点'}`
-    : `${config.llm_model} · ${config.llm_base_url || '官方端点'}（环境变量兜底）`
+    : `${config.llm_model} · ${config.llm_base_url || '官方端点'}（系统默认配置）`
 
   const fallbackKeys: Record<string, boolean> = {
     tavily: config.tavily_api_key_set,
+    brave: Boolean((config as { brave_api_key_set?: boolean }).brave_api_key_set),
     serper: config.serper_api_key_set,
     grok: config.xai_api_key_set,
   }
@@ -113,10 +117,8 @@ function EffectiveConfig({ config }: { config: ConfigView }) {
             (profile.key_ids === null || profile.key_ids.includes(k.id)),
         ).length ?? 0
       if (count) return `${profile.name}：${count} 个启用 Key`
-      if (profile.builtin && fallbackKeys[profile.provider]) return `${profile.name}：环境配置凭据`
-      if (profile.builtin && profile.provider === 'brave')
-        return `${profile.name}：请确认 BRAVE_API_KEY 环境配置`
-      return `${profile.name}：未配置可用 Key`
+      if (profile.builtin && fallbackKeys[profile.provider]) return `${profile.name}：已配置系统凭据`
+      return `${profile.name}：未配置可用 Key（可在「角色与模型 → 检索资源」添加）`
     })
     .join('；')
 
@@ -229,14 +231,29 @@ function SwitchRow({
 }
 
 export default function SettingsPage() {
-  const { data, isLoading, isError, error } = useConfig()
+  const toast = useToast()
+  const confirm = useConfirm()
+  const location = useLocation()
+  const navigate = useNavigate()
+  const { data, isLoading, isError, error, refetch, isFetching } = useConfig()
   const update = useUpdateConfig()
   const searchProfiles = useSearchProfiles()
   const qualitySchema = useQualitySchema()
   const [form, setForm] = useState<FormState | null>(null)
+  const [numDrafts, setNumDrafts] = useState<
+    Partial<Record<NumField['key'] | 'request_timeout', string>>
+  >({})
   const [editingGlobalKey, setEditingGlobalKey] = useState(false)
   const [activeSection, setActiveSection] = useState(SECTIONS[0].id)
-  const hasChanges = Boolean(form && data && JSON.stringify(form) !== JSON.stringify(toForm(data)))
+  const hasInvalidNumDraft = Object.values(numDrafts).some(
+    (raw) => raw !== undefined && (raw.trim() === '' || Number.isNaN(Number(raw))),
+  )
+  const hasChanges = Boolean(
+    form &&
+      data &&
+      (Object.keys(numDrafts).length > 0 || JSON.stringify(form) !== JSON.stringify(toForm(data))),
+  )
+  const hasForm = form !== null
 
   // 配置到达后初始化表单
   useEffect(() => {
@@ -245,7 +262,7 @@ export default function SettingsPage() {
 
   // 左侧锚点导航跟随滚动高亮当前分区
   useEffect(() => {
-    if (typeof IntersectionObserver === 'undefined' || !form) return
+    if (typeof IntersectionObserver === 'undefined' || !hasForm) return
     const observer = new IntersectionObserver(
       (entries) => {
         const visible = entries
@@ -260,17 +277,30 @@ export default function SettingsPage() {
       if (element) observer.observe(element)
     }
     return () => observer.disconnect()
-  }, [form])
+  }, [hasForm])
 
   function setNum(key: NumField['key'] | 'request_timeout', raw: string) {
     if (!form) return
+    if (raw.trim() === '') {
+      setNumDrafts((current) => ({ ...current, [key]: raw }))
+      return
+    }
     const n = Number(raw)
-    if (Number.isNaN(n)) return
+    if (Number.isNaN(n)) {
+      setNumDrafts((current) => ({ ...current, [key]: raw }))
+      return
+    }
+    setNumDrafts((current) => {
+      if (!(key in current)) return current
+      const next = { ...current }
+      delete next[key]
+      return next
+    })
     setForm({ ...form, [key]: n })
   }
 
-  function save() {
-    if (!form) return
+  const save = useCallback(() => {
+    if (!form || hasInvalidNumDraft) return
     const body: ConfigUpdate = {
       version: data?.version,
       llm_model: form.llm_model.trim(),
@@ -292,14 +322,69 @@ export default function SettingsPage() {
     update.mutate(body, {
       onSuccess: (next) => {
         setForm(toForm(next))
+        setNumDrafts({})
         setEditingGlobalKey(false)
+        toast.show({ tone: 'success', title: '设置已保存', detail: '将在新建研究任务中生效' })
       },
     })
-  }
+  }, [form, hasInvalidNumDraft, data?.version, editingGlobalKey, update, toast])
+
+  // 未保存离开保护（兼容浏览器刷新关闭与站内路由点击，且不依赖 data router）与 Ctrl+S 保存快捷键
+  useEffect(() => {
+    if (!hasChanges) return
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault()
+      event.returnValue = ''
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+        event.preventDefault()
+        save()
+      }
+    }
+    const onDocumentClick = (event: MouseEvent) => {
+      if (
+        event.defaultPrevented ||
+        event.button !== 0 ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.shiftKey ||
+        event.altKey
+      ) {
+        return
+      }
+      const anchor = (event.target as HTMLElement | null)?.closest?.(
+        'a[href]',
+      ) as HTMLAnchorElement | null
+      if (!anchor || anchor.target === '_blank' || anchor.hasAttribute('download')) return
+      const rawHref = anchor.getAttribute('href') || ''
+      if (!rawHref || rawHref.startsWith('#') || /^https?:\/\//i.test(rawHref)) return
+      const currentPath = location.pathname + location.search
+      if (rawHref === currentPath) return
+      event.preventDefault()
+      event.stopPropagation()
+      void confirm({
+        title: '有未保存的设置更改',
+        message: '离开当前页面将丢失未保存的修改，是否放弃更改并离开？',
+        confirmLabel: '放弃更改并离开',
+        tone: 'danger',
+      }).then((ok) => {
+        if (ok) navigate(rawHref)
+      })
+    }
+    window.addEventListener('beforeunload', onBeforeUnload)
+    window.addEventListener('keydown', onKeyDown)
+    document.addEventListener('click', onDocumentClick, true)
+    return () => {
+      window.removeEventListener('beforeunload', onBeforeUnload)
+      window.removeEventListener('keydown', onKeyDown)
+      document.removeEventListener('click', onDocumentClick, true)
+    }
+  }, [hasChanges, location.pathname, location.search, confirm, navigate, save])
 
   function jump(id: string) {
     setActiveSection(id)
-    document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    document.getElementById(id)?.scrollIntoView({ behavior: smoothScrollBehavior(), block: 'start' })
   }
 
   return (
@@ -340,10 +425,18 @@ export default function SettingsPage() {
             </section>
           )}
           {isError && (
-            <p className="alert error" role="alert">
+            <div className="alert error" role="alert">
               <AppIcon name="circle-x" size={15} aria-hidden="true" />
-              {error instanceof Error ? error.message : '加载失败'}
-            </p>
+              <span>{error instanceof Error ? error.message : '加载失败'}</span>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={isFetching}
+                onClick={() => void refetch()}
+              >
+                {isFetching ? '重试中…' : '重试'}
+              </button>
+            </div>
           )}
 
           {form && data && (
@@ -476,25 +569,35 @@ export default function SettingsPage() {
                     </Link>
                   </div>
                   {searchProfiles.isError && (
-                    <p role="alert" className="error-text">
-                      无法加载检索档案，请重试。
-                    </p>
+                    <div role="alert" className="alert error">
+                      <span>无法加载检索档案，请重试。</span>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        disabled={searchProfiles.isFetching}
+                        onClick={() => void searchProfiles.refetch()}
+                      >
+                        {searchProfiles.isFetching ? '重试中…' : '重试'}
+                      </button>
+                    </div>
                   )}
                   <div className="settings-well">
                     <div className="settings-options">
                       {(searchProfiles.data ?? BUILTIN_SEARCH_PROFILES).map((profile) => {
                         const checked = form.search_profile_ids.includes(profile.id)
+                        const isLastSelected = checked && form.search_profile_ids.length <= 1
                         return (
                           <label
                             className={`settings-option${checked ? ' is-checked' : ''}${
-                              profile.enabled ? '' : ' is-disabled'
+                              profile.enabled && !isLastSelected ? '' : ' is-disabled'
                             }`}
                             key={profile.id}
+                            title={isLastSelected ? '至少保留一个默认检索档案' : undefined}
                           >
                             <input
                               type="checkbox"
                               checked={checked}
-                              disabled={!profile.enabled}
+                              disabled={!profile.enabled || isLastSelected}
                               onChange={(event) => {
                                 const selected = new Set(form.search_profile_ids)
                                 if (event.target.checked) selected.add(profile.id)
@@ -512,6 +615,7 @@ export default function SettingsPage() {
                     </div>
                   </div>
                   <p className="hint">
+                    {form.search_profile_ids.length <= 1 ? '至少保留一个默认检索档案。' : ''}
                     密钥只在检索资源页维护。内置档案的渠道 Key
                     池为空时使用环境配置；自定义档案不会借用其他凭据。
                   </p>
@@ -550,7 +654,7 @@ export default function SettingsPage() {
                             required
                             min={f.min}
                             max={f.max}
-                            value={form[f.key]}
+                            value={numDrafts[f.key] ?? form[f.key]}
                             onChange={(e) => setNum(f.key, e.target.value)}
                           />
                           <span className="settings-range">
@@ -573,7 +677,7 @@ export default function SettingsPage() {
                           required
                           min={1}
                           max={600}
-                          value={form.request_timeout}
+                          value={numDrafts.request_timeout ?? form.request_timeout}
                           onChange={(e) => setNum('request_timeout', e.target.value)}
                         />
                         <span className="settings-range">范围 1–600</span>
@@ -640,9 +744,17 @@ export default function SettingsPage() {
                 </div>
                 {qualitySchema.isLoading && <Skeleton rows={3} />}
                 {qualitySchema.isError && (
-                  <p className="error-text" role="alert">
-                    无法加载交付质量设置，请刷新重试。
-                  </p>
+                  <div className="alert error" role="alert">
+                    <span>无法加载交付质量设置，请重试。</span>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      disabled={qualitySchema.isFetching}
+                      onClick={() => void qualitySchema.refetch()}
+                    >
+                      {qualitySchema.isFetching ? '重试中…' : '重试'}
+                    </button>
+                  </div>
                 )}
                 {qualitySchema.data && (
                   <QualitySettings
@@ -654,7 +766,7 @@ export default function SettingsPage() {
                 )}
               </section>
 
-              <div className="settings-savebar">
+              <div className={`settings-savebar${hasChanges ? ' is-dirty' : ''}`}>
                 <span
                   className={`settings-save-status${hasChanges ? ' is-dirty' : ''}${
                     update.isSuccess && !update.isPending && !hasChanges ? ' is-saved' : ''
@@ -684,6 +796,7 @@ export default function SettingsPage() {
                       disabled={update.isPending}
                       onClick={() => {
                         setForm(toForm(data))
+                        setNumDrafts({})
                         setEditingGlobalKey(false)
                       }}
                     >

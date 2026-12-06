@@ -12,10 +12,44 @@ import zipfile
 from dataclasses import dataclass
 
 MAX_TABLE_ROWS = 2_000
+MAX_TABLE_COLUMNS = 256
+MAX_OFFICE_TEXT_CHARS = 1_200_000
+MAX_OOXML_ENTRIES = 2_000
+MAX_OOXML_ENTRY_BYTES = 32 * 1024 * 1024
+MAX_OOXML_TOTAL_BYTES = 128 * 1024 * 1024
+MAX_OOXML_RATIO = 100.0
+MIN_RATIO_CHECK_BYTES = 1 * 1024 * 1024
 
 
 class OfficeParseError(ValueError):
     pass
+
+
+def validate_ooxml_zip(raw: bytes) -> None:
+    """在交给 python-docx / python-pptx / openpyxl 前校验 ZIP 结构，防御解压炸弹。"""
+    try:
+        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+            infos = archive.infolist()
+    except zipfile.BadZipFile as exc:
+        raise OfficeParseError("文件不是有效的 Office 压缩包（ZIP 结构损坏）") from exc
+    if len(infos) > MAX_OOXML_ENTRIES:
+        raise OfficeParseError("Office 文档内部条目过多，已拒绝解析")
+    total_uncompressed = 0
+    total_compressed = 0
+    for info in infos:
+        if info.file_size < 0 or info.compress_size < 0:
+            raise OfficeParseError("Office 文档包含异常条目尺寸，已拒绝解析")
+        if info.file_size > MAX_OOXML_ENTRY_BYTES:
+            raise OfficeParseError("Office 文档包含过大的内部条目，已拒绝解析")
+        total_uncompressed += info.file_size
+        total_compressed += max(info.compress_size, 1)
+        if total_uncompressed > MAX_OOXML_TOTAL_BYTES:
+            raise OfficeParseError("Office 文档解压后体积超过安全上限，已拒绝解析")
+    if (
+        total_uncompressed > MIN_RATIO_CHECK_BYTES
+        and (total_uncompressed / max(total_compressed, 1)) > MAX_OOXML_RATIO
+    ):
+        raise OfficeParseError("Office 文档压缩比异常，已拒绝解析")
 
 
 @dataclass(frozen=True)
@@ -112,13 +146,20 @@ def _xlsx_sections(raw: bytes) -> list[OfficeSection]:
 
     workbook = load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
     sections: list[OfficeSection] = []
+    total_chars = 0
     try:
         for sheet in workbook.worksheets:
             rows: list[str] = []
-            for row in sheet.iter_rows(values_only=True, max_row=MAX_TABLE_ROWS):
+            for row in sheet.iter_rows(
+                values_only=True, max_row=MAX_TABLE_ROWS, max_col=MAX_TABLE_COLUMNS
+            ):
                 cells = ["" if value is None else str(value).strip() for value in row]
                 if any(cells):
-                    rows.append(" | ".join(cells).rstrip(" |"))
+                    line = " | ".join(cells).rstrip(" |")
+                    total_chars += len(line) + 1
+                    if total_chars > MAX_OFFICE_TEXT_CHARS:
+                        raise OfficeParseError("XLSX 提取后的文本超过安全上限")
+                    rows.append(line)
             if rows:
                 sections.append(OfficeSection(f"工作表 {sheet.title}", "\n".join(rows)))
     finally:
@@ -135,6 +176,7 @@ def parse_office(raw: bytes, kind: str) -> list[OfficeSection]:
     parser = _PARSERS.get(kind)
     if parser is None:
         raise OfficeParseError(f"不支持的文档类型：{kind}")
+    validate_ooxml_zip(raw)
     try:
         sections = parser(raw)
     except OfficeParseError:
@@ -152,4 +194,5 @@ __all__ = [
     "OfficeSection",
     "parse_office",
     "sniff_office",
+    "validate_ooxml_zip",
 ]

@@ -15,6 +15,7 @@ import re
 from collections.abc import Mapping
 from html import escape
 from typing import Any
+from urllib.parse import urlsplit
 
 from ...bibliography import Bibliography
 from .markdown import Block, Inline, parse_blocks, plain
@@ -373,9 +374,16 @@ def _citation_evidence_html(
                 if source_browse
                 else "<p>这个位置没有被本段核验选用的摘录。</p>"
             )
+            parsed_doc_url = urlsplit(document.url) if document.url else None
             link = (
                 f'<a href="{escape(document.url, quote=True)}" rel="noreferrer">打开文献</a>'
-                if document.url
+                if (
+                    parsed_doc_url is not None
+                    and parsed_doc_url.scheme.lower() in {"http", "https"}
+                    and parsed_doc_url.netloc
+                    and parsed_doc_url.username is None
+                    and parsed_doc_url.password is None
+                )
                 else ""
             )
             hashes = escape(" ".join(location.content_hashes), quote=True)

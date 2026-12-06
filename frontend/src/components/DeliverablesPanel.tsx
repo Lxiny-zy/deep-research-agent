@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { AppIcon, type AppIconName } from './AppIcon'
 import InfoTip from './InfoTip'
 import { formatLabel, humanSize } from '../lib/workbench'
@@ -190,22 +190,34 @@ function GateRow({ gate }: { gate: GateResult }) {
  * 所以 HTML 放进不带 allow-same-origin 的沙箱 iframe：脚本可以跑，但处在不透明源里。
  * PDF / PNG 交给浏览器内置查看器，不涉及页面脚本。
  */
-function showPreview(popup: Window, item: DeliverableItem, blob: Blob) {
+function showPreview(popup: Window, item: DeliverableItem, blob: Blob, onError?: (msg: string) => void) {
+  if (popup.closed) return
   if (item.mime_type.startsWith('text/html')) {
-    void blob.text().then((html) => {
-      const doc = popup.document
-      doc.title = item.title
-      doc.body.style.margin = '0'
-      const frame = doc.createElement('iframe')
-      frame.setAttribute('sandbox', 'allow-scripts')
-      frame.setAttribute('title', item.title)
-      frame.style.cssText = 'border:0;position:fixed;inset:0;width:100%;height:100%'
-      frame.srcdoc = html
-      doc.body.appendChild(frame)
-    })
+    void blob
+      .text()
+      .then((html) => {
+        if (popup.closed) return
+        const doc = popup.document
+        doc.title = item.title
+        doc.body.style.margin = '0'
+        const frame = doc.createElement('iframe')
+        frame.setAttribute('sandbox', 'allow-scripts')
+        frame.setAttribute('title', item.title)
+        frame.style.cssText = 'border:0;position:fixed;inset:0;width:100%;height:100%'
+        frame.srcdoc = html
+        doc.body.appendChild(frame)
+      })
+      .catch(() => {
+        if (!popup.closed) popup.close()
+        onError?.('预览内容读取失败，请直接下载查看。')
+      })
     return
   }
   const url = URL.createObjectURL(new Blob([blob], { type: item.mime_type }))
+  if (popup.closed) {
+    URL.revokeObjectURL(url)
+    return
+  }
   popup.location.href = url
   setTimeout(() => URL.revokeObjectURL(url), 60_000)
 }
@@ -247,41 +259,68 @@ export default function DeliverablesPanel({
 }: Props) {
   const [busy, setBusy] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
-  const operation = useRenderOperation(loading || !onUpdated ? undefined : runId, 'delivery', async (receipt) => {
-    if (!receipt.content_version) throw new Error('渲染回执缺少交付版本，无法安全加载结果。')
-    onUpdated?.(await getDeliverables(runId, undefined, undefined, receipt.content_version))
-  })
+  const deriveAbortRef = useRef<AbortController | null>(null)
+  useEffect(() => () => deriveAbortRef.current?.abort(), [])
+  const operation = useRenderOperation(
+    loading || !onUpdated ? undefined : runId,
+    'delivery',
+    async (receipt, _request, signal) => {
+      if (!receipt.content_version) throw new Error('渲染回执缺少交付版本，无法安全加载结果。')
+      const updated = await getDeliverables(runId, signal, undefined, receipt.content_version)
+      if (!signal.aborted) onUpdated?.(updated)
+    },
+  )
   const actionBusy = busy !== null || operation.busy
 
   async function rebuild() {
     if (actionBusy) return
+    setActionError(null)
     await operation.start({ kind: 'bundle' })
   }
 
   async function derive(target: DerivedTemplate) {
     if (!registry?.derivation?.available || busy !== null) return
+    deriveAbortRef.current?.abort()
+    const controller = new AbortController()
+    deriveAbortRef.current = controller
     setBusy(`derive-${target}`)
     setActionError(null)
     try {
-      const next = await reviseRunContent(runId, registry.derivation.source_version, target)
-      onRevisionCreated?.(next.run_id)
+      const next = await reviseRunContent(
+        runId,
+        registry.derivation.source_version,
+        target,
+        controller.signal,
+      )
+      if (!controller.signal.aborted) onRevisionCreated?.(next.run_id)
     } catch (cause) {
+      if (controller.signal.aborted) return
       setActionError(cause instanceof Error ? cause.message : '创建任务失败')
       if (cause instanceof Error && 'status' in cause && cause.status === 409) {
         try {
-          onUpdated?.(await getDeliverables(runId, undefined, undefined, undefined, true))
+          const refreshed = await getDeliverables(runId, controller.signal, undefined, undefined, true)
+          if (!controller.signal.aborted) onUpdated?.(refreshed)
         } catch {
           /* Keep the original error. */
         }
       }
     } finally {
-      setBusy(null)
+      if (deriveAbortRef.current === controller) deriveAbortRef.current = null
+      if (!controller.signal.aborted) setBusy(null)
     }
   }
 
+  const [retryingFormat, setRetryingFormat] = useState<string | null>(null)
+
   async function retry(format: string) {
     if (!registry?.content_version || actionBusy) return
-    await operation.start({ kind: 'retry', version: registry.content_version, format })
+    setActionError(null)
+    setRetryingFormat(format)
+    try {
+      await operation.start({ kind: 'retry', version: registry.content_version, format })
+    } finally {
+      setRetryingFormat(null)
+    }
   }
 
   async function open(item: DeliverableItem, preview: boolean) {
@@ -296,7 +335,7 @@ export default function DeliverablesPanel({
       if (preview && !popup) throw new Error('浏览器拦截了预览窗口，请允许本站弹出窗口后重试')
       const file = await fetchDeliverable(runId, item.name, undefined, registry.content_version)
       if (popup) {
-        showPreview(popup, item, file.blob)
+        showPreview(popup, item, file.blob, setActionError)
       } else {
         downloadBlob(file.filename, file.blob)
       }
@@ -341,9 +380,16 @@ export default function DeliverablesPanel({
         {(actionError || operation.error) && (
           <p className="error-text" role="alert">
             {actionError || operation.error}
-            <button type="button" onClick={() => void operation.reconnect()} disabled={actionBusy}>
-              重新连接操作
-            </button>
+            {operation.canReconnect && Boolean(operation.error) && (
+              <button
+                type="button"
+                className="btn btn-outline btn-xs"
+                onClick={() => void operation.reconnect()}
+                disabled={actionBusy}
+              >
+                重新连接操作
+              </button>
+            )}
           </p>
         )}
       </section>
@@ -386,7 +432,7 @@ export default function DeliverablesPanel({
             : ' · 历史交付，与当前报告源版本不同')}
       </p>
       {operation.busy && (
-        <p role="status">正在恢复或执行交付操作… {operation.receipt?.request_id}</p>
+        <p role="status">正在生成或同步交付文件，请稍候…</p>
       )}
       {/* 继续修订、补充研究统一在任务页顶部的「下一步」里；这里管文件，以及换一种交付形式。 */}
       {derivationTargets.length > 0 && (
@@ -400,8 +446,9 @@ export default function DeliverablesPanel({
             <AppIcon name="branch" size={16} />
           </span>
           <div className="run-primary-meta">
-            <span className="run-primary-label" id="derivation-title">
-              用本结果继续
+            <span className="run-primary-label">
+              <span id="derivation-title">用本结果继续</span>{' '}
+              <span className="stamp">另建新任务</span>
             </span>
             <span className="hint">
               复用本次已核验的证据与引用另建任务，不重新检索；原任务保持不变。
@@ -441,11 +488,12 @@ export default function DeliverablesPanel({
                 onUpdated && (
                   <button
                     type="button"
-                    className="btn btn-ghost btn-sm"
+                    className="btn btn-outline btn-sm"
                     disabled={actionBusy}
+                    aria-busy={retryingFormat === failure.format}
                     onClick={() => retry(failure.format)}
                   >
-                    {busy === `retry:${failure.format}`
+                    {retryingFormat === failure.format
                       ? '正在重新生成…'
                       : `重新生成 ${formatLabel(failure.format)}`}
                   </button>
@@ -548,9 +596,16 @@ export default function DeliverablesPanel({
       {(actionError || operation.error) && (
         <div className="alert error" role="alert">
           <AppIcon name="circle-x" size={14} aria-hidden="true" /> {actionError || operation.error}
-          <button type="button" onClick={() => void operation.reconnect()} disabled={actionBusy}>
-            重新连接操作
-          </button>
+          {operation.canReconnect && Boolean(operation.error) && (
+            <button
+              type="button"
+              className="btn btn-outline btn-xs"
+              onClick={() => void operation.reconnect()}
+              disabled={actionBusy}
+            >
+              重新连接操作
+            </button>
+          )}
         </div>
       )}
       <details className="run-gates" open={registry.status !== 'pass' || failing > 0}>

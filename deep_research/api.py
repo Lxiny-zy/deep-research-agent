@@ -48,6 +48,7 @@ from pydantic import (
 from starlette.types import Scope
 
 from . import runtime_config
+from .access import Principal
 from .agents.intent_router import (
     INTENT_POLICY_KEY,
     INTENT_ROUTE_KEY,
@@ -58,7 +59,12 @@ from .artifact_lifecycle import cleanup_artifacts
 from .blocking import run_blocking
 from .catalog.repository import CatalogRepository
 from .config import Settings
-from .config_service import ConfigConflictError, ConfigStore, effective_settings
+from .config_service import (
+    ConfigConflictError,
+    ConfigStore,
+    effective_settings,
+    sync_effective_settings,
+)
 from .execution import (
     ExecutionContext,
     RunExecutor,
@@ -337,6 +343,8 @@ class ConfigView(BaseModel):
     llm_api_key_hint: str
     tavily_api_key_set: bool
     tavily_api_key_hint: str
+    brave_api_key_set: bool = False
+    brave_api_key_hint: str = ""
     serper_api_key_set: bool
     serper_api_key_hint: str
     xai_api_key_set: bool
@@ -369,6 +377,7 @@ class ConfigUpdate(BaseModel):
     llm_base_url: str | None = Field(default=None, max_length=500)
     llm_api_key: str | None = Field(default=None, max_length=500)
     tavily_api_key: str | None = Field(default=None, max_length=500)
+    brave_api_key: str | None = Field(default=None, max_length=500)
     serper_api_key: str | None = Field(default=None, max_length=500)
     xai_api_key: str | None = Field(default=None, max_length=500)
     search_backends: list[str] | None = Field(default=None, min_length=1, max_length=6)
@@ -664,6 +673,8 @@ def _config_view(s: Settings) -> ConfigView:
         llm_api_key_hint=_mask_secret(s.llm_api_key),
         tavily_api_key_set=bool(s.tavily_api_key),
         tavily_api_key_hint=_mask_secret(s.tavily_api_key),
+        brave_api_key_set=bool(s.brave_api_key),
+        brave_api_key_hint=_mask_secret(s.brave_api_key),
         serper_api_key_set=bool(s.serper_api_key),
         serper_api_key_hint=_mask_secret(s.serper_api_key),
         xai_api_key_set=bool(s.xai_api_key),
@@ -745,8 +756,9 @@ class _RateLimiter:
 
 
 _run_limiter = _RateLimiter(max_calls=10, window_seconds=60.0)
-# Explicit page reads must not spend the caller's research-creation allowance.
-_translation_limiter = _RateLimiter(max_calls=10, window_seconds=60.0)
+# Explicit contextual lookups and page translations must not spend the research-creation allowance.
+_reader_lookup_limiter = _RateLimiter(max_calls=10, window_seconds=60.0)
+_reader_translate_limiter = _RateLimiter(max_calls=15, window_seconds=60.0)
 # 澄清判定独立限流：一次澄清循环最多 3 轮，与建 run 共用配额的话，
 # 用户问三个问题就能把 10 次/分钟的建 run 额度耗掉大半。这条路径只跑
 # 规则 + 本地模型（零 token、毫秒级），配额可以宽得多。
@@ -796,10 +808,18 @@ async def _check_assess_rate_limit(request: Request) -> None:
         raise HTTPException(status_code=429, detail="too many requests, slow down")
 
 
-async def _admit_reader_translation(request: Request) -> None:
-    if not await _shared_rate_limit(request, "reader-translation", _translation_limiter):
+async def _admit_reader_lookup(request: Request) -> None:
+    if not await _shared_rate_limit(request, "reader-lookup", _reader_lookup_limiter):
         raise HTTPException(
-            429, {"code": "translation_busy", "message": "请求过于频繁，请稍后再翻译。"}
+            429, {"code": "reader_lookup_busy", "message": "请求过于频繁，请稍后再试。"}
+        )
+
+
+async def _admit_reader_translate(request: Request) -> None:
+    if not await _shared_rate_limit(request, "reader-translate", _reader_translate_limiter):
+        raise HTTPException(
+            429,
+            {"code": "reader_translation_busy", "message": "整页翻译请求过于频繁，请稍后再试。"},
         )
 
 
@@ -1010,7 +1030,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 
 app = FastAPI(title="Science Research", lifespan=lifespan)
-app.state.admit_reader_translation = _admit_reader_translation
+app.state.admit_reader_lookup = _admit_reader_lookup
+app.state.admit_reader_translate = _admit_reader_translate
 install_error_handlers(app)
 
 # 角色广场 catalog 路由（模型档案 / 角色卡片 / 搜索 key），统一套用 API key 鉴权
@@ -1663,24 +1684,42 @@ async def create_run(
     # fields; hashing the mutated model at enqueue time made a retry of the
     # same HTTP request look different after the first attempt.
     submitted_request_hash = _run_request_hash(req)
-    normalized_key = idempotency_key.strip() if isinstance(idempotency_key, str) else None
-    normalized_key = normalized_key or None
+    raw_key = idempotency_key.strip() if isinstance(idempotency_key, str) else None
+    raw_key = raw_key or None
     principal = principal_for(request)
-    if normalized_key and not principal.can_manage:
-        normalized_key = hashlib.sha256(f"{principal.id}:{normalized_key}".encode()).hexdigest()
+    normalized_key = (
+        f"p:{hashlib.sha256(f'{principal.id}:{raw_key}'.encode()).hexdigest()}"
+        if raw_key
+        else None
+    )
     if normalized_key:
         from .http.idempotency import legacy_template_update
 
         legacy_update = legacy_template_update(req.template, req.strategy, req.workflow)
         legacy_hash = (
             _run_request_hash(req.model_copy(update=legacy_update))
-            if legacy_update is not None else None
+            if legacy_update is not None
+            else None
         )
+        candidate_keys = [normalized_key]
+        if raw_key is not None:
+            if principal.id in {"local", "admin"}:
+                candidate_keys.append(raw_key)
+            elif not principal.can_manage:
+                candidate_keys.append(
+                    hashlib.sha256(f"{principal.id}:{raw_key}".encode()).hexdigest()
+                )
+        existing_id = None
         try:
-            existing_id = await repo.find_run_once(
-                normalized_key, submitted_request_hash,
-                legacy_hash=legacy_hash, owner_id=principal.id,
-            )
+            for candidate in candidate_keys:
+                existing_id = await repo.find_run_once(
+                    candidate,
+                    submitted_request_hash,
+                    legacy_hash=legacy_hash,
+                    owner_id=principal.id,
+                )
+                if existing_id:
+                    break
         except IdempotencyConflictError as exc:
             raise HTTPException(409, {"code": "idempotency_conflict", "message": str(exc)}) from exc
         if existing_id:
@@ -1696,7 +1735,7 @@ async def create_run(
                 {"code": "project_not_found", "message": "所选资料库项目不存在或无权使用"},
             )
     await _check_rate_limit(request)
-    base_settings = request.app.state.settings
+    base_settings = await _sync_app_settings(request.app)
     if base_settings.daily_run_quota is not None:
         from .workbench.usage import quota_view, usage_today
 
@@ -1944,7 +1983,7 @@ async def create_run(
             dataset_tables = [table.model_dump() for table in req.dataset_merge.tables]
         contract = build_contract(
             task_template,
-            req.query,
+            effective_query,
             attachments_csv=dataset_csv,
             dataset_source=dataset_source,
             demo_data=req.demo_data,
@@ -1982,6 +2021,8 @@ async def create_run(
             # 契约与模板一起冻结进初始 checkpoint：恢复后的尝试、worker 与交付层
             # 读到的都是创建时的同一份任务理解，不会因模板表后续调整而漂移。
             scratch[CONTRACT_SCRATCH_KEY] = contract.model_dump(mode="json")
+            if effective_query != req.query:
+                scratch["raw_query"] = req.query
             # 领域档案与工作流正交：题目显式落在高光谱 / 计算光学领域的调研与综述，
             # 自动启用该学科的取证约定和固定表，不再要求用户另选一条专属流程。
             from .domain_profile import DOMAIN_PROFILE_KEY, resolve_domain_profile
@@ -2201,6 +2242,7 @@ _BUILTIN_BEHAVIOR = {
     "reflector": "reflect",
     "synthesizer": "synthesize",
     "critic": "critique",
+    "reader_translation": "paper_reader",
 }
 _COMPOSABLE_BUILTINS: dict[str, tuple[str, str]] = {
     "planner": (
@@ -2237,6 +2279,10 @@ async def list_roles(request: Request) -> list[dict[str, object]]:
         "research_writer": ("课题调研写作", "保留调研模板与证据检查，配置专业写作要求。"),
         "survey_writer": ("文献综述写作", "组织论文比较、研究脉络与方向，保留综述交付流程。"),
         "paper_reader": ("论文精读", "保留原文读取、摘要翻译与创新点分析流程。"),
+        "reader_translation": (
+            "论文对照翻译",
+            "为 PDF 双栏版面对照翻译与划词语境解释单独配置模型渠道。",
+        ),
         "peer_reviewer": ("论文审稿", "保留审稿结构、评分与依据核对流程。"),
         "slide_writer": ("汇报幻灯片", "保留幻灯片结构、内容核验与生成流程。"),
         "mindmap_writer": ("研究思维导图", "保留节点关系、引用与导图生成流程。"),
@@ -2244,6 +2290,7 @@ async def list_roles(request: Request) -> list[dict[str, object]]:
     }
     metadata = {**_COMPOSABLE_BUILTINS, **specialized}
     builtin = {n for n in available() if n in metadata}
+    builtin.add("reader_translation")
     roles: dict[str, dict[str, object]] = {
         name: {
             "name": name,
@@ -2277,23 +2324,44 @@ async def list_roles(request: Request) -> list[dict[str, object]]:
     return list(roles.values())
 
 
+async def _sync_app_settings(app: Any) -> Settings:
+    """Refresh in-memory Settings when another replica committed a newer ConfigStore version."""
+    current: Settings = app.state.settings
+    catalog = getattr(app.state, "catalog", None)
+    if catalog is None:
+        return current
+    synced = await sync_effective_settings(current, catalog)
+    if synced is not current:
+        app.state.settings = synced
+        consumer = getattr(app.state, "inline_worker", None)
+        if consumer is not None:
+            consumer.settings = synced
+    return synced
+
+
+def _config_view_for_principal(settings: Settings, principal: Principal) -> ConfigView:
+    view = _config_view(settings)
+    view.version = settings.runtime_config_version
+    view.access = {"id": principal.id, "role": principal.role}
+    if not principal.can_manage:
+        for name in (
+            "llm_api_key_hint",
+            "tavily_api_key_hint",
+            "brave_api_key_hint",
+            "serper_api_key_hint",
+            "xai_api_key_hint",
+        ):
+            setattr(view, name, "")
+    return view
+
+
 @app.get("/api/config", dependencies=[Depends(require_api_key)])
 async def get_config(request: Request) -> ConfigView:
     """当前全局配置（密钥脱敏）。"""
+    principal = principal_for(request)
     try:
-        view = _config_view(request.app.state.settings)
-        view.version = request.app.state.settings.runtime_config_version
-        principal = principal_for(request)
-        view.access = {"id": principal.id, "role": principal.role}
-        if not principal.can_manage:
-            for name in (
-                "llm_api_key_hint",
-                "tavily_api_key_hint",
-                "serper_api_key_hint",
-                "xai_api_key_hint",
-            ):
-                setattr(view, name, "")
-        return view
+        current = await _sync_app_settings(request.app)
+        return _config_view_for_principal(current, principal)
     except ValidationError:
         # 自愈：内存里的 Settings 被历史污染的 overrides（如 llm_model=null）弄脏时，
         # 以「环境变量 + 清洗后覆盖」重建并回写文件，端点恢复可用而非永久 500
@@ -2304,7 +2372,7 @@ async def get_config(request: Request) -> ConfigView:
             runtime_config.save_overrides(overrides)
         except OSError:
             logger.exception("回写清洗后的持久化配置失败")
-        return _config_view(settings)
+        return _config_view_for_principal(settings, principal)
 
 
 @app.get("/api/capabilities", dependencies=[Depends(require_api_key)])
@@ -2423,7 +2491,7 @@ async def _update_config_unlocked(req: ConfigUpdate, request: Request) -> Config
 async def list_runs(
     request: Request,
     limit: int = Query(50, ge=1, le=200),
-    offset: int = Query(0, ge=0),
+    offset: int = Query(0, ge=0, le=1_000_000),
     status: str | None = Query(None),
     q: str | None = Query(None, max_length=200),
     tag: str | None = Query(None, max_length=64),
@@ -2848,7 +2916,10 @@ async def get_run_document_latex(
     latex_options: dict[str, object] = {"profile": cast(ExportProfile, profile)}
     if template != "ctexart":
         latex_options["template"] = cast(LatexTemplateName, template)
-    source = await _queued_document_render(request, run_id, document, "tex", **latex_options)
+    try:
+        source = await _queued_document_render(request, run_id, document, "tex", **latex_options)
+    except LatexRenderError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
     return PlainTextResponse(
         source,
         media_type="application/x-tex; charset=utf-8",
@@ -2889,16 +2960,19 @@ async def get_run_document_bundle(
     if detail is None:
         raise HTTPException(status_code=404, detail="run not found")
     detail = await _enrich_run_detail(request.app.state.repo, detail)
-    bundle = await _queued_document_render(
-        request,
-        run_id,
-        document,
-        "bundle",
-        manifest=detail.manifest,
-        sources=detail.sources,
-        profile=cast(ExportProfile, profile),
-        template=cast(LatexTemplateName, template),
-    )
+    try:
+        bundle = await _queued_document_render(
+            request,
+            run_id,
+            document,
+            "bundle",
+            manifest=detail.manifest,
+            sources=detail.sources,
+            profile=cast(ExportProfile, profile),
+            template=cast(LatexTemplateName, template),
+        )
+    except LatexRenderError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
     return Response(
         content=bundle,
         media_type="application/zip",
@@ -2954,7 +3028,7 @@ def _require_supported_report(document: ReportDocument) -> None:
 async def get_events(
     run_id: str,
     request: Request,
-    after_seq: int = Query(0, ge=0),
+    after_seq: int = Query(0, ge=0, le=2_147_483_647),
     limit: int = Query(500, ge=1, le=2000),
 ) -> list[Event]:
     """事件回放。after_seq 为「跳过前 N 条」的偏移语义（客户端传已收到的条数）。"""
@@ -2982,7 +3056,7 @@ async def stream_run(
             after_seq = int(last_event_id) + 1
         except ValueError as exc:
             raise HTTPException(status_code=400, detail="invalid Last-Event-ID") from exc
-        if after_seq < 0:
+        if after_seq < 0 or after_seq > 2_147_483_647:
             raise HTTPException(status_code=400, detail="invalid Last-Event-ID")
 
     async def gen() -> AsyncIterator[str]:
@@ -3002,8 +3076,14 @@ async def research(
     q: str = Query(..., description="研究问题", min_length=1, max_length=2000),
 ) -> StreamingResponse:
     """兼容旧 SSE 客户端，但执行统一走持久化 run 交付链路。"""
+    try:
+        req = CreateRunRequest(query=q, clarified=True)
+    except ValidationError as exc:
+        errors = exc.errors()
+        first = errors[0].get("msg", "研究问题格式无效") if errors else "研究问题格式无效"
+        raise HTTPException(422, first.removeprefix("Value error, ")) from exc
     created = await create_run(
-        CreateRunRequest(query=q, clarified=True),
+        req,
         request,
         Response(),
         idempotency_key=None,
@@ -3031,7 +3111,7 @@ async def spa_fallback(full_path: str) -> Response:
     具体路由（/、/healthz、/api/*）按声明顺序优先匹配；此 catch-all 只接管
     其余未注册的 GET 路径（如 /history、/runs/{id}）。
     """
-    if full_path.startswith("api/"):
+    if full_path.startswith("api/") or "\x00" in full_path:
         raise HTTPException(status_code=404, detail="not found")
     root = _FRONTEND_DIST.parent.resolve()
     candidate = (root / full_path).resolve()

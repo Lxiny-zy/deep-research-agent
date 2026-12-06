@@ -89,6 +89,8 @@ class ModelProfileView(ModelCapacity):
     is_default: bool
     api_key_set: bool
     api_key_hint: str
+    api_key_count: int = 0
+    api_key_hints: list[str] = Field(default_factory=list)
 
 
 class ModelProfileFull(ModelCapacity):
@@ -98,6 +100,7 @@ class ModelProfileFull(ModelCapacity):
     name: str
     base_url: str | None = None
     api_key: str = ""
+    api_key_pool: list[str] = Field(default_factory=list)
     model: str
     temperature: float = 0.3
     parameter_mode: str = "temperature"

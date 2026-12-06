@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import hashlib
 import re
+from collections.abc import Mapping
+from copy import deepcopy
 from typing import Annotated, Any, Self
 
 from pydantic import BaseModel, Field, model_validator
@@ -459,6 +461,15 @@ def limit_attachments(items: list[Attachment]) -> list[Attachment]:
     return kept
 
 
+def copy_attachment_provenance(
+    source_scratch: Mapping[str, Any], target_scratch: dict[str, Any]
+) -> None:
+    """Copy frozen attachment records and server-verified original PDF provenance together."""
+    for key in (ATTACHMENTS_SCRATCH_KEY, ORIGINALS_SCRATCH_KEY):
+        if key in source_scratch:
+            target_scratch[key] = deepcopy(source_scratch[key])
+
+
 def attachments_from_scratch(scratch: dict[str, Any]) -> list[Attachment]:
     raw = scratch.get(ATTACHMENTS_SCRATCH_KEY)
     if not isinstance(raw, list):
@@ -476,6 +487,7 @@ __all__ = [
     "ATTACHMENTS_SCRATCH_KEY",
     "ATTACHMENT_URL_PREFIX",
     "ORIGINALS_SCRATCH_KEY",
+    "copy_attachment_provenance",
     "load_original",
     "original_registered",
     "read_task_original",

@@ -58,6 +58,7 @@ export function useQaStreamSession({
   const mounted = useRef(true)
 
   const deltaBufferRef = useRef('')
+  const activityBufferRef = useRef<QaActivity[]>([])
   const flushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const conversationIdRef = useRef(conversationId)
@@ -78,8 +79,13 @@ export function useQaStreamSession({
     }
     const tail = deltaBufferRef.current
     deltaBufferRef.current = ''
-    if (flushTail && tail && mounted.current) {
-      setStreamingAnswer((current) => current + tail)
+    const pendingActivities = activityBufferRef.current
+    activityBufferRef.current = []
+    if (flushTail && mounted.current) {
+      if (tail) setStreamingAnswer((current) => current + tail)
+      if (pendingActivities.length) {
+        setActivity((current) => pendingActivities.reduce(appendQaActivity, current))
+      }
     }
   }, [])
 
@@ -88,12 +94,18 @@ export function useQaStreamSession({
       flushTimerRef.current = null
       if (!mounted.current) {
         deltaBufferRef.current = ''
+        activityBufferRef.current = []
         return
       }
-      if (deltaBufferRef.current) {
-        const buffered = deltaBufferRef.current
+      const bufferedDelta = deltaBufferRef.current
+      const bufferedActivities = activityBufferRef.current
+      if (bufferedDelta || bufferedActivities.length) {
         deltaBufferRef.current = ''
-        setStreamingAnswer((current) => current + buffered)
+        activityBufferRef.current = []
+        if (bufferedDelta) setStreamingAnswer((current) => current + bufferedDelta)
+        if (bufferedActivities.length) {
+          setActivity((current) => bufferedActivities.reduce(appendQaActivity, current))
+        }
         scheduleCooldown()
       }
     }, DELTA_FLUSH_MS)
@@ -112,6 +124,35 @@ export function useQaStreamSession({
       }
     },
     [scheduleCooldown],
+  )
+
+  const pushActivity = useCallback(
+    (event: QaActivity) => {
+      if (!mounted.current) return
+      if (event.type === 'reasoning') {
+        if (flushTimerRef.current === null) {
+          const queued = activityBufferRef.current
+          activityBufferRef.current = []
+          setActivity((current) => [...queued, event].reduce(appendQaActivity, current))
+          scheduleCooldown()
+        } else {
+          activityBufferRef.current.push(event)
+        }
+        return
+      }
+      if (event.type === 'reset') {
+        clearDeltaFlush(false)
+        setStreamingAnswer('')
+      }
+      const queued = activityBufferRef.current
+      activityBufferRef.current = []
+      if (event.type === 'reset' && event.replay) {
+        setActivity(appendQaActivity([], event))
+        return
+      }
+      setActivity((current) => [...queued, event].reduce(appendQaActivity, current))
+    },
+    [clearDeltaFlush, scheduleCooldown],
   )
 
   const stop = useCancelQaRequest((message, requestId) => {
@@ -184,14 +225,7 @@ export function useQaStreamSession({
           scope,
           requestId,
           pushDelta,
-          (event) => {
-            if (event.type === 'reset') {
-              clearDeltaFlush(false)
-              setStreamingAnswer('')
-            }
-            if (event.type === 'reset' && event.replay) setActivity([])
-            setActivity((current) => appendQaActivity(current, event))
-          },
+          pushActivity,
           controller.signal,
         )
         clearDeltaFlush(true)
@@ -257,11 +291,21 @@ export function useQaStreamSession({
   const resetAsk = ask.reset
   const resetStop = stop.reset
   const resetSession = useCallback(() => {
+    connection.current?.abort()
+    connection.current = null
+    clearDeltaFlush(false)
+    activeRequestRef.current = null
+    setPending(null)
+    setStreamingAnswer('')
+    setActivity([])
+    setActiveRequestId(null)
+    setActiveVerification(false)
+    setActiveReaderContext(null)
     resetAsk()
     resetStop()
     targetRef.current = undefined
     createdIdRef.current = undefined
-  }, [resetAsk, resetStop])
+  }, [clearDeltaFlush, resetAsk, resetStop])
 
   return {
     draft,

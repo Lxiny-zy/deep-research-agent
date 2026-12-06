@@ -1,5 +1,4 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect } from 'react'
 import type { DeliverableRegistry } from '../types'
 import {
   getDeliverables,
@@ -21,6 +20,19 @@ export function useTemplates() {
   })
 }
 
+/** 轻量文本指纹：避免将 20 万字 paperText 直接序列化进 TanStack Query key 缓存。 */
+function textFingerprint(text: string): string {
+  if (!text) return ''
+  let h1 = 0x811c9dc5
+  let h2 = 0x01000193
+  for (let i = 0; i < text.length; i += 1) {
+    const c = text.charCodeAt(i)
+    h1 = Math.imul(h1 ^ c, 0x01000193)
+    h2 = Math.imul(h2 ^ (c + i), 0x85ebca6b)
+  }
+  return `${text.length}:${(h1 >>> 0).toString(36)}:${(h2 >>> 0).toString(36)}`
+}
+
 /** 任务契约预览：输入停顿 400ms 后再请求，避免每敲一个字都打一次接口。 */
 export function useContractPreview(
   template: string,
@@ -30,8 +42,9 @@ export function useContractPreview(
   paperText = '',
 ) {
   const trimmed = query.trim()
+  const paperKey = textFingerprint(paperText)
   return useQuery({
-    queryKey: ['contract-preview', template, trimmed, strategy ?? null, paperText],
+    queryKey: ['contract-preview', template, trimmed, strategy ?? null, paperKey],
     queryFn: async ({ signal }) => {
       await new Promise((resolve, reject) => {
         const timer = setTimeout(resolve, 400)
@@ -43,7 +56,6 @@ export function useContractPreview(
       return previewContract(template, trimmed, signal, strategy, paperText || undefined)
     },
     enabled: enabled && Boolean(template) && Boolean(trimmed || paperText),
-    // The query key contains the source. Do not keep an inactive copy of every edited draft.
     gcTime: paperText ? 0 : undefined,
     staleTime: 60_000,
     retry: false,
@@ -86,7 +98,7 @@ export function useRunTemplate(runId: string | undefined) {
 
 /** 人话进度：运行中每 5 秒刷新一次，终态后停止轮询。 */
 export function useNarrative(runId: string | undefined, live: boolean) {
-  const query = useQuery({
+  return useQuery({
     // Keep an in-flight live response from replacing or deduplicating the
     // final request when persistence has already reached a terminal state.
     queryKey: ['narrative', runId, live ? 'live' : 'terminal'],
@@ -96,13 +108,6 @@ export function useNarrative(runId: string | undefined, live: boolean) {
     // 运行中靠轮询自然恢复；终态不再轮询，偶发失败自动再试一次，其余交给界面上的「重试」。
     retry: live ? false : 1,
   })
-  const refetch = query.refetch
-  useEffect(() => {
-    // A terminal transition stops polling, but must first replace any cached
-    // active phase with the durable final narrative.
-    if (runId && !live) void refetch()
-  }, [live, refetch, runId])
-  return query
 }
 
 /** 步骤与产物文件树：运行中每 6 秒刷新，终态后停止。 */

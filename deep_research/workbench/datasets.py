@@ -16,10 +16,13 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, time
 from typing import Any
 
+from ..http.user_text import strip_nul_and_surrogates
+from ..library.office import OfficeParseError, validate_ooxml_zip
 from .analysis import MAX_COLUMNS, MAX_ROWS, DatasetError, parse_dataset
 from .contract import DATASET_MAX_CHARS
 
 DATASET_MAX_FILE_BYTES = 16 * 1024 * 1024
+DATASET_MAX_SCANNED_ROWS = MAX_ROWS * 4 + 100
 TABLE_EXTENSIONS = (".csv", ".tsv", ".txt", ".xlsx")
 
 
@@ -45,7 +48,7 @@ class SheetTable:
 def _decode(raw: bytes) -> str:
     for encoding in ("utf-8-sig", "gb18030"):
         try:
-            return raw.decode(encoding)
+            return strip_nul_and_surrogates(raw.decode(encoding))
         except UnicodeDecodeError:
             continue
     raise DatasetError("无法识别文件编码，请另存为 UTF-8 的 CSV 后再上传")
@@ -81,7 +84,7 @@ def _cell(value: object) -> str:
         return value.isoformat()
     if isinstance(value, float) and value.is_integer():
         return str(int(value))
-    return str(value).strip()
+    return strip_nul_and_surrogates(str(value)).strip()
 
 
 def _xlsx_tables(raw: bytes) -> tuple[list[SheetTable], list[dict[str, str]]]:
@@ -92,6 +95,11 @@ def _xlsx_tables(raw: bytes) -> tuple[list[SheetTable], list[dict[str, str]]]:
         raise DatasetError("服务器未安装 Excel 解析组件，请改传 CSV / TSV") from exc
 
     try:
+        validate_ooxml_zip(raw)
+    except OfficeParseError as exc:
+        raise DatasetError(str(exc)) from exc
+
+    try:
         workbook = load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
     except Exception as exc:  # openpyxl 对损坏文件抛出的异常类型不统一
         raise DatasetError("无法读取 Excel 文件，请确认是 .xlsx 格式且未加密") from exc
@@ -99,12 +107,19 @@ def _xlsx_tables(raw: bytes) -> tuple[list[SheetTable], list[dict[str, str]]]:
     problems: list[dict[str, str]] = []
     try:
         for sheet in workbook.worksheets:
+            sheet_name = strip_nul_and_surrogates(sheet.title)
             buffer = io.StringIO()
             writer = csv.writer(buffer, lineterminator="\n")
             count = 0
+            scanned = 0
             width = 0
             too_large = False
-            for row in sheet.iter_rows(values_only=True):
+            too_long = False
+            for row in sheet.iter_rows(values_only=True, max_col=MAX_COLUMNS + 1):
+                scanned += 1
+                if scanned > DATASET_MAX_SCANNED_ROWS:
+                    too_large = True
+                    break
                 cells = [_cell(value) for value in row]
                 while cells and not cells[-1]:
                     cells.pop()
@@ -118,20 +133,34 @@ def _xlsx_tables(raw: bytes) -> tuple[list[SheetTable], list[dict[str, str]]]:
                 width = width or len(cells)
                 cells.extend([""] * (width - len(cells)))
                 writer.writerow(cells)
+                if buffer.tell() > DATASET_MAX_CHARS:
+                    too_long = True
+                    break
             if too_large:
                 problems.append(
                     {
-                        "name": sheet.title,
+                        "name": sheet_name,
                         "error": f"超过 {MAX_ROWS} 行或 {MAX_COLUMNS} 列上限，未截断使用",
+                    }
+                )
+                continue
+            if too_long:
+                problems.append(
+                    {
+                        "name": sheet_name,
+                        "error": (
+                            f"数据超过 {DATASET_MAX_CHARS:,} 字符上限，"
+                            "请先抽样或聚合后再上传（不会截断使用）"
+                        ),
                     }
                 )
                 continue
             if count == 0:
                 continue
             try:
-                tables.append(profile_csv(sheet.title, buffer.getvalue()))
+                tables.append(profile_csv(sheet_name, buffer.getvalue()))
             except DatasetError as exc:
-                problems.append({"name": sheet.title, "error": str(exc)})
+                problems.append({"name": sheet_name, "error": str(exc)})
     finally:
         workbook.close()
     return tables, problems

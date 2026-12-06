@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, type RefObject } from 'react'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
 
-export interface PdfTranslationLocation {
+export interface PdfPageLocation {
   /** Physical PDF page, 1-based (not a printed page label). */
   page: number
   total: number
@@ -54,12 +54,12 @@ function pageInView(scroller: HTMLElement, pages: (HTMLElement | null)[], total:
   return low + 1
 }
 
-export function usePdfTranslationLocation(
+export function usePdfPageLocation(
   pdf: PDFDocumentProxy | null,
   loadError: string | null,
   container: RefObject<HTMLDivElement>,
   pageRefs: RefObject<(HTMLDivElement | null)[]>,
-  onLocation?: (value: PdfTranslationLocation | null) => void,
+  onLocation?: (value: PdfPageLocation | null) => void,
   onError?: (message: string | null) => void,
 ) {
   const enabled = Boolean(onLocation)
@@ -78,7 +78,7 @@ export function usePdfTranslationLocation(
     const subtle = globalThis.crypto?.subtle
     if (!subtle) {
       callbacks.current.onError?.(
-        '当前浏览器无法核对原版 PDF，请使用 HTTPS 或 localhost 打开后再翻译。',
+        '当前浏览器无法核对原版 PDF，请使用 HTTPS 或 localhost 打开后再进行页范围问答。',
       )
       return
     }
@@ -101,7 +101,7 @@ export function usePdfTranslationLocation(
       if (frame === undefined && active) frame = window.requestAnimationFrame(measure)
     }
     // Capture the visible page even while its digest is pending; on narrow
-    // screens the user may then choose to show only the translation.
+    // screens the user may then ask about the exact visible page.
     measure()
     scroller.addEventListener('scroll', schedule, { passive: true })
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(schedule)

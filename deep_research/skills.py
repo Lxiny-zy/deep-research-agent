@@ -55,6 +55,17 @@ def _frontmatter(text: str) -> dict[str, str]:
     return values
 
 
+def strip_frontmatter(text: str) -> str:
+    """Remove a leading YAML frontmatter block while preserving body Markdown."""
+    lines = text.splitlines(keepends=True)
+    if not lines or lines[0].strip() != "---":
+        return text
+    for index, line in enumerate(lines[1:], start=1):
+        if line.strip() == "---":
+            return "".join(lines[index + 1 :]).lstrip("\r\n")
+    return text
+
+
 def _safe_name(value: str) -> str:
     name = value.strip().lower()
     if name.startswith("skill_"):
@@ -72,11 +83,13 @@ class SkillResolver:
     def __init__(self, roots: Iterable[str | Path] = ()) -> None:
         self.roots = tuple(Path(root).expanduser().resolve() for root in roots)
         self._cache: dict[str, SkillMetadata] | None = None
+        self._aliases: dict[str, SkillMetadata] = {}
 
     def discover(self, *, refresh: bool = False) -> dict[str, SkillMetadata]:
         if self._cache is not None and not refresh:
             return dict(self._cache)
         found: dict[str, SkillMetadata] = {}
+        aliases: dict[str, SkillMetadata] = {}
         for root in self.roots:
             if not root.exists():
                 continue
@@ -99,15 +112,13 @@ class SkillResolver:
                 except (OSError, UnicodeError):
                     continue
                 meta = _frontmatter(text)
-                raw_name = meta.get("name") or (
-                    path.parent.name if path.name.upper() == "SKILL.MD" else path.stem
-                )
+                stem_source = path.parent.name if path.name.upper() == "SKILL.MD" else path.stem
+                raw_name = meta.get("name") or stem_source
                 try:
                     name = _safe_name(raw_name)
                 except SkillError:
                     continue
-                # First trusted root wins, making precedence deterministic.
-                found.setdefault(
+                metadata = found.setdefault(
                     name,
                     SkillMetadata(
                         name=name,
@@ -116,12 +127,28 @@ class SkillResolver:
                         frontmatter=meta,
                     ),
                 )
+                # Register deterministic stem and explicit frontmatter aliases without
+                # polluting the primary discovered skill set.
+                raw_aliases = [stem_source]
+                if meta.get("aliases"):
+                    raw_aliases.extend(part.strip() for part in meta["aliases"].split(","))
+                for candidate_alias in raw_aliases:
+                    if not candidate_alias:
+                        continue
+                    try:
+                        alias_key = _safe_name(candidate_alias)
+                    except SkillError:
+                        continue
+                    if alias_key != metadata.name:
+                        aliases.setdefault(alias_key, metadata)
         self._cache = found
+        self._aliases = aliases
         return dict(found)
 
     def resolve(self, name: str) -> SkillMetadata:
         canonical = _safe_name(name)
-        result = self.discover().get(canonical)
+        discovered = self.discover()
+        result = discovered.get(canonical) or self._aliases.get(canonical)
         if result is None:
             raise SkillNotFoundError(f"skill is not installed: {canonical}")
         return result
@@ -133,13 +160,13 @@ class SkillResolver:
         """Resolve a declared list and return metadata in declaration order."""
 
         result: list[SkillMetadata] = []
-        seen: set[str] = set()
+        seen: set[Path] = set()
         for name in names:
-            canonical = _safe_name(name)
-            if canonical in seen:
+            resolved = self.resolve(name)
+            if resolved.path in seen:
                 continue
-            seen.add(canonical)
-            result.append(self.resolve(canonical))
+            seen.add(resolved.path)
+            result.append(resolved)
         return result
 
     def require_explicit_references(
@@ -149,14 +176,24 @@ class SkillResolver:
 
         if not isinstance(prompt, str) or not prompt.strip():
             raise SkillContractError("step prompt must be non-empty")
-        for metadata in self.validate_references(names):
-            expected = metadata.name.casefold()
-            prompt_lower = prompt.casefold()
-            patterns = (
-                f"{expected}/skill.md",
-                f"skill_{expected}.md",
-                f"skill-{expected}.md",
-                f"{expected}.md",
+        prompt_lower = prompt.casefold()
+        seen_paths: set[Path] = set()
+        for raw_name in names:
+            requested = _safe_name(raw_name)
+            metadata = self.resolve(requested)
+            if metadata.path in seen_paths:
+                continue
+            seen_paths.add(metadata.path)
+            keys = dict.fromkeys((metadata.name.casefold(), requested.casefold()))
+            patterns = tuple(
+                pattern
+                for key in keys
+                for pattern in (
+                    f"{key}/skill.md",
+                    f"skill_{key}.md",
+                    f"skill-{key}.md",
+                    f"{key}.md",
+                )
             )
             if not any(pattern in prompt_lower for pattern in patterns):
                 if allow_basename and metadata.path.name.casefold() in prompt_lower:
@@ -214,4 +251,5 @@ __all__ = [
     "SkillNotFoundError",
     "SkillResolver",
     "default_skill_resolver",
+    "strip_frontmatter",
 ]

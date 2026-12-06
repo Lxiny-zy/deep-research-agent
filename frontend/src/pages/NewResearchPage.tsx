@@ -1,6 +1,6 @@
 import '../styles/views/composer.css'
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
-import { useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useOutletContext, useSearchParams } from 'react-router-dom'
 import { AppIcon } from '../components/AppIcon'
 import ClarifyDialog from '../components/ClarifyDialog'
 import SettingsPanel from '../components/SettingsPanel'
@@ -14,18 +14,34 @@ import AttachmentDropzone from '../components/AttachmentDropzone'
 import { useAttachments } from '../hooks/useAttachments'
 import TierSelector from '../components/TierSelector'
 import { useContractPreview, useTemplates, useTiers, useUsage } from '../hooks/useWorkbench'
-import type { StrategyKey, TierKey } from '../types'
+import type { ConversationTurn, ResearchParams, ResourcePreflight, StrategyKey, TierKey } from '../types'
 import { useConfig } from '../hooks/useConfig'
 import { PAPER_DRAFT_MAX_CHARS, useResearchDraft } from '../hooks/useResearchDraft'
 import { useProjects } from '../hooks/useLibrary'
-import { assessIntent, createRun } from '../api/client'
+import * as apiClient from '../api/client'
 import { advance, emptySlots, isSkip, type ClarifyState } from '../lib/clarification'
 import { clearThread, loadThread } from '../lib/conversation'
 import { isPrimaryTemplate } from '../lib/templateEntry'
-import type { ConversationTurn } from '../types'
 import { PAGE_VOICE } from '../lib/pageVoice'
 import { useRunningHead } from '../lib/runningHead'
 import { prefetchPage } from '../lib/routeModules'
+
+const { assessIntent, createRun } = apiClient
+
+type PreflightStatus = ResourcePreflight & {
+  model_ready?: boolean
+  search_ready?: boolean
+}
+
+function countResearchParamOverrides(value: ResearchParams, singlePaperMode = false): number {
+  let count = 0
+  if (value.max_sub_questions != null) count += 1
+  if (value.max_rounds != null) count += 1
+  if (value.max_concurrency != null) count += 1
+  if (value.results_per_search != null) count += 1
+  if (!singlePaperMode && value.require_corroboration != null) count += 1
+  return count
+}
 
 const DEFAULT_TEMPLATE = 'autoResearch'
 /** 与后端 CreateRunRequest.query 的 QUESTION_LIMIT 一致 */
@@ -34,12 +50,11 @@ const QUERY_LIMIT = 2000
 const QUERY_COUNT_FROM = QUERY_LIMIT - 200
 /** 仅指定材料的模板：与后端 provided_material() 的判定一致 */
 const PROVIDED_MATERIAL_TEMPLATES = ['litReview', 'slides', 'mindmap']
-const UploadedPaperReader = lazy(() => import('../components/UploadedPaperReader'))
-const DEFAULT_QUERY = '快照式高光谱成像中，深度展开网络相比端到端网络的优势与局限是什么？'
+const UploadedPdfReader = lazy(() => import('../components/UploadedPdfReader'))
 const SAMPLES = [
-  'CASSI 系统中编码孔径失配对重建质量的影响有哪些量化研究？',
-  '长上下文大语言模型推理阶段的 KV Cache 压缩方法与精度损耗对比',
-  '单细胞多组学数据整合中的批次效应校正算法适用边界与基准评测',
+  '对比硫化物与卤化物固态电解质界面枝晶抑制路径，核对近三年室温离子电导率与临界电流密度原始实测表',
+  '长上下文大语言模型推理阶段的 KV Cache 压缩方法与多跳检索精度损耗对比',
+  '单细胞多组学数据整合中的批次效应校正算法适用边界与独立基准评测',
 ]
 
 export default function NewResearchPage() {
@@ -68,11 +83,9 @@ function ResearchComposer() {
       ? JSON.stringify(initialProjectId ? { thread, projectId: initialProjectId } : thread)
       : '',
   )
-  const draft = useResearchDraft(
-    isFollowUp || initialTemplate !== DEFAULT_TEMPLATE ? '' : DEFAULT_QUERY,
-    draftContext,
-    initialProjectId,
-  )
+  const outlet = useOutletContext<{ role?: string } | null>()
+  const isAdmin = (outlet?.role ?? config?.access?.role ?? 'admin') === 'admin'
+  const draft = useResearchDraft('', draftContext, initialProjectId)
   const { query, params, project_id: projectId } = draft
   const projects = useProjects()
   const templates = useTemplates()
@@ -117,13 +130,39 @@ function ResearchComposer() {
   const attachments = useAttachments()
   const isPaperRead = templateKey === 'paperRead'
   const pastedText = draft.paper_text
-  // 恢复出草稿正文时默认展开正文栏；之后的展开 / 收起交给用户。
-  const [paperTrayOpen] = useState(() => Boolean(draft.paper_text))
+  // 恢复出草稿正文时默认展开正文栏；之后的展开 / 收起保留受控状态，避免从 PDF 阅读器返回时意外折叠。
+  const [paperTrayOpen, setPaperTrayOpen] = useState(() => Boolean(draft.paper_text))
+  const prevPastedTextRef = useRef(pastedText)
+  useEffect(() => {
+    if (!prevPastedTextRef.current && pastedText) setPaperTrayOpen(true)
+    prevPastedTextRef.current = pastedText
+  }, [pastedText])
   const paperText = isPaperTask ? pastedText.trim() : ''
   const hasPaperUpload = isPaperTask && attachments.payloads.length > 0
   const uploadedPdfs = attachments.items.flatMap(({ status, summary }) =>
     status === 'ready' && summary?.kind === 'pdf' && summary.direct_read ? [summary] : [])
   const readId = searchParams.get('template') === 'paperRead' ? searchParams.get('read') : null
+  const [pasteWarning, setPasteWarning] = useState<string | null>(null)
+  const [pasteDiverted, setPasteDiverted] = useState(false)
+  const justPastedOverLimitRef = useRef(false)
+  const queryInputRef = useRef<HTMLTextAreaElement>(null)
+  const openPdfReaderBtnRef = useRef<HTMLButtonElement>(null)
+  const wasReadingRef = useRef(false)
+  useEffect(() => {
+    if (readId) {
+      wasReadingRef.current = true
+      return
+    }
+    if (!wasReadingRef.current) return
+    wasReadingRef.current = false
+    requestAnimationFrame(() => {
+      if (openPdfReaderBtnRef.current && !openPdfReaderBtnRef.current.disabled) {
+        openPdfReaderBtnRef.current.focus()
+      } else {
+        queryInputRef.current?.focus()
+      }
+    })
+  }, [readId])
   const contract = useContractPreview(templateKey, query, templateOwnsWorkflow && !readId, strategy, paperText)
   const missingPaper = isPaperTask && !hasPaperUpload && !paperText && contract.data?.papers?.length === 0
   // 「仅指定材料」与后端 paper_required 同一规则：没有已解析的附件、输入里也识别不出论文链接时不能开始。
@@ -136,6 +175,49 @@ function ResearchComposer() {
   // 工作流完全由「模板 × 取证策略」决定；这里只把它交给运行前的配置检查。
   const plannedWorkflow =
     strategies.find((item) => item.key === strategy)?.workflow ?? activeTemplate?.workflow ?? ''
+  const [preflight, setPreflight] = useState<PreflightStatus | null>(null)
+  useEffect(() => {
+    let checkFn: typeof apiClient.checkResourcePreflight | undefined
+    try {
+      checkFn =
+        'checkResourcePreflight' in apiClient ? apiClient.checkResourcePreflight : undefined
+    } catch {
+      checkFn = undefined
+    }
+    if (typeof checkFn !== 'function') return
+    let active = true
+    let controller = new AbortController()
+    const runCheck = () => {
+      controller.abort()
+      controller = new AbortController()
+      setPreflight(null)
+      const pending = checkFn(plannedWorkflow || 'deep', controller.signal)
+      if (!pending || typeof pending.then !== 'function') return
+      pending
+        .then((result) => {
+          if (active && !controller.signal.aborted && result) {
+            setPreflight(result as PreflightStatus)
+          }
+        })
+        .catch(() => {
+          /* 预检瞬时不可达时不阻塞输入，由建任务接口最终校验 */
+        })
+    }
+    runCheck()
+    window.addEventListener('dr:config-changed', runCheck)
+    window.addEventListener('focus', runCheck)
+    return () => {
+      active = false
+      controller.abort()
+      window.removeEventListener('dr:config-changed', runCheck)
+      window.removeEventListener('focus', runCheck)
+    }
+  }, [plannedWorkflow])
+
+  const modelUnready = preflight?.model_ready === false
+  const needsExternalSearch = strategy !== 'none' && !isPaperTask && !isDataTask
+  const searchUnready = !modelUnready && needsExternalSearch && preflight?.search_ready === false
+  const overrideCount = countResearchParamOverrides(params, isPaperTask)
   const tiers = useTiers()
   const usage = useUsage()
   const [tierChoice, setTierChoice] = useState<{
@@ -160,7 +242,7 @@ function ResearchComposer() {
   const [error, setError] = useState<string | null>(null)
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [monolithDrag, setMonolithDrag] = useState(false)
-  const drawerRef = useRef<HTMLDetailsElement>(null)
+  const drawerRef = useRef<HTMLDivElement>(null)
   const errorRef = useRef<HTMLDivElement>(null)
   const heroRef = useRef<HTMLElement>(null)
   useRunningHead(heroRef)
@@ -173,7 +255,10 @@ function ResearchComposer() {
       }
     }
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setDrawerOpen(false)
+      if (event.key === 'Escape') {
+        setDrawerOpen(false)
+        drawerRef.current?.querySelector<HTMLElement>('.home-config-trigger')?.focus()
+      }
     }
     document.addEventListener('pointerdown', onPointerDown)
     document.addEventListener('keydown', onKeyDown)
@@ -196,6 +281,7 @@ function ResearchComposer() {
   }, [contract.data])
 
   const [clarify, setClarify] = useState<ClarifyState | null>(null)
+  const [clarifyHistory, setClarifyHistory] = useState<{ label: string; state: ClarifyState }[]>([])
   // 追问期间只锁主输入、任务设置与提交；追问区本身必须保持可操作。
   const busy = submitting || clarify !== null
 
@@ -230,21 +316,30 @@ function ResearchComposer() {
     ? '任务类型未能加载，请先点上方「重试」。'
     : templatesLoading
       ? '正在加载任务类型…'
-      : usage.data?.exhausted
-        ? `今日额度已用完，额度重置后可再开始${resetsLabel ? `（${resetsLabel} 重置）` : ''}。`
-        : attachments.uploading
-          ? '正在解析附件…'
-          : queryTooLong
-            ? `${isPaperTask ? '关注点' : '研究问题'}超过 ${QUERY_LIMIT} 字（当前 ${query.length} 字），请精简后再开始。`
-            : missingMaterial
-              ? `${strategies.find((item) => item.key === 'none')?.label ?? '仅指定材料'}需要至少一份上传文件，或在输入框里贴上论文链接（arXiv / DOI / 网址）。`
-              : missingPaper
-                ? '还没有论文：请上传论文文件、贴论文链接，或粘贴论文正文。'
-                : effectiveProjectId && !projects.data
-                  ? projectsUnavailable
-                    ? '资料库项目列表未能加载，无法确认所选资料库项目。请重试，或改为不使用项目资料库。'
-                    : '正在加载资料库项目…'
-                  : null
+      : modelUnready
+        ? isAdmin
+          ? '尚未配置可用模型凭据，请先前往「角色与模型」完成连接配置。'
+          : '当前工作区尚未配置可用模型凭据，请联系管理员完成配置。'
+        : searchUnready && preflight?.ok === false
+          ? (preflight.errors[0] ??
+            (isAdmin
+              ? '当前检索策略缺少可用凭据，请先配置检索 Key 或切换为仅指定文献。'
+              : '当前检索策略缺少可用凭据，请联系工作区管理员配置。'))
+          : usage.data?.exhausted
+            ? `今日额度已用完，额度重置后可再开始${resetsLabel ? `（${resetsLabel} 重置）` : ''}。`
+            : attachments.uploading
+              ? '正在解析附件…'
+              : queryTooLong
+                ? `${isPaperTask ? '关注点' : '研究问题'}超过 ${QUERY_LIMIT} 字（当前 ${query.length} 字），请精简后再开始。`
+                : missingMaterial
+                  ? `${strategies.find((item) => item.key === 'none')?.label ?? '仅指定材料'}需要至少一份上传文件，或在输入框里贴上论文链接（arXiv / DOI / 网址）。`
+                  : missingPaper
+                    ? '还没有论文：请上传论文文件、贴论文链接，或粘贴论文正文。'
+                    : effectiveProjectId && !projects.data
+                      ? projectsUnavailable
+                        ? '资料库项目列表未能加载，无法确认所选资料库项目。请重试，或改为不使用项目资料库。'
+                        : '正在加载资料库项目…'
+                      : null
   const requestRef = useRef<AbortController | null>(null)
   useEffect(() => () => requestRef.current?.abort(), [])
   function beginRequest() {
@@ -392,6 +487,7 @@ function ResearchComposer() {
       return
     }
     beginRequest()
+    setClarifyHistory([])
     setSubmitting(true)
     setError(null)
     // 确认研究范围与建任务期间并行下载任务页分包，建好后即可直接进入
@@ -417,18 +513,31 @@ function ResearchComposer() {
       await skipClarification()
       return
     }
+    const previousState = clarify
+    setClarifyHistory((prev) => [...prev, { label: answer.trim(), state: previousState }])
     setSubmitting(true)
     setError(null)
     try {
       await step(advance(clarify, answer))
     } catch (cause) {
+      setClarifyHistory((prev) => prev.slice(0, -1))
       failed(cause)
     }
+  }
+
+  function rollbackClarification(stepIndex: number) {
+    const entry = clarifyHistory[stepIndex]
+    if (!entry || submitting) return
+    requestRef.current?.abort()
+    setClarify(entry.state)
+    setClarifyHistory((prev) => prev.slice(0, stepIndex))
+    setError(null)
   }
 
   async function skipClarification() {
     if (!clarify || submitting) return
     beginRequest()
+    setClarifyHistory([])
     setSubmitting(true)
     setError(null)
     setPhase('正在确认研究范围')
@@ -468,7 +577,7 @@ function ResearchComposer() {
   const attachHint = isDataTask
     ? '用于补充背景说明；统计数据表请从上方数据入口上传或直接粘贴。'
     : isPaperRead
-      ? '上传论文即可开始精读，无需填写文字。上传 PDF 还可直接对照翻译，不生成报告。'
+      ? '上传论文即可开始精读，无需填写文字。也可直接打开 PDF 阅读器，不生成报告。'
     : templateKey === 'litReview' && strategy === 'none'
       ? '作为本次综述的指定文献，会逐份核对并引用。'
       : strategy === 'none' && ['slides', 'mindmap'].includes(templateKey)
@@ -477,8 +586,7 @@ function ResearchComposer() {
 
   const examples = templateOwnsWorkflow && activeTemplate ? activeTemplate.examples : SAMPLES
 
-  // 入口说明：领域档案只作用于按主题取证的任务；从结果继续生成的模板名称取自服务端。
-  const domainProfileNote = !isDataTask && !isPaperTask
+  // 从结果继续生成的模板名称取自服务端。
   const derivedTitles = (templates.data ?? [])
     .filter((item) => item.entry === 'derived')
     .map((item) => item.title)
@@ -496,8 +604,8 @@ function ResearchComposer() {
   }
 
   if (readId) {
-    return <Suspense fallback={<p role="status">正在打开原文对照翻译…</p>}>
-      <UploadedPaperReader key={readId} documentId={readId} documents={uploadedPdfs}
+    return <Suspense fallback={<p role="status">正在打开 PDF 阅读器…</p>}>
+      <UploadedPdfReader key={readId} documentId={readId} documents={uploadedPdfs}
         onSelect={id => showUploadedPaper(id, true)} onBack={() => showUploadedPaper(null, true)} />
     </Suspense>
   }
@@ -506,15 +614,16 @@ function ResearchComposer() {
     <div className="home-page">
       <header className="home-hero" ref={heroRef}>
         <p className="home-hero-eyebrow" aria-hidden="true">
-          <span className="home-hero-dot" />
-          <span>SCIENCE RESEARCH · 循证探索引擎</span>
+          <i className="home-hero-rule" />
+          <span>RESEARCH COMMISSIONING DESK · 循证课题立项席</span>
+          <i className="home-hero-rule" />
         </p>
         <h1 className="home-hero-title">
           <span className="visually-hidden">Science Research 实证研究工作台：</span>
           <span className="home-hero-verse">{PAGE_VOICE.home.verse}</span>
         </h1>
         <p className="home-hero-sub">
-          子问题并行检索 · 原文逐字对勘 · 缺口反思补证 · 多格式出版交付
+          并发调度开放学术检索与私域文献解析，自动执行跨源冲突比对、数据口径核验与同源专著编纂。
         </p>
       </header>
 
@@ -547,6 +656,45 @@ function ResearchComposer() {
             </div>
           )}
 
+          {(modelUnready || (searchUnready && preflight?.ok === false)) && (
+            <section
+              className={`composer-readiness-banner${modelUnready ? ' is-blocking' : ' is-caution'}`}
+              role="alert"
+              aria-label={modelUnready ? '模型凭据未就绪' : '检索凭据未就绪'}
+            >
+              <div className="composer-readiness-copy">
+                <span className={`stamp ${modelUnready ? 'stamp-errata' : 'stamp-caution'}`}>
+                  {modelUnready ? '缺少模型凭据' : '缺少检索凭据'}
+                </span>
+                <p>
+                  {modelUnready
+                    ? isAdmin
+                      ? '尚未配置可用的语言模型凭据，研究任务暂无法启动。请前往「角色与模型」添加 API Key 并测试连接。'
+                      : '当前工作区尚未配置可用的语言模型凭据，请联系工作区管理员完成模型与检索连接配置。'
+                    : isAdmin
+                      ? (preflight?.errors[0] ??
+                        '当前联网检索策略缺少可用 API Key，请补充检索凭据或切换至仅指定文献。')
+                      : '当前联网检索策略缺少可用凭据，请联系工作区管理员补充配置。'}
+                </p>
+              </div>
+              {isAdmin && (
+                <div className="composer-readiness-actions">
+                  <Link
+                    className="btn btn-primary btn-sm"
+                    to={modelUnready ? '/agents' : '/agents?tab=keys'}
+                  >
+                    {modelUnready ? '前往配置模型' : '配置检索凭据'}
+                  </Link>
+                  {modelUnready && (
+                    <Link className="btn btn-secondary btn-sm" to="/settings">
+                      快速设置
+                    </Link>
+                  )}
+                </div>
+              )}
+            </section>
+          )}
+
           {primaryTemplates.length > 1 && thread.length === 0 && (
             <TaskTemplatePicker
               templates={primaryTemplates}
@@ -554,14 +702,19 @@ function ResearchComposer() {
               disabled={busy}
               onChange={(key) => {
                 setTemplateKey(key)
-                if (query === DEFAULT_QUERY && key !== DEFAULT_TEMPLATE)
-                  draft.update({ query: '' }, false)
+                setPasteWarning(null)
+                setPasteDiverted(false)
+                const next = new URLSearchParams(searchParams)
+                if (key === DEFAULT_TEMPLATE) next.delete('template')
+                else next.set('template', key)
+                next.delete('read')
+                setSearchParams(next, { replace: true })
               }}
             />
           )}
 
           <div
-            className={`composer-monolith${monolithDrag ? ' is-dragging' : ''}`}
+            className={`composer-monolith crop-sheet${monolithDrag ? ' is-dragging' : ''}`}
             onDragOver={(event) => {
               if (isDataTask || busy || attachments.full) return
               if (event.dataTransfer.types.includes('Files')) {
@@ -581,6 +734,11 @@ function ResearchComposer() {
               if (!busy && !attachments.full) attachments.add(event.dataTransfer.files)
             }}
           >
+            <span className="composer-crop tl" aria-hidden="true" />
+            <span className="composer-crop tr" aria-hidden="true" />
+            <span className="composer-crop bl" aria-hidden="true" />
+            <span className="composer-crop br" aria-hidden="true" />
+
             {thread.length > 0 && (
               <section className="monolith-thread" data-testid="thread-context">
                 <div className="monolith-thread-head">
@@ -610,72 +768,144 @@ function ResearchComposer() {
 
             <div className="monolith-head">
               <label className="composer-query-label" htmlFor="query">
-                {isPaperRead ? '论文链接或关注点（上传后选填）' : activeTemplate?.input_label ?? '研究问题'}
+                {isPaperRead
+                  ? '论文链接或关注点（上传后选填）'
+                  : (activeTemplate?.input_label ?? '研究问题')}
               </label>
 
-              {query.length >= QUERY_COUNT_FROM && (
-                <span
-                  className={`composer-query-count${queryTooLong ? ' is-over' : ''}`}
-                  aria-live="polite"
-                >
-                  {query.length} / {QUERY_LIMIT} 字
-                </span>
-              )}
+              <div className="monolith-head-right">
+                {query.length >= QUERY_COUNT_FROM && (
+                  <span
+                    className={`composer-query-count${queryTooLong ? ' is-over' : ''}`}
+                    aria-live="polite"
+                  >
+                    {query.length} / {QUERY_LIMIT} 字
+                  </span>
+                )}
 
-              {draft.status !== 'idle' && (
-                <div className={'home-draft is-' + draft.status}>
-                  <span role="status">{draftLabel}</span>
-                  {draft.canUndo && (
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-sm"
-                      disabled={busy}
-                      onClick={draft.restore}
-                    >
-                      <AppIcon name="undo" size={13} aria-hidden="true" />
-                      撤销清除
-                    </button>
-                  )}
-                  {query.trim() && (
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-sm icon-button"
-                      disabled={busy}
-                      title="清除草稿"
-                      aria-label="清除草稿"
-                      onClick={draft.clear}
-                    >
-                      <AppIcon name="trash" size={13} aria-hidden="true" />
-                    </button>
-                  )}
-                  {draft.status === 'unavailable' && (
-                    <button type="button" className="btn btn-ghost btn-sm" onClick={draft.retry}>
-                      重试保存
-                    </button>
-                  )}
-                </div>
-              )}
+                {draft.status === 'idle' && (
+                  <span className="stamp stamp-verified monolith-gate-stamp" aria-hidden="true">
+                    五道硬核验门已启用
+                  </span>
+                )}
+
+                {draft.status !== 'idle' && (
+                  <div className={'home-draft is-' + draft.status}>
+                    <span role="status">{draftLabel}</span>
+                    {draft.canUndo && (
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        disabled={busy}
+                        onClick={draft.restore}
+                      >
+                        <AppIcon name="undo" size={13} aria-hidden="true" />
+                        撤销清除
+                      </button>
+                    )}
+                    {(query.trim() || pastedText.trim()) && (
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm icon-button"
+                        disabled={busy}
+                        title="清除草稿"
+                        aria-label="清除草稿"
+                        onClick={() => {
+                          setPasteWarning(null)
+                          setPasteDiverted(false)
+                          draft.clear()
+                        }}
+                      >
+                        <AppIcon name="trash" size={13} aria-hidden="true" />
+                      </button>
+                    )}
+                    {draft.status === 'unavailable' && (
+                      <button type="button" className="btn btn-ghost btn-sm" onClick={draft.retry}>
+                        重试保存
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
 
             <textarea
+              ref={queryInputRef}
               id="query"
               className={`composer-query${isDataTask ? ' is-dataset' : ''}`}
               rows={isDataTask ? 5 : 3}
               value={query}
               maxLength={QUERY_LIMIT}
               disabled={busy}
-              onChange={(event) => draft.update({ query: event.target.value })}
+              onPaste={(event) => {
+                const pasted = event.clipboardData.getData('text/plain')
+                if (!pasted) return
+                if (isPaperTask && !pastedText.trim() && pasted.length > QUERY_LIMIT) {
+                  event.preventDefault()
+                  justPastedOverLimitRef.current = true
+                  const diverted = pasted.slice(0, PAPER_DRAFT_MAX_CHARS)
+                  draft.update({ paper_text: diverted })
+                  setPaperTrayOpen(true)
+                  setPasteDiverted(true)
+                  setPasteWarning(
+                    `已检测到 ${pasted.length.toLocaleString('zh-CN')} 字论文长文，自动分流填入下方「论文正文或摘要」原文槽；上方输入框可留空或补充关注点。`,
+                  )
+                  return
+                }
+                const input = event.currentTarget
+                const start = input.selectionStart ?? query.length
+                const end = input.selectionEnd ?? query.length
+                const projected = query.length - (end - start) + pasted.length
+                if (projected > QUERY_LIMIT) {
+                  justPastedOverLimitRef.current = true
+                  setPasteDiverted(false)
+                  setPasteWarning(
+                    isDataTask
+                      ? `粘贴内容共 ${projected} 字，超过输入框 ${QUERY_LIMIT} 字上限，超长部分已被截断。较大表格请保存为 CSV / TSV / XLSX 后通过下方上传导入。`
+                      : `粘贴内容共 ${projected} 字，超过输入框 ${QUERY_LIMIT} 字上限，超长部分已被截断。${isPaperTask ? '论文正文请粘贴到下方专用输入框。' : ''}`,
+                  )
+                } else if (pasteWarning) {
+                  setPasteWarning(null)
+                  setPasteDiverted(false)
+                }
+              }}
+              onChange={(event) => {
+                if (justPastedOverLimitRef.current) justPastedOverLimitRef.current = false
+                else if (pasteWarning) {
+                  setPasteWarning(null)
+                  setPasteDiverted(false)
+                }
+                draft.update({ query: event.target.value })
+              }}
+              onKeyDown={(event) => {
+                if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                  event.preventDefault()
+                  void start()
+                }
+              }}
               spellCheck={!isDataTask}
               placeholder={
                 thread.length
                   ? '接着上文追问，例如「那第二个呢」…'
-                  : isPaperRead ? '上传论文后可留空，或填写想了解的问题；论文正文请粘贴到下方专用输入框。'
+                  : isPaperRead ? '上传论文后可留空，或填写想核对的问题；粘贴超 2000 字长文将自动分流至下方原文槽。'
                   : (activeTemplate?.input_placeholder ??
                     '输入具体研究命题、对比维度、时间范围或实验条件……')
               }
             />
+            {pasteWarning && (
+              <p
+                className={`hint composer-paper-draft ${pasteDiverted ? 'is-diverted' : 'is-warning'}`}
+                role={pasteDiverted ? 'status' : 'alert'}
+              >
+                {pasteWarning}
+              </p>
+            )}
 
-            {isPaperTask && <details className="monolith-tray" open={paperTrayOpen}>
+            {isPaperTask && <details
+              className="monolith-tray monolith-paper-tray"
+              open={paperTrayOpen}
+              onToggle={(event) => setPaperTrayOpen(event.currentTarget.open)}
+            >
               <summary>粘贴论文正文（也可直接上传文件）</summary>
               <label htmlFor="paper-text" className="field-label">论文正文或摘要</label>
               <textarea id="paper-text" className="composer-query" rows={5} value={pastedText}
@@ -698,7 +928,13 @@ function ResearchComposer() {
               {isDataTask ? (
                 <DatasetPicker
                   value={dataset}
-                  onChange={setDataset}
+                  onChange={(next) => {
+                    setDataset(next)
+                    if (next) {
+                      setPasteWarning(null)
+                      setPasteDiverted(false)
+                    }
+                  }}
                   demo={demoData}
                   onDemoChange={setDemoData}
                   disabled={busy}
@@ -707,7 +943,9 @@ function ResearchComposer() {
                 <AttachmentDropzone
                   items={attachments.items}
                   onAdd={attachments.add}
+                  onRetry={attachments.retry}
                   onRemove={attachments.remove}
+                  onOpenPdf={(docId) => showUploadedPaper(docId)}
                   disabled={busy}
                   full={attachments.full}
                   error={attachments.selectionError}
@@ -725,6 +963,8 @@ function ResearchComposer() {
                   question={clarify.question}
                   options={clarify.options}
                   round={clarify.round}
+                  history={clarifyHistory.map((entry, index) => ({ index, answer: entry.label }))}
+                  onRollback={rollbackClarification}
                   busy={submitting}
                   onAnswer={answerClarification}
                   onSkip={skipClarification}
@@ -735,6 +975,7 @@ function ResearchComposer() {
                   disabled={submitting}
                   onClick={() => {
                     setClarify(null)
+                    setClarifyHistory([])
                     setError(null)
                     requestAnimationFrame(() => document.getElementById('query')?.focus())
                   }}
@@ -796,30 +1037,48 @@ function ResearchComposer() {
                   </label>
                 )}
 
-                <details
+                <div
                   ref={drawerRef}
-                  className="home-config-drawer"
-                  open={drawerOpen}
-                  onToggle={(event) => setDrawerOpen(event.currentTarget.open)}
+                  className={`home-config-drawer${drawerOpen ? ' is-open' : ''}`}
                 >
-                  <summary className="home-config-trigger">
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm home-config-trigger"
+                    aria-expanded={drawerOpen}
+                    onClick={() => setDrawerOpen((prev) => !prev)}
+                  >
                     <AppIcon name="sliders" size={14} aria-hidden="true" />
-                    <span>高级调校</span>
-                  </summary>
-                  <div className="home-config" aria-label="研究配置">
-                    {/* 追问期间同样锁住设置；单独的 fieldset 不影响追问区 */}
-                    <fieldset className="home-config-lock" disabled={busy}>
-                      <SettingsPanel
-                        value={params}
-                        onChange={(next) => draft.update({ params: next })}
-                        globalRequireCorroboration={config?.require_corroboration ?? false}
-                        autoExpand={drawerOpen}
-                        singlePaperMode={isPaperTask}
-                      />
-                      <ResourcePreflightPanel key={plannedWorkflow} workflow={plannedWorkflow} />
-                    </fieldset>
-                  </div>
-                </details>
+                    <span>契约调校</span>
+                    {overrideCount > 0 && (
+                      <span
+                        className="stamp stamp-active home-config-count"
+                        aria-label={`已改 ${overrideCount} 项`}
+                      >
+                        {overrideCount}
+                      </span>
+                    )}
+                  </button>
+                  {drawerOpen && (
+                    <div className="home-config" aria-label="研究配置">
+                      {/* 追问期间同样锁住设置；单独的 fieldset 不影响追问区 */}
+                      <fieldset className="home-config-lock" disabled={busy}>
+                        <SettingsPanel
+                          value={params}
+                          onChange={(next) => draft.update({ params: next })}
+                          globalRequireCorroboration={config?.require_corroboration ?? false}
+                          autoExpand={drawerOpen}
+                          singlePaperMode={isPaperTask}
+                          flat
+                        />
+                        <ResourcePreflightPanel
+                          key={plannedWorkflow}
+                          workflow={plannedWorkflow}
+                          canManageResources={isAdmin}
+                        />
+                      </fieldset>
+                    </div>
+                  )}
+                </div>
               </div>
 
               {supportsLibrary && projectsUnavailable && (
@@ -873,9 +1132,17 @@ function ResearchComposer() {
                   </span>
                 )}
                 {isPaperRead && (
-                  <button type="button" className="btn btn-secondary" disabled={busy || attachments.uploading || !uploadedPdfs.length}
-                    onClick={() => { if (uploadedPdfs[0]) showUploadedPaper(uploadedPdfs[0].id) }}>
-                    原文对照翻译
+                  <button
+                    ref={openPdfReaderBtnRef}
+                    type="button"
+                    className="btn btn-secondary"
+                    disabled={busy || attachments.uploading || !uploadedPdfs.length}
+                    onClick={() => {
+                      if (uploadedPdfs[0]) showUploadedPaper(uploadedPdfs[0].id)
+                    }}
+                  >
+                    <AppIcon name="book" size={14} aria-hidden="true" />
+                    双栏精读（免建任务）
                   </button>
                 )}
                 <button
@@ -899,8 +1166,8 @@ function ResearchComposer() {
 
               {isPaperRead && hasPaperUpload && !uploadedPdfs.length && !attachments.uploading && (
                 <p className="hint">{attachments.items.some(item => item.summary?.kind === 'pdf')
-                  ? '原版 PDF 暂不可用于对照翻译，可重新上传；已解析的材料仍可用于精读。'
-                  : '当前材料可用于精读。原文对照翻译需要上传 PDF。'}</p>
+                  ? '原版 PDF 暂不可打开，可重新上传；已解析的材料仍可用于精读。'
+                  : '当前材料可用于精读。直接阅读需要上传 PDF。'}</p>
               )}
 
               {error && (
@@ -913,32 +1180,45 @@ function ResearchComposer() {
           </div>
 
           {examples.length > 0 && thread.length === 0 && (
-            <div className="home-examples" aria-label="示例输入">
-              {examples.map((example) => (
-                <button
-                  type="button"
-                  key={example}
-                  className="home-example"
-                  disabled={busy}
-                  onClick={() => {
-                    draft.update({ query: example })
-                    if (isDataTask && !dataset) setDemoData(true)
-                  }}
-                >
-                  <AppIcon name="arrow-up-right" size={13} aria-hidden="true" />
-                  <span>{example.length > 44 ? example.slice(0, 44) + '…' : example}</span>
-                </button>
-              ))}
-            </div>
+            <section className="home-examples-ledger" aria-label="参考命题范式">
+              <div className="home-examples-head">
+                <span>REFERENCE PROPOSITIONS · 参考命题范式</span>
+                <small>点击填入草稿，按需修订后发起</small>
+              </div>
+              <div className="home-examples" aria-label="示例输入">
+                {examples.map((example, index) => (
+                  <button
+                    type="button"
+                    key={example}
+                    className="home-example"
+                    disabled={busy}
+                    onClick={() => {
+                      draft.update({ query: example })
+                      if (isDataTask && !dataset) setDemoData(true)
+                      requestAnimationFrame(() => queryInputRef.current?.focus())
+                    }}
+                  >
+                    <span className="home-example-idx" aria-hidden="true">
+                      {String(index + 1).padStart(2, '0')}
+                    </span>
+                    <span className="home-example-text">{example}</span>
+                    {activeTemplate && (
+                      <span className="stamp home-example-tag" aria-hidden="true">
+                        {activeTemplate.title}
+                      </span>
+                    )}
+                    <span className="home-example-fill" aria-hidden="true">
+                      填入 ↵
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </section>
           )}
 
-          {thread.length === 0 && (domainProfileNote || derivedNames) && (
-            <p className="hint">
-              {domainProfileNote &&
-                '题目属于高光谱 / 计算光学成像时，课题调研与文献综述会自动按该学科口径取证，并在报告中附上由代码渲染的对照表。'}
-              {domainProfileNote && derivedNames && <br />}
-              {derivedNames &&
-                `${derivedNames}不单独新建：任务完成后，可在结果页的交付物区用本结果继续生成，不支持的任务会在那里说明原因。`}
+          {thread.length === 0 && derivedNames && (
+            <p className="hint home-derived-note">
+              {`${derivedNames}不单独新建：任务完成后，可在结果页的交付物区用本结果继续生成，不支持的任务会在那里说明原因。`}
             </p>
           )}
 

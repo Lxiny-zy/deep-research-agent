@@ -1,3 +1,4 @@
+import { memo } from 'react'
 import { AppIcon, type AppIconName } from './AppIcon'
 import { stepLabel } from '../lib/workbench'
 import type { RunWorkspace, StepRunStatus } from '../types'
@@ -23,7 +24,7 @@ function duration(seconds: number | null): string {
  * 左栏：运行步骤轨道。每步显示状态、耗时与重试；重规划插入的补救紧跟在
  * 被补救的步骤后面，用户能看到「部分完成 → 补救 → 结果」的完整链条。
  */
-export default function StepRail({
+function StepRail({
   workspace,
   error,
   onRetry,
@@ -122,3 +123,5 @@ export default function StepRail({
     </section>
   )
 }
+
+export default memo(StepRail)

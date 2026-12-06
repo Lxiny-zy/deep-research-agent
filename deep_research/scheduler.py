@@ -105,12 +105,18 @@ async def research_dag(
                 except (LeaseLostError, ResearchProgressError):
                     raise
                 except Exception as exc:
-                    from .execution_policy import TaskYield, automatic_retry_blocked, resource_busy
+                    from .execution_policy import (
+                        TaskYield,
+                        automatic_retry_blocked,
+                        resource_busy,
+                        transient_failure,
+                    )
                     from .token_budget import TokenBudgetExceeded
 
                     if (
                         isinstance(exc, (TaskYield, TokenBudgetExceeded))
                         or resource_busy(exc) is not None
+                        or transient_failure(exc)
                     ):
                         if deferred is None:
                             deferred = exc

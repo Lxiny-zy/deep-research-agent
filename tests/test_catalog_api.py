@@ -215,6 +215,62 @@ async def test_model_profile_crud_and_mask(cat_app):
 
 
 @pytest.mark.asyncio
+async def test_model_profile_accepts_multiple_keys_without_returning_secrets(cat_app):
+    async with _client() as c:
+        created = await c.post(
+            "/api/models",
+            json={
+                "name": "infercom-translation",
+                "base_url": "https://api.infercom.ai/v1",
+                "model": "gemma-4-31B-it",
+                "api_keys": ["first-account-secret", "second-account-secret"],
+            },
+        )
+        assert created.status_code == 201, created.text
+        body = created.json()
+        assert body["api_key_count"] == 2
+        assert body["api_key_hints"] == ["…cret", "…cret"]
+        assert "first-account-secret" not in created.text
+        assert "second-account-secret" not in created.text
+
+        profile = await api.app.state.catalog.get_profile_full(body["id"])
+        assert profile is not None
+        assert profile.api_key_pool == ["first-account-secret", "second-account-secret"]
+
+        changed = await c.put(f"/api/models/{body['id']}", json={"api_keys": ["rotated-key"]})
+        assert changed.status_code == 200
+        assert changed.json()["api_key_count"] == 1
+        assert "rotated-key" not in changed.text
+
+
+@pytest.mark.asyncio
+async def test_translation_role_is_available_as_a_separate_builtin(cat_app):
+    async with _client() as c:
+        roles = (await c.get("/api/roles")).json()
+        role = next(item for item in roles if item["name"] == "reader_translation")
+        assert role["builtin"] is True
+        assert role["label"] == "划词语境解释"
+        assert role["produces_report"] is False
+
+        profile = (
+            await c.post(
+                "/api/models",
+                json={"name": "translation-only", "model": "translate", "api_key": "key"},
+            )
+        ).json()
+        card = await c.post(
+            "/api/agents",
+            json={
+                "name": "reader_translation",
+                "display_name": "划词语境解释",
+                "behavior": "paper_reader",
+                "model_profile_id": profile["id"],
+            },
+        )
+        assert card.status_code == 201, card.text
+
+
+@pytest.mark.asyncio
 async def test_agent_card_crud_and_behavior_validation(cat_app):
     async with _client() as c:
         bad = await c.post("/api/agents", json={"name": "x", "behavior": "nonsense"})

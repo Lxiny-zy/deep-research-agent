@@ -120,7 +120,8 @@ class ArxivSearch(SearchTool):
         for attempt, expression in enumerate(search_expressions(query)):
             if attempt:
                 await asyncio.sleep(self._request_gap)
-            response = await self._client.get(
+            async with self._client.stream(
+                "GET",
                 _ENDPOINT,
                 params={
                     "search_query": expression,
@@ -129,9 +130,18 @@ class ArxivSearch(SearchTool):
                     "sortBy": "relevance",
                     "sortOrder": "descending",
                 },
-            )
-            response.raise_for_status()
-            for source in map(_to_source, _parse_feed(response.content)):
+            ) as response:
+                response.raise_for_status()
+                declared = response.headers.get("content-length", "").strip()
+                if declared.isascii() and declared.isdigit() and int(declared) > _MAX_BYTES:
+                    raise ArxivFeedError(f"arXiv 响应超过 {_MAX_BYTES} 字节上限，已拒绝解析")
+                buf = bytearray()
+                async for chunk in response.aiter_bytes():
+                    buf.extend(chunk)
+                    if len(buf) > _MAX_BYTES:
+                        raise ArxivFeedError(f"arXiv 响应超过 {_MAX_BYTES} 字节上限，已拒绝解析")
+                raw = bytes(buf)
+            for source in map(_to_source, _parse_feed(raw)):
                 if source is not None:
                     found.setdefault(source.url, source)
             if len(found) >= requested:
@@ -166,8 +176,8 @@ class ArxivSearch(SearchTool):
         ident = identifier.strip()
         if not re.fullmatch(r"\d{4}\.\d{4,5}(?:v\d+)?", ident):
             raise ArxivFeedError(f"不是有效的 arXiv 编号：{identifier!r}")
-        response = await self._lookup_feed(ident)
-        entries = _parse_feed(response.content)
+        raw = await self._lookup_feed(ident)
+        entries = _parse_feed(raw)
         candidates = [source for source in map(_to_source, entries) if source is not None]
         if not candidates:
             return candidates
@@ -186,25 +196,50 @@ class ArxivSearch(SearchTool):
             fallback = fallback.model_copy(update={"scholarly": abstract})
         return [fallback]
 
-    async def _lookup_feed(self, ident: str) -> httpx.Response:
+    async def _lookup_feed(self, ident: str) -> bytes:
+        from datetime import UTC, datetime
+        from email.utils import parsedate_to_datetime
+
         for attempt in range(_LOOKUP_ATTEMPTS):
             last = attempt == _LOOKUP_ATTEMPTS - 1
             try:
-                response = await self._client.get(
-                    _ENDPOINT, params={"id_list": ident, "max_results": 1}
-                )
+                async with self._client.stream(
+                    "GET", _ENDPOINT, params={"id_list": ident, "max_results": 1}
+                ) as response:
+                    if response.status_code not in _RETRYABLE_STATUS or last:
+                        response.raise_for_status()
+                        declared = response.headers.get("content-length", "").strip()
+                        if declared.isascii() and declared.isdigit() and int(declared) > _MAX_BYTES:
+                            raise ArxivFeedError(
+                                f"arXiv 响应超过 {_MAX_BYTES} 字节上限，已拒绝解析"
+                            )
+                        buf = bytearray()
+                        async for chunk in response.aiter_bytes():
+                            buf.extend(chunk)
+                            if len(buf) > _MAX_BYTES:
+                                raise ArxivFeedError(
+                                    f"arXiv 响应超过 {_MAX_BYTES} 字节上限，已拒绝解析"
+                                )
+                        return bytes(buf)
+                    retry_after = response.headers.get("Retry-After", "").strip()
             except httpx.TransportError:
                 if last:
                     raise
                 await asyncio.sleep(self._request_gap * 2**attempt)
                 continue
-            if response.status_code not in _RETRYABLE_STATUS or last:
-                response.raise_for_status()
-                return response
             wait = self._request_gap * 2**attempt
-            retry_after = response.headers.get("Retry-After", "")
-            if retry_after.strip().isdigit():
+            if retry_after.isascii() and retry_after.isdigit():
                 wait = max(wait, float(retry_after))
+            elif retry_after:
+                try:
+                    deadline = parsedate_to_datetime(retry_after)
+                    if deadline.tzinfo is None:
+                        deadline = deadline.replace(tzinfo=UTC)
+                    delta = (deadline - datetime.now(UTC)).total_seconds()
+                    if delta < float("inf"):
+                        wait = max(wait, max(1.0, delta))
+                except (ValueError, TypeError, OverflowError):
+                    pass
             await asyncio.sleep(min(_LOOKUP_RETRY_CAP, wait))
         raise AssertionError("unreachable")
 
@@ -231,13 +266,25 @@ class ArxivSearch(SearchTool):
 
 
 def _parse_feed(raw: bytes) -> list[ElementTree.Element]:
+    from xml.parsers import expat
+
     if len(raw) > _MAX_BYTES:
         raise ArxivFeedError(f"arXiv 响应超过 {_MAX_BYTES} 字节上限，已拒绝解析")
     if b"<!DOCTYPE" in raw or b"<!ENTITY" in raw:
         raise ArxivFeedError("arXiv 响应包含 DOCTYPE/ENTITY 声明，已拒绝解析")
+
+    def _reject_doctype(*_args: object) -> None:
+        raise ArxivFeedError("arXiv 响应包含 DOCTYPE/ENTITY 声明，已拒绝解析")
+
+    checker = expat.ParserCreate()
+    checker.StartDoctypeDeclHandler = _reject_doctype
+    checker.EntityDeclHandler = _reject_doctype
     try:
+        checker.Parse(raw, True)
         root = ElementTree.fromstring(raw)
-    except ElementTree.ParseError as exc:
+    except ArxivFeedError:
+        raise
+    except (expat.ExpatError, ElementTree.ParseError) as exc:
         raise ArxivFeedError(f"arXiv 响应不是合法 XML：{exc}") from exc
     return list(root.iter(f"{_ATOM}entry"))
 

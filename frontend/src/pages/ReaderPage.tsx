@@ -1,27 +1,31 @@
+import type { PDFDocumentProxy } from 'pdfjs-dist'
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link, useLocation, useNavigate, useOutletContext, useParams } from 'react-router-dom'
 import '../styles/views/dialogue.css'
-import '../styles/views/reader-translation.css'
-import '../styles/views/run-stage.css'
+import '../styles/views/reader-focus.css'
 import { getConversation, getReader } from '../api/client'
 import { AppIcon } from '../components/AppIcon'
 import { OpticalMark } from '../components/OpticalMark'
 import QaMessageView from '../components/QaMessage'
 import QaStreamingAnswer from '../components/QaStreamingAnswer'
-import ReportView from '../components/ReportView'
+import DeferredReportView from '../components/DeferredReportView'
 import ReaderTextView from '../components/ReaderTextView'
-import ReaderTranslationPanel from '../components/ReaderTranslationPanel'
-import ReaderViewSwitch from '../components/ReaderViewSwitch'
 import ReaderDockBar from '../components/ReaderDockBar'
+import ReaderTranslationPane from '../components/ReaderTranslationPane'
 import PanelErrorBoundary from '../components/PanelErrorBoundary'
-import ReadingMapPanel from '../components/ReadingMapPanel'
+import { ReadingMapPanel } from '../components/runFinishedPanels'
 import {
   canLocateReadingAnchor,
   readingNavigation,
   type ReadingNavigation,
 } from '../api/readingMap'
-import type { PdfHighlight, PdfTranslationLocation } from '../components/PdfViewer'
+import type {
+  PdfHighlight,
+  PdfInteractiveBlock,
+  PdfPageLocation,
+  PdfRegionHighlight,
+} from '../components/PdfViewer'
 import { useProjects } from '../hooks/useLibrary'
 import { useThreadScroll } from '../hooks/useThreadScroll'
 import { useConversations } from '../hooks/useConversations'
@@ -29,10 +33,18 @@ import { useQaStreamSession } from '../hooks/useQaStreamSession'
 import { useRunDetail, useRunDocument } from '../hooks/useRuns'
 import { useRunTemplate } from '../hooks/useWorkbench'
 import { flattenFindings, reportEvidenceToFindings } from '../lib/evidence'
+import { runIncludesHsiTables } from '../lib/hsiTables'
 import { parsePageHint } from '../lib/pdfMatch'
 import { documentForEvidence } from '../lib/readerDocuments'
 import { latestQaContinuation } from '../lib/qaRequest'
-import type { QaEvidence, QaSourceOption, ReaderQuestionContext } from '../types'
+import { safeHref } from '../lib/safeHref'
+import type {
+  QaEvidence,
+  QaMessage,
+  QaSourceOption,
+  ReaderQuestionContext,
+  ReaderTranslatedBlock,
+} from '../types'
 import { PAGE_VOICE } from '../lib/pageVoice'
 import { finalProseReview } from '../lib/workbench'
 
@@ -40,7 +52,49 @@ import { finalProseReview } from '../lib/workbench'
 const PdfViewer = lazy(() => import('../components/PdfViewer'))
 
 function readerReference(context: ReaderQuestionContext) {
-  return `第 ${context.page} 页${context.paragraph_index != null ? ` · 第 ${context.paragraph_index + 1} 段` : ''}`
+  return `第 ${context.page} 页${context.paragraph_index != null ? ` · 段落 #${context.paragraph_index + 1}` : ''}`
+}
+
+const SPLIT_STORAGE_KEY = 'sr_reader_split_pct'
+const DEFAULT_SPLIT_PCT = 54
+
+function clampSplit(value: number): number {
+  return Math.max(38, Math.min(72, Math.round(value)))
+}
+
+function readStoredSplit(): number | null {
+  try {
+    const raw = localStorage.getItem(SPLIT_STORAGE_KEY)
+    if (!raw) return null
+    const parsed = Number(raw)
+    return Number.isFinite(parsed) ? clampSplit(parsed) : null
+  } catch {
+    return null
+  }
+}
+
+function writeStoredSplit(value: number | null): void {
+  try {
+    if (value === null) localStorage.removeItem(SPLIT_STORAGE_KEY)
+    else localStorage.setItem(SPLIT_STORAGE_KEY, String(clampSplit(value)))
+  } catch {
+    /* Storage restricted */
+  }
+}
+
+function blockChipLabel(kind: ReaderTranslatedBlock['kind']): string {
+  switch (kind) {
+    case 'formula':
+      return '公式'
+    case 'figure':
+      return '图表'
+    case 'table':
+      return '表格'
+    case 'caption':
+      return '图注'
+    default:
+      return '段落'
+  }
 }
 
 function isActive(status: string | undefined): boolean {
@@ -76,7 +130,6 @@ function ReaderWorkspace({ id }: { id: string }) {
   // 与任务页同一口径：任务带高光谱领域档案时，报告文档附固定对照表；
   // 其余情况沿用任务页跳转时带来的开关（直接打开本页的历史任务仍为不附表）。
   const runTemplate = useRunTemplate(id)
-  const includeHsiTables = runTemplate.data?.domain_profile === 'hsi' || navigatedHsiTables
   const [mapInitialUnit] = useState(navigation?.unitId || '')
   const [mapOpened, setMapOpened] = useState(false)
   const [mapNotice, setMapNotice] = useState('')
@@ -89,6 +142,13 @@ function ReaderWorkspace({ id }: { id: string }) {
   })
   const running = isActive(reader.data?.status)
   const detail = useRunDetail(id, { refetchInterval: running ? 5000 : false })
+  const includeHsiTables =
+    runIncludesHsiTables(
+      detail.data?.intent,
+      detail.data?.orchestration?.workflow_name,
+      runTemplate.data?.template?.key,
+      runTemplate.data?.domain_profile,
+    ) || navigatedHsiTables
   const reportDocument = useRunDocument(id, {
     // 等领域档案有了结论再取文档，免得先按「不附表」取到另一个版本。
     enabled: !running && Boolean(detail.data?.report) && !runTemplate.isPending,
@@ -174,38 +234,150 @@ function ReaderWorkspace({ id }: { id: string }) {
   documentsRef.current = documents
   const currentRef = useRef(current)
   currentRef.current = current
-  const [translationSide, setTranslationSide] = useState<'original' | 'translation'>('original')
   const sourceId = current?.id
-  const [visiblePage, setVisiblePage] = useState<{ id: string; location: PdfTranslationLocation } | null>(null)
+  const [visiblePage, setVisiblePage] = useState<{ id: string; location: PdfPageLocation } | null>(null)
   const pdfLocation = visiblePage && visiblePage.id === sourceId ? visiblePage.location : null
-  const receivePage = useCallback((location: PdfTranslationLocation | null) => {
+  const receivePage = useCallback((location: PdfPageLocation | null) => {
     if (sourceId && currentRef.current?.id === sourceId) setVisiblePage(location ? { id: sourceId, location } : null)
   }, [sourceId])
   const [pdfLocationError, setPdfLocationError] = useState<string | null>(null)
+  const [pdfDoc, setPdfDoc] = useState<PDFDocumentProxy | null>(null)
+  const [hoverRegion, setHoverRegion] = useState<PdfRegionHighlight | null>(null)
+  const [pinRegion, setPinRegion] = useState<PdfRegionHighlight | null>(null)
+  const [interactiveBoxes, setInteractiveBoxes] = useState<{
+    page: number
+    blocks: PdfInteractiveBlock[]
+  } | null>(null)
+  const [externalHoverIndex, setExternalHoverIndex] = useState<number | null>(null)
+  const [externalPin, setExternalPin] = useState<{
+    page: number
+    index: number
+    token: number
+  } | null>(null)
+  const externalPinTokenRef = useRef(0)
+  const [widePdf, setWidePdf] = useState(false)
+  const [splitPct, setSplitPct] = useState<number | null>(readStoredSplit)
+  const splitDragRef = useRef<{
+    startX: number
+    initialPct: number
+    width: number
+    lastPct: number
+    host: HTMLElement
+  } | null>(null)
+  const [mobileView, setMobileView] = useState<'pdf' | 'translation'>('pdf')
   const [dockOpen, setDockOpen] = useState(false)
   const [dockShare, setDockShare] = useState<number | null>(null)
   const [optionsOpen, setOptionsOpen] = useState(false)
   const [wholePaper, setWholePaper] = useState(false)
-  const [selection, setSelection] = useState<ReaderQuestionContext | null>(null)
+  const [selectedPassage, setSelectedPassage] = useState<{
+    document_id: string
+    source_sha256: string
+    page: number
+    paragraph_index: number
+    layout_sha256?: string
+    selected_translation?: string
+    kindLabel: string
+  } | null>(null)
   const questionInput = useRef<HTMLTextAreaElement>(null)
-  const bilingual = Boolean(current?.pdf) && pane === 'pdf' && access?.role !== 'reader'
-  const pageContext: ReaderQuestionContext | null = bilingual && current && pdfLocation && !pdfLocationError
+  const pdfFocus = Boolean(current?.pdf) && pane === 'pdf' && access?.role !== 'reader'
+  const showBilingualPane = pdfFocus
+  const showSplitSpine = !widePdf
+  const currentSplit = splitPct ?? DEFAULT_SPLIT_PCT
+  const activeRegion =
+    hoverRegion &&
+    !(
+      pinRegion &&
+      pinRegion.page === hoverRegion.page &&
+      pinRegion.box.every((val, idx) => val === hoverRegion.box[idx])
+    )
+      ? hoverRegion
+      : pinRegion
+  useEffect(() => {
+    if (pdfFocus && (ask.isError || Boolean(pending))) setDockOpen(true)
+  }, [pdfFocus, ask.isError, pending])
+  const activePassage =
+    pdfFocus && !wholePaper && selectedPassage && current && selectedPassage.document_id === current.id
+      ? selectedPassage
+      : null
+  const pageContext: ReaderQuestionContext | null = pdfFocus && current && pdfLocation && !pdfLocationError
     ? { document_id: current.id, source_sha256: pdfLocation.sourceSha256, page: pdfLocation.page } : null
-  const pinned = selection && pageContext?.document_id === selection.document_id &&
-    pageContext.source_sha256 === selection.source_sha256 ? selection : null
-  const questionContext = bilingual && !wholePaper ? (pinned ?? pageContext) : null
-  const contextReady = !bilingual || wholePaper || Boolean(questionContext)
-  const reference = questionContext ? readerReference(questionContext) : wholePaper || !bilingual ? '本论文' : '本页尚未定位'
-  function resetReaderReference() {
-    setSelection(null)
+  const questionContext: ReaderQuestionContext | null = pdfFocus && !wholePaper
+    ? activePassage
+      ? {
+          document_id: activePassage.document_id,
+          source_sha256: activePassage.source_sha256,
+          page: activePassage.page,
+          paragraph_index: activePassage.paragraph_index,
+          ...(activePassage.layout_sha256 ? { layout_sha256: activePassage.layout_sha256 } : {}),
+          ...(activePassage.selected_translation
+            ? { selected_translation: activePassage.selected_translation }
+            : {}),
+        }
+      : pageContext
+    : null
+  const contextReady = !pdfFocus || wholePaper || Boolean(questionContext)
+  const reference = questionContext ? readerReference(questionContext) : wholePaper || !pdfFocus ? '本论文' : '本页尚未定位'
+  const scopeSummary = useMemo(() => {
+    const parts = [strictVerification ? '循证核验' : '快速回答']
+    if (withLibrary) parts.push('资料库')
+    if (withWeb) parts.push('联网')
+    return parts.join(' · ')
+  }, [strictVerification, withLibrary, withWeb])
+  const resetReaderReference = useCallback(() => {
     setWholePaper(false)
+    setSelectedPassage(null)
     setVisiblePage(null)
     setPdfLocationError(null)
-  }
+    setHoverRegion(null)
+    setPinRegion(null)
+    setInteractiveBoxes(null)
+    setExternalHoverIndex(null)
+    setExternalPin(null)
+  }, [])
   useEffect(() => {
     window.addEventListener('dr:credentials-cleared', resetReaderReference)
     return () => window.removeEventListener('dr:credentials-cleared', resetReaderReference)
+  }, [resetReaderReference])
+  const handlePdfBoxSelect = useCallback(
+    (index: number) => {
+      if (!pdfLocation) return
+      externalPinTokenRef.current += 1
+      setExternalPin({ page: pdfLocation.page, index, token: externalPinTokenRef.current })
+    },
+    [pdfLocation],
+  )
+  const handleTranslationPin = useCallback((region: PdfRegionHighlight) => {
+    setHoverRegion(null)
+    setPinRegion(region)
+    if (typeof window !== 'undefined' && window.innerWidth <= 960) {
+      setMobileView('pdf')
+    }
   }, [])
+  const handleAskBlock = useCallback(
+    (block: ReaderTranslatedBlock, page: number, layoutDigest?: string) => {
+      const currentDoc = currentRef.current
+      const sha = pdfLocation?.sourceSha256
+      if (!currentDoc || !sha) return
+      setWholePaper(false)
+      setSelectedPassage({
+        document_id: currentDoc.id,
+        source_sha256: sha,
+        page,
+        paragraph_index: block.index,
+        ...(layoutDigest ? { layout_sha256: layoutDigest } : {}),
+        ...(block.translated ? { selected_translation: block.translated } : {}),
+        kindLabel: blockChipLabel(block.kind),
+      })
+      setPinRegion({
+        page,
+        box: block.box,
+        mode: 'pin',
+        token: Date.now(),
+      })
+      window.setTimeout(() => questionInput.current?.focus({ preventScroll: true }), 40)
+    },
+    [pdfLocation?.sourceSha256],
+  )
   const projectList = projects.data ?? []
   const libraryReady = !withLibrary || Boolean(projectId)
   const paperReady = reader.data?.status === 'done' || reader.data?.status === 'needs_review'
@@ -233,7 +405,6 @@ function ReaderWorkspace({ id }: { id: string }) {
       setMapNotice('这条依据没有可确认的原版 PDF，请查看来源记录。')
     } else {
       setDocumentId(target.id)
-      setTranslationSide('original')
       setPane('pdf')
       setMapNotice('')
       const preferredPage = anchorPreferredPage(navigation.anchor)
@@ -273,27 +444,68 @@ function ReaderWorkspace({ id }: { id: string }) {
   function submit() {
     const value = draft.trim()
     if (!value || ask.isPending || !libraryReady || !canAsk || !contextReady) return
+    const frozenContext = questionContext
     setDockOpen(true)
     setOptionsOpen(false)
     setDraft('')
-    setSelection(null)
+    setSelectedPassage(null)
     thread.jumpToLatest()
-    ask.mutate(questionContext ? { text: value, readerContext: questionContext } : value)
+    ask.mutate(frozenContext ? { text: value, readerContext: frozenContext } : value)
   }
 
-  function askAboutSelection(ctx: ReaderQuestionContext) {
-    if (!pageContext || ctx.document_id !== pageContext.document_id || ctx.page !== pageContext.page ||
-        ctx.source_sha256 !== pageContext.source_sha256) return
-    setSelection(ctx)
-    setWholePaper(false)
-    questionInput.current?.focus({ preventScroll: true })
-  }
+  const allMessages = useMemo(() => conversation.data?.messages ?? [], [conversation.data?.messages])
+  const allMessagesRef = useRef(allMessages)
+  allMessagesRef.current = allMessages
+  const askPendingRef = useRef(ask.isPending)
+  askPendingRef.current = ask.isPending
+  const askMutate = ask.mutate
+  const stopMutate = stop.mutate
+
+  const handleReconnect = useCallback(
+    (message: QaMessage) => {
+      if (!askPendingRef.current) {
+        resumeRef.current = message
+        askMutate(message.query)
+      }
+    },
+    [askMutate, resumeRef],
+  )
+  const handleStopMessage = useCallback(
+    (message: QaMessage) => {
+      const target = conversationId || targetRef.current
+      if (target && message.request_id) {
+        stopMutate({ conversationId: target, requestId: message.request_id })
+      }
+    },
+    [conversationId, stopMutate, targetRef],
+  )
+  const handleResumeMessage = useCallback(
+    (message: QaMessage) => {
+      if (
+        !askPendingRef.current &&
+        message.recovery?.available &&
+        !latestQaContinuation(message.id, allMessagesRef.current)
+      ) {
+        recoveryRef.current = message
+        askMutate(message.request_payload?.query ?? message.query)
+      }
+    },
+    [askMutate, recoveryRef],
+  )
+  const handleReviseMessage = useCallback(
+    (message: QaMessage) => {
+      if (!askPendingRef.current) {
+        revisionRef.current = message
+        askMutate(message.query)
+      }
+    },
+    [askMutate, revisionRef],
+  )
 
   const locate = useCallback((evidence: QaEvidence) => {
     const target =
       documentForEvidence(evidence.source_url, documentsRef.current) ?? currentRef.current
     if (target) setDocumentId(target.id)
-    setTranslationSide('original')
     setPane('pdf')
     const preferredPage = parsePageHint(
       (evidence as { locator?: string }).locator,
@@ -316,7 +528,6 @@ function ReaderWorkspace({ id }: { id: string }) {
       return
     }
     setDocumentId(target.id)
-    setTranslationSide('original')
     setPane('pdf')
     setMapNotice('')
     const preferredPage = anchorPreferredPage(anchor)
@@ -349,12 +560,17 @@ function ReaderWorkspace({ id }: { id: string }) {
     )
   }
   return (
-    <div className="reader-layout" data-translation-view={bilingual ? translationSide : undefined}
-      data-dock-open={bilingual && dockOpen ? 'true' : undefined}
-      style={bilingual && dockShare !== null ? { '--reader-dock-size': `${dockShare}%` } as CSSProperties : undefined}>
-      {bilingual && (
-        <ReaderViewSwitch value={translationSide} onChange={setTranslationSide} />
-      )}
+    <div
+      className={`reader-layout${showSplitSpine ? ' has-split-spine' : ''}`}
+      data-pdf-focus={pdfFocus ? 'true' : undefined}
+      data-dock-open={pdfFocus && dockOpen ? 'true' : undefined}
+      data-wide-pdf={showBilingualPane && widePdf ? 'true' : undefined}
+      data-mobile-view={showBilingualPane ? mobileView : undefined}
+      style={{
+        ...(pdfFocus && dockShare !== null ? { '--reader-dock-size': `${dockShare}%` } : {}),
+        ...(showSplitSpine && splitPct !== null ? { '--reader-split-left': `${splitPct}%` } : {}),
+      } as CSSProperties}
+    >
       <section className="reader-pane" aria-label="原文与精读报告">
         <div
           className="reader-tabs"
@@ -383,7 +599,7 @@ function ReaderWorkspace({ id }: { id: string }) {
         >
           <span className="reader-bench-kicker" aria-hidden="true">
             <OpticalMark variant="glyph" size={14} />
-            文献对校台
+            文献精读
           </span>
           <button
             type="button"
@@ -450,6 +666,18 @@ function ReaderWorkspace({ id }: { id: string }) {
               ))}
             </select>
           )}
+          {showBilingualPane && (
+            <button
+              type="button"
+              className={`reader-tab${widePdf ? ' is-active' : ''}`}
+              style={documents.length <= 1 ? { marginLeft: 'auto' } : undefined}
+              onClick={() => setWidePdf((value) => !value)}
+              title={widePdf ? '恢复双栏对照视图' : '收起右侧专注阅读原版 PDF'}
+            >
+              <AppIcon name={widePdf ? 'panel-open' : 'panel-close'} size={14} aria-hidden="true" />
+              {widePdf ? '恢复对照' : '宽幅原文'}
+            </button>
+          )}
         </div>
 
         {mapNotice && (
@@ -485,8 +713,15 @@ function ReaderWorkspace({ id }: { id: string }) {
                   runId={id}
                   documentId={current.id}
                   highlight={highlight}
-                  onTranslationLocation={bilingual ? receivePage : undefined}
-                  onTranslationLocationError={bilingual ? setPdfLocationError : undefined}
+                  onPageLocation={showBilingualPane ? receivePage : undefined}
+                  onPageLocationError={showBilingualPane ? setPdfLocationError : undefined}
+                  onDocumentLoaded={showBilingualPane ? setPdfDoc : undefined}
+                  activeRegion={showBilingualPane ? activeRegion : null}
+                  interactiveBoxes={showBilingualPane ? interactiveBoxes : null}
+                  onBoxHover={showBilingualPane ? setExternalHoverIndex : undefined}
+                  onBoxSelect={showBilingualPane ? handlePdfBoxSelect : undefined}
+                  enableWordLookup={showBilingualPane}
+                  allowModelExplain={access?.role !== 'reader'}
                 />
               </Suspense>
             </PanelErrorBoundary>
@@ -502,10 +737,10 @@ function ReaderWorkspace({ id }: { id: string }) {
           ) : (
             <div className="reader-note">
               <p className="hint">{current.note || '这份论文没有可显示的原版 PDF。'}</p>
-              {current.url && (
+              {safeHref(current.url) && (
                 <a
                   className="btn btn-secondary btn-sm"
-                  href={current.url}
+                  href={safeHref(current.url)!}
                   target="_blank"
                   rel="noopener noreferrer"
                 >
@@ -528,7 +763,7 @@ function ReaderWorkspace({ id }: { id: string }) {
           {pane === 'report' &&
             (report?.markdown ? (
               <div className="reader-report">
-                <ReportView
+                <DeferredReportView
                   bibliography={reportDocument.data?.bibliography}
                   markdown={report.markdown}
                   streaming={false}
@@ -553,62 +788,188 @@ function ReaderWorkspace({ id }: { id: string }) {
           tabIndex={0}
         >
           {mapOpened && reportDocument.data?.content_version && (
-            <ReadingMapPanel
-              runId={id}
-              documentVersion={reportDocument.data.content_version}
-              includeHsiTables={includeHsiTables}
-              embedded
-              active={pane === 'map'}
-              initialUnitId={mapInitialUnit}
-              onLocate={locateReading}
-              onClearLocate={() => {
-                setHighlight(null)
-                setMapNotice('')
-              }}
-              onRefreshVersion={() => {
-                void reportDocument.refetch()
-              }}
-            />
+            <Suspense
+              fallback={
+                <p className="reader-note hint" role="status">
+                  <AppIcon name="loader" size={14} className="spin" aria-hidden="true" />
+                  正在载入阅读导览…
+                </p>
+              }
+            >
+              <ReadingMapPanel
+                runId={id}
+                documentVersion={reportDocument.data.content_version}
+                includeHsiTables={includeHsiTables}
+                embedded
+                active={pane === 'map'}
+                initialUnitId={mapInitialUnit}
+                onLocate={locateReading}
+                onClearLocate={() => {
+                  setHighlight(null)
+                  setMapNotice('')
+                }}
+                onRefreshVersion={() => {
+                  void reportDocument.refetch()
+                }}
+              />
+            </Suspense>
           )}
         </div>
       </section>
 
-      <section className="reader-chat" aria-label={bilingual ? '译文与论文对话' : '论文对话'}>
-        <div className="reader-translation-surface">
+      {showSplitSpine && (
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="调整原文与译文宽度比例"
+          aria-valuemin={38}
+          aria-valuemax={72}
+          aria-valuenow={currentSplit}
+          tabIndex={0}
+          title="拖拽调整左右栏宽（双击复位默认比例）"
+          className="reader-split-divider"
+          onDoubleClick={() => {
+            setSplitPct(null)
+            writeStoredSplit(null)
+          }}
+          onPointerDown={(event) => {
+            if (event.button !== 0) return
+            const host = event.currentTarget.closest<HTMLElement>('.reader-layout')
+            if (!host || !host.clientWidth) return
+            const leftPane = host.querySelector<HTMLElement>('.reader-pane')
+            const initialPct = leftPane
+              ? clampSplit((100 * leftPane.getBoundingClientRect().width) / host.clientWidth)
+              : currentSplit
+            splitDragRef.current = {
+              startX: event.clientX,
+              initialPct,
+              width: host.clientWidth,
+              lastPct: initialPct,
+              host,
+            }
+            event.currentTarget.setPointerCapture(event.pointerId)
+          }}
+          onPointerMove={(event) => {
+            const drag = splitDragRef.current
+            if (!drag) return
+            const deltaPct = (100 * (event.clientX - drag.startX)) / drag.width
+            const next = clampSplit(drag.initialPct + deltaPct)
+            if (next !== drag.lastPct) {
+              drag.lastPct = next
+              drag.host.style.setProperty('--reader-split-left', `${next}%`)
+            }
+          }}
+          onPointerUp={() => {
+            const drag = splitDragRef.current
+            if (!drag) return
+            splitDragRef.current = null
+            setSplitPct(drag.lastPct)
+            writeStoredSplit(drag.lastPct)
+          }}
+          onLostPointerCapture={() => {
+            const drag = splitDragRef.current
+            if (!drag) return
+            splitDragRef.current = null
+            setSplitPct(drag.lastPct)
+            writeStoredSplit(drag.lastPct)
+          }}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' || event.key === '0') {
+              event.preventDefault()
+              setSplitPct(null)
+              writeStoredSplit(null)
+              return
+            }
+            const next = {
+              ArrowLeft: currentSplit - 3,
+              ArrowRight: currentSplit + 3,
+              Home: 38,
+              End: 72,
+            }[event.key]
+            if (next === undefined) return
+            event.preventDefault()
+            const clamped = clampSplit(next)
+            setSplitPct(clamped)
+            writeStoredSplit(clamped)
+          }}
+        >
+          <span className="reader-split-grip" aria-hidden="true">
+            <i />
+            <i />
+            <i />
+          </span>
+        </div>
+      )}
+
+      <section className="reader-chat" aria-label={pdfFocus ? '原文对照翻译与问答' : '论文对话'}>
+        <div className="reader-context-surface">
         <header className="reader-head">
           <div className="reader-head-bar">
             <Link className="reader-back" to={`/runs/${encodeURIComponent(id)}`}>
               <AppIcon name="arrow-left" size={14} aria-hidden="true" />
               返回任务
             </Link>
+            {showBilingualPane && (
+              <div className="reader-mobile-switch" role="group" aria-label="移动端视图切换">
+                <button
+                  type="button"
+                  className={`reader-mobile-switch-btn${mobileView === 'pdf' ? ' is-active' : ''}`}
+                  aria-pressed={mobileView === 'pdf'}
+                  onClick={() => setMobileView('pdf')}
+                >
+                  原版 PDF
+                </button>
+                <button
+                  type="button"
+                  className={`reader-mobile-switch-btn${mobileView === 'translation' ? ' is-active' : ''}`}
+                  aria-pressed={mobileView === 'translation'}
+                  onClick={() => setMobileView('translation')}
+                >
+                  对照译文
+                </button>
+              </div>
+            )}
             <span className="reader-kicker" aria-hidden="true">
-              § 校勘批注
+              {showBilingualPane ? '§ 对照译注' : '§ 校勘批注'}
             </span>
           </div>
           <h1 className="reader-title">{current?.title || detail.data?.query || '论文精读'}</h1>
           <p className="reader-verse">{PAGE_VOICE.reader.verse}</p>
-          {!bilingual && <p className="hint">围绕当前论文提问，或按需加入资料库与联网来源。</p>}
+          {!showBilingualPane && <p className="hint">围绕当前论文提问，或按需加入资料库与联网来源。</p>}
         </header>
-
-        <ReaderTranslationPanel active={bilingual} runId={id} documentId={current?.id}
-          location={pdfLocation} locationError={pdfLocationError} onAskSelection={canAsk ? askAboutSelection : undefined} />
+        {showBilingualPane && current && (
+          <ReaderTranslationPane
+            key={current.id}
+            runId={id}
+            documentId={current.id}
+            pdfDoc={pdfDoc}
+            pageLocation={pdfLocation}
+            locationError={pdfLocationError}
+            canTranslate={access?.role !== 'reader'}
+            externalHoverIndex={externalHoverIndex}
+            externalPin={externalPin}
+            onBlockHover={setHoverRegion}
+            onBlockPin={handleTranslationPin}
+            onPageBlocksChange={setInteractiveBoxes}
+            onAskBlock={canAsk ? handleAskBlock : undefined}
+          />
+        )}
         </div>
 
         <section className="reader-ai-dock" aria-label="论文问答" onKeyDown={event => {
-          if (event.key !== 'Escape' || !bilingual || (!dockOpen && !optionsOpen) || event.defaultPrevented) return
+          if (event.key !== 'Escape' || !pdfFocus || (!dockOpen && !optionsOpen) || event.defaultPrevented) return
           event.preventDefault()
           setOptionsOpen(false)
           setDockOpen(false)
           questionInput.current?.focus({ preventScroll: true })
         }}>
-          {bilingual && <ReaderDockBar open={dockOpen} onOpen={open => { setDockOpen(open); setOptionsOpen(false) }}
+          {pdfFocus && <ReaderDockBar open={dockOpen} onOpen={open => { setDockOpen(open); setOptionsOpen(false) }}
             share={dockShare} onShare={setDockShare} options={optionsOpen} onOptions={() => {
               setOptionsOpen(!optionsOpen)
               if (!optionsOpen) setDockOpen(true)
-            }} reference={reference} onUnpin={pinned ? () => setSelection(null) : undefined} />}
-          {bilingual && pinned?.selected_translation && <p className="reader-pinned-text" title={pinned.selected_translation}>「{pinned.selected_translation}」</p>}
+            }} reference={reference} scopeLabel={scopeSummary} />}
 
-        <div className="reader-conversations" hidden={bilingual && !optionsOpen}>
+        <div className="reader-conversations" hidden={pdfFocus && !optionsOpen}>
           <label htmlFor="reader-conversation">论文对话</label>
           <select
             id="reader-conversation"
@@ -617,7 +978,6 @@ function ReaderWorkspace({ id }: { id: string }) {
             disabled={ask.isPending || conversations.isLoading}
             onChange={(event) => {
               resetSession()
-              setSelection(null)
               setChosen(event.target.value || null)
             }}
           >
@@ -643,7 +1003,7 @@ function ReaderWorkspace({ id }: { id: string }) {
           )}
         </div>
 
-        <div className="reader-thread" id="reader-question-history" ref={thread.threadRef} onScroll={thread.onScroll} hidden={bilingual && !dockOpen}>
+        <div className="reader-thread" id="reader-question-history" ref={thread.threadRef} onScroll={thread.onScroll} hidden={pdfFocus && !dockOpen}>
           <div className="thread-content" ref={thread.contentRef}>
             {conversation.isLoading && conversationId && <p role="status">正在加载对话…</p>}
             {(conversation.isError || conversations.isError) && (
@@ -681,42 +1041,15 @@ function ReaderWorkspace({ id }: { id: string }) {
                 message={message}
                 readerReference={message.request_payload?.reader_context ? readerReference(message.request_payload.reader_context) : undefined}
                 continuationStatus={
-                  latestQaContinuation(message.id, conversation.data?.messages ?? [])?.status
+                  latestQaContinuation(message.id, allMessages)?.status
                 }
                 onLocate={locate}
-                onReconnect={() => {
-                  if (!ask.isPending) {
-                    resumeRef.current = message
-                    ask.mutate(message.query)
-                  }
-                }}
+                onReconnect={handleReconnect}
                 revisionPending={ask.isPending}
-                onStop={
-                  message.request_id
-                    ? () => {
-                        const target = conversationId || targetRef.current
-                        if (target)
-                          stop.mutate({ conversationId: target, requestId: message.request_id! })
-                      }
-                    : undefined
-                }
+                onStop={handleStopMessage}
                 stopping={stop.isPending}
-                onResume={() => {
-                  if (
-                    !ask.isPending &&
-                    message.recovery?.available &&
-                    !latestQaContinuation(message.id, conversation.data?.messages ?? [])
-                  ) {
-                    recoveryRef.current = message
-                    ask.mutate(message.request_payload?.query ?? message.query)
-                  }
-                }}
-                onRevise={() => {
-                  if (!ask.isPending) {
-                    revisionRef.current = message
-                    ask.mutate(message.query)
-                  }
-                }}
+                onResume={handleResumeMessage}
+                onRevise={handleReviseMessage}
               />
             ))}
             {pending && (
@@ -730,7 +1063,7 @@ function ReaderWorkspace({ id }: { id: string }) {
                       className={`qa-mode-stamp ${activeVerification ? 'is-verified' : 'is-direct'}`}
                       aria-hidden="true"
                     >
-                      {activeVerification ? '循证核验' : '直接解答'}
+                      {activeVerification ? '循证核验' : '快速回答'}
                     </span>
                     {activeRequestId && (
                       <button
@@ -772,7 +1105,7 @@ function ReaderWorkspace({ id }: { id: string }) {
             )}
           </div>
         </div>
-        {thread.showLatest && (!bilingual || dockOpen) && (
+        {thread.showLatest && (!pdfFocus || dockOpen) && (
           <button
             type="button"
             className="btn btn-secondary btn-sm thread-latest"
@@ -792,19 +1125,41 @@ function ReaderWorkspace({ id }: { id: string }) {
           <label className="visually-hidden" htmlFor="reader-input">
             向这篇论文提问
           </label>
+          {activePassage && (
+            <div className="reader-selection-chip-bar">
+              <span className="reader-selection-chip">
+                <span className="reader-selection-chip-label">
+                  引用：第 {activePassage.page} 页 · {activePassage.kindLabel} #{activePassage.paragraph_index + 1}
+                </span>
+                <button
+                  type="button"
+                  className="reader-selection-chip-remove"
+                  aria-label="移除选段引用"
+                  title="移除选段引用，恢复整页参考"
+                  onClick={() => setSelectedPassage(null)}
+                >
+                  <AppIcon name="x" size={12} aria-hidden="true" />
+                </button>
+              </span>
+            </div>
+          )}
           <div className="reader-prompt-line">
           <textarea
             id="reader-input"
             ref={questionInput}
             className="qa-input"
-            rows={bilingual ? 1 : 2}
+            rows={pdfFocus ? 1 : 2}
             maxLength={2000}
             value={draft}
             disabled={!canAsk}
             placeholder="问这篇论文…"
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+              if (
+                event.key === 'Enter' &&
+                (!event.shiftKey || event.metaKey || event.ctrlKey) &&
+                !event.nativeEvent.isComposing
+              ) {
                 event.preventDefault()
                 submit()
               }
@@ -816,20 +1171,24 @@ function ReaderWorkspace({ id }: { id: string }) {
               className={ask.isPending ? 'spin' : ''} aria-hidden="true" />提问
           </button>
           </div>
-          {bilingual && !contextReady && <p className="hint reader-context-status">
+          {pdfFocus && !contextReady && <p className="hint reader-context-status">
             {pdfLocationError ? '无法核对原页。' : '正在定位原页。'}
             <button type="button" className="reader-back" onClick={() => setWholePaper(true)}>改问整篇论文</button>
           </p>}
-          <div className="reader-capsule-dock" hidden={bilingual && !optionsOpen}>
+          <div className="reader-capsule-dock" hidden={pdfFocus && !optionsOpen}>
             <fieldset className="reader-scope">
               <legend>本轮参考</legend>
               <label className="reader-scope-item is-fixed">
                 <input className="visually-hidden" type="checkbox" checked disabled />
                 <span>本论文</span>
               </label>
-              {bilingual && <label className={`reader-scope-item${wholePaper ? '' : ' is-checked'}`}>
+              {pdfFocus && <label className={`reader-scope-item${wholePaper ? '' : ' is-checked'}`}>
                 <input className="visually-hidden" type="checkbox" checked={!wholePaper}
-                  disabled={ask.isPending} onChange={event => { setWholePaper(!event.target.checked); setSelection(null) }} />
+                  disabled={ask.isPending} onChange={event => {
+                    const nextWhole = !event.target.checked
+                    setWholePaper(nextWhole)
+                    if (nextWhole) setSelectedPassage(null)
+                  }} />
                 <span>引用当前页</span>
               </label>}
               <label className={`reader-scope-item${withLibrary ? ' is-checked' : ''}`}>
@@ -842,22 +1201,40 @@ function ReaderWorkspace({ id }: { id: string }) {
                 />
                 <span>资料库</span>
               </label>
-              {withLibrary && (
-                <select
-                  className="reader-scope-project input"
-                  aria-label="选择资料库项目"
-                  value={projectId}
-                  disabled={!canAsk || ask.isPending}
-                  onChange={(event) => setProjectId(event.target.value)}
-                >
-                  <option value="">{projectList.length ? '选择项目' : '还没有资料库项目'}</option>
-                  {projectList.map((project) => (
-                    <option key={project.id} value={project.id}>
-                      {project.name}
+              {withLibrary &&
+                (projects.isError ? (
+                  <span className="reader-context-status" role="alert">
+                    资料库项目加载失败。
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-xs"
+                      onClick={() => void projects.refetch()}
+                    >
+                      重试
+                    </button>
+                  </span>
+                ) : (
+                  <select
+                    className="reader-scope-project input"
+                    aria-label="选择资料库项目"
+                    value={projectId}
+                    disabled={!canAsk || ask.isPending || projects.isLoading}
+                    onChange={(event) => setProjectId(event.target.value)}
+                  >
+                    <option value="">
+                      {projects.isLoading
+                        ? '正在加载资料库项目…'
+                        : projectList.length
+                          ? '选择项目'
+                          : '还没有资料库项目'}
                     </option>
-                  ))}
-                </select>
-              )}
+                    {projectList.map((project) => (
+                      <option key={project.id} value={project.id}>
+                        {project.name}
+                      </option>
+                    ))}
+                  </select>
+                ))}
               <label className={`reader-scope-item${withWeb ? ' is-checked' : ''}`}>
                 <input
                   className="visually-hidden"
@@ -875,11 +1252,12 @@ function ReaderWorkspace({ id }: { id: string }) {
                 <input
                   className="visually-hidden"
                   type="checkbox"
+                  aria-label="严格核验（较慢）"
                   checked={strictVerification}
                   disabled={!canAsk || ask.isPending}
                   onChange={(event) => setStrictVerification(event.target.checked)}
                 />
-                <span>严格核验（较慢）</span>
+                <span>循证核验</span>
               </label>
             </fieldset>
             <div className="qa-composer-foot">
@@ -889,7 +1267,6 @@ function ReaderWorkspace({ id }: { id: string }) {
                   className="btn btn-ghost btn-sm"
                   onClick={() => {
                     resetSession()
-                    setSelection(null)
                     setChosen(null)
                   }}
                   disabled={!conversationId || ask.isPending || !canAsk}
@@ -900,11 +1277,39 @@ function ReaderWorkspace({ id }: { id: string }) {
               )}
             </div>
           </div>
-          {!canAsk ? <span className="hint reader-context-status">{access?.role === 'reader' ? '当前身份只读'
-            : !historyReady ? '正在读取对话，加载失败时请点击重新加载'
-            : running ? '论文正在导入，完成后可提问' : paperReady ? '没有可用的论文原文材料，暂时不可提问'
-            : '论文导入未完成，暂时不可提问'}</span>
-            : !libraryReady && <span className="hint reader-context-status">勾选了资料库，请先选一个项目</span>}
+          {!canAsk ? (
+            <span className="hint reader-context-status" role={conversation.isError || conversations.isError ? 'alert' : undefined}>
+              {access?.role === 'reader' ? (
+                '当前身份只读'
+              ) : conversation.isError || conversations.isError ? (
+                <>
+                  历史对话加载失败，请重试。
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-xs"
+                    onClick={() => {
+                      if (conversationId) void conversation.refetch()
+                      void conversations.refetch()
+                    }}
+                  >
+                    重新加载
+                  </button>
+                </>
+              ) : !historyReady ? (
+                '正在读取对话…'
+              ) : running ? (
+                '论文正在导入，完成后可提问'
+              ) : paperReady ? (
+                '没有可用的论文原文材料，暂时不可提问'
+              ) : (
+                '论文导入未完成，暂时不可提问'
+              )}
+            </span>
+          ) : (
+            !libraryReady && (
+              <span className="hint reader-context-status">勾选了资料库，请先选一个项目</span>
+            )
+          )}
         </form>
         </section>
       </section>

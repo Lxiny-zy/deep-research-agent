@@ -12,13 +12,13 @@ const LABEL: Record<RunStatus, string> = {
 }
 
 const BADGE_CLASS: Record<RunStatus, string> = {
-  pending: 'badge warning',
-  running: 'badge info',
-  cancelling: 'badge warning',
-  cancelled: 'badge muted',
-  done: 'badge success',
-  needs_review: 'badge warning',
-  error: 'badge error',
+  pending: 'stamp stamp-muted badge muted',
+  running: 'stamp stamp-active badge info',
+  cancelling: 'stamp stamp-caution badge warning',
+  cancelled: 'stamp stamp-muted badge muted',
+  done: 'stamp stamp-verified badge success',
+  needs_review: 'stamp stamp-caution badge warning',
+  error: 'stamp stamp-errata badge error',
 }
 
 const ICON: Record<RunStatus, AppIconName> = {
@@ -32,9 +32,15 @@ const ICON: Record<RunStatus, AppIconName> = {
 }
 
 export default function StatusBadge({ status }: { status: RunStatus }) {
+  const spinning = status === 'running' || status === 'cancelling'
   return (
     <span className={BADGE_CLASS[status]}>
-      <AppIcon name={ICON[status]} size={13} aria-hidden="true" />
+      <AppIcon
+        name={ICON[status]}
+        size={13}
+        className={spinning ? 'spin' : undefined}
+        aria-hidden="true"
+      />
       {LABEL[status]}
     </span>
   )

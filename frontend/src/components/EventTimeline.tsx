@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AppIcon } from './AppIcon'
+import { smoothScrollBehavior } from '../lib/motion'
 import { getStageMeta } from '../lib/stageMeta'
 import { activityText, isActivityEvent } from '../lib/researchEvents'
 import type { ResearchEvent } from '../types'
 
 // Follow the live event feed by default, while allowing readers to pause and inspect older entries.
-export default function EventTimeline({
+function EventTimeline({
   events: allEvents,
   streaming = false,
 }: {
@@ -17,24 +18,32 @@ export default function EventTimeline({
   const events = useMemo(() => allEvents.filter(isActivityEvent), [allEvents])
   const timelineRef = useRef<HTMLDivElement>(null)
   const previousStreaming = useRef(streaming)
+  const programmaticScrollRef = useRef(false)
+  const programmaticTimerRef = useRef<number | null>(null)
   const [followLatest, setFollowLatest] = useState(true)
   const [page, setPage] = useState<number | null>(null)
   const lastPage = Math.max(0, Math.ceil(events.length / 100) - 1)
   const currentPage = Math.min(page ?? lastPage, lastPage)
   const visibleEvents = events.slice(currentPage * 100, (currentPage + 1) * 100)
 
-  const scrollToLatest = useCallback((behavior: ScrollBehavior = 'smooth') => {
+  const scrollToLatest = useCallback((behavior: ScrollBehavior = 'auto') => {
     const node = timelineRef.current
     if (!node) return
-    const reduceMotion =
-      typeof window !== 'undefined' &&
-      typeof window.matchMedia === 'function' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    node.scrollTo({ top: node.scrollHeight, behavior: reduceMotion ? 'auto' : behavior })
+    programmaticScrollRef.current = true
+    if (programmaticTimerRef.current !== null) window.clearTimeout(programmaticTimerRef.current)
+    const resolvedBehavior = behavior === 'smooth' ? smoothScrollBehavior() : 'auto'
+    node.scrollTo({ top: node.scrollHeight, behavior: resolvedBehavior })
+    programmaticTimerRef.current = window.setTimeout(() => {
+      programmaticScrollRef.current = false
+    }, resolvedBehavior === 'smooth' ? 420 : 60)
+  }, [])
+
+  useEffect(() => () => {
+    if (programmaticTimerRef.current !== null) window.clearTimeout(programmaticTimerRef.current)
   }, [])
 
   useEffect(() => {
-    if (followLatest) scrollToLatest()
+    if (followLatest) scrollToLatest('auto')
   }, [events.length, followLatest, scrollToLatest])
 
   useEffect(() => {
@@ -47,6 +56,7 @@ export default function EventTimeline({
   }, [streaming])
 
   function handleScroll() {
+    if (programmaticScrollRef.current) return
     const node = timelineRef.current
     if (!node) return
     const distanceFromLatest = node.scrollHeight - node.scrollTop - node.clientHeight
@@ -110,7 +120,7 @@ export default function EventTimeline({
               } else {
                 setFollowLatest(true)
                 setPage(null)
-                scrollToLatest()
+                scrollToLatest('smooth')
               }
             }}
             aria-label={followLatest ? '暂停自动跟随事件' : '回到最新事件并恢复跟随'}
@@ -147,3 +157,5 @@ export default function EventTimeline({
     </div>
   )
 }
+
+export default memo(EventTimeline)

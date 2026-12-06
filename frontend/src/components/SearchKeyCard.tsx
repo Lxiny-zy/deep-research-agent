@@ -17,16 +17,22 @@ export default function SearchKeyCard({ k, onToggle, onDelete, onUpdate, referen
   const r = test.data
   const [editing, setEditing] = useState(false)
   const [label, setLabel] = useState(k.label)
-  const [priority, setPriority] = useState(k.priority)
+  const [priorityDraft, setPriorityDraft] = useState(String(k.priority))
   const [secret, setSecret] = useState('')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
+  const parsedPriority = priorityDraft.trim() === '' ? NaN : Number(priorityDraft)
+  const priorityValid = Number.isInteger(parsedPriority) && parsedPriority >= 0 && parsedPriority <= 1000
   async function save() {
     if (!onUpdate) return
+    if (!priorityValid) {
+      setError('优先级请填写 0–1000 的整数')
+      return
+    }
     setSaving(true)
     setError('')
     try {
-      await onUpdate({ label, priority, ...(secret.trim() ? { api_key: secret.trim() } : {}) })
+      await onUpdate({ label, priority: parsedPriority, ...(secret.trim() ? { api_key: secret.trim() } : {}) })
       setSecret('')
       setEditing(false)
     } catch (error) {
@@ -78,7 +84,13 @@ export default function SearchKeyCard({ k, onToggle, onDelete, onUpdate, referen
       )}
 
       {editing && (
-        <div className="stack">
+        <form
+          className="stack"
+          onSubmit={(event) => {
+            event.preventDefault()
+            void save()
+          }}
+        >
           <label className="field-label">
             Key 备注
             <input className="input" value={label} onChange={(e) => setLabel(e.target.value)} />
@@ -90,8 +102,9 @@ export default function SearchKeyCard({ k, onToggle, onDelete, onUpdate, referen
               type="number"
               min={0}
               max={1000}
-              value={priority}
-              onChange={(e) => setPriority(Number(e.target.value))}
+              required
+              value={priorityDraft}
+              onChange={(e) => setPriorityDraft(e.target.value)}
             />
           </label>
           <label className="field-label">
@@ -112,10 +125,9 @@ export default function SearchKeyCard({ k, onToggle, onDelete, onUpdate, referen
           )}
           <div className="row gap-sm">
             <button
-              type="button"
+              type="submit"
               className="btn btn-primary btn-sm"
               disabled={saving}
-              onClick={save}
             >
               保存 Key
             </button>
@@ -125,19 +137,22 @@ export default function SearchKeyCard({ k, onToggle, onDelete, onUpdate, referen
               disabled={saving}
               onClick={() => {
                 setSecret('')
+                setError('')
                 setEditing(false)
               }}
             >
               取消
             </button>
           </div>
-        </div>
+        </form>
       )}
       <div className="row between role-card-foot">
         <button
-          className="btn btn-ghost btn-sm"
+          type="button"
+          className="btn btn-outline btn-sm"
           onClick={() => test.mutate(k.id)}
           disabled={test.isPending || ['responses', 'chat_search'].includes(k.provider)}
+          aria-busy={test.isPending}
           title={
             ['responses', 'chat_search'].includes(k.provider)
               ? '请在绑定的检索档案上测试端点、模型与 Key'
@@ -159,19 +174,22 @@ export default function SearchKeyCard({ k, onToggle, onDelete, onUpdate, referen
               type="button"
               onClick={() => {
                 setLabel(k.label)
-                setPriority(k.priority)
+                setPriorityDraft(String(k.priority))
+                setSecret('')
+                setError('')
                 setEditing(!editing)
               }}
             >
               编辑
             </button>
           )}
-          <button className="btn btn-ghost btn-sm" onClick={onToggle}>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={onToggle}>
             <AppIcon name={k.enabled ? 'eye-off' : 'eye'} size={13} aria-hidden="true" />
             {k.enabled ? '停用' : '启用'}
           </button>
-          <button className="btn btn-ghost btn-sm danger" onClick={onDelete}>
-            <AppIcon name="trash" size={13} aria-hidden="true" /> 删除
+          <button type="button" className="btn btn-ghost btn-sm danger" onClick={onDelete}>
+            <AppIcon name="trash" size={13} aria-hidden="true" />
+            删除
           </button>
         </div>
       </div>

@@ -142,7 +142,7 @@ export default function RunNextStep({
           (onLocate ? (
             <button
               type="button"
-              className="run-next-locate"
+              className="btn btn-ghost btn-sm run-next-locate"
               aria-label={`在正文中定位：${quote}`}
               onClick={() => locate(issue, excerpt!)}
             >
@@ -180,6 +180,7 @@ export default function RunNextStep({
         type="button"
         className={`btn ${main ? 'btn-primary' : 'btn-secondary'} btn-sm`}
         disabled={busy !== null}
+        title="将基于当前结果另建新任务执行，原任务与已生成文件保持不变"
         onClick={() => onRevise?.(mode)}
       >
         <AppIcon
@@ -232,8 +233,14 @@ export default function RunNextStep({
             {primary === 'rewrite' && canResearch && revise('research', false)}
             {!review && canRewrite && revise('rewrite', false)}
             {!review && canResearch && revise('research', false)}
+            {(canRewrite || canResearch) && (
+              <span className="stamp run-next-newtask-note" aria-hidden="true">
+                <AppIcon name="branch" size={12} />
+                另建新任务 · 保留原稿
+              </span>
+            )}
             {onReadReport && (
-              <button className="run-next-read" type="button" onClick={onReadReport}>
+              <button className="btn btn-ghost btn-sm run-next-read" type="button" onClick={onReadReport}>
                 阅读报告
                 <AppIcon name="chevron-right" size={14} aria-hidden="true" />
               </button>
@@ -265,7 +272,7 @@ export default function RunNextStep({
               <button
                 key={group.key}
                 type="button"
-                className={`run-next-category is-${group.key}${activeGroup?.key === group.key ? ' is-selected' : ''}`}
+                className={`btn btn-secondary btn-sm run-next-category is-${group.key}${activeGroup?.key === group.key ? ' is-selected' : ''}`}
                 aria-expanded={activeGroup?.key === group.key}
                 aria-controls={`${panelId}-${group.key}`}
                 onClick={() => setSelected((value) => (value === group.key ? null : group.key))}
@@ -276,7 +283,7 @@ export default function RunNextStep({
               </button>
             ))}
             {activeGroup && (
-              <button className="run-next-collapse" type="button" onClick={() => setSelected(null)}>
+              <button className="btn btn-ghost btn-sm run-next-collapse" type="button" onClick={() => setSelected(null)}>
                 收起详情
               </button>
             )}

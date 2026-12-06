@@ -60,15 +60,21 @@ class ResearchProgress:
             result = ResearchResult.model_validate(saved["result"])
             if result.sub_question != question or result.extraction_audit is None:
                 raise ValueError("progress question or source audit mismatch")
-            return result
         except Exception as exc:
             raise ResearchProgressError("子问题进度校验失败，不能复用或静默覆盖") from exc
+        from .workbench.extraction_progress import checkpointable
 
-    def save(self, key: str, result: ResearchResult) -> None:
-        # Legacy/direct callers may provide findings without raw source audits.
-        # They cannot be restored as a complete, reproducible research result.
-        if result.extraction_audit is None:
-            return
+        if not checkpointable(result):
+            return None
+        return result
+
+    def save(self, key: str, result: ResearchResult) -> bool:
+        from .workbench.extraction_progress import checkpointable
+
+        # Legacy/direct callers may provide findings without raw source audits,
+        # and transient transport/verifier failures must remain retryable.
+        if result.extraction_audit is None or not checkpointable(result):
+            return False
         data = result.model_dump(mode="json")
         try:
             self.store.write_control_json(
@@ -81,6 +87,7 @@ class ResearchProgress:
             )
         except Exception as exc:
             raise ResearchProgressError("子问题进度保存失败，已停止继续消耗模型调用") from exc
+        return True
 
 
 current_extraction_progress: ContextVar[tuple[ResearchProgress, str] | None] = ContextVar(

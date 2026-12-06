@@ -59,18 +59,13 @@ class ScholarlyReport:
 
 _CITE = re.compile(r"\[(\d+(?:\s*[,，]\s*\d+)*)\]")
 
-# 成对套话：同一句内出现前后两半才算命中（跨句不算）。
+# 成对套话：仅保留修辞腔过重、易替代实质分析的句式；「不是…而是…」「不仅…而且…」
+# 「既…又…」「一方面…另一方面…」属于正式学术汉语常用的逻辑关联结构，不判为套话。
 _PAIRED_FRAMES: tuple[tuple[str, str, str], ...] = (
-    ("不是", "而是", "不是……而是……"),
     ("不在于", "而在于", "不在于……而在于……"),
     ("与其", "不如", "与其……不如……"),
-    ("不仅", "而且", "不仅……而且……"),
-    ("既", "又", "既……又……"),
-    ("一方面", "另一方面", "一方面……另一方面……"),
     ("看似", "实则", "看似……实则……"),
 )
-# 「既」「又」单字过于常见（既有、又称），只在明显的并列结构里判：既 + 2–12 字 + 又
-_JI_YOU = re.compile(r"既[^，。；,;]{1,12}又")
 
 _COLLOQUIAL = (
     "简单来说",
@@ -272,14 +267,6 @@ def check_register(markdown: str, policy: QualityPolicy) -> list[Finding]:
     for line in prose:
         for sentence in _sentences(line):
             for first, second, label in _PAIRED_FRAMES:
-                if first == "既":
-                    if _JI_YOU.search(sentence):
-                        findings.append(
-                            Finding(
-                                "paired-frame", "warning", f"成对套话「{label}」", _short(sentence)
-                            )
-                        )
-                    continue
                 head = sentence.find(first)
                 if head >= 0 and sentence.find(second, head + len(first)) > head:
                     findings.append(
@@ -704,9 +691,10 @@ def revision_brief(report: ScholarlyReport, extra: list[str] | None = None) -> s
     items += [f"- （建议）{finding.render()}" for finding in report.warnings[:5]]
     items += [f"- {line}" for line in extra or []]
     return (
-        "上一版未通过交付质量检查，请在保持全部引用角标与数值忠实于素材的前提下修订全文，"
-        "逐条解决以下问题；素材确实无法支持的内容，删除或明确标注「素材未覆盖」，"
-        "不得为凑数引入素材外的文献或事实：\n" + "\n".join(items)
+        "上一版未通过交付质量检查，请在保持全部引用角标与数值忠实于已核验依据的前提下修订全文，"
+        "逐条解决以下问题；当前已核验证据确实无法支持的断言请直接删除，或按当前任务的范围限定规范"
+        "交代证据边界（不写生产过程用语），"
+        "不得为凑数引入已核验证据外的文献或事实：\n" + "\n".join(items)
     )
 
 

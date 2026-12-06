@@ -107,7 +107,9 @@ async def _owned_source(request: Request, source_id: str) -> LibrarySource:
     source = await _library(request).get_source(source_id)
     if source is None:
         raise HTTPException(404, "source not found")
-    await _owned_project(request, source.project_id)
+    project = await _library(request).get_project(source.project_id)
+    if project is None or not _visible(project, principal_for(request)):
+        raise HTTPException(404, "source not found")
     return source
 
 

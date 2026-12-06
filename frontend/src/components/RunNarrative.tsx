@@ -1,3 +1,4 @@
+import { memo } from 'react'
 import { AppIcon, type AppIconName } from './AppIcon'
 import type { RunNarrative as Narrative } from '../types'
 
@@ -13,7 +14,7 @@ const STATUS_ICON: Record<string, AppIconName> = {
  * 人话进度：按「理解任务 → 检索核验 → 补洞 → 撰写 → 完成」分段，每段一两句结论。
  * 与下方的机器事件时间线互补——想知道「进行到哪了」看这里，想排查细节看时间线。
  */
-export default function RunNarrative({
+function RunNarrative({
   narrative,
   error,
   onRetry,
@@ -95,3 +96,5 @@ export default function RunNarrative({
     </section>
   )
 }
+
+export default memo(RunNarrative)

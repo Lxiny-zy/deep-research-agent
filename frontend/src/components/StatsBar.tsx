@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import type { ResearchProgress } from '../lib/runProgress'
 import type { RunDetail, RunStats } from '../types'
 import { AppIcon } from './AppIcon'
@@ -115,7 +115,58 @@ const VERDICT: Record<
   fail: { label: '未通过', tone: 'danger' },
 }
 
-export default function StatsBar({
+const ElapsedMetric = memo(function ElapsedMetric({
+  liveElapsed,
+  finalElapsed,
+  liveActive,
+}: {
+  liveElapsed: number
+  finalElapsed: number
+  liveActive: boolean
+}) {
+  const anchor = useRef({ base: liveElapsed, at: Date.now() })
+  const [clock, setClock] = useState(() => Date.now())
+
+  useEffect(() => {
+    const now = Date.now()
+    anchor.current = { base: liveElapsed, at: now }
+    setClock(now)
+  }, [liveElapsed])
+
+  useEffect(() => {
+    if (!liveActive) return
+    const tick = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+      setClock(Date.now())
+    }
+    const id = window.setInterval(tick, 250)
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') setClock(Date.now())
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      window.clearInterval(id)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
+  }, [liveActive])
+
+  const value = liveActive
+    ? Math.max(0, anchor.current.base + Math.max(0, clock - anchor.current.at) / 1000)
+    : Math.max(0, finalElapsed)
+
+  return (
+    <LiveMetric
+      icon={<AppIcon name="clock" size={16} aria-hidden="true" />}
+      code="§ 01"
+      label="已耗时"
+      value={formatElapsed(value)}
+      note={liveActive ? '持续计时中' : '本次运行总耗时'}
+      pulsing={liveActive}
+    />
+  )
+})
+
+function StatsBar({
   stats,
   detail,
   progress,
@@ -144,30 +195,13 @@ export default function StatsBar({
   quality?: QualityVerdict | null
 }) {
   const liveElapsed = live?.elapsed ?? 0
-  const anchor = useRef({ base: liveElapsed, at: Date.now() })
-  const [clock, setClock] = useState(Date.now())
-
-  useEffect(() => {
-    anchor.current = { base: liveElapsed, at: Date.now() }
-  }, [liveElapsed])
-
-  useEffect(() => {
-    if (!liveActive) return
-    const id = window.setInterval(() => setClock(Date.now()), 250)
-    return () => window.clearInterval(id)
-  }, [liveActive])
-
   const finalElapsed = stats?.elapsed ?? detail?.elapsed ?? 0
-  const elapsedTarget = liveActive
-    ? anchor.current.base + (clock - anchor.current.at) / 1000
-    : finalElapsed
   const tokenTarget =
     stats?.total_tokens ?? (liveActive ? (live?.tokens ?? 0) : (detail?.total_tokens ?? 0))
   const sources = stats?.sources ?? detail?.report?.citations.length
   const findingTarget = sources ?? live?.findings ?? 0
   const isEstimate = stats?.tokens_estimated ?? tokensEstimated
 
-  const elapsed = useAnimatedNumber(Math.max(0, elapsedTarget), 220)
   const tokens = useAnimatedNumber(Math.max(0, tokenTarget), 620)
   const findings = useAnimatedNumber(Math.max(0, findingTarget), 460)
   const animatedProgress = useAnimatedNumber(progress.percent, 720)
@@ -240,13 +274,10 @@ export default function StatsBar({
       </div>
 
       <div className="live-metrics">
-        <LiveMetric
-          icon={<AppIcon name="clock" size={16} aria-hidden="true" />}
-          code="§ 01"
-          label="已耗时"
-          value={formatElapsed(elapsed)}
-          note={liveActive ? '持续计时中' : '本次运行总耗时'}
-          pulsing={liveActive}
+        <ElapsedMetric
+          liveElapsed={liveElapsed}
+          finalElapsed={finalElapsed}
+          liveActive={liveActive}
         />
         <LiveMetric
           icon={<AppIcon name="braces" size={16} aria-hidden="true" />}
@@ -281,3 +312,5 @@ export default function StatsBar({
     </section>
   )
 }
+
+export default memo(StatsBar)

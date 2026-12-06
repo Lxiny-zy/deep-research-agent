@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useEvidenceFocus } from '../hooks/useEvidenceFocus'
 import { findingByClaimId, shortHash } from '../lib/evidence'
+import { safeHref } from '../lib/safeHref'
 import { verificationText } from '../lib/verificationText'
 import type { Finding } from '../types'
 import { AppIcon } from './AppIcon'
@@ -152,6 +153,7 @@ function CorroborationLinks({
             </div>
           )
         }
+        const safeUrl = safeHref(other.source_url)
         const sourceTitle = other.verification.source_title?.trim()
         const sourceLabel = sourceTitle
           ? `${sourceTitle} · ${hostOf(other.source_url)}`
@@ -159,17 +161,21 @@ function CorroborationLinks({
         return (
           <div className="evidence-corroboration-claim" key={claimId}>
             <span>{other.statement}</span>
-            <a
-              className="evidence-source"
-              href={other.source_url}
-              target="_blank"
-              rel="noreferrer"
-              title={other.source_url}
-              aria-label={`打开佐证来源：${sourceLabel}`}
-            >
-              {sourceLabel}
-              <AppIcon name="external" size={11} aria-hidden="true" />
-            </a>
+            {safeUrl ? (
+              <a
+                className="evidence-source"
+                href={safeUrl}
+                target="_blank"
+                rel="noreferrer"
+                title={safeUrl}
+                aria-label={`打开佐证来源：${sourceLabel}`}
+              >
+                {sourceLabel}
+                <AppIcon name="external" size={11} aria-hidden="true" />
+              </a>
+            ) : (
+              <span className="muted small">{sourceTitle || '本地文档'}</span>
+            )}
           </div>
         )
       })}
@@ -194,16 +200,20 @@ function ConflictLinks({ finding, allFindings }: { finding: Finding; allFindings
             {other ? (
               <>
                 <span>{other.statement}</span>
-                <a
-                  className="evidence-source"
-                  href={other.source_url}
-                  target="_blank"
-                  rel="noreferrer"
-                  title={other.source_url}
-                >
-                  {hostOf(other.source_url)}
-                  <AppIcon name="external" size={11} aria-hidden="true" />
-                </a>
+                {safeHref(other.source_url) ? (
+                  <a
+                    className="evidence-source"
+                    href={safeHref(other.source_url)!}
+                    target="_blank"
+                    rel="noreferrer"
+                    title={safeHref(other.source_url)!}
+                  >
+                    {hostOf(other.source_url)}
+                    <AppIcon name="external" size={11} aria-hidden="true" />
+                  </a>
+                ) : (
+                  <span className="muted small">本地文档</span>
+                )}
               </>
             ) : (
               <span className="muted small">关联论断未包含在当前报告中。</span>
@@ -242,22 +252,28 @@ function EvidenceCard({
   const context = verification.evidence_context?.trim() ?? ''
   const quote = finding.evidence_quote.trim()
   const [copyStatus, setCopyStatus] = useState('')
+  const copyTimer = useRef<number | null>(null)
+  useEffect(() => () => {
+    if (copyTimer.current !== null) window.clearTimeout(copyTimer.current)
+  }, [])
   async function copyEvidence() {
+    if (copyTimer.current !== null) window.clearTimeout(copyTimer.current)
     try {
       await navigator.clipboard.writeText(
         [finding.statement, quote, finding.source_url].filter(Boolean).join('\n\n'),
       )
       setCopyStatus('已复制证据与来源')
+      copyTimer.current = window.setTimeout(() => setCopyStatus(''), 1800)
     } catch {
       setCopyStatus('复制失败，请重试或手动选择文本')
+      copyTimer.current = window.setTimeout(() => setCopyStatus(''), 3200)
     }
   }
   return (
     <article className="evidence-card">
       {locationLabel && <p className="muted small">{locationLabel}</p>}
-      <p className="evidence-claim">{finding.statement}</p>
       {context ? (
-        <figure className="evidence-context">
+        <figure className="evidence-context verbatim-quote">
           <figcaption>
             <span>{quote && !context.includes(quote) ? '完整原文摘录' : '检索快照上下文'}</span>
             <small>程序截取</small>
@@ -267,7 +283,7 @@ function EvidenceCard({
           </blockquote>
         </figure>
       ) : (
-        <figure className="evidence-context legacy">
+        <figure className="evidence-context verbatim-quote legacy">
           <figcaption>
             <span>{verification.status === 'verified' ? '已验证摘录' : '未验证摘录'}</span>
             <small>旧记录未保存上下文</small>
@@ -275,6 +291,7 @@ function EvidenceCard({
           <blockquote cite={finding.source_url}>{quote || '未记录原文摘录'}</blockquote>
         </figure>
       )}
+      <p className="evidence-claim">{finding.statement}</p>
       {(verification.quantity_label ||
         verification.conditions_label ||
         (verification.quantity_status && verification.quantity_status !== 'not_applicable')) && (
@@ -389,6 +406,7 @@ export default function EvidencePanel({
   returnFocus,
   sources,
   onSelect,
+  portalTarget,
 }: {
   id: string
   citation: number
@@ -411,53 +429,86 @@ export default function EvidencePanel({
   returnFocus?: () => HTMLElement | null
   sources: { n: number; url: string; label?: string }[]
   onSelect: (citation: number) => void
+  /** 宽屏三栏模式下挂载至右栏原位槽位，彻底消除固定浮层挤压与横跳 */
+  portalTarget?: HTMLElement | null
 }) {
   const bodyRef = useRef<HTMLDivElement>(null)
   const dialogRef = useEvidenceFocus(onClose, returnFocus)
   const sourceIndex = sources.findIndex((source) => source.n === citation)
   const sourceTitle = findings.find((finding) => finding.verification.source_title)?.verification
     .source_title
+  const inlineRail = Boolean(portalTarget)
 
   useEffect(() => {
     if (bodyRef.current) bodyRef.current.scrollTop = 0
   }, [citation, url])
 
-  return createPortal(
-    <div className="evidence-overlay">
-      <aside
-        ref={dialogRef}
-        tabIndex={-1}
-        id={id}
-        className="evidence-drawer"
-        role="dialog"
-        aria-modal="false"
-        aria-label={`引用 ${displayCitation ?? citation} 的证据`}
-      >
-        <div className="evidence-drawer-inner">
-          <div className="evidence-drawer-head" aria-live="polite">
-            <div className="evidence-drawer-title">
-              <span className="cite-ref inert">[{displayCitation ?? citation}]</span>
-              <div className="evidence-source-meta">
-                {sourceTitle && <strong title={sourceTitle}>{sourceTitle}</strong>}
-                {referenceUrl || !url.startsWith('https://workspace.invalid/') ? (
-                  <a
-                    className="evidence-source"
-                    href={referenceUrl || url}
-                    target="_blank"
-                    rel="noreferrer"
-                    title={referenceUrl || url}
-                  >
-                    {hostOf(referenceUrl || url)}
-                    <AppIcon name="external" size={12} aria-hidden="true" />
-                  </a>
-                ) : (
-                  <span className="muted small">本地文档</span>
-                )}
-              </div>
+  function locateCitationInProse() {
+    const trigger = returnFocus?.()
+    if (!trigger || !trigger.isConnected) return
+    trigger.scrollIntoView?.({ block: 'center', behavior: 'smooth' })
+    trigger.focus({ preventScroll: true })
+    trigger.classList.add('is-located-flash')
+    window.setTimeout(() => trigger.classList.remove('is-located-flash'), 1200)
+  }
+
+  const snapshotFootnote = `${
+    selectionScope === 'fulltext_review'
+      ? '核查范围为本次取得的全文文本，来源更新后需要重新核查。'
+      : '展示检索快照上下文，不等同完整网页正文或事实已获证实。'
+  }${
+    findings.length > 1 && (!selectionScope || selectionScope === 'source_location')
+      ? ` 当前引用按来源关联（共 ${findings.length} 条记录）。`
+      : ''
+  }`
+
+  const drawerNode = (
+    <aside
+      ref={dialogRef}
+      tabIndex={-1}
+      id={id}
+      className={`evidence-drawer${inlineRail ? ' is-inline-rail' : ''}`}
+      role="dialog"
+      aria-modal="false"
+      aria-label={`引用 ${displayCitation ?? citation} 的证据`}
+    >
+      <div className="evidence-drawer-inner">
+        <div className="evidence-drawer-head" aria-live="polite">
+          <div className="evidence-drawer-title">
+            <span className="cite-ref inert">[{displayCitation ?? citation}]</span>
+            <div className="evidence-source-meta">
+              {sourceTitle && <strong title={sourceTitle}>{sourceTitle}</strong>}
+              {safeHref(referenceUrl || url) ? (
+                <a
+                  className="evidence-source"
+                  href={safeHref(referenceUrl || url)!}
+                  target="_blank"
+                  rel="noreferrer"
+                  title={safeHref(referenceUrl || url)!}
+                >
+                  {hostOf(referenceUrl || url)}
+                  <AppIcon name="external" size={12} aria-hidden="true" />
+                </a>
+              ) : (
+                <span className="muted small">本地文档</span>
+              )}
             </div>
+          </div>
+          <div className="evidence-head-actions">
+            {returnFocus && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm evidence-locate-btn"
+                onClick={locateCitationInProse}
+                title="定位正文引用位置"
+              >
+                <AppIcon name="undo" size={13} aria-hidden="true" />
+                定位正文引用
+              </button>
+            )}
             <button
               type="button"
-              className="btn ghost sm"
+              className="btn btn-ghost btn-sm icon-button"
               onClick={onClose}
               aria-label="关闭证据侧栏"
               title="关闭证据侧栏"
@@ -465,101 +516,98 @@ export default function EvidencePanel({
               <AppIcon name="x" size={14} aria-hidden="true" />
             </button>
           </div>
-          <div className="evidence-navigation">
-            <button
-              type="button"
-              className="btn btn-ghost icon-button"
-              title="上一个来源"
-              aria-label="上一个来源"
-              disabled={sourceIndex <= 0}
-              onClick={() => onSelect(sources[sourceIndex - 1].n)}
-            >
-              <AppIcon name="arrow-left" size={16} aria-hidden="true" />
-            </button>
-            <select
-              className="input"
-              aria-label="引用来源"
-              value={citation}
-              onChange={(event) => onSelect(Number(event.target.value))}
-            >
-              {sources.map((source) => (
-                <option key={source.n} value={source.n}>
-                  {source.label || `[${source.n}] ${hostOf(source.url)}`}
-                </option>
-              ))}
-            </select>
-            <button
-              type="button"
-              className="btn btn-ghost icon-button"
-              title="下一个来源"
-              aria-label="下一个来源"
-              disabled={sourceIndex >= sources.length - 1}
-              onClick={() => onSelect(sources[sourceIndex + 1].n)}
-            >
-              <AppIcon name="arrow-right" size={16} aria-hidden="true" />
-            </button>
-            <span>
-              {sourceIndex + 1} / {sources.length}
-            </span>
-          </div>
-          <div className="evidence-drawer-body" ref={bodyRef}>
-            {reviewNote && <p className="muted small">{reviewNote}</p>}
-            {selectionScope === 'unbound' && (
-              <p className="muted small">未绑定依据：本句没有可用的核验绑定记录。</p>
-            )}
-            {selectionScope === 'source_location' && (
-              <p className="muted small">正在浏览来源记录；这些记录不代表本句的核验依据。</p>
-            )}
-            {selectionScope === 'reviewed_unit' && (
-              <p className="muted small">已按这段内容的核验记录筛选摘录。</p>
-            )}
-            {missingEvidence > 0 && (
-              <p className="muted small">部分核验摘录尚未加载，未用其他记录替代。</p>
-            )}
-            {onShowAll && (
-              <button type="button" className="btn btn-ghost btn-sm" onClick={onShowAll}>
-                查看这些位置的全部记录
-              </button>
-            )}
-            {selectedLocationCount != null && selectedLocationCount > 1 && (
-              <p className="muted small">本处引用关联 {selectedLocationCount} 处原文位置。</p>
-            )}
-            <p className="evidence-verse">引文经快照逐字核对，分歧与孤证显式标明。</p>
-            <p className="evidence-snapshot-note">
-              {selectionScope === 'fulltext_review'
-                ? '核查范围为本次取得的全文文本，来源更新后需要重新核查。'
-                : '展示的是检索服务返回的快照上下文，不等同于完整网页正文或事实已获证实。'}
-              {findings.length > 1 &&
-                (!selectionScope || selectionScope === 'source_location') &&
-                ` 当前引用按来源关联，共 ${findings.length} 条证据记录，尚非正文句子级一一映射。`}
-            </p>
-            {findings.length === 0 ? (
-              <p className="muted small">
-                {selectionScope === 'fulltext_review'
-                  ? '此判断依据完整文本的核查记录，不以单条摘录证明内容缺失。'
-                  : selectionScope === 'unused_location'
-                    ? '这个位置未被本次内容核验选用。'
-                    : selectionScope === 'unbound'
-                      ? '可主动浏览来源记录，但不能据此视为本句已获支持。'
-                      : selectionScope === 'reviewed_unit'
-                        ? '该段核验选用的摘录暂未加载。'
-                        : '该来源暂无结构化证据记录。'}
-              </p>
-            ) : (
-              findings.map((f, i) => (
-                <EvidenceCard
-                  // claim_id 是内容哈希，同一句原文可能被多个子问题抽出，须带序号去重
-                  key={`${f.verification.claim_id || f.source_url}-${i}`}
-                  finding={f}
-                  allFindings={allFindings}
-                  locationLabel={sources.find((source) => source.url === f.source_url)?.label}
-                />
-              ))
-            )}
-          </div>
         </div>
-      </aside>
-    </div>,
-    document.body,
+        <div className="evidence-navigation">
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm icon-button"
+            title="上一个来源"
+            aria-label="上一个来源"
+            disabled={sourceIndex <= 0}
+            onClick={() => onSelect(sources[sourceIndex - 1].n)}
+          >
+            <AppIcon name="arrow-left" size={15} aria-hidden="true" />
+          </button>
+          <select
+            className="input"
+            aria-label="引用来源"
+            value={citation}
+            onChange={(event) => onSelect(Number(event.target.value))}
+          >
+            {sources.map((source) => (
+              <option key={source.n} value={source.n}>
+                {source.label || `[${source.n}] ${hostOf(source.url)}`}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm icon-button"
+            title="下一个来源"
+            aria-label="下一个来源"
+            disabled={sourceIndex >= sources.length - 1}
+            onClick={() => onSelect(sources[sourceIndex + 1].n)}
+          >
+            <AppIcon name="arrow-right" size={15} aria-hidden="true" />
+          </button>
+          <span className="tabular">
+            {sourceIndex + 1} / {sources.length}
+          </span>
+        </div>
+        <div className="evidence-drawer-body" ref={bodyRef}>
+          {reviewNote && <p className="evidence-review-note">{reviewNote}</p>}
+          {selectionScope === 'unbound' && (
+            <p className="muted small">未绑定依据：本句没有可用的核验绑定记录。</p>
+          )}
+          {selectionScope === 'source_location' && (
+            <p className="muted small">正在浏览来源记录；这些记录不代表本句的核验依据。</p>
+          )}
+          {selectionScope === 'reviewed_unit' && !reviewNote && (
+            <p className="muted small">已按这段内容的核验记录筛选摘录。</p>
+          )}
+          {missingEvidence > 0 && (
+            <p className="muted small">部分核验摘录尚未加载，未用其他记录替代。</p>
+          )}
+          {onShowAll && (
+            <button type="button" className="btn btn-secondary btn-sm" onClick={onShowAll}>
+              查看这些位置的全部记录
+            </button>
+          )}
+          {selectedLocationCount != null && selectedLocationCount > 1 && (
+            <p className="muted small">本处引用关联 {selectedLocationCount} 处原文位置。</p>
+          )}
+          {findings.length === 0 ? (
+            <p className="muted small">
+              {selectionScope === 'fulltext_review'
+                ? '此判断依据完整文本的核查记录，不以单条摘录证明内容缺失。'
+                : selectionScope === 'unused_location'
+                  ? '这个位置未被本次内容核验选用。'
+                  : selectionScope === 'unbound'
+                    ? '可主动浏览来源记录，但不能据此视为本句已获支持。'
+                    : selectionScope === 'reviewed_unit'
+                      ? '该段核验选用的摘录暂未加载。'
+                      : '该来源暂无结构化证据记录。'}
+            </p>
+          ) : (
+            findings.map((f, i) => (
+              <EvidenceCard
+                // claim_id 是内容哈希，同一句原文可能被多个子问题抽出，须带序号去重
+                key={`${f.verification.claim_id || f.source_url}-${i}`}
+                finding={f}
+                allFindings={allFindings}
+                locationLabel={sources.find((source) => source.url === f.source_url)?.label}
+              />
+            ))
+          )}
+          <p className="evidence-snapshot-note evidence-footnote">{snapshotFootnote}</p>
+        </div>
+      </div>
+    </aside>
   )
+
+  if (portalTarget) {
+    return createPortal(drawerNode, portalTarget)
+  }
+
+  return createPortal(<div className="evidence-overlay">{drawerNode}</div>, document.body)
 }

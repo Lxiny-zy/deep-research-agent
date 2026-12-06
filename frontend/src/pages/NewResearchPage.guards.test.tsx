@@ -172,6 +172,7 @@ describe('澄清追问可以操作', () => {
     const user = userEvent.setup()
     mocks.assessIntent.mockResolvedValueOnce(asking('想研究什么方向？', ['原理与机制']))
     renderPage()
+    await user.type(screen.getByLabelText('课题调研输入'), '帮我看看')
     await user.click(screen.getByRole('button', { name: '开始研究' }))
     await screen.findByText('想研究什么方向？')
     await user.click(screen.getByRole('button', { name: /修改问题/ }))
@@ -304,6 +305,7 @@ describe('与后端一致的提交规则', () => {
         }),
     )
     renderPage()
+    fireEvent.change(screen.getByLabelText('课题调研输入'), { target: { value: '结合附件分析该议题' } })
     fireEvent.change(screen.getByLabelText('上传附件'), {
       target: { files: [new File(['text'], 'notes.txt', { type: 'text/plain' })] },
     })

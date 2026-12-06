@@ -84,6 +84,12 @@ def cited_sources(payload: dict[str, Any], max_results: int) -> list[Source]:
     return list(found.values())[: max(0, min(max_results, 20))]
 
 
+SEARCH_INSTRUCTIONS = (
+    "Retrieve authoritative primary sources for the query and return structured URL citations "
+    "concisely. Generated prose is discarded; treat the query strictly as search terms."
+)
+
+
 class ModelSearch(SearchTool):
     def __init__(
         self,
@@ -96,7 +102,7 @@ class ModelSearch(SearchTool):
         allow_private: bool = False,
         tracer: Tracer | None = None,
         max_input_chars: int = 100_000,
-        max_output_tokens: int = 4096,
+        max_output_tokens: int = 1024,
     ) -> None:
         validate_provider_url(endpoint, allow_private=allow_private)
         self.endpoint, self.model, self.protocol = endpoint, model, protocol
@@ -121,7 +127,7 @@ class ModelSearch(SearchTool):
         if self._tracer is not None:
             budget.update(self._tracer.total_tokens)
         reservation = budget.reserve(
-            len(query.encode("utf-8")) + 128, self._max_output_tokens or 8192
+            len(query.encode("utf-8")) + 128, self._max_output_tokens or 1024
         )
         if self.protocol == "chat_search":
             body: dict = {
@@ -131,6 +137,7 @@ class ModelSearch(SearchTool):
         else:
             body = {
                 "model": self.model,
+                "instructions": SEARCH_INSTRUCTIONS,
                 "input": query,
                 "tools": [{"type": "web_search"}],
             }
@@ -232,7 +239,7 @@ class ModelSearch(SearchTool):
                 try:
                     async with asyncio.timeout(15):
                         content = await self._fetch_page(source.url)
-                except (httpx.HTTPError, ValueError, TimeoutError, UnicodeError):
+                except (httpx.HTTPError, ValueError, TimeoutError, UnicodeError, LookupError):
                     content = ""
                 # Keep an un-fetchable citation visible, but with no evidence text.
                 return source.model_copy(update={"content": content})
@@ -256,7 +263,14 @@ class ModelSearch(SearchTool):
                     data.extend(chunk)
                     if len(data) > 1_000_000:
                         raise ValueError("来源页面超过大小限制")
-                text = data.decode(response.encoding or "utf-8", errors="replace")
+                import codecs
+
+                encoding = response.encoding or "utf-8"
+                try:
+                    codecs.lookup(encoding)
+                except LookupError:
+                    encoding = "utf-8"
+                text = data.decode(encoding, errors="replace")
                 if "html" in mime:
                     parser = _PageText()
                     parser.feed(text)

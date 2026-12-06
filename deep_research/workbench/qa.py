@@ -786,6 +786,7 @@ async def answer_question(
         on_delta=on_delta,
         on_event=on_event,
         on_checkpoint=on_checkpoint,
+        include_web=include_web,
     )
 
 
@@ -807,6 +808,7 @@ async def _compose_answer(
     on_checkpoint: CheckpointWriter | None = None,
     saved_progress: dict[str, Any] | None = None,
     reader_hint: str = "",
+    include_web: bool = False,
 ) -> QaAnswer:
     question, query = material.question, material.contextual_query
     if reader_hint:
@@ -976,7 +978,10 @@ async def _compose_answer(
         )
     results = [ResearchResult(sub_question=query, findings=findings)]
     from .prose_review import ProseReviewer
+    from .quality import coerce_policy
 
+    policy = coerce_policy(ctx.settings.quality)
+    is_open_evidence = (paper_sources is None) or include_web or ("web" in origins.values())
     reviewer = ProseReviewer.research(
         ctx.llm_for("evidence_verifier"),
         results,
@@ -984,6 +989,8 @@ async def _compose_answer(
         ctx.settings.llm_max_input_chars,
         query=f"{context}\n\n本轮问题：{question}" + coverage,
         sources=material.sources,
+        open_evidence=is_open_evidence,
+        accept_analysis=policy.accept_analysis,
     )
     if on_event is not None:
         reviewer.reviewer.on_progress = lambda message: on_event(
@@ -1006,9 +1013,6 @@ async def _compose_answer(
 
     check, audit = await assess_answer(body)
     best_check, best_audit = check, audit
-    from .quality import coerce_policy
-
-    policy = coerce_policy(ctx.settings.quality)
     revision_limits = {"mechanical": policy.max_revisions, "claim": policy.qa_claim_max_revisions}
     revision_counts = {
         category: int(progress.get("counts", {}).get(category, 0))

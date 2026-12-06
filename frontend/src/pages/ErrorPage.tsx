@@ -12,18 +12,18 @@ export function NotFoundPage() {
         404
       </span>
       <span className="route-state-rubric" aria-hidden="true">
-        § 路由越界 · 未找到页面
+        § 404 · 未找到页面
       </span>
       <h1>页面不存在</h1>
       <p>
-        所请求的案卷路径超出当前工作台索引范围，链接可能已变更或归档。可返回研究工作台发起新课题，或查阅历次任务总账。
+        当前访问的链接不存在，可能已变更或已移除。你可以返回研究工作台发起新课题，或前往任务记录查找历史任务。
       </p>
       <div className="route-state-actions">
         <Link className="btn btn-primary" to="/">
           <AppIcon name="arrow-left" size={16} aria-hidden="true" />
           回到工作台
         </Link>
-        <Link className="btn" to="/history">
+        <Link className="btn btn-secondary" to="/history">
           查看任务记录
         </Link>
       </div>
@@ -33,7 +33,7 @@ export function NotFoundPage() {
 
 /**
  * 发布新版本后，旧页面里尚未下载的分包已从服务器下线，按需加载会失败。
- * 这不是渲染故障：告诉用户重新载入即可，而不是笼统地报「运行期中断」。
+ * 这不是渲染故障：告诉用户重新载入即可，而不是笼统地报页面异常。
  */
 function isStaleChunkError(error: unknown) {
   const message = error instanceof Error ? error.message : typeof error === 'string' ? error : ''
@@ -50,11 +50,11 @@ function StaleVersionPage() {
           <OpticalMark size={36} variant="glyph" />
         </span>
         <span className="route-state-rubric" aria-hidden="true">
-          § 版本更替 · 旧卷已换新编
+          § 版本已更新
         </span>
         <h1>工作台已更新</h1>
         <p>
-          当前页面仍是更新前的版本，所需文件已被新版本替换。重新加载即可进入最新版本；已提交的科研任务不受影响。
+          当前页面仍是更新前的版本，所需资源已随新版本替换。重新加载即可进入最新版本；后台已提交的研究任务不受影响。
         </p>
         <div className="route-state-actions">
           <button
@@ -92,11 +92,11 @@ export default function ErrorPage() {
           {statusCode}
         </span>
         <span className="route-state-rubric is-fault" aria-hidden="true">
-          § 页面加载中断
+          § 页面加载异常
         </span>
         <h1>页面暂时无法加载</h1>
         <p>
-          当前视图渲染发生运行期中断，请刷新页面重新校准。后台已提交的科研任务不受影响，仍可在任务记录中持续追踪。
+          当前页面在加载时遇到异常，请重新加载页面后再试。后台已提交的研究任务不受影响，仍可在任务记录中查看进度与结果。
         </p>
         <div className="route-state-actions">
           <button
@@ -107,7 +107,7 @@ export default function ErrorPage() {
             <AppIcon name="refresh" size={15} aria-hidden="true" />
             重新加载
           </button>
-          <a className="btn" href="/">
+          <a className="btn btn-secondary" href="/">
             回到工作台
           </a>
         </div>

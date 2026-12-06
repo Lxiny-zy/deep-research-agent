@@ -56,14 +56,20 @@ SYSTEM = (
     "领先）、背景、原因或效果。statement 会原样进入报告对照表的单元格，并单独对照这条引句核验。"
     "同一方法/指标在不同分组的多个数值分别生成发现，不用一个 quantity 代表多个值，也不只取第一处。"
     "引文遵循本次调用的长度上限；必要时在上限内保留连续多句，包含方法名、作者归属及适用条件；"
-    "表格保留标题、表头、单位与相关结果行之间的完整连续原文，不只复制数字。"
+    "表格保留标题、表头、单位与相关结果行之间的完整连续原文，不只复制数字；"
+    "若长对比表已按带表头的子表切片展示或整表超出长度上限，可逐字复制当前子表的表头与目标数据行"
+    "（或仅逐字复制目标数据行，由程序自动关联原表表头核对列与单位），禁止用省略号手工删行拼接。"
     "无法在同一来源片段中取得完整支持时，缩小结论范围或拆分，不得拼接片段冒充连续原文。"
     "statement 中用作者或方法名称说明归属，不附原论文的文献编号；原文编号只随逐字引句保留。"
     "若该发现是在描述某个具名对象（方法名、模型/系统方案名、数据集名），必须填写 entity "
     "为该对象的名字——它是对照表的行。一篇论文常同时报告自己与多个 baseline 的数字，"
     "所以 entity 是那个方法，不是那篇论文。"
-    "若该发现包含具体数值（性能指标、样本规模、参数量、耗时、延迟等），必须同时填写 quantity："
-    "metric 指标名、value 数值、unit 单位原文写法、rendered 原文中的数字写法"
+    "若该发现包含具体数值（性能指标、样本规模、参数量、耗时、延迟等），按章节属性填写 quantity："
+    "实验性能结果（准确率、PSNR、SSIM、F1 等）仅在实验/结果章节或数据图表中填写 quantity；"
+    "来源章节为 abstract、introduction、conclusion（或仅取得作者摘要的文献）时不填写性能 quantity，"
+    "改写为不含 quantity 的定性范围陈述；method 方法章节仅对架构规格或超参数（如层数、阶段数、"
+    "隐藏维、窗口大小、参数量、波段数、训练设定等）填写 quantity，不在方法节填性能对比指标。"
+    "填写 quantity 时包含 metric 指标名、value 数值、unit 单位原文写法、rendered 原文中的数字写法"
     "（如 38.36，用于确定容差）、comparator（原文表述为「超过/至少/低于」时填 >/>=/<，"
     "确切等值填 = 或留空）。数值与单位必须逐字出自 evidence_quote——程序会独立比对，"
     "抄错一位或错配单位都会被判定为不支持。"
@@ -116,6 +122,7 @@ class Researcher:
         self.consistency_verifier = consistency_verifier or ClaimConsistencyVerifier()
         self.system = SYSTEM  # 可被角色卡片覆盖
         self.global_rules: str | None = None
+        self.hsi_context: bool = False
         # Paper conversations supply a deterministic context AFTER source policy.
         self.source_context: Callable[[list[Source]], str] | None = None
         self.question_context: Callable[[list[Source]], str] | None = None
@@ -152,6 +159,9 @@ class Researcher:
             )
         require_corroboration = effective_require_corroboration(bb, ctx.settings)
         self.global_rules = ctx.global_rules
+        from .planner import _is_hsi_context
+
+        self.hsi_context = _is_hsi_context(bb)
         pending = bb.scratch.pop("pending_sub_questions", None)
         if pending is None:  # 未指定则取整份计划（首轮）
             pending = bb.plan.sub_questions if bb.plan else []
@@ -256,11 +266,16 @@ class Researcher:
                             else {}
                         ),
                     )
-                if progress is not None and result is not None:
-                    await progress_io(progress.save, key, result)
-                    if result.extraction_audit is not None:
+                from ..workbench.extraction_progress import checkpointable
+
+                can_commit = result is not None and checkpointable(result)
+                if progress is not None and result is not None and can_commit:
+                    if await progress_io(progress.save, key, result):
                         mark_committed(key, result)
-            attempted[question] = len(result.findings) if result is not None else 0
+            if result is None:
+                attempted[question] = 0
+            elif result.extraction_audit is None or checkpointable(result):
+                attempted[question] = len(result.findings)
             return result
 
         bb.results += await research_dag(pending, _one, ctx.tracer)
@@ -283,7 +298,9 @@ class Researcher:
     ) -> ResearchResult | None:
         from ..source_relevance import SourceSelector, source_selection_scope
 
-        selector = SourceSelector(self.verification_llm, sub_question, self.tracer)
+        selector = SourceSelector(
+            self.verification_llm, sub_question, self.tracer, context_rules=self.global_rules
+        )
         with source_selection_scope(selector):
             result = await self._run(
                 sub_question,
@@ -531,12 +548,15 @@ def apply_researcher_role_card(
     return researcher
 
 
-def source_context(sources: list[Source]) -> str:
+def source_context(sources: list[Source], *, max_table_chars: int = 680) -> str:
     """Shared formatting for actual extraction and attachment capacity planning."""
+    from ..guardrails import slice_long_tables
+
     return "\n\n".join(
         f"<<<来源 {i + 1} 开始>>>\n标题: {s.title}"
         f"\n章节: {s.scholarly.section if s.scholarly and s.scholarly.section else '未知'}"
-        f"\nURL: {s.url}\n内容: {s.content}\n<<<来源 {i + 1} 结束>>>"
+        f"\nURL: {s.url}\n内容: {slice_long_tables(s.content, max_table_chars=max_table_chars)}"
+        f"\n<<<来源 {i + 1} 结束>>>"
         for i, s in enumerate(sources)
     )
 

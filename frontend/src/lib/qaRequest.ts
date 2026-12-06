@@ -1,4 +1,5 @@
 import { ApiError, askQuestion, getQaRequest } from '../api/client'
+import { randomId, sha256Hex } from './crypto'
 import { canRecoverQaAnswer } from './qaRecovery'
 import type { QaActivity, QaAnswerMode, QaMessage, QaSourceOption, ReaderQuestionContext } from '../types'
 
@@ -84,12 +85,9 @@ export async function pendingQaId(
   const focus = scope.readerContext
   let selectionHash: string | null = null
   if (focus?.selected_translation) {
-    const subtle = globalThis.crypto?.subtle
-    if (!subtle) throw new Error('请使用 HTTPS 或 localhost 打开后再提交选段提问。')
-    const digest = await subtle.digest('SHA-256', new TextEncoder().encode(focus.selected_translation))
+    selectionHash = await sha256Hex(focus.selected_translation)
     signal?.throwIfAborted()
     if (epoch !== credentialEpoch) throw new DOMException('登录状态已改变', 'AbortError')
-    selectionHash = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('')
   }
   const signature = JSON.stringify([
     Array.from(new Set(scope.sources)).sort(),
@@ -113,7 +111,7 @@ export async function pendingQaId(
     previous.scope === signature
       ? previous.id
       : undefined
-  const id = resumed ?? previousId ?? crypto.randomUUID()
+  const id = resumed ?? previousId ?? randomId()
   const value = { query, scope: signature, id }
   memory.set(cid, value)
   try {

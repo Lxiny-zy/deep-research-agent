@@ -1,4 +1,4 @@
-import { useId, type CSSProperties } from 'react'
+import { memo, useId, type CSSProperties } from 'react'
 import { PAGE_VOICE } from '../lib/pageVoice'
 import { tallyLines, type ThoughtLine } from '../lib/thoughtLines'
 
@@ -26,7 +26,7 @@ function describe(line: ThoughtLine, index: number): string {
  * 各子问题中最多的候选数等比，所以行与行可以直接比较。缺证据的行不画实段，只留一道
  * 断口刻线；检索中的行是一条游走的虚线。亮暗只由证据决定，运行中随事件实时变化。
  */
-export default function ResearchSpectrum({
+function ResearchSpectrum({
   lines,
   live,
   conflictedCount = 0,
@@ -73,11 +73,11 @@ export default function ResearchSpectrum({
 
       <div className="fraunhofer-bar-wrap" aria-hidden="true">
         <div className="fraunhofer-scale">
-          <span>400 nm</span>
-          <span>475 nm</span>
-          <span>550 nm</span>
-          <span>625 nm</span>
-          <span>700 nm</span>
+          <span>0%</span>
+          <span>25%</span>
+          <span>50%</span>
+          <span>75%</span>
+          <span>100%</span>
         </div>
         <div className="fraunhofer-track">
           {verifiedWeight > 0 && (
@@ -190,3 +190,5 @@ export default function ResearchSpectrum({
     </section>
   )
 }
+
+export default memo(ResearchSpectrum)

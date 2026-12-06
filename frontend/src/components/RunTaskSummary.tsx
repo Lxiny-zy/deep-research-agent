@@ -1,4 +1,5 @@
 import { AppIcon } from './AppIcon'
+import { safeHref } from '../lib/safeHref'
 import { templateIcon } from '../lib/workbench'
 import type { RunTemplateInfo } from '../types'
 
@@ -82,13 +83,20 @@ export default function RunTaskSummary({ info }: { info: RunTemplateInfo | undef
             <dt>指定论文</dt>
             <dd>
               <ul className="run-task-list">
-                {contract.papers.map((paper) => (
-                  <li key={paper.url}>
-                    <a href={paper.url} target="_blank" rel="noopener noreferrer">
-                      {paper.value}
-                    </a>
-                  </li>
-                ))}
+                {contract.papers.map((paper) => {
+                  const href = safeHref(paper.url)
+                  return (
+                    <li key={paper.url}>
+                      {href ? (
+                        <a href={href} target="_blank" rel="noopener noreferrer">
+                          {paper.value}
+                        </a>
+                      ) : (
+                        <span>{paper.value}</span>
+                      )}
+                    </li>
+                  )
+                })}
               </ul>
             </dd>
           </>

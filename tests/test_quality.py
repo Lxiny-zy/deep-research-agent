@@ -103,7 +103,7 @@ def test_contract_freezes_policy_and_minimum() -> None:
 def test_register_flags_paired_frames_colloquialisms_and_production_narration() -> None:
     body = (
         "## 分析\n\n"
-        "该方法不是简单堆叠模块，而是重新设计了展开结构 [1]。\n\n"
+        "该方法看似简单堆叠模块，实则重新设计了展开结构 [1]。\n\n"
         "说白了，这是一个颠覆性的工作 [1]。\n\n"
         "作为 AI，我无法确认该结论 [1]。\n\n"
         "重建精度较高,但计算开销大 [1]。\n"

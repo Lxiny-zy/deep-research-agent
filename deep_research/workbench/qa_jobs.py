@@ -9,6 +9,7 @@ from typing import Any
 from uuid import uuid4
 
 from fastapi import HTTPException
+from pydantic import ValidationError
 
 from ..shutdown import cancel, consume, wait_until
 from .qa_requests import ACTIVE, INTERRUPTED
@@ -55,6 +56,15 @@ async def resume_pending(app: Any) -> None:
             )
         except HTTPException as exc:
             await store.reject_pending(cid, message.request_id, str(exc.detail))
+        except (ValidationError, ValueError) as exc:
+            logging.getLogger(__name__).warning(
+                "Q&A pending recovery skipped invalid message %s: %s",
+                message.request_id,
+                type(exc).__name__,
+            )
+            await store.reject_pending(
+                cid, message.request_id, "原请求参数无效，未发起模型调用"
+            )
 
 
 async def pending_loop(app: Any) -> None:

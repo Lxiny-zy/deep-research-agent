@@ -30,19 +30,23 @@ export default function SettingsPanel({
   globalRequireCorroboration = false,
   autoExpand = false,
   singlePaperMode = false,
+  flat = false,
 }: {
   value: ResearchParams
   onChange: (next: ResearchParams) => void
   globalRequireCorroboration?: boolean
   autoExpand?: boolean
   singlePaperMode?: boolean
+  /** 在外层浮层/抽屉内平铺展示，不再嵌套第二层折叠按钮 */
+  flat?: boolean
 }) {
-  const [open, setOpen] = useState(autoExpand)
+  const [open, setOpen] = useState(autoExpand || flat)
   const [prevAutoExpand, setPrevAutoExpand] = useState(autoExpand)
   if (autoExpand !== prevAutoExpand) {
     setPrevAutoExpand(autoExpand)
     if (autoExpand) setOpen(true)
   }
+  const expanded = flat || open
 
   function set(key: NumericResearchParam, raw: string) {
     const next = { ...value }
@@ -72,18 +76,25 @@ export default function SettingsPanel({
   }
 
   return (
-    <div className={'run-params' + (open ? ' is-open' : '')}>
-      <button
-        type="button"
-        className="run-params-toggle"
-        aria-expanded={open}
-        onClick={() => setOpen((o) => !o)}
-      >
-        <AppIcon name={open ? 'chevron-down' : 'chevron-right'} size={14} aria-hidden="true" />
-        <span className="run-params-toggle-label">高级设置</span>
-        <span className="hint">留空＝用服务端默认</span>
-      </button>
-      {open && (
+    <div className={'run-params' + (expanded ? ' is-open' : '') + (flat ? ' is-flat' : '')}>
+      {flat ? (
+        <div className="run-params-flat-head">
+          <span className="run-params-toggle-label">检索与质量门禁覆盖</span>
+          <span className="hint">留空＝用服务端默认</span>
+        </div>
+      ) : (
+        <button
+          type="button"
+          className="btn btn-ghost btn-sm run-params-toggle"
+          aria-expanded={open}
+          onClick={() => setOpen((o) => !o)}
+        >
+          <AppIcon name={open ? 'chevron-down' : 'chevron-right'} size={14} aria-hidden="true" />
+          <span className="run-params-toggle-label">高级设置</span>
+          <span className="hint">留空＝用服务端默认</span>
+        </button>
+      )}
+      {expanded && (
         <div className="run-params-body">
           <div className="run-params-grid">
             {FIELDS.map((f) => (

@@ -86,10 +86,11 @@ class Coordinator:
         if hint:  # 引擎重规划：把上次「零产出」的修正提示并入
             user = f"{user}\n\n（重规划提示：{hint}）"
         cap = self.settings.max_rounds
+        effective_system = system if system is not None else direct_system_prompt(self.system)
         for attempt in range(2):  # 一次生成 + 一次自修复
             try:
                 gen = await self.llm.parse(
-                    direct_system_prompt(system or self.system), user, GeneratedWorkflow
+                    effective_system, user, GeneratedWorkflow
                 )
             except Exception as e:  # 网络/解析彻底失败：回退默认深度流程，保证仍出报告
                 self.tracer.emit("COORDINATOR", "info", f"生成流程失败（{e}），回退默认深度流程")

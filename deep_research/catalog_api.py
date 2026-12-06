@@ -8,7 +8,8 @@ from __future__ import annotations
 
 import asyncio
 import time
-from typing import NoReturn
+from typing import Annotated, NoReturn
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field, field_validator
@@ -86,17 +87,39 @@ class ProfileCreate(ModelCapacity):
     name: str = Field(min_length=1, max_length=64)
     base_url: str | None = Field(None, max_length=500)
     api_key: str = Field("", max_length=500)
+    api_keys: list[Annotated[str, Field(max_length=500)]] = Field(
+        default_factory=list, max_length=100
+    )
     model: str = Field("gpt-4o-mini", min_length=1, max_length=100)
     temperature: float = Field(0.3, ge=0.0, le=2.0)
     parameter_mode: str = Field("temperature", pattern="^(temperature|reasoning)$")
     reasoning_effort: str = Field("medium", pattern="^(low|medium|high)$")
     is_default: bool = False
 
+    @field_validator("name", "model")
+    @classmethod
+    def require_non_blank_text(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("字段不能为空白")
+        return cleaned
+
+    @field_validator("api_key")
+    @classmethod
+    def strip_api_key(cls, value: str) -> str:
+        return value.strip()
+
+    @field_validator("api_keys")
+    @classmethod
+    def normalize_api_keys(cls, value: list[str]) -> list[str]:
+        return list(dict.fromkeys(key.strip() for key in value if key.strip()))
+
 
 class ProfileUpdate(ModelCapacity):
     name: str | None = Field(None, min_length=1, max_length=64)
     base_url: str | None = Field(None, max_length=500)
     api_key: str | None = Field(None, max_length=500)  # 空/省略＝不改
+    api_keys: list[Annotated[str, Field(max_length=500)]] | None = Field(None, max_length=100)
     model: str | None = Field(None, min_length=1, max_length=100)
     temperature: float | None = Field(None, ge=0.0, le=2.0)
     parameter_mode: str | None = Field(None, pattern="^(temperature|reasoning)$")
@@ -110,6 +133,7 @@ class ProfileUpdate(ModelCapacity):
         "parameter_mode",
         "reasoning_effort",
         "is_default",
+        "api_keys",
         mode="before",
     )
     @classmethod
@@ -118,6 +142,28 @@ class ProfileUpdate(ModelCapacity):
             raise ValueError("field cannot be null; omit it to keep the current value")
         return value
 
+    @field_validator("name", "model")
+    @classmethod
+    def require_non_blank_optional_text(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("字段不能为空白")
+        return cleaned
+
+    @field_validator("api_key")
+    @classmethod
+    def strip_optional_api_key(cls, value: str | None) -> str | None:
+        return value.strip() if value is not None else None
+
+    @field_validator("api_keys")
+    @classmethod
+    def normalize_api_keys(cls, value: list[str] | None) -> list[str] | None:
+        if value is None:
+            return None
+        return list(dict.fromkeys(key.strip() for key in value if key.strip()))
+
 
 class KeyCreate(BaseModel):
     provider: str = Field("tavily", pattern="^(tavily|brave|serper|grok|responses|chat_search)$")
@@ -125,6 +171,14 @@ class KeyCreate(BaseModel):
     api_key: str = Field(min_length=1, max_length=500)
     priority: int = Field(0, ge=0, le=1000)
     enabled: bool = True
+
+    @field_validator("api_key")
+    @classmethod
+    def require_non_blank_key(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("API Key 不能为空白")
+        return cleaned
 
 
 class KeyUpdate(BaseModel):
@@ -140,6 +194,11 @@ class KeyUpdate(BaseModel):
         if value is None:
             raise ValueError("field cannot be null; omit it to keep the current value")
         return value
+
+    @field_validator("api_key")
+    @classmethod
+    def strip_optional_key(cls, value: str | None) -> str | None:
+        return value.strip() if value is not None else None
 
 
 class TestResult(BaseModel):
@@ -166,7 +225,7 @@ class ModelDiscoveryResult(BaseModel):
 
 # ── 连通性探针（网络调用隔离到此，便于单测 monkeypatch）────────────────────
 async def _probe_llm(profile: ModelProfileFull, settings: Settings) -> None:
-    """用档案参数建一次性 LLM，发最小补全验证端点/key 可用；失败抛异常。"""
+    """用档案参数发最小补全；主 Key 限流/欠费时沿凭据池验证后备 Key。"""
     from .llm import LLM
 
     await validate_provider_url_resolved(
@@ -174,23 +233,43 @@ async def _probe_llm(profile: ModelProfileFull, settings: Settings) -> None:
         allow_private=settings.allow_private_provider_urls,
         allowlist=settings.provider_host_allowlist,
     )
-    llm = LLM.from_params(
-        Tracer(),
-        api_key=profile.api_key,
-        base_url=profile.base_url,
-        model=profile.model,
-        timeout=settings.request_timeout,
-        user_agent=settings.llm_user_agent,
-        temperature=profile.temperature,
-        parameter_mode=profile.parameter_mode,
-        reasoning_effort=profile.reasoning_effort,
-        context_window_tokens=profile.context_window_tokens,
-        max_output_tokens=profile.max_output_tokens,
-        allow_private_provider_urls=settings.allow_private_provider_urls,
-        base_settings=settings,
+    from .catalog.model_pool import ModelKeyPool
+
+    keys = list(dict.fromkeys(k for k in (profile.api_key_pool or [profile.api_key]) if k))
+    if not keys:
+        keys = [profile.api_key]
+
+    def make_client(api_key: str) -> LLM:
+        return LLM.from_params(
+            Tracer(),
+            api_key=api_key,
+            base_url=profile.base_url,
+            model=profile.model,
+            timeout=min(settings.request_timeout, _PROBE_TIMEOUT_SECONDS),
+            user_agent=settings.llm_user_agent,
+            temperature=profile.temperature,
+            parameter_mode=profile.parameter_mode,
+            reasoning_effort=profile.reasoning_effort,
+            context_window_tokens=profile.context_window_tokens,
+            max_output_tokens=profile.max_output_tokens,
+            allow_private_provider_urls=settings.allow_private_provider_urls,
+            base_settings=settings,
+        )
+
+    llm = (
+        make_client(keys[0])
+        if len(keys) == 1
+        else ModelKeyPool(
+            profile.id,
+            keys=keys,
+            factory=make_client,
+            base_url=profile.base_url,
+            health_scope="model-profile-probe",
+        )
     )
     try:
-        await llm.complete("connectivity test", "ping", temperature=0.0)
+        async with asyncio.timeout(_PROBE_TIMEOUT_SECONDS):
+            await llm.complete("connectivity test", "ping", temperature=0.0)
     finally:
         await llm.aclose()
 
@@ -259,13 +338,34 @@ def _exception_detail(exc: BaseException) -> str:
 
 async def _resolve_probe(req: ProfileProbe, catalog: CatalogRepository) -> ModelProfileFull:
     stored = await catalog.get_profile_full(req.profile_id) if req.profile_id else None
+    supplied_key = (req.api_key or "").strip()
+    if stored is not None and not supplied_key and req.base_url is not None:
+        stored_host = (
+            (urlsplit(stored.base_url).hostname or "").casefold() if stored.base_url else ""
+        )
+        target_host = (
+            (urlsplit(req.base_url).hostname or "").casefold() if req.base_url else ""
+        )
+        if target_host != stored_host:
+            raise HTTPException(
+                422,
+                "更改接口地址（base_url）后，请重新输入 API Key 再测试，"
+                "不能将已保存的密钥发送到其他主机。",
+            )
     return ModelProfileFull(
         id=req.profile_id or "probe",
         name=stored.name if stored else "probe",
         base_url=(
             req.base_url if req.base_url is not None else (stored.base_url if stored else None)
         ),
-        api_key=req.api_key or (stored.api_key if stored else ""),
+        api_key=supplied_key or (stored.api_key if stored else ""),
+        api_key_pool=(
+            [supplied_key]
+            if supplied_key
+            else list(stored.api_key_pool)
+            if stored
+            else []
+        ),
         model=req.model or (stored.model if stored else "gpt-4o-mini"),
         temperature=stored.temperature if stored else 0.0,
         parameter_mode=req.parameter_mode or (stored.parameter_mode if stored else "temperature"),
@@ -449,9 +549,17 @@ async def test_search_profile(profile_id: str, request: Request) -> TestResult:
         raise HTTPException(404, "检索档案不存在")
 
     async def probe() -> None:
-        tool = await build_profile_tool(profile, _catalog(request), request.app.state.settings)
+        settings = request.app.state.settings
+        if profile.endpoint:
+            await validate_provider_url_resolved(
+                profile.endpoint,
+                allow_private=settings.allow_private_provider_urls,
+                allowlist=settings.provider_host_allowlist,
+            )
+        tool = await build_profile_tool(profile, _catalog(request), settings)
         try:
-            sources = await tool.search("Open research", max_results=1)
+            async with asyncio.timeout(_PROBE_TIMEOUT_SECONDS):
+                sources = await tool.search("Open research", max_results=1)
             if not sources:
                 raise ValueError("服务未返回来源")
             if profile.provider in {"grok", "responses", "chat_search"} and not any(
@@ -501,6 +609,7 @@ async def create_model(req: ProfileCreate, request: Request) -> ModelProfileView
             name=req.name,
             base_url=req.base_url,
             api_key=req.api_key,
+            api_keys=req.api_keys,
             model=req.model,
             temperature=req.temperature,
             parameter_mode=req.parameter_mode,
@@ -544,7 +653,8 @@ async def test_model(profile_id: str, request: Request) -> TestResult:
     profile = await _catalog(request).get_profile_full(profile_id)
     if profile is None:
         raise HTTPException(status_code=404, detail="model profile not found")
-    if not profile.api_key:
+    keys = [k for k in (profile.api_key_pool or [profile.api_key]) if k]
+    if not keys:
         return TestResult(ok=False, latency_ms=0, detail="未设置 API Key")
     return await _run_probe(_probe_llm(profile, request.app.state.settings))
 
@@ -553,7 +663,8 @@ async def test_model(profile_id: str, request: Request) -> TestResult:
 async def test_model_config(req: ProfileProbe, request: Request) -> TestResult:
     _check_probe_limit(request)
     profile = await _resolve_probe(req, _catalog(request))
-    if not profile.api_key:
+    keys = [k for k in (profile.api_key_pool or [profile.api_key]) if k]
+    if not keys:
         return TestResult(ok=False, latency_ms=0, detail="未设置 API Key")
     return await _run_probe(_probe_llm(profile, request.app.state.settings))
 
@@ -564,7 +675,8 @@ async def discover_models(req: ProfileProbe, request: Request) -> ModelDiscovery
     from openai import AsyncOpenAI
 
     profile = await _resolve_probe(req, _catalog(request))
-    if not profile.api_key:
+    keys = list(dict.fromkeys(k for k in (profile.api_key_pool or [profile.api_key]) if k))
+    if not keys:
         raise HTTPException(status_code=422, detail="请先填写 API Key")
     try:
         await validate_provider_url_resolved(
@@ -575,25 +687,38 @@ async def discover_models(req: ProfileProbe, request: Request) -> ModelDiscovery
     except ProviderURLPolicyError as exc:
         raise HTTPException(status_code=422, detail=f"base_url 无效：{exc}") from exc
     started = time.perf_counter()
-    client = AsyncOpenAI(
-        api_key=profile.api_key,
-        base_url=profile.base_url,
-        timeout=20.0,
-        max_retries=0,
-        http_client=provider_http_client(
-            allow_private=request.app.state.settings.allow_private_provider_urls,
+    last_exc: Exception | None = None
+    page = None
+    for index, api_key in enumerate(keys):
+        client = AsyncOpenAI(
+            api_key=api_key,
+            base_url=profile.base_url,
             timeout=20.0,
-        ),
-    )
-    try:
-        page = await client.models.list()
-    except Exception as exc:
+            max_retries=0,
+            http_client=provider_http_client(
+                allow_private=request.app.state.settings.allow_private_provider_urls,
+                timeout=20.0,
+            ),
+        )
+        try:
+            async with asyncio.timeout(_PROBE_TIMEOUT_SECONDS):
+                page = await client.models.list()
+            break
+        except Exception as exc:  # noqa: BLE001
+            last_exc = exc
+            status = getattr(exc, "status_code", None)
+            if status not in {401, 402, 403, 429} or index == len(keys) - 1:
+                raise HTTPException(
+                    status_code=502,
+                    detail=f"拉取模型列表失败：{_exception_detail(exc)}",
+                ) from exc
+        finally:
+            await client.close()
+    if page is None:
         raise HTTPException(
             status_code=502,
-            detail=f"拉取模型列表失败：{_exception_detail(exc)}",
-        ) from exc
-    finally:
-        await client.close()
+            detail=f"拉取模型列表失败：{_exception_detail(last_exc or RuntimeError('unknown'))}",
+        )
     models = sorted({item.id for item in page.data if item.id}, key=str.lower)
     latency_ms = int((time.perf_counter() - started) * 1000)
     return ModelDiscoveryResult(models=models, latency_ms=latency_ms)

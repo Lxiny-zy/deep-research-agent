@@ -1,3 +1,4 @@
+import { sha256Hex } from '../lib/crypto'
 import { getApiKey } from './client'
 import { withResponse } from './transport'
 
@@ -166,9 +167,7 @@ export async function getAcceptancePackage(runId: string, record: AcceptanceSumm
     async (response) => {
       if (!response.ok) return responseError(response, key)
       const bytes = await response.arrayBuffer()
-      const hash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), (n) =>
-        n.toString(16).padStart(2, '0'),
-      ).join('')
+      const hash = await sha256Hex(bytes)
       if (
         response.headers.get('X-Content-Version') !== record.document_version ||
         response.headers.get('X-Content-SHA256') !== hash

@@ -1331,3 +1331,46 @@ describe('RunPage request failures and detail polling', () => {
     expect(refetchWorkspace).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('RunPage 终态首屏专著直达、章节目录与任务谱系回链', () => {
+  afterEach(() => vi.clearAllMocks())
+
+  it('终态默认折叠遥测抽屉让正文首屏直达，支持一键展开调度谱系、自动提取 h2/h3 目录并展示母任务回链', () => {
+    useResearchStreamMock.mockReturnValue(makeStream('done'))
+    mockTemplate({
+      ...makeTemplateInfo('autoResearch'),
+      revision_source: { parent_run_id: 'parent-run-42', source_version: 'v1' },
+    } as unknown as RunTemplateInfo)
+    const detail = makeDetail(
+      'done',
+      '# 标题\n\n## 第一章 研究背景\n\n内容段落。\n\n### 1.1 核心定义\n\n细化说明。\n\n## 第二章 方法对比\n\n对比结论。',
+    )
+    useRunDetailMock.mockReturnValue({
+      data: detail,
+      isError: false,
+      error: null,
+      refetch: vi.fn(),
+    } as unknown as ReturnType<typeof useRunDetail>)
+
+    const { container } = renderRunPage()
+
+    // 母任务谱系回链
+    const lineage = screen.getByRole('link', { name: /源自母任务 #parent-r/ })
+    expect(lineage).toHaveAttribute('href', '/runs/parent-run-42')
+
+    // 终态默认折叠遥测抽屉，点击后展开
+    const drawer = container.querySelector('.run-telemetry-drawer') as HTMLElement
+    expect(drawer).not.toBeNull()
+    expect(drawer.hidden).toBe(true)
+
+    const toggleBtn = screen.getByRole('button', { name: /展开调度谱系/ })
+    fireEvent.click(toggleBtn)
+    expect(drawer.hidden).toBe(false)
+
+    // 左侧自动提取 h2 / h3 章节目录树并默认激活「专著章节」
+    const tocNav = screen.getByRole('navigation', { name: '专著章节目录' })
+    expect(within(tocNav).getByRole('button', { name: /第一章 研究背景/ })).toBeInTheDocument()
+    expect(within(tocNav).getByRole('button', { name: /1\.1 核心定义/ })).toBeInTheDocument()
+    expect(within(tocNav).getByRole('button', { name: /第二章 方法对比/ })).toBeInTheDocument()
+  })
+})

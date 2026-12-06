@@ -105,11 +105,13 @@ class RunContext:
 
     def llm_for(self, agent_name: str) -> LLM:
         """取某角色应使用的 LLM：有专属档案则用之，否则回退默认。"""
+        from ..catalog.model_pool import ModelKeyPool
+
         resolved = None
         if self._llm_resolver is not None:
             resolved = self._llm_resolver(agent_name)
         model = resolved if resolved is not None else self.llm
-        if isinstance(model, LLM):
+        if isinstance(model, (LLM, ModelKeyPool)):
             from ..token_budget import TokenBudget
 
             if self.tracer.budget is None:
@@ -118,7 +120,7 @@ class RunContext:
             # The role copy belongs to this run. An injected/reused client must
             # not retain another context's request allowance or trace identity.
             bound.tracer = self.tracer
-            return bound
+            return bound  # type: ignore[return-value]
         return model
 
     async def search_for(self, agent_name: str) -> SearchTool:

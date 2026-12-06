@@ -6,6 +6,7 @@ const FOCUSABLE_SELECTOR =
 let lockCount = 0
 let savedBodyOverflow = ''
 let savedRootOverflow = ''
+const trapStack: symbol[] = []
 
 function lockScroll() {
   if (lockCount === 0) {
@@ -56,6 +57,9 @@ export function useFocusTrap(ref: RefObject<HTMLElement | null>, onClose: () => 
   close.current = onClose
 
   useEffect(() => {
+    const token = Symbol('focus-trap')
+    trapStack.push(token)
+    const isTop = () => trapStack[trapStack.length - 1] === token
     const previous = document.activeElement as HTMLElement | null
     lockScroll()
 
@@ -63,6 +67,7 @@ export function useFocusTrap(ref: RefObject<HTMLElement | null>, onClose: () => 
     ;(focusable()[0] ?? ref.current)?.focus()
 
     const onKeyDown = (event: KeyboardEvent) => {
+      if (!isTop()) return
       if (event.key === 'Escape') {
         event.preventDefault()
         close.current()
@@ -93,6 +98,7 @@ export function useFocusTrap(ref: RefObject<HTMLElement | null>, onClose: () => 
     }
 
     const onFocusIn = (event: FocusEvent) => {
+      if (!isTop()) return
       if (ref.current && event.target instanceof Node && !ref.current.contains(event.target)) {
         ;(focusable()[0] ?? ref.current)?.focus()
       }
@@ -103,6 +109,8 @@ export function useFocusTrap(ref: RefObject<HTMLElement | null>, onClose: () => 
     return () => {
       document.removeEventListener('keydown', onKeyDown)
       document.removeEventListener('focusin', onFocusIn)
+      const index = trapStack.lastIndexOf(token)
+      if (index >= 0) trapStack.splice(index, 1)
       unlockScroll()
       if (previous?.isConnected) previous.focus()
     }

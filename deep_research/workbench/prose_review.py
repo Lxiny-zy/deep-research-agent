@@ -405,6 +405,8 @@ class ProseReviewer:
         fulltext_corpus: FullTextCorpus | None = None,
         contract: Any = None,
         material_scratch: dict[str, Any] | None = None,
+        open_evidence: bool | None = None,
+        accept_analysis: bool | None = None,
     ) -> None:
         self.evidence = evidence
         self.source_version = source_version
@@ -423,8 +425,16 @@ class ProseReviewer:
             CoverageReviewer(llm, self.contract, capacity) if self.contract is not None else None
         )
         from .analysis_review import STATISTICS_RULES
-        from .contract import open_evidence
+        from .contract import open_evidence as contract_open_evidence
 
+        effective_open = (
+            contract_open_evidence(self.contract) if open_evidence is None else open_evidence
+        )
+        effective_analysis = (
+            accepts_report_analysis(self.contract)
+            if accept_analysis is None
+            else accept_analysis
+        )
         self.reviewer = SupportReviewer(
             llm,
             evidence,
@@ -434,10 +444,10 @@ class ProseReviewer:
             fulltext_corpus=fulltext_corpus,
             check_fulltext=statistics is None,
             check_formulas=statistics is None,
-            open_evidence=open_evidence(self.contract),
+            open_evidence=effective_open,
             # 任务创建时冻结的策略里有这一项才启用：旧任务续写时口径不中途改变。
             # 写作者与局部修订者按同一个判定取分析句的写法（prompting.accepts_report_analysis）。
-            accept_analysis=statistics is None and accepts_report_analysis(self.contract),
+            accept_analysis=statistics is None and effective_analysis,
         )
         self.records: dict[str, dict[str, Any]] = {}
         self.peer = None
@@ -586,6 +596,8 @@ class ProseReviewer:
         abstracts: list[dict[str, Any]] | None = None,
         scratch: dict[str, Any] | None = None,
         sources: list[Source] | None = None,
+        open_evidence: bool | None = None,
+        accept_analysis: bool | None = None,
     ) -> ProseReviewer:
         from .contract import contract_from_scratch
 
@@ -615,6 +627,8 @@ class ProseReviewer:
             fulltext_corpus=corpus_from_inputs(results, mapping, scratch, sources),
             contract=contract_from_scratch(scratch or {}),
             material_scratch=scratch,
+            open_evidence=open_evidence,
+            accept_analysis=accept_analysis,
         )
 
     def signature(self, markdown: str) -> str:

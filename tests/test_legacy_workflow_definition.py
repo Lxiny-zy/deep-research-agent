@@ -295,7 +295,9 @@ async def leftover_catalog():
 @pytest.fixture
 def leftover_app(leftover_catalog, monkeypatch):
     repo = InMemoryRepository()
-    monkeypatch.setattr(api.app.state, "settings", Settings(), raising=False)
+    monkeypatch.setattr(
+        api.app.state, "settings", Settings(tavily_api_key="test-tavily-key"), raising=False
+    )
     monkeypatch.setattr(api.app.state, "repo", repo, raising=False)
     monkeypatch.setattr(api.app.state, "catalog", leftover_catalog, raising=False)
     monkeypatch.setattr(api.app.state, "live", {}, raising=False)

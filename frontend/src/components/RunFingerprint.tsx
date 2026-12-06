@@ -1,5 +1,5 @@
 import type { CSSProperties } from 'react'
-import { lineGlow, stripFromSummary, tallyLines, thoughtHue } from '../lib/thoughtLines'
+import { lineGlow, stripFromSummary, tallyLines } from '../lib/thoughtLines'
 
 export interface RunFingerprintProps {
   spectrum?: readonly number[]
@@ -84,7 +84,6 @@ export default function RunFingerprint({
                 style={
                   {
                     '--i': index,
-                    '--h': thoughtHue(index, lines.length),
                     '--glow': lineGlow(line.verified),
                     '--bar-h': Number(barHeight.toFixed(2)),
                   } as CSSProperties
@@ -94,7 +93,7 @@ export default function RunFingerprint({
           })}
         </span>
         <span className="run-print-meter">
-          <i style={{ width: `${ratioPct}%` }} />
+          <i style={{ transform: `scaleX(${ratioPct / 100})` }} />
         </span>
       </span>
       <span className="run-print-count" aria-hidden="true">

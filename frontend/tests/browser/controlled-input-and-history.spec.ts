@@ -35,10 +35,10 @@ test('library outage offers retry, and first-time onboarding requires a successf
   )
   await page.goto('/library')
   await expect(page.getByRole('alert')).toContainText('研究项目加载失败')
-  await expect(page.getByText('创建首个课题文献库')).toHaveCount(0)
+  await expect(page.getByText('创建首个研究项目')).toHaveCount(0)
   available = true
   await page.getByRole('button', { name: '重试加载研究项目' }).click()
-  await expect(page.getByRole('heading', { name: '创建首个课题文献库' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '创建首个研究项目' })).toBeVisible()
   await expect(page.getByRole('alert')).toHaveCount(0)
 })
 

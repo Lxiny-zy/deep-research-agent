@@ -39,7 +39,7 @@ it('creates an unpublished bundle only after an explicit action', async () => {
   expect(createRenderOperation).not.toHaveBeenCalled()
   fireEvent.click(screen.getByRole('button', { name: '生成交付物' }))
   await waitFor(() =>
-    expect(getDeliverables).toHaveBeenCalledWith('run-1', undefined, undefined, 'new'),
+    expect(getDeliverables).toHaveBeenCalledWith('run-1', expect.any(AbortSignal), undefined, 'new'),
   )
   expect(onUpdated).toHaveBeenCalledWith(registry)
 })

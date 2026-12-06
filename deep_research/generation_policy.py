@@ -59,6 +59,12 @@ _SCHEMA_TASKS: dict[str, GenerationTask] = {
     "FullTextTarget": "verification",
     "FullTextTargets": "verification",
     "FullTextChecks": "verification",
+    "FullTextMultiChecks": "verification",
+    "PeerReviewRetentions": "verification",
+    "ReplanDecision": "verification",
+    "ProseEdits": "formatting",
+    "SlideTextEdits": "formatting",
+    "NodeEdits": "formatting",
     "FormulaDecisions": "formula_verification",
     # 可选概念图：未通过核验时只是不纳入交付，不值得高思考强度（第十一轮一次修订 5.7 万思考）
     "ConceptFigure": "formatting",

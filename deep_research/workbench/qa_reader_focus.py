@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -14,9 +15,19 @@ from ..persistence.repository import RunDetail
 from .attachments import ATTACHMENT_URL_PREFIX
 from .reader import load_pdf, reader_documents
 from .support import digest
-from .translation_page import TranslationError, check_source, layout_digest, page_blocks
+from .translation_page import (
+    LayoutBlock,
+    PageLayout,
+    TranslationError,
+    check_source,
+    layout_digest,
+    page_blocks,
+    page_layout_blocks,
+)
 
 PRIVATE_FOCUS = "_reader_focus"
+_TABLE_CAPTION_RE = re.compile(r"^(?:table|tab\.?|表)\b", re.I)
+_FIGURE_CAPTION_RE = re.compile(r"^(?:fig(?:ure)?\.?|scheme|图)\b", re.I)
 
 
 class ReaderQuestionContext(BaseModel):
@@ -63,6 +74,144 @@ def saved_reader_context(payload: dict[str, Any]) -> ReaderQuestionContext | Non
     return None
 
 
+def _match_associated_caption(layout: PageLayout, target: LayoutBlock) -> LayoutBlock | None:
+    """Find the closest matching figure/table caption on the same page."""
+    captions = [b for b in layout.blocks if b.kind == "caption" and b.text.strip()]
+    if not captions:
+        return None
+    if target.kind == "figure":
+        typed = [c for c in captions if not _TABLE_CAPTION_RE.match(c.text.strip())]
+    elif target.kind == "table":
+        typed = [c for c in captions if not _FIGURE_CAPTION_RE.match(c.text.strip())]
+    else:
+        typed = captions
+    candidates = typed or captions
+
+    def _score(cap: LayoutBlock) -> tuple[int, float, int]:
+        same_band = cap.column == target.column or "full" in {cap.column, target.column}
+        v_gap = max(0.0, cap.box[1] - target.box[3], target.box[1] - cap.box[3])
+        return (0 if same_band else 1, v_gap, abs(cap.index - target.index))
+
+    best = min(candidates, key=_score)
+    _, best_gap, _ = _score(best)
+    if best_gap <= 0.28 or len(candidates) == 1:
+        return best
+    return None
+
+
+def _focus_block_content(layout: PageLayout, index: int) -> str:
+    """Extract target block text, enriching figure/table blocks with adjacent captions."""
+    target = layout.blocks[index]
+    raw_text = target.text.strip()
+    if target.kind == "figure":
+        caption = _match_associated_caption(layout, target)
+        parts: list[str] = []
+        if raw_text:
+            parts.append(f"图表文字标签：{raw_text}")
+        if caption is not None and caption.text.strip() not in raw_text:
+            parts.append(caption.text.strip())
+        if parts:
+            return "\n\n".join(parts)
+        x0, y0, x1, y1 = target.box
+        return (
+            f"[第 {layout.page} 页图表区域（块 #{target.index + 1}，"
+            f"版面坐标 {x0:.2f},{y0:.2f}–{x1:.2f},{y1:.2f}）：原图不含内嵌文字层标签]"
+        )
+    if target.kind == "table":
+        caption = _match_associated_caption(layout, target)
+        parts = []
+        if caption is not None and caption.text.strip() not in raw_text:
+            parts.append(caption.text.strip())
+        if raw_text:
+            parts.append(raw_text)
+        if parts:
+            return "\n\n".join(parts)
+        return (
+            f"[第 {layout.page} 页表格区域（块 #{target.index + 1}）："
+            "原表不含可提取文字层单元格]"
+        )
+    if raw_text:
+        return raw_text
+    return f"[第 {layout.page} 页版面块 #{target.index + 1}（{target.kind}）]"
+
+
+def _focus_page_content(layout: PageLayout) -> str:
+    """Freeze full-page text or structured figure/layout metadata for figure-only pages."""
+    parts = [b.text.strip() for b in layout.blocks if b.text.strip()]
+    if parts:
+        return "\n\n".join(parts)
+    figures = [b for b in layout.blocks if b.kind == "figure"]
+    count = len(figures) or len(layout.blocks)
+    return (
+        f"[第 {layout.page} 页版面元数据：本页包含 {count} 处原版图表区域，"
+        "不含可提取的正文文字层标签]"
+    )
+
+
+def _extract_focus_content(raw: bytes, context: ReaderQuestionContext) -> str:
+    """Resolve page/block focus against Scheme B PageLayout with legacy backward compatibility."""
+    index = context.paragraph_index
+    if context.layout_sha256 is not None:
+        layout: PageLayout | None = None
+        try:
+            layout = page_layout_blocks(raw, context.page)
+        except TranslationError as exc:
+            if exc.code in {"translation_page_range", "translation_pdf_locked"}:
+                raise
+        if layout is not None and layout.layout_digest == context.layout_sha256:
+            if index is not None and index >= len(layout.blocks):
+                raise TranslationError(
+                    422, "reader_paragraph_range", "原文没有这一段，请重新选择。"
+                )
+            return (
+                _focus_block_content(layout, index)
+                if index is not None
+                else _focus_page_content(layout)
+            )
+        try:
+            legacy_blocks = page_blocks(raw, context.page)
+        except TranslationError as exc:
+            if exc.code == "translation_no_text":
+                raise TranslationError(
+                    409,
+                    "reader_layout_changed",
+                    "当前原页分段与所选译文不一致，请重新载入后选择。",
+                ) from exc
+            raise
+        if layout_digest(legacy_blocks) != context.layout_sha256:
+            raise TranslationError(
+                409, "reader_layout_changed", "当前原页分段与所选译文不一致，请重新载入后选择。"
+            )
+        if index is not None and index >= len(legacy_blocks):
+            raise TranslationError(422, "reader_paragraph_range", "原文没有这一段，请重新选择。")
+        return (
+            legacy_blocks[index].text
+            if index is not None
+            else "\n\n".join(b.text for b in legacy_blocks)
+        )
+
+    if index is not None:
+        # Unanchored selection without layout_sha256: preserve legacy page_blocks index semantics,
+        # falling back to page_layout_blocks only on pure-figure pages without prose text.
+        try:
+            legacy_blocks = page_blocks(raw, context.page, unanchored_selection=True)
+        except TranslationError as exc:
+            if exc.code != "translation_no_text":
+                raise
+            layout = page_layout_blocks(raw, context.page)
+            if index >= len(layout.blocks):
+                raise TranslationError(
+                    422, "reader_paragraph_range", "原文没有这一段，请重新选择。"
+                ) from None
+            return _focus_block_content(layout, index)
+        if index >= len(legacy_blocks):
+            raise TranslationError(422, "reader_paragraph_range", "原文没有这一段，请重新选择。")
+        return legacy_blocks[index].text
+
+    layout = page_layout_blocks(raw, context.page)
+    return _focus_page_content(layout)
+
+
 async def freeze_reader_focus(
     detail: RunDetail,
     settings: Any,
@@ -73,17 +222,7 @@ async def freeze_reader_focus(
     def read() -> Source:
         check_source(raw, context.source_sha256)
         index = context.paragraph_index
-        blocks = page_blocks(
-            raw,
-            context.page,
-            unanchored_selection=index is not None and context.layout_sha256 is None,
-        )
-        if context.layout_sha256 is not None and layout_digest(blocks) != context.layout_sha256:
-            raise TranslationError(
-                409, "reader_layout_changed", "当前原页分段与所选译文不一致，请重新载入后选择。"
-            )
-        if index is not None and index >= len(blocks):
-            raise TranslationError(422, "reader_paragraph_range", "原文没有这一段，请重新选择。")
+        content = _extract_focus_content(raw, context)
         document = next(doc for doc in reader_documents(detail) if doc["id"] == context.document_id)
         base = str(
             document.get("url") or ATTACHMENT_URL_PREFIX + context.document_id.removeprefix("att-")
@@ -97,9 +236,7 @@ async def freeze_reader_focus(
             + fragment
             + (f"&paragraph={index + 1}" if index is not None else "")
             + (f"&layout_sha256={context.layout_sha256}" if context.layout_sha256 else ""),
-            content=blocks[index].text
-            if index is not None
-            else "\n\n".join(b.text for b in blocks),
+            content=content,
         )
 
     part = await run_blocking(read)

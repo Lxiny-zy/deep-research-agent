@@ -251,6 +251,9 @@ class SecretCipher:
     def enabled(self) -> bool:
         return self._fernet is not None
 
+    def is_encrypted(self, value: str) -> bool:
+        return bool(value) and value.startswith(self._PREFIX)
+
     def encrypt(self, value: str) -> str:
         if not value or self._fernet is None:
             return value

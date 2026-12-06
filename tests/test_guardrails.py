@@ -23,7 +23,7 @@ from deep_research.models import (
     Source,
 )
 from deep_research.observability import Tracer
-from deep_research.prompting import load_global_rules
+from deep_research.prompting import LEAF_FACT_RULES, load_global_rules
 from tests.fakes import FakeLLM, FakeSearch
 
 
@@ -621,7 +621,8 @@ async def test_model_backed_guardrails_include_global_rules() -> None:
 
     rules = load_global_rules()
     assert len(llm.system_prompts) == 2
-    assert all(rules in prompt for prompt in llm.system_prompts)
+    assert all(LEAF_FACT_RULES in prompt for prompt in llm.system_prompts)
+    assert all(rules not in prompt for prompt in llm.system_prompts)
 
 
 @pytest.mark.parametrize("lease_lost", [False, True])

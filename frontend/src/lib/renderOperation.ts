@@ -5,6 +5,7 @@ import {
   type RenderOperationReceipt,
   type RenderOperationRequest,
 } from '../api/client'
+import { randomId, sha256Hex } from './crypto'
 
 export interface PendingRender {
   request: RenderOperationRequest
@@ -12,14 +13,17 @@ export interface PendingRender {
 }
 const memory = new Map<string, PendingRender>()
 
+export function extractRenderError(error: RenderOperationReceipt['error']): string {
+  if (typeof error === 'string' && error.trim()) return error
+  if (error && typeof error === 'object' && 'message' in error) {
+    const msg = (error as { message?: unknown }).message
+    if (typeof msg === 'string' && msg.trim()) return msg
+  }
+  return '渲染未完成，可重新提交操作。'
+}
+
 export async function renderStorageKey(runId: string, channel: string) {
-  const digest = await crypto.subtle.digest(
-    'SHA-256',
-    new TextEncoder().encode(getApiKey() ?? 'anonymous'),
-  )
-  const identity = Array.from(new Uint8Array(digest), (n) => n.toString(16).padStart(2, '0')).join(
-    '',
-  )
+  const identity = await sha256Hex(getApiKey() ?? 'anonymous')
   return `dr_render:${identity}:${encodeURIComponent(runId)}:${channel}`
 }
 
@@ -64,7 +68,7 @@ export async function executeRender(
   onReceipt?: (receipt: RenderOperationReceipt) => void,
 ) {
   const saved = readRender(key)
-  const pending = saved ?? { request: { ...request, request_id: crypto.randomUUID() } }
+  const pending = saved ?? { request: { ...request, request_id: randomId() } }
   if (
     saved &&
     JSON.stringify({ ...saved.request, request_id: undefined }) !==
@@ -104,9 +108,7 @@ export async function executeRender(
     onReceipt?.(receipt)
     if (['done', 'completed', 'succeeded'].includes(receipt.status)) return receipt
     if (['failed', 'cancelled', 'error'].includes(receipt.status)) {
-      throw new Error(
-        typeof receipt.error === 'string' ? receipt.error : '渲染未完成，可重新提交操作。',
-      )
+      throw new Error(extractRenderError(receipt.error))
     }
     if (!['pending', 'queued', 'running'].includes(receipt.status))
       throw new Error(`未知渲染状态：${receipt.status}。已保留回执。`)

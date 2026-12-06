@@ -1,0 +1,201 @@
+/* ============================================================================
+   ATELIER OPTIQUE · 阅读导览共享视图样式（views/reading-map.css）
+   唯一权威定义：由 ReadingMapPanel.tsx 按需导入，消除 run-stage.css 与 dialogue.css 重复维护。
+   ========================================================================== */
+
+@layer views {
+.reading-map:not(.embedded) {
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-sm);
+}
+
+.reading-map > summary {
+  cursor: pointer;
+  list-style: none;
+}
+
+.reading-map > summary::-webkit-details-marker {
+  display: none;
+}
+
+.reading-map-body {
+  margin-top: var(--space-4);
+  min-width: 0;
+}
+
+.reading-map.embedded {
+  min-width: 0;
+  padding: var(--space-4) var(--space-5);
+}
+
+.reading-map.embedded .reading-map-body {
+  margin-top: 0;
+}
+
+.reading-map-review,
+.reading-peer-summary {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--brass);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  padding: 10px 14px;
+}
+
+.reading-map-units,
+.reading-focus ul {
+  display: grid;
+  gap: 8px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.reading-unit-button {
+  align-items: flex-start;
+  background: var(--surface-solid);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-xs);
+  color: var(--text);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 12px 14px;
+  text-align: left;
+  transition:
+    background var(--dur-fast) var(--ease),
+    border-color var(--dur-fast) var(--ease),
+    box-shadow var(--dur-fast) var(--ease);
+  width: 100%;
+}
+
+.reading-unit-button:hover {
+  background: var(--surface-hover);
+  border-color: var(--border-strong);
+}
+
+.reading-unit-button[aria-pressed='true'] {
+  background: var(--primary-soft);
+  border-color: var(--primary);
+  box-shadow: var(--focus-ring);
+}
+
+.reading-unit-button small,
+.reading-anchor-context {
+  color: var(--text-2);
+  font-size: var(--text-xs);
+}
+
+.reading-unit-detail {
+  border-top: 1px solid var(--border);
+  padding-top: var(--space-4);
+}
+
+.reading-unit-detail h3,
+.reading-peer-summary h3 {
+  font-family: var(--font-editorial);
+  font-synthesis-weight: none;
+  font-weight: 600;
+  letter-spacing: 0.015em;
+}
+
+.reading-peer-item {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--primary);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 10px 14px;
+}
+
+.reading-anchor {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px 14px;
+}
+
+.reading-anchor blockquote {
+  background: var(--surface-solid);
+  border-left: 3px solid var(--mark);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  font-family: var(--font-editorial);
+  font-synthesis-weight: none;
+  letter-spacing: 0.008em;
+  line-height: 1.76;
+  margin: 0;
+  padding: 10px 12px;
+  white-space: pre-wrap;
+}
+
+.reading-map p,
+.reading-map span,
+.reading-map small,
+.reading-map blockquote {
+  overflow-wrap: anywhere;
+}
+
+.reading-focus li + li {
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+}
+
+.reading-measurements summary {
+  cursor: pointer;
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+
+.reading-measurement {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  margin: 10px 0;
+  padding: 10px 12px;
+}
+
+.reading-measurement dl > div {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: 6em minmax(0, 1fr);
+}
+
+.reading-measurement dt {
+  color: var(--text-3);
+  font-size: var(--text-xs);
+}
+
+.reading-measurement dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.reading-fulltext {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+
+.reading-fulltext-passage {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--warning);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  padding: 12px 14px;
+}
+
+.reading-fulltext-passage blockquote {
+  background: var(--surface-solid);
+  border-left: 2px solid var(--border-strong);
+  font-family: var(--font-serif);
+  margin: 8px 0;
+  padding: 8px 12px;
+  white-space: pre-wrap;
+}
+}

@@ -32,7 +32,11 @@ export default function ModelProfileCard({ profile: p, onEdit, onDelete }: Props
       <p className="role-desc">
         {p.base_url || '官方端点'} ·{' '}
         {p.parameter_mode === 'reasoning' ? `推理 ${p.reasoning_effort}` : `温度 ${p.temperature}`}{' '}
-        · {p.api_key_set ? `key ${p.api_key_hint}` : '未设 key'}
+        · {p.api_key_set
+          ? `${p.api_key_count ?? 1} 个 key ${
+              p.api_key_hints?.length ? p.api_key_hints.join('、') : p.api_key_hint
+            }`
+          : '未设 key'}
       </p>
 
       <p className="muted small">
@@ -60,9 +64,11 @@ export default function ModelProfileCard({ profile: p, onEdit, onDelete }: Props
 
       <div className="row between role-card-foot">
         <button
-          className="btn btn-ghost btn-sm"
+          type="button"
+          className="btn btn-outline btn-sm"
           onClick={() => test.mutate(p.id)}
           disabled={test.isPending}
+          aria-busy={test.isPending}
         >
           <AppIcon
             name={test.isPending ? 'loader' : 'activity'}
@@ -73,11 +79,11 @@ export default function ModelProfileCard({ profile: p, onEdit, onDelete }: Props
           测试连接
         </button>
         <div className="row gap-sm">
-          <button className="btn btn-ghost btn-sm" onClick={onEdit}>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={onEdit}>
             <AppIcon name="edit" size={13} aria-hidden="true" />
             编辑
           </button>
-          <button className="btn btn-ghost btn-sm danger" onClick={onDelete}>
+          <button type="button" className="btn btn-ghost btn-sm danger" onClick={onDelete}>
             <AppIcon name="trash" size={13} aria-hidden="true" />
             删除
           </button>

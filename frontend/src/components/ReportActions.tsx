@@ -1,12 +1,16 @@
-import { useEffect, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import {
   downloadRenderResult,
+  fetchDeliverable,
   getCapabilities,
   type LatexTemplateName,
   type RunDocumentFormat,
 } from '../api/client'
 import { downloadBlob, downloadText, slugify } from '../lib/download'
+import { formatLabel } from '../lib/workbench'
+import type { DeliverableItem, DeliverableRegistry } from '../types'
 import { AppIcon } from './AppIcon'
+import { useToast } from './ToastProvider'
 import { useRenderOperation } from '../hooks/useRenderOperation'
 import { offlineReport } from '../lib/offlineReport'
 
@@ -21,7 +25,7 @@ import { offlineReport } from '../lib/offlineReport'
 //
 // 「打印预览」是应用内的一层：按 A4 版心宽度就地呈现打印布局，让用户在打开对话框
 // 之前先看清附录长度与表格宽度。它不呈现分页——真实分页由浏览器决定。
-export default function ReportActions({
+function ReportActions({
   markdown,
   query,
   runId,
@@ -37,6 +41,8 @@ export default function ReportActions({
   documentError,
   onRetryDocument,
   documentRetrying = false,
+  streaming = false,
+  deliverablesRegistry,
 }: {
   markdown: string
   query: string
@@ -56,15 +62,45 @@ export default function ReportActions({
   documentError?: unknown
   onRetryDocument?: () => void
   documentRetrying?: boolean
+  streaming?: boolean
+  /** 聚合已就绪的正式交付文件（.docx / .pptx / .html 等），在顶栏一键下载 */
+  deliverablesRegistry?: DeliverableRegistry
 }) {
+  const toast = useToast()
+  const menuRef = useRef<HTMLDetailsElement>(null)
+  const copyTimerRef = useRef<number | null>(null)
   const [copied, setCopied] = useState(false)
   const [selectedTableId, setSelectedTableId] = useState('')
   const [exportError, setExportError] = useState<string | null>(null)
-  const operation = useRenderOperation(runId, 'export', async (receipt) => {
+  const [downloadingDeliverable, setDownloadingDeliverable] = useState<string | null>(null)
+  const operation = useRenderOperation(runId, 'export', async (receipt, _request, signal) => {
     if (!runId) return
-    const result = await downloadRenderResult(runId, receipt)
+    const result = await downloadRenderResult(runId, receipt, signal)
+    if (signal.aborted) return
     downloadBlob(result.filename, result.blob)
+    toast.show({ tone: 'success', title: '已开始下载导出文件', detail: result.filename })
   })
+
+  useEffect(() => {
+    const onPointerDown = (event: PointerEvent) => {
+      const menu = menuRef.current
+      if (menu?.open && !menu.contains(event.target as Node)) menu.open = false
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      const menu = menuRef.current
+      if (event.key === 'Escape' && menu?.open) {
+        menu.open = false
+        menu.querySelector<HTMLElement>('summary')?.focus()
+      }
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown)
+      document.removeEventListener('keydown', onKeyDown)
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
+    }
+  }, [])
   const exporting = operation.busy
   const [latexTemplate, setLatexTemplate] = useState<LatexTemplateName>('ctexart')
   const [available, setAvailable] = useState(capabilities)
@@ -119,9 +155,12 @@ export default function ReportActions({
     try {
       await navigator.clipboard.writeText(markdown)
       setCopied(true)
-      setTimeout(() => setCopied(false), 1500)
+      toast.show({ tone: 'success', title: '报告正文已复制到剪贴板' })
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
+      copyTimerRef.current = window.setTimeout(() => setCopied(false), 1500)
     } catch {
       setCopied(false)
+      toast.show({ tone: 'error', title: '复制失败', detail: '浏览器未授予剪贴板权限' })
     }
   }
 
@@ -158,6 +197,36 @@ export default function ReportActions({
     })
   }
 
+  const readyDeliverables =
+    runId && deliverablesRegistry?.content_version
+      ? deliverablesRegistry.items.filter(
+          (item) =>
+            item.available !== false &&
+            ['docx', 'pptx', 'html', 'mindmap', 'zip'].includes(item.format),
+        )
+      : []
+
+  async function downloadPublishedDeliverable(item: DeliverableItem) {
+    if (!runId || !deliverablesRegistry?.content_version || downloadingDeliverable) return
+    setDownloadingDeliverable(item.name)
+    setExportError(null)
+    try {
+      const file = await fetchDeliverable(
+        runId,
+        item.name,
+        undefined,
+        deliverablesRegistry.content_version,
+      )
+      downloadBlob(file.filename, file.blob)
+      toast.show({ tone: 'success', title: '已开始下载交付文件', detail: file.filename })
+      if (menuRef.current) menuRef.current.open = false
+    } catch (cause) {
+      setExportError(cause instanceof Error ? cause.message : '交付文件下载失败')
+    } finally {
+      setDownloadingDeliverable(null)
+    }
+  }
+
   function exportItem(
     format: RunDocumentFormat,
     label: string,
@@ -168,7 +237,7 @@ export default function ReportActions({
     return (
       <button
         type="button"
-        className="run-export-item"
+        className="btn btn-ghost btn-sm run-export-item"
         onClick={() => void exportDocument(format)}
         disabled={options.disabled || failedReview}
         aria-busy={busy}
@@ -196,7 +265,8 @@ export default function ReportActions({
           type="button"
           className="btn btn-ghost btn-sm"
           onClick={onTogglePreview}
-          disabled={disabled}
+          disabled={disabled || streaming}
+          title={streaming ? '报告生成完成后可预览打印' : undefined}
           aria-pressed={previewing}
         >
           <AppIcon name="file-search" size={14} aria-hidden="true" />
@@ -215,22 +285,49 @@ export default function ReportActions({
             )
           else window.print()
         }}
-        disabled={disabled}
+        disabled={disabled || streaming}
+        title={streaming ? '报告生成完成后可打印' : undefined}
       >
         <AppIcon name="printer" size={14} aria-hidden="true" />
         打印 · 存为 PDF
       </button>
-      <details className="run-export-menu">
+      <details ref={menuRef} className="run-export-menu">
         <summary className="btn btn-secondary btn-sm">
           <AppIcon name="download" size={14} aria-hidden="true" />
           导出
           <AppIcon name="chevron-down" size={14} aria-hidden="true" />
         </summary>
         <div className="run-export-panel" role="group" aria-label="导出格式">
+          {readyDeliverables.length > 0 && (
+            <>
+              <span className="run-export-group">已验收正式交付</span>
+              {readyDeliverables.map((item) => {
+                const busy = downloadingDeliverable === item.name
+                return (
+                  <button
+                    key={item.name}
+                    type="button"
+                    className="btn btn-ghost btn-sm run-export-item"
+                    disabled={Boolean(downloadingDeliverable) || exporting}
+                    aria-busy={busy}
+                    onClick={() => void downloadPublishedDeliverable(item)}
+                  >
+                    <AppIcon
+                      name={busy ? 'loader' : 'download'}
+                      size={14}
+                      className={busy ? 'spin' : ''}
+                      aria-hidden="true"
+                    />
+                    {busy ? '下载中…' : `导出 ${formatLabel(item.format)} · ${item.title}`}
+                  </button>
+                )
+              })}
+            </>
+          )}
           <span className="run-export-group">报告</span>
           <button
             type="button"
-            className="run-export-item"
+            className="btn btn-ghost btn-sm run-export-item"
             onClick={() => void downloadMarkdown()}
             disabled={disabled || exporting}
             aria-busy={exporting}
@@ -319,6 +416,7 @@ export default function ReportActions({
           {onRetryDocument && (
             <button
               type="button"
+              className="btn btn-outline btn-xs"
               aria-label="重试读取结构化报告"
               onClick={onRetryDocument}
               disabled={documentRetrying}
@@ -331,11 +429,21 @@ export default function ReportActions({
       )}
       {(exportError || operation.error) && (
         <span className="report-export-error" role="alert">
-          {exportError || operation.error} 可重新连接已提交的操作，或刷新页面获取当前版本。
-          <button type="button" onClick={() => void operation.reconnect()} disabled={exporting}>
-            重新连接导出
-          </button>
-          <button type="button" onClick={downloadLocalMarkdown}>
+          {exportError || operation.error}
+          {operation.canReconnect && Boolean(operation.error) && (
+            <>
+              {' '}可重新连接已提交的操作，或刷新页面获取当前版本。
+              <button
+                type="button"
+                className="btn btn-outline btn-xs"
+                onClick={() => void operation.reconnect()}
+                disabled={exporting}
+              >
+                重新连接导出
+              </button>
+            </>
+          )}
+          <button type="button" className="btn btn-ghost btn-xs" onClick={downloadLocalMarkdown}>
             下载离线正文副本
           </button>
         </span>
@@ -343,3 +451,5 @@ export default function ReportActions({
     </div>
   )
 }
+
+export default memo(ReportActions)

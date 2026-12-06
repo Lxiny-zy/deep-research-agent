@@ -127,36 +127,43 @@ async def _stream_run_sse(app: FastAPI, run_id: str, *, after_seq: int = 0) -> A
             and (await _stream_read(repo.get_run_attempt, run_id) or 1) == attempt
         )
 
-    async def emit_durable_batch(status: str | None, attempt: int) -> tuple[bool, bool]:
-        """Replay one bounded durable batch; return ``(terminal, exhausted)``."""
+    async def emit_durable_batch(status: str | None, attempt: int) -> tuple[bool, bool, int]:
+        """Replay one bounded durable batch; return ``(terminal, exhausted, hub_cursor)``."""
         nonlocal cursor
         events = await _stream_read(
             repo.get_events, run_id, after_seq=cursor, limit=_SSE_EVENT_BATCH_SIZE
         )
+        hub_cursor = cursor
         for event in events:
             if event.seq is not None and event.seq < cursor:
                 continue
             emit, terminal = classify(event, status, attempt)
             if not emit:
-                # A terminal row can be a stale marker that is about to be
-                # replaced by ``save_events`` at the same sequence number.
-                # Keep the cursor on it until a matching terminal row arrives.
-                if not terminal and event.seq is not None:
-                    cursor = max(cursor, event.seq + 1)
+                # A terminal row can be a stale marker for the active attempt or a
+                # prior attempt about to be overwritten at the same sequence number by
+                # ``save_events``; keep ``cursor`` on it for durable polling, while
+                # letting ``hub_cursor`` advance past immutable prior-attempt rows so
+                # ``hub.stream(after_seq=...)`` does not loop on ``EventStreamGap``.
+                if event.seq is not None:
+                    if not terminal:
+                        cursor = max(cursor, event.seq + 1)
+                    if not terminal or event.attempt < attempt:
+                        hub_cursor = max(hub_cursor, event.seq + 1)
                 continue
             if event.seq is not None:
                 cursor = max(cursor, event.seq + 1)
+                hub_cursor = max(hub_cursor, event.seq + 1)
             if not should_emit(event):
                 if terminal and await stable_terminal(status, attempt):
-                    return True, True
+                    return True, True, hub_cursor
                 continue
             yield_event = _sse(event)
             # Async generators cannot yield from this helper, so stash the
             # pending frame for the caller through a small local queue.
             pending_frames.append(yield_event)
             if terminal and await stable_terminal(status, attempt):
-                return True, True
-        return False, len(events) < _SSE_EVENT_BATCH_SIZE
+                return True, True, hub_cursor
+        return False, len(events) < _SSE_EVENT_BATCH_SIZE, hub_cursor
 
     # ``emit_durable_batch`` needs to communicate frames without duplicating
     # terminal filtering logic.  Keeping this queue local avoids any producer
@@ -180,20 +187,23 @@ async def _stream_run_sse(app: FastAPI, run_id: str, *, after_seq: int = 0) -> A
             attempt_value = await _stream_read(repo.get_run_attempt, run_id)
             attempt = attempt_value or 1
             observe_state(status, attempt)
+            hub_cursor = cursor
             while True:
-                terminal, exhausted = await emit_durable_batch(status, attempt)
+                batch_start = cursor
+                terminal, exhausted, batch_hub_cursor = await emit_durable_batch(status, attempt)
+                hub_cursor = max(hub_cursor, cursor, batch_hub_cursor)
                 while pending_frames:
                     yield pending_frames.pop(0)
                 if terminal:
                     return
-                if exhausted:
+                if exhausted or cursor <= batch_start:
                     break
                 status = await _stream_read(repo.get_run_status, run_id)
                 attempt_value = await _stream_read(repo.get_run_attempt, run_id)
                 attempt = attempt_value or 1
                 observe_state(status, attempt)
 
-            live_stream = cast(AsyncGenerator[Event, None], hub.stream(after_seq=cursor))
+            live_stream = cast(AsyncGenerator[Event, None], hub.stream(after_seq=hub_cursor))
 
             async def next_live_event(
                 stream: AsyncGenerator[Event, None] = live_stream,
@@ -238,10 +248,14 @@ async def _stream_run_sse(app: FastAPI, run_id: str, *, after_seq: int = 0) -> A
                         return
                     next_task = asyncio.create_task(next_live_event())
             finally:
-                if next_task is not None and not next_task.done():
-                    next_task.cancel()
-                    await asyncio.gather(next_task, return_exceptions=True)
-                await live_stream.aclose()
+                import anyio
+
+                with anyio.CancelScope(shield=True):
+                    if next_task is not None:
+                        if not next_task.done():
+                            next_task.cancel()
+                        await asyncio.gather(next_task, return_exceptions=True)
+                    await live_stream.aclose()
             hub = None
             # A closed hub normally follows a durable terminal flush.  Still tail
             # the repository below so a queue overflow/window gap cannot lose the
@@ -286,7 +300,7 @@ async def _stream_run_sse(app: FastAPI, run_id: str, *, after_seq: int = 0) -> A
                     if emit:
                         cursor += 1
                 if not emit:
-                    if not terminal and event.seq is not None:
+                    if event.seq is not None and not terminal:
                         cursor = max(cursor, event.seq + 1)
                     continue
                 if event.seq is not None:

@@ -1,38 +1,43 @@
-let seenInMemory = false
+let tourMemoryFallback = false
 
 export function hasSeenTour() {
+  if (tourMemoryFallback) return true
   try {
-    return seenInMemory || localStorage.getItem('dr_welcome_tour_seen') === '1'
+    return localStorage.getItem('dr_welcome_tour_seen') === '1'
   } catch {
-    return seenInMemory
+    return tourMemoryFallback
   }
 }
 
 export function markTourSeen() {
-  seenInMemory = true
   try {
     localStorage.setItem('dr_welcome_tour_seen', '1')
   } catch {
-    // Session memory remains usable when browser storage is blocked.
+    tourMemoryFallback = true
   }
 }
 
-// 欢迎光环：每个浏览器会话展示一次（新开标签页 / 重新打开浏览器会再看到）
-let introInMemory = false
+// 欢迎扉页：首次访问展示一次，跨会话持久化于 localStorage，同时兼容旧会话与测试的 sessionStorage 标记
+let introMemoryFallback = false
 
 export function hasSeenIntro() {
+  if (introMemoryFallback) return true
   try {
-    return introInMemory || sessionStorage.getItem('sr_intro_seen') === '1'
+    return (
+      localStorage.getItem('sr_intro_seen') === '1' ||
+      sessionStorage.getItem('sr_intro_seen') === '1'
+    )
   } catch {
-    return introInMemory
+    return introMemoryFallback
   }
 }
 
 export function markIntroSeen() {
-  introInMemory = true
   try {
+    localStorage.setItem('sr_intro_seen', '1')
     sessionStorage.setItem('sr_intro_seen', '1')
   } catch {
     // 存储不可用时本页内仍然只展示一次
+    introMemoryFallback = true
   }
 }

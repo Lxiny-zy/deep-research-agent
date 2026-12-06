@@ -159,6 +159,14 @@ def _open_evidence_for(template: TaskTemplate, contract: TaskContract | None) ->
     return template.key in {"autoResearch", "litReview"}
 
 
+def _accept_analysis_for(contract: TaskContract | None) -> bool:
+    # 没有任务契约（角色提示词预览）时按默认 QualityPolicy() 校准，与新建任务默认运行行为一致；
+    # 已有冻结契约时严格按契约记录判定，不改变历史任务续写口径。
+    if contract is not None:
+        return accepts_report_analysis(contract)
+    return QualityPolicy().accept_analysis
+
+
 def evidence_rules(template: TaskTemplate, contract: TaskContract | None) -> str:
     """不走 v2 组装的写作提示（legacy 变体、幻灯片）追加的缺失类表述与归纳句写法。
 
@@ -166,14 +174,17 @@ def evidence_rules(template: TaskTemplate, contract: TaskContract | None) -> str
     """
     return (
         "缺失类表述：" + absence_rule(_open_evidence_for(template, contract))
-        + synthesis_rules(accepts_report_analysis(contract))
+        + synthesis_rules(_accept_analysis_for(contract))
     )
 
 
 def eligible_material(
     results: list[ResearchResult], *, require_corroboration: bool = False
 ) -> tuple[str, dict[str, int]]:
-    """把合格发现渲染为带固定编号的素材块，返回 (素材文本, url→编号)。"""
+    """把合格发现渲染为带固定编号与短发现代号（F1..Fn）的素材块，返回 (素材文本, url→编号)。"""
+    from .support import evidence_id, finding_short_id_map
+
+    short_ids = finding_short_id_map(results, require_corroboration=require_corroboration)
     url_to_idx: dict[str, int] = {}
     blocks: list[str] = []
     for result in results:
@@ -186,23 +197,33 @@ def eligible_material(
             continue
         blocks.append(f"\n### {result.sub_question}")
         for finding in verified:
-            from .support import evidence_id
-
             index = url_to_idx.setdefault(finding.source_url, len(url_to_idx) + 1)
             section = finding.verification.source_title or ""
+            short_id = short_ids[evidence_id(finding)]
+            quantity_payload = (
+                finding.quantity.model_dump(exclude_none=True, exclude_defaults=True)
+                if finding.quantity is not None and finding.quantity.value is not None
+                else None
+            )
+            conditions_payload = (
+                finding.conditions.model_dump(exclude_none=True, exclude_defaults=True)
+                if finding.conditions is not None and not finding.conditions.is_empty()
+                else None
+            )
+            structured: dict[str, Any] = {}
+            if quantity_payload:
+                structured["quantity"] = quantity_payload
+            if conditions_payload:
+                structured["conditions"] = conditions_payload
+            entity_part = f"；对象：{finding.entity}" if finding.entity else ""
             blocks.append(
                 f"- [{index}] {finding.statement}\n  原文：{finding.evidence_quote}"
                 + (f"\n  出处：{section}" if section else "")
-                + f"\n  发现ID：{evidence_id(finding)}；对象：{finding.entity}"
-                + "\n  结构化字段："
-                + json.dumps(
-                    {
-                        "quantity": finding.quantity.model_dump() if finding.quantity else None,
-                        "conditions": finding.conditions.model_dump()
-                        if finding.conditions
-                        else None,
-                    },
-                    ensure_ascii=False,
+                + f"\n  发现ID：{short_id}{entity_part}"
+                + (
+                    "\n  结构化字段：" + json.dumps(structured, ensure_ascii=False)
+                    if structured
+                    else ""
                 )
             )
     return "\n".join(blocks).strip(), url_to_idx
@@ -421,7 +442,7 @@ class TemplateWriter:
                 table_instructions=table_rules,
                 open_evidence=_open_evidence_for(template, contract),
                 # 与核验者同一判定：策略不接受报告自己的分析时不邀请写分析句
-                accept_analysis=accepts_report_analysis(contract),
+                accept_analysis=_accept_analysis_for(contract),
             )
         parts = [
             _BASE_SYSTEM,
@@ -443,7 +464,14 @@ class TemplateWriter:
         contract: TaskContract | None,
         material: str,
     ) -> str:
-        header = contract.render() if contract is not None else f"# 任务\n{bb.query}\n"
+        from .writing_prompt import prompt_variant
+
+        compact = prompt_variant() == "v2" and template.key not in {"slides", "mindmap"}
+        header = (
+            contract.render(compact_for_writer=compact)
+            if contract is not None
+            else f"# 任务\n{bb.query}\n"
+        )
         return PrefixPrompt(
             f"## 已核验素材（角标即引用编号）\n{material or '（无）'}", f"\n\n{header}\n"
         )
@@ -1981,17 +2009,44 @@ class SlideWriter(TemplateWriter):
     ) -> str:
         system = ctx.content_prompt(self.system_prompt(template, contract))
         from .slide_images import freeze_selected_images, source_image_catalog
+        from .support import finding_short_id_map
+        from .tables import admitted_findings, resolve_finding_ids
 
+        corroboration = _corroboration_for_template(bb, template, ctx.settings)
+        short_map = finding_short_id_map(bb.results, require_corroboration=corroboration)
+        short_to_canonical = {alias.upper(): eid for eid, alias in short_map.items()}
         user = self.user_prompt(bb, template, contract, material) + (revision or "")
         catalog = source_image_catalog(bb.results, bb.scratch)
         if catalog:
             import json
 
             user += "\n\n可选择的本任务原文图页（只读素材）：\n" + json.dumps(
-                [{key: value for key, value in item.items() if key != "quote"} for item in catalog],
+                [
+                    {
+                        **({"short_id": short_map[item["finding_id"]]}
+                           if item.get("finding_id") in short_map else {}),
+                        **{key: value for key, value in item.items() if key != "quote"},
+                    }
+                    for item in catalog
+                ],
                 ensure_ascii=False,
             )
         deck = await ctx.llm_for(self.name).parse(system, user, SlideDeck, temperature=0.3)
+        _, url_to_idx = eligible_material(bb.results, require_corroboration=corroboration)
+        admitted = admitted_findings(bb.results, url_to_idx, corroboration)
+        for slide in deck.slides:
+            if slide.image is not None:
+                mapped_img = short_to_canonical.get(slide.image.finding_id.strip().upper())
+                if mapped_img is not None:
+                    slide.image = slide.image.model_copy(update={"finding_id": mapped_img})
+            if slide.visual is not None and slide.visual.table is not None:
+                slide.visual = slide.visual.model_copy(
+                    update={
+                        "table": resolve_finding_ids(
+                            slide.visual.table, admitted, short_to_canonical
+                        )
+                    }
+                )
         from .slide_content import apply_brief
 
         deck = apply_brief(deck, contract, bb.query)

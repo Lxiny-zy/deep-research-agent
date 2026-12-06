@@ -1,3 +1,4 @@
+import { useMemo } from 'react'
 import { useInfiniteQuery } from '@tanstack/react-query'
 import { listConversations } from '../api/client'
 
@@ -12,8 +13,12 @@ export function useConversations(runId?: string, enabled = true) {
       return last.length === 30 && tail?.updated_at ? `${tail.updated_at}|${tail.id}` : undefined
     },
   })
-  const items = query.data?.pages.flat() ?? []
+  const pages = query.data?.pages
   // A conversation updated while paging can move to the first page.
-  const data = [...new Map(items.map(item => [item.id, item])).values()]
+  const data = useMemo(() => {
+    if (!pages?.length) return []
+    const items = pages.flat()
+    return [...new Map(items.map((item) => [item.id, item])).values()]
+  }, [pages])
   return { ...query, data }
 }

@@ -59,9 +59,11 @@ def retry_delay(exc: Exception, kind: str) -> float:
             seconds = (deadline - datetime.now(UTC)).total_seconds()
         except (ValueError, TypeError, OverflowError):
             return fallback
+        if seconds < 0:
+            return 1.0
     if not 0 <= seconds < float("inf"):
         return fallback
-    return max(1.0, seconds)
+    return max(1.0, min(86400.0, seconds))
 
 
 @dataclass

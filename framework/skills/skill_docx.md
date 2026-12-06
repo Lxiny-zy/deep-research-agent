@@ -1,40 +1,17 @@
 ---
 name: docx
-license: MIT
-metadata:
-  version: "2.1.0"
-  category: document-processing
-  author: "MiniMaxAI foundation; customized for Apevon"
-  derived-from: "minimax-docx@1.1.0"
-  sources:
-    - "ECMA-376 Office Open XML File Formats"
-    - "GB/T 9704-2012 Layout Standard for Official Documents"
-    - "IEEE / ACM / APA / MLA / Chicago / Turabian Style Guides"
-    - "Springer LNCS / Nature / HBR Document Templates"
-description: >
-  Create, edit, and format professional DOCX files without .NET, using docx-js for new
-  documents and Python/direct OOXML for safe package editing. Includes a customized Chinese
-  report profile with Songti fallback, Times New Roman for non-Chinese text, spacious
-  no-callout layouts, WPS/Pages-safe tables, and built-in Apevon Science branding and assets.
-  Use for Chinese reports, formal Word deliverables, template restyling, contracts, proposals,
-  tracked edits, or when the user explicitly requests docx-skill.
+description: Structured document hierarchy, formal table layout, and cross-format export readiness methodology for Word-compatible research deliverables.
 ---
 
-# docx-skill
+# Formal Document Structuring Methodology (DOCX)
 
-Create, edit, and format DOCX files without .NET. Use `docx-js` for new documents and Python standard-library OOXML package editing for existing documents and templates.
+## Purpose & Runtime Boundary
+This card defines structural authoring rules so Markdown and structured report artifacts convert cleanly into publication-grade `.docx` documents via the runtime's export service, without manual XML manipulation or implicit shell scripts.
 
-## Runtime
-
-In Codex desktop, first load the bundled workspace dependencies. Use the returned Node.js executable, Node modules path, and Python executable; do not install a second runtime when the bundle is available.
-
-Before the first DOCX operation in a session, run:
-
-```bash
-DOCX_SKILL_NODE="<bundled-node>" \
-DOCX_SKILL_NODE_MODULES="<bundled-node_modules>" \
-DOCX_SKILL_PYTHON="<bundled-python>" \
-bash scripts/env_check.sh
-```
-
-Missing .NET must never block this skill; the package contains no .NET backend. Outside Codex, `bash scripts/setup.sh` or `scripts/setup.ps1` can create a local `docx-js` runtime.
+## Authoring Rules for Clean DOCX Conversion
+1. **Semantic Heading & Paragraph Discipline**:
+   - Use standard Markdown headings (`#`, `##`, `###`) rather than bolded standalone lines so document outlines, navigation panes, and numbering styles map deterministically.
+   - Keep each paragraph focused on one coherent analytical point with `[n]` citations attached before terminal punctuation.
+2. **Self-Contained Tables & Callouts**:
+   - Precede every comparison table with a concise descriptive title and ensure every cell is concise, single-line, and accompanied by explicit units and dataset scope.
+   - Avoid deeply nested lists (> 2 levels) or ASCII art diagrams; use clean Markdown tables or structured lists instead.

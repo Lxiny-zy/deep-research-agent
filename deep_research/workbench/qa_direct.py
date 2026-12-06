@@ -17,7 +17,19 @@ from ..models import Source
 from ..persistence.repository import LeaseLostError
 from ..prompting import SCIENTIFIC_MARKDOWN, PrefixPrompt, leaf_system_prompt
 from ..tools.base import SearchTool
-from .conversation_memory import History, history_turns, valid_memory
+from .conversation_memory import (
+    ConversationMemory,
+    History,
+    SummaryDraft,
+    SummaryItem,
+    SummarySource,
+    build_conversation_memory,
+    history_turns,
+    plan_memory_update,
+    user_directive_spans,
+    valid_memory,
+)
+from .delivery.math_markdown import replace_citations
 from .qa_context import dialogue_context
 
 _SYSTEM = (
@@ -26,7 +38,10 @@ _SYSTEM = (
     "创新体现在哪里。用户未要求时，不展开成完整研究报告或核查清单。"
     "可以解释和推导，但须区分作者报告的事实、你的分析判断与尚不确定的内容；"
     "‘最好’等评价应说明判断依据，不能冒充论文证明的客观排名。"
-    "事实引用使用原文标题前的 [n] 编号，不沿用论文自身参考文献号或历史回答中的编号；"
+    "事实引用只使用原文块标题前的 [1]..[k] 编号，引用论文具体实验、公式或细节时一并点明原文块给出的"
+    "页码或章节定位（如「第 4 页」「Section 3」）；严禁输出超出本轮原文编号范围的 [n]，"
+    "原论文自身的参考文献序号（如原文提及的文献 14）如需指称请写作者年份或「原引文 14」，"
+    "不得写成 [14] 方括号角标，也不沿用历史回答中的编号；"
     "不编造引用、数值、实验结果或原文未说明的必要条件。"
     "本轮材料可能是节选，不能把未看到的内容断言为全文不存在。"
     "历史对话只用于理解主题、指代和用户要求，不是原文证据。"
@@ -40,6 +55,194 @@ _SEARCH_HINTS = (
     (r"结果|实验|性能|效果|指标", "experiment evaluation results performance comparison"),
     (r"局限|不足|缺点|限制", "limitation discussion failure future work"),
 )
+
+
+def _clean_retrieval_query(
+    question: str,
+    history: History,
+    *,
+    memory: ConversationMemory | None = None,
+    max_chars: int = 360,
+) -> str:
+    """Build a clean, instruction-free retrieval query with the current question first."""
+    primary = re.sub(r"\s+", " ", question).strip()
+    if not primary:
+        return ""
+    if len(primary) >= max_chars:
+        return primary[:max_chars]
+    parts = [primary]
+    seen = {primary.casefold()}
+    turns = history_turns(history)
+    candidates: list[str] = []
+    for turn in reversed(turns[-4:]):
+        q = re.sub(r"\s+", " ", turn.query).strip()
+        if q:
+            candidates.append(q)
+    if turns:
+        first_q = re.sub(r"\s+", " ", turns[0].query).strip()
+        if first_q:
+            candidates.append(first_q)
+    if memory is not None:
+        for item in memory.research_subject[:2]:
+            for ref in item.source_refs[:1]:
+                q = re.sub(r"\s+", " ", ref.source_quote).strip()
+                if q:
+                    candidates.append(q)
+    used = len(primary)
+    for extra in candidates:
+        folded = extra.casefold()
+        if folded in seen:
+            continue
+        seen.add(folded)
+        room = max_chars - used - 1
+        if room < 4:
+            break
+        clipped = extra[:room].strip()
+        if clipped:
+            parts.append(clipped)
+            used += len(clipped) + 1
+    return " ".join(parts)
+
+
+async def _prepare_direct_memory(
+    history: History,
+    previous: dict[str, Any] | None,
+    thoughts: list[dict[str, Any]],
+    *,
+    max_chars: int,
+) -> ConversationMemory | None:
+    """Maintain grounded incremental ConversationMemory in direct mode with zero LLM calls."""
+    turns = history_turns(history)
+    if not turns:
+        return None
+    plan = plan_memory_update(
+        history,
+        previous=previous,
+        max_chars=max_chars,
+        max_input_chars=16000,
+        max_summary_chars=min(2400, max(300, max_chars // 3)),
+    )
+    if plan.user_prompt is None:
+        if plan.previous is not None:
+            thoughts.append(plan.previous.to_thought())
+        return plan.previous
+
+    def clip_quote(text: str, limit: int = 120) -> str:
+        marker = "\n[…原文中间省略…]\n"
+        base = text.split(marker, 1)[0] if marker in text else text
+        return base.strip()[:limit]
+
+    subjects: list[SummaryItem] = []
+    if plan.previous is not None:
+        for existing in plan.previous.research_subject[:4]:
+            subjects.append(
+                SummaryItem(
+                    text=existing.text,
+                    source_refs=[
+                        SummarySource(
+                            turn_id=ref.turn_id,
+                            field=ref.field,
+                            source_quote=ref.source_quote,
+                        )
+                        for ref in existing.source_refs
+                    ],
+                )
+            )
+    for turn in (plan.selected_turns[:1] + plan.selected_turns[-1:]):
+        shown_q = plan.excerpts.get(turn.turn_id, {}).get("query", "")
+        quote = clip_quote(shown_q)
+        if quote and quote in turn.query and len(subjects) < 6:
+            if not any(
+                any(r.turn_id == turn.turn_id and r.source_quote == quote for r in s.source_refs)
+                for s in subjects
+            ):
+                subjects.append(
+                    SummaryItem(
+                        text=quote,
+                        source_refs=[
+                            SummarySource(turn_id=turn.turn_id, field="query", source_quote=quote)
+                        ],
+                    )
+                )
+
+    constraints: list[SummaryItem] = []
+    if plan.previous is not None:
+        for existing in plan.previous.user_constraints[:3]:
+            constraints.append(
+                SummaryItem(
+                    text=existing.text,
+                    source_refs=[
+                        SummarySource(
+                            turn_id=ref.turn_id,
+                            field="query",
+                            source_quote=ref.source_quote,
+                        )
+                        for ref in existing.source_refs
+                    ],
+                )
+            )
+    for span in user_directive_spans(plan.selected_turns):
+        shown_q = plan.excerpts.get(span.turn_id, {}).get("query", "")
+        quote = clip_quote(span.text, 160)
+        if quote and quote in shown_q and len(constraints) < 6:
+            if not any(c.text == quote for c in constraints):
+                constraints.append(
+                    SummaryItem(
+                        text=quote,
+                        source_refs=[
+                            SummarySource(
+                                turn_id=span.turn_id, field="query", source_quote=quote
+                            )
+                        ],
+                    )
+                )
+
+    if not subjects and not constraints:
+        if plan.previous is not None:
+            thoughts.append(plan.previous.to_thought())
+        return plan.previous
+
+    draft = SummaryDraft(research_subject=subjects[:6], user_constraints=constraints[:6])
+
+    async def local_summarize(_system: str, _user: str) -> str:
+        return draft.model_dump_json()
+
+    built = await build_conversation_memory(
+        history,
+        previous=previous,
+        summarize=local_summarize,
+        max_chars=max_chars,
+        max_input_chars=16000,
+        max_summary_chars=min(2400, max(300, max_chars // 3)),
+    )
+    if built.memory is not None:
+        thoughts.append(built.memory.to_thought())
+        return built.memory
+    return valid_memory(previous, turns)
+
+
+def _sanitize_direct_citations(answer: str, max_citation: int) -> tuple[str, list[int]]:
+    """Strip out-of-range [n] markers in prose (leaving math/code untouched) at zero LLM cost."""
+    if not answer or max_citation < 0:
+        return answer, []
+    stripped: list[int] = []
+
+    def filter_group(match: re.Match[str]) -> str:
+        kept: list[str] = []
+        for raw in re.split(r"\s*[,，]\s*", match.group(1)):
+            if not raw:
+                continue
+            num = int(raw)
+            if 1 <= num <= max_citation:
+                kept.append(str(num))
+            else:
+                stripped.append(num)
+        return f"[{', '.join(kept)}]" if kept else ""
+
+    cleaned = replace_citations(answer, filter_group)
+    if stripped:
+        cleaned = re.sub(r"[ \t]+(?=[，。！？；：,.!?;:])", "", cleaned)
+    return cleaned, sorted(set(stripped))
 
 
 @dataclass(frozen=True)
@@ -144,13 +347,19 @@ async def answer_direct_question(
         return QaAnswer(answer=_CASUAL_REPLY, citations=[], findings=[], thoughts=thoughts)
     model = ctx.llm_for("synthesizer")
     budget = ContextBudget.from_model(model, ctx.settings.llm_max_input_chars)
-    memory = valid_memory(conversation_memory, history_turns(history))
+    memory = await _prepare_direct_memory(
+        history,
+        conversation_memory,
+        thoughts,
+        max_chars=min(8192, max(1024, budget.input_capacity_chars // 4)),
+    )
     query = _contextual_query(
         question, history, max_chars=min(8192, budget.input_capacity_chars // 3), memory=memory,
     )
     if paper_sources is None and not include_web and extra_search is None:
         return await _knowledge_answer(question, query, history, ctx, memory, thoughts, on_delta)
 
+    clean_query = _clean_retrieval_query(question, history, memory=memory, max_chars=360)
     sources = list(paper_sources or [])
     focus_url = sources[0].url if sources and reader_hint else ""
     origins = {source.url: scope_kind for source in sources}
@@ -165,7 +374,7 @@ async def answer_direct_question(
 
         if on_event:
             on_event({"type": "status", "message": "正在检索所选的附加资料…"})
-        search_query = _contextual_query(question, history, max_chars=512, memory=memory)
+        search_query = clean_query or question.strip()
         thoughts.append({
             "tool": "search_query", "input": "", "observation": "按本轮问题检索所选资料",
             "queries": [search_query],
@@ -237,7 +446,14 @@ async def answer_direct_question(
     # work off the API event loop so unrelated questions and cancellation stay
     # responsive; the existing bounded worker pool limits concurrent work.
     passages, context, citations, partial = await run_blocking(
-        _select_passages, sources, query, origins, budget, system, dynamic, focus_url,
+        _select_passages,
+        sources,
+        clean_query or question,
+        origins,
+        budget,
+        system,
+        dynamic,
+        focus_url,
     )
     thoughts.append({
         "tool": "source_context", "input": "", "observation": (
@@ -253,6 +469,16 @@ async def answer_direct_question(
         if on_delta:
             on_delta(delta)
     answer = "".join(parts).strip()
+    answer, stripped_citations = _sanitize_direct_citations(answer, len(citations))
+    if stripped_citations:
+        thoughts.append(
+            {
+                "tool": "citation_guard",
+                "input": "",
+                "observation": f"已移除 {len(stripped_citations)} 个超出本轮来源范围的角标",
+                "stripped_citations": stripped_citations,
+            }
+        )
     evidence = [
         {
             "support_id": "source-" + hashlib.sha256(

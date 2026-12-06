@@ -248,11 +248,69 @@ def assess_completion(detail: RunDetail, bundle: DeliveryBundle) -> dict[str, An
     }
 
 
+def assess_uncontracted_completion(detail: RunDetail) -> dict[str, Any] | None:
+    """Assess built-in/custom workflows without a frozen delivery contract.
+
+    Healthy uncontracted runs keep ``None`` so legacy callers see unchanged
+    metadata, while fallback-replaced or failed-prose-review outputs settle as
+    ``needs_review`` instead of falsely reporting ``done``.
+    """
+    scratch = detail.orchestration.checkpoint.get("scratch", {}) if detail.orchestration else {}
+    if not isinstance(scratch, dict):
+        return None
+    validation = scratch.get("_report_validation")
+    prose_review = scratch.get("prose_review")
+    fallback = isinstance(validation, dict) and bool(validation.get("fallback"))
+    prose_failed = isinstance(prose_review, dict) and prose_review.get("status") == "fail"
+    incomplete = scratch.get("_research_incomplete")
+    has_incomplete = isinstance(incomplete, list) and bool(incomplete)
+    if not (fallback or prose_failed or has_incomplete):
+        return None
+    issues: list[str] = []
+    if has_incomplete and isinstance(incomplete, list):
+        issues.extend(str(item) for item in incomplete if str(item).strip())
+    if isinstance(validation, dict):
+        issues.extend(str(item) for item in validation.get("issues", []) if str(item).strip())
+    if isinstance(prose_review, dict):
+        issues.extend(str(item) for item in prose_review.get("issues", []) if str(item).strip())
+    if not issues:
+        issues.append("正文未通过事实或引用核验，需复核后使用")
+    deduped = list(dict.fromkeys(issues))
+    from .workflow_state import derive_workflow_state
+
+    checked_at = datetime.now(UTC).isoformat()
+    source = delivery_fingerprint(detail)
+    return {
+        "policy_version": COMPLETION_POLICY_VERSION,
+        "status": "needs_review",
+        "workflow": derive_workflow_state(detail, None, deduped),
+        "scope": "uncontracted_prose_verification",
+        "input_version": source,
+        "content_version": None,
+        "required_formats": [],
+        "required_gates": [],
+        "issues": deduped,
+        "flagged": [],
+        "advisories": [],
+        "gates": [],
+        "checked_at": checked_at,
+        "first_result": {
+            "version": 1,
+            "run_id": detail.id,
+            "status": "needs_review",
+            "input_version": source,
+            "checked_at": checked_at,
+        }
+        if detail.status == "running"
+        else None,
+    }
+
+
 async def prepare_completion(
     detail: RunDetail, settings: Settings, *, repo: Any = None
 ) -> dict[str, Any] | None:
     if promised_formats(detail) is None:
-        return None
+        return assess_uncontracted_completion(detail)
     from ..render_queue import RenderFailed
     from ..render_service import service_for
 
@@ -303,8 +361,8 @@ async def synchronize_completion(repo: ResearchRepository, run_id: str, settings
         if detail.orchestration is None:
             return True
         previous = detail.orchestration.checkpoint.get("scratch", {}).get(COMPLETION_KEY)
-        if not isinstance(previous, dict):
-            return True  # Historical records keep their original lifecycle contract.
+        if not isinstance(previous, dict) or promised_formats(detail) is None:
+            return True  # Historical/uncontracted records keep their non-bundle lifecycle contract.
         if detail.status not in {"done", "needs_review"}:
             return False
         version = await run_blocking(current_version, detail, settings.artifact_root)

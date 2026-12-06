@@ -416,7 +416,7 @@ function installPdf(numPages: number, getData: () => Promise<Uint8Array>) {
   })
 }
 
-it('reports the visible physical page and exact source bytes on demand without disturbing the PDF', async () => {
+it('reports the visible physical page and exact source bytes for focused reading without disturbing the PDF', async () => {
   vi.stubGlobal('crypto', webcrypto)
   const bytes = new Uint8Array([1, 2, 3, 4]).subarray(1, 3)
   const sha = createHash('sha256').update(bytes).digest('hex')
@@ -424,7 +424,7 @@ it('reports the visible physical page and exact source bytes on demand without d
   installPdf(3, getData)
   const onLocation = vi.fn()
   const pdf = <PdfViewer runId="r" documentId="d" />
-  const optedIn = <PdfViewer runId="r" documentId="d" onTranslationLocation={onLocation} />
+  const optedIn = <PdfViewer runId="r" documentId="d" onPageLocation={onLocation} />
   const { container, rerender } = render(pdf)
   await screen.findByText('共 3 页')
   expect(getData).not.toHaveBeenCalled()
@@ -474,11 +474,11 @@ it('drops a late digest for the previous document and never rebinds it to the ne
   const scroller = container.querySelector<HTMLDivElement>('.pdf-scroller')!
   vi.spyOn(scroller, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 600))
   const onLocation = vi.fn()
-  rerender(<PdfViewer runId="r" documentId="a" onTranslationLocation={onLocation} />)
+  rerender(<PdfViewer runId="r" documentId="a" onPageLocation={onLocation} />)
   expect(oldData).toHaveBeenCalledTimes(1)
   const bytes = new Uint8Array([9, 5])
   installPdf(2, async () => bytes)
-  rerender(<PdfViewer runId="r" documentId="b" onTranslationLocation={onLocation} />)
+  rerender(<PdfViewer runId="r" documentId="b" onPageLocation={onLocation} />)
   const newLocation = { page: 1, total: 2, sourceSha256: createHash('sha256').update(bytes).digest('hex') }
   await waitFor(() => expect(onLocation).toHaveBeenLastCalledWith(newLocation))
   await act(async () => {
@@ -488,13 +488,13 @@ it('drops a late digest for the previous document and never rebinds it to the ne
   expect(onLocation.mock.calls.flat().filter(Boolean)).toEqual([newLocation])
 })
 
-it('keeps the original readable without Web Crypto and does not offer an unbound translation', async () => {
+it('keeps the original readable without Web Crypto when page binding is unavailable', async () => {
   vi.stubGlobal('crypto', {})
   const onError = vi.fn()
   const onLocation = vi.fn()
   const getData = vi.fn(async () => new Uint8Array([1]))
   installPdf(2, getData)
-  render(<PdfViewer runId="r" documentId="d" onTranslationLocation={onLocation} onTranslationLocationError={onError} />)
+  render(<PdfViewer runId="r" documentId="d" onPageLocation={onLocation} onPageLocationError={onError} />)
   await screen.findByText('共 2 页')
   await waitFor(() => expect(onError).toHaveBeenLastCalledWith(expect.stringContaining('HTTPS')))
   expect(getData).not.toHaveBeenCalled()
@@ -502,7 +502,7 @@ it('keeps the original readable without Web Crypto and does not offer an unbound
   expect(screen.getByRole('button', { name: '放大' })).toBeEnabled()
 })
 
-it('lets the user reopen comparison after the first digest read fails, without reloading the PDF', async () => {
+it('lets page binding recover after the first digest read fails, without reloading the PDF', async () => {
   vi.stubGlobal('crypto', webcrypto)
   const bytes = new Uint8Array([7])
   const getData = vi.fn<() => Promise<Uint8Array>>()
@@ -513,7 +513,7 @@ it('lets the user reopen comparison after the first digest read fails, without r
   const onError = vi.fn()
   const onLocation = vi.fn()
   const optedIn = (
-    <PdfViewer runId="r" documentId="d" onTranslationLocation={onLocation} onTranslationLocationError={onError} />
+    <PdfViewer runId="r" documentId="d" onPageLocation={onLocation} onPageLocationError={onError} />
   )
   const { container, rerender } = render(pdf)
   await screen.findByText('共 1 页')

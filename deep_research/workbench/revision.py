@@ -485,7 +485,13 @@ async def write_with_revisions(
     ``min_progress``（默认三分之一）以上才继续，否则以 ``diminishing_returns`` 停下。
     """
     from .quality import REVISION_PROGRESS_RATIO
-    from .writing_progress import SavedAssessment, SavedDraft, WritingProgressError, WritingState
+    from .writing_progress import (
+        SavedAssessment,
+        SavedDraft,
+        WritingProgressError,
+        WritingState,
+        writing_progress_scope,
+    )
 
     if min_revisions is None:
         floor = getattr(progress, "min_revisions", None)
@@ -564,8 +570,9 @@ async def write_with_revisions(
             state.drafts.append(draft)
             if progress:
                 await progress.save(state)
-        result = assess(body)
-        assessment = await result if inspect.isawaitable(result) else result
+        with writing_progress_scope(progress):
+            result = assess(body)
+            assessment = await result if inspect.isawaitable(result) else result
         draft.assessment = SavedAssessment.capture(assessment)
         if progress:
             draft.context = progress.snapshot()

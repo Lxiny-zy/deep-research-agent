@@ -15,6 +15,7 @@ from .llm import LLM
 from .models import Source, SourceSelection
 from .observability import Tracer
 from .persistence.repository import LeaseLostError
+from .prompting import leaf_system_prompt
 
 
 class SourceRelevanceDecision(BaseModel):
@@ -51,8 +52,16 @@ SYSTEM = (
 
 
 class SourceSelector:
-    def __init__(self, llm: LLM, question: str, tracer: Tracer) -> None:
+    def __init__(
+        self,
+        llm: LLM,
+        question: str,
+        tracer: Tracer,
+        *,
+        context_rules: str | None = None,
+    ) -> None:
         self.llm, self.question, self.tracer = llm, question, tracer
+        self.context_rules = context_rules
         self.records: list[SourceSelection] = []
 
     async def select(self, sources: list[Source], query: str, backend: str) -> list[Source]:
@@ -64,9 +73,10 @@ class SourceSelector:
         ]
         decisions: dict[str, SourceRelevanceDecision] = {}
         fallback = "相关性判断未完成，保留候选继续读取"
+        system = leaf_system_prompt(SYSTEM, self.context_rules)
         try:
             response = await self.llm.parse(
-                SYSTEM,
+                system,
                 json.dumps({"question": self.question, "sources": inputs}, ensure_ascii=False),
                 SourceRelevanceDecisions,
             )

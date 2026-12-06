@@ -51,6 +51,8 @@ function MathText({ text }: { text: string }) {
               throwOnError: false,
               output: 'html',
               strict: 'ignore',
+              trust: false,
+              maxExpand: 500,
             }),
           }}
         />

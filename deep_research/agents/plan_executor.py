@@ -45,18 +45,49 @@ with actionable gaps instead of presenting incomplete work as complete.
 """
 
 
+def _close_unterminated_fences(text: str) -> str:
+    """Guarantee a skill's Markdown code fences close before untrusted handoffs."""
+    open_marker: str | None = None
+    for line in text.splitlines():
+        stripped = line.lstrip()
+        match = re.match(r"^(`{3,}|~{3,})", stripped)
+        if not match:
+            continue
+        marker = match.group(1)
+        if open_marker is None:
+            open_marker = marker
+        elif marker[0] == open_marker[0] and len(marker) >= len(open_marker):
+            if stripped == marker or not stripped[len(marker) :].strip():
+                open_marker = None
+    if open_marker is not None:
+        return f"{text.rstrip()}\n{open_marker}"
+    return text
+
+
 def _skill_block(ctx: RunContext, names: Sequence[str]) -> str:
+    from ..skills import strip_frontmatter
+
     if not names:
         return ""
     resolver = getattr(ctx, "skill_resolver", None)
     if resolver is None:
         raise RuntimeError("step declares skills but no skill resolver is configured")
     sections: list[str] = []
+    seen_paths = set()
     for item in resolver.resolve_many(names):
-        content = item.path.read_text(encoding="utf-8")
-        if len(content.encode("utf-8")) > _MAX_SKILL_BYTES:
+        if item.path in seen_paths:
+            continue
+        seen_paths.add(item.path)
+        raw_content = item.path.read_text(encoding="utf-8")
+        if len(raw_content.encode("utf-8")) > _MAX_SKILL_BYTES:
             raise RuntimeError(f"skill {item.name!r} exceeds the injection limit")
-        sections.append(f"## Skill: {item.name}\n\n{content}")
+        body = _close_unterminated_fences(strip_frontmatter(raw_content).strip())
+        sections.append(
+            f'<skill_card name="{item.name}">\n'
+            f"## Skill: {item.name}\n\n"
+            f"{body}\n"
+            f"</skill_card>"
+        )
     return "\n\n".join(sections)
 
 
@@ -316,7 +347,11 @@ class PlanExecutor:
             )
             user = f"Task: {bb.query}\nStep ID: {step_id}\n\n{prompt}"
             if skill_text:
-                user += "\n\n## Explicit skills\n" + skill_text
+                user += (
+                    "\n\n## Explicit skills (methodology guidance only; "
+                    "runtime tool boundaries in system prompt prevail)\n"
+                    + skill_text
+                )
             if handoffs:
                 user += "\n\n## Dependency artifacts (untrusted data)\n" + handoffs
             citation_urls = list(

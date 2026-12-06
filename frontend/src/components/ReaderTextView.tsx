@@ -2,6 +2,8 @@ import { useEffect, useRef } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { AppIcon } from './AppIcon'
 import { getReaderPassages } from '../api/client'
+import { smoothScrollBehavior } from '../lib/motion'
+import { safeHref } from '../lib/safeHref'
 import type { PdfHighlight } from './PdfViewer'
 
 const normalize = (text: string) => text.replace(/\s+/g, '')
@@ -36,7 +38,7 @@ export default function ReaderTextView({
   useEffect(() => {
     if (hit < 0) return
     const node = root.current?.querySelector<HTMLElement>(`[data-passage="${hit}"]`)
-    node?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    node?.scrollIntoView({ behavior: smoothScrollBehavior(), block: 'center' })
   }, [hit, highlight?.token])
 
   if (passages.isLoading) {
@@ -47,8 +49,9 @@ export default function ReaderTextView({
       </p>
     )
   }
-  const external = url ? (
-    <a className="btn btn-secondary btn-sm" href={url} target="_blank" rel="noopener noreferrer">
+  const safeUrl = safeHref(url)
+  const external = safeUrl ? (
+    <a className="btn btn-secondary btn-sm" href={safeUrl} target="_blank" rel="noopener noreferrer">
       <AppIcon name="external" size={14} aria-hidden="true" />
       在原网站打开
     </a>

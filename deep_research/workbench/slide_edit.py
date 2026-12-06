@@ -9,7 +9,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..llm import InputCapacityError
-from ..prompting import PrefixPrompt, structured_system_prompt
+from ..prompting import PrefixPrompt, leaf_system_prompt, structured_system_prompt
 from .slide_content import SlideDeck
 
 
@@ -84,7 +84,8 @@ async def repair_slides(
     selected = affected_pages(markdown, deck, audit, problems)
     fixed = json.dumps({"evidence": evidence, "audience": deck.audience}, ensure_ascii=False)
     capacity = getattr(llm, "enforced_input_capacity_chars", capacity) or capacity
-    overhead = len(structured_system_prompt(_SYSTEM, SlideTextEdits)) + len(fixed)
+    system = leaf_system_prompt(_SYSTEM)
+    overhead = len(structured_system_prompt(system, SlideTextEdits)) + len(fixed)
     groups: list[list[dict[str, Any]]] = []
     for page, issues in selected.items():
         item = {
@@ -100,7 +101,7 @@ async def repair_slides(
     repaired = deck.model_copy(deep=True)
     for group in groups:
         response = await llm.parse(
-            _SYSTEM, PrefixPrompt(fixed, json.dumps(group, ensure_ascii=False)),
+            system, PrefixPrompt(fixed, json.dumps(group, ensure_ascii=False)),
             SlideTextEdits, temperature=0.2,
         )
         expected = {item["page"] for item in group}

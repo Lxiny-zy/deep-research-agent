@@ -1,157 +1,47 @@
 /* ============================================================================
-   CELESTIAL STAGE V2 · 多维星云色散、建筑坐标网、画廊视窗框与折射玻璃（surfaces.css）
+   ATELIER MONOLITH V2 · 四层物理纸墨与光学表面秩序（surfaces.css）
+   Z0 纯净案头 → Z1 实色仪器凹槽 → Z2 实纸专著面（零毛玻璃） → Z3 高锐度实底浮层
    ========================================================================== */
 
 @layer surfaces {
 body {
   background-color: var(--z0-desk);
-  background-image: var(--z0-canvas);
-  background-attachment: fixed;
-}
-
-/* 建筑经纬大网格 + 精密微点阵 + 艺术纸微粒肌理（四周呈现画廊级建筑秩序，中央柔和退让） */
-body::before {
-  content: '';
-  inset: 0;
-  pointer-events: none;
-  position: fixed;
-  z-index: var(--z-canvas);
-  background-image:
-    linear-gradient(to right, var(--z0-grid-major) 1px, transparent 1px),
-    linear-gradient(to bottom, var(--z0-grid-major) 1px, transparent 1px),
-    radial-gradient(circle at 1px 1px, var(--z0-grid-dot) 1px, transparent 0),
-    url('/paper-grain.svg');
-  background-size:
-    120px 120px,
-    120px 120px,
-    24px 24px,
-    180px 180px;
-  mask-image: radial-gradient(
-    ellipse 96% 92% at 50% 48%,
-    rgba(0, 0, 0, 0.18) 0%,
-    rgba(0, 0, 0, 0.48) 58%,
-    rgba(0, 0, 0, 0.26) 100%
-  );
-  -webkit-mask-image: radial-gradient(
-    ellipse 96% 92% at 50% 48%,
-    rgba(0, 0, 0, 0.18) 0%,
-    rgba(0, 0, 0, 0.48) 58%,
-    rgba(0, 0, 0, 0.26) 100%
-  );
-}
-
-/* 指针体积聚光晕（合成层 translate3d 驱动，零主线程背景重绘） */
-.backdrop-lamp {
-  background: radial-gradient(circle, var(--z0-lamp), transparent 66%);
-  height: 680px;
-  left: 0;
-  opacity: 0;
-  pointer-events: none;
-  position: fixed;
-  top: 0;
-  transition: opacity 240ms var(--ease);
-  width: 680px;
-  will-change: transform, opacity;
-  z-index: var(--z-canvas);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .backdrop-lamp {
-    display: none;
-  }
+  background-image: none;
 }
 
 #root {
-  isolation: isolate;
   position: relative;
-  z-index: var(--z-content);
 }
 
-/* 桌面端画廊取景器微刻外框（四角十字准星 + 1px 呼吸内画框，赋予无界画布秩序感与精致度） */
-@media (min-width: 1024px) {
-  .app-shell::after {
-    border: 1px solid var(--hairline);
-    border-radius: 22px;
-    content: '';
-    inset: 12px;
-    pointer-events: none;
-    position: fixed;
-    z-index: var(--z-frame);
-    mask-image: linear-gradient(
-      180deg,
-      transparent 0px,
-      transparent 58px,
-      rgba(0, 0, 0, 0.85) 110px,
-      rgba(0, 0, 0, 0.85) 100%
-    );
-    -webkit-mask-image: linear-gradient(
-      180deg,
-      transparent 0px,
-      transparent 58px,
-      rgba(0, 0, 0, 0.85) 110px,
-      rgba(0, 0, 0, 0.85) 100%
-    );
-  }
-}
-
-/* 全屏实时生成式星轨与流体光谱画布（柔和浅淡呼吸态） */
+/* 兼容保留类（内页已卸除常驻画布，确保专注研读零背景干扰） */
 .celestial-canvas {
   display: block;
   height: 100%;
   inset: 0;
-  opacity: 0.86;
+  opacity: 0.48;
   pointer-events: none;
   position: fixed;
-  transition: opacity 640ms var(--ease);
   width: 100%;
   z-index: var(--z-canvas);
 }
 
 .celestial-canvas.is-ambient {
-  opacity: 0.44;
+  opacity: 0.22;
 }
 
-/* ---- Z1: 轻盈半透胶囊槽 ---- */
-.atelier-well,
-.surface-well {
-  background: var(--z1-well);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--z1-shadow-inset);
-  min-width: 0;
-}
-
-/* ---- Z2: 高透折射玻璃卡片与手稿台 ---- */
+/* ---- Z2: 实体学术纸页与工作台容器（100% 不透明实底，零毛玻璃） ---- */
 .atelier-sheet,
 .panel,
 .card {
   background: var(--z2-sheet);
-  backdrop-filter: blur(24px) saturate(1.3);
-  -webkit-backdrop-filter: blur(24px) saturate(1.3);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--z2-shadow);
+  border-radius: var(--radius-md);
+  box-shadow: none;
   min-width: 0;
   padding: var(--space-5);
   position: relative;
-}
-
-/* 一体式中央聚光灯创作舱（Command Monolith） */
-.monolith-surface {
-  background: var(--z2-sheet);
-  backdrop-filter: blur(30px) saturate(1.45);
-  -webkit-backdrop-filter: blur(30px) saturate(1.45);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-xl);
-  box-shadow: var(--monolith-glow);
-  position: relative;
-}
-
-.panel-body,
-.panel.panel-body {
-  padding: var(--space-5);
 }
 
 .panel-header {
@@ -189,72 +79,46 @@ body::before {
   font-weight: 400;
 }
 
-.section-title {
-  color: var(--text);
-  font-family: var(--font-display);
-  font-size: var(--text-md);
-  font-synthesis-weight: none;
-  font-weight: 600;
-  letter-spacing: 0.01em;
-  margin-bottom: var(--space-3);
-}
-
-.divider {
-  border-top: 1px solid var(--border);
-  margin: var(--space-4) 0;
-}
-
+/* 学术出版物四隅制版对位角标（零额外 DOM，8px 微刻折线） */
 .has-crop-marks {
   position: relative;
 }
 
-/* ---- 专著实体纸面 ---- */
-.manuscript-folio,
-.run-report-card {
+.has-crop-marks::before {
+  background:
+    linear-gradient(var(--brass-border), var(--brass-border)) top 8px left 8px / 8px 1px no-repeat,
+    linear-gradient(var(--brass-border), var(--brass-border)) top 8px left 8px / 1px 8px no-repeat,
+    linear-gradient(var(--brass-border), var(--brass-border)) top 8px right 8px / 8px 1px no-repeat,
+    linear-gradient(var(--brass-border), var(--brass-border)) top 8px right 8px / 1px 8px no-repeat,
+    linear-gradient(var(--brass-border), var(--brass-border)) bottom 8px left 8px / 8px 1px no-repeat,
+    linear-gradient(var(--brass-border), var(--brass-border)) bottom 8px left 8px / 1px 8px no-repeat,
+    linear-gradient(var(--brass-border), var(--brass-border)) bottom 8px right 8px / 8px 1px no-repeat,
+    linear-gradient(var(--brass-border), var(--brass-border)) bottom 8px right 8px / 1px 8px no-repeat;
+  content: '';
+  inset: 0;
+  opacity: 0.72;
+  pointer-events: none;
+  position: absolute;
+}
+
+/* ---- 专著实体稿纸（叠纸微厚边，仅保留通用原语，避免跨层覆盖冲突） ---- */
+.manuscript-folio {
   background: var(--surface-solid);
   border: 1px solid var(--border);
-  border-radius: var(--radius-xl);
+  border-radius: var(--radius-md);
   box-shadow:
-    0 4px 0 -1px var(--z2-sheet-deckle),
-    0 4px 0 0 var(--border),
-    0 28px 68px -20px rgba(15, 23, 42, 0.14);
+    0 3px 0 -1px var(--z2-sheet-deckle),
+    0 3px 0 0 var(--border);
   position: relative;
 }
 
-:root[data-theme='dark'] .manuscript-folio,
-:root[data-theme='dark'] .run-report-card {
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.1),
-    0 4px 0 -1px var(--z2-sheet-deckle),
-    0 4px 0 0 var(--border),
-    0 32px 76px -18px rgba(0, 0, 0, 0.84);
-}
-
-/* ---- Z3: 悬浮镜面胶囊 ---- */
+/* ---- Z3: 高锐度实底浮层（清退冗余毛玻璃，保持清晰边界） ---- */
 .atelier-loupe {
   background: var(--z3-loupe);
-  backdrop-filter: blur(28px) saturate(1.45);
-  -webkit-backdrop-filter: blur(28px) saturate(1.45);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   border: 1px solid var(--border-strong);
-  border-radius: var(--radius-xl);
-  box-shadow: var(--z3-shadow);
-}
-
-.vernier-rule {
-  align-items: center;
-  color: var(--text-muted);
-  display: flex;
-  font-family: var(--font-editorial);
-  font-size: var(--text-xs);
-  font-variant-numeric: tabular-nums;
-  gap: var(--space-3);
-  letter-spacing: 0.04em;
-}
-
-.vernier-rule::after {
-  background: linear-gradient(90deg, var(--border-strong), transparent);
-  content: '';
-  flex: 1;
-  height: 1px;
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-popover);
 }
 }

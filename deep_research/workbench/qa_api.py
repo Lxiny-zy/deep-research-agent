@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import re
 from collections.abc import AsyncIterator, Callable
 from dataclasses import asdict, replace
 from datetime import UTC, datetime
@@ -209,6 +210,42 @@ async def delete_conversation(conversation_id: str, request: Request) -> None:
     await _store(request).delete(conversation_id)
 
 
+_BUSY_MESSAGE_RE = re.compile(r"供应商凭据正在限流或冷却，请在\s*(\d+)\s*秒后重试")
+
+
+def _busy_http_exception(
+    source: BaseException | str, *, request_id: str | None = None
+) -> HTTPException | None:
+    from ..execution_policy import resource_busy
+    from ..provider_limits import ProviderBusyError
+
+    retry_after: int | None = None
+    message = ""
+    if isinstance(source, ProviderBusyError):
+        retry_after = max(1, int(source.retry_after))
+        message = str(source)
+    elif isinstance(source, BaseException):
+        busy = resource_busy(source)
+        if busy is not None:
+            delay = getattr(busy, "retry_after", None)
+            retry_after = max(1, int(delay)) if isinstance(delay, (int, float)) else 5
+            message = str(busy)
+    elif isinstance(source, str):
+        match = _BUSY_MESSAGE_RE.search(source)
+        if match is not None:
+            retry_after = max(1, int(match.group(1)))
+            message = source
+    if retry_after is None:
+        return None
+    detail: dict[str, Any] = {
+        "code": "provider_busy",
+        "message": message,
+        "retry_after": retry_after,
+        **({"request_id": request_id} if request_id else {}),
+    }
+    return HTTPException(429, detail, headers={"Retry-After": str(retry_after)})
+
+
 @router.post("/conversations/{conversation_id}/messages", status_code=201)
 async def ask(conversation_id: str, body: AskRequest, request: Request) -> dict[str, Any]:
     runtime = await _prepare_turn(conversation_id, body, request)
@@ -225,6 +262,19 @@ async def ask(conversation_id: str, body: AskRequest, request: Request) -> dict[
             503, {"code": "qa_interrupted", "message": INTERRUPTED}
         ) from None
     if result["status"] == "error":
+        live_busy: HTTPException | None = getattr(runtime, "busy_http_error", None)
+        if live_busy is not None:
+            detail = (
+                {**live_busy.detail, "request_id": result["request_id"]}
+                if isinstance(live_busy.detail, dict)
+                else live_busy.detail
+            )
+            raise HTTPException(429, detail, headers=live_busy.headers)
+        persisted_busy = _busy_http_exception(
+            str(result.get("error") or ""), request_id=result.get("request_id")
+        )
+        if persisted_busy is not None:
+            raise persisted_busy
         raise HTTPException(
             502,
             {
@@ -316,18 +366,26 @@ async def _prepare_turn(cid: str, body: AskRequest, request: Request) -> Any:
     except KeyError as exc:
         raise HTTPException(404, "conversation not found") from exc
 
+    runtime_ref: list[Any] = []
+
     async def execute(**callbacks: Any) -> dict[str, Any]:
         from ..provider_limits import coordinator_for, provider_scope
 
         # Also applies to pending turns recovered outside an HTTP request.
-        with provider_scope(
-            coordinator_for(request.app.state.repo, request.app.state.settings), interactive=True
-        ):
-            return await _answer(cid, body, request, **callbacks)
+        try:
+            with provider_scope(
+                coordinator_for(request.app.state.repo, request.app.state.settings),
+                interactive=True,
+            ):
+                return await _answer(cid, body, request, **callbacks)
+        except HTTPException as exc:
+            if exc.status_code == 429 and runtime_ref:
+                runtime_ref[0].busy_http_error = exc
+            raise
 
     from ..execution_policy import attempt_seconds
 
-    return start_turn(
+    turn = start_turn(
         request.app,
         requests,
         cid,
@@ -336,6 +394,8 @@ async def _prepare_turn(cid: str, body: AskRequest, request: Request) -> Any:
         attempt_seconds(request.app.state.settings, "qa"),
         checkpoints=True,
     )
+    runtime_ref.append(turn)
+    return turn
 
 
 @router.get("/conversations/{conversation_id}/requests/{request_id}")
@@ -583,6 +643,9 @@ async def _answer(
     except HTTPException:
         raise
     except Exception as exc:
+        busy = _busy_http_exception(exc)
+        if busy is not None:
+            raise busy from exc
         raise HTTPException(502, {"code": "qa_failed", "message": f"问答失败：{exc}"}) from exc
     finally:
         agent.tracer.remove_sink(observe)
@@ -670,10 +733,28 @@ async def ask_stream(conversation_id: str, body: AskRequest, request: Request) -
             else:
                 # The final, validated and persisted answer replaces provisional text.
                 if message["status"] == "error":
-                    payload = {
-                        "status": 502,
-                        "detail": {"code": "qa_request_failed", "message": message["error"]},
-                    }
+                    live_busy: HTTPException | None = getattr(runtime, "busy_http_error", None)
+                    persisted_busy = live_busy or _busy_http_exception(
+                        str(message.get("error") or ""), request_id=message.get("request_id")
+                    )
+                    if persisted_busy is not None:
+                        detail = (
+                            {**persisted_busy.detail, "request_id": message.get("request_id")}
+                            if isinstance(persisted_busy.detail, dict)
+                            else persisted_busy.detail
+                        )
+                        payload = {
+                            "status": 429,
+                            "retry_after": (
+                                detail.get("retry_after") if isinstance(detail, dict) else None
+                            ),
+                            "detail": detail,
+                        }
+                    else:
+                        payload = {
+                            "status": 502,
+                            "detail": {"code": "qa_request_failed", "message": message["error"]},
+                        }
                     yield "event: error\ndata: " + json.dumps(payload, ensure_ascii=False) + "\n\n"
                 else:
                     yield (
@@ -947,6 +1028,9 @@ async def _resume_state(
         if parent is None or parent.status not in {"error", "cancelled"}:
             raise ValueError("只能继续已停止或中断的问题")
         original = AskRequest(**parent.request_payload)
+        if "answer_mode" not in parent.request_payload:
+            # 升级前保存的问答请求没有 answer_mode 字段，沿用继续时的 verified 语义
+            original = original.model_copy(update={"answer_mode": "verified"})
         if body.model_dump(exclude={"request_id", "resume_message_id"}) != original.model_dump(
             exclude={"request_id", "resume_message_id"}
         ):

@@ -313,6 +313,10 @@ class LLM:
             default_headers={"User-Agent": settings.llm_user_agent},
         )
 
+    @property
+    def base_url(self) -> str:
+        return str(self.settings.llm_base_url or "")
+
     @classmethod
     def from_params(
         cls,
@@ -964,6 +968,16 @@ class LLM:
 def _retryable(error: BaseException) -> bool:
     # ProviderBusyError must escape to the executor's durable resource wait;
     # retrying locally would hold a run slot and ignore the shared cooldown.
+    # When a ModelKeyPool still has another ready backup key, surface 429
+    # immediately so the pool can switch credentials instead of retrying on key 1.
+    from .provider_limits import current_fail_fast_on_limit
+
+    if (
+        current_fail_fast_on_limit.get()
+        and isinstance(error, APIStatusError)
+        and error.status_code == 429
+    ):
+        return False
     return isinstance(error, (APIConnectionError, TimeoutError)) or (
         isinstance(error, APIStatusError)
         and (error.status_code in {408, 409, 429} or error.status_code >= 500)

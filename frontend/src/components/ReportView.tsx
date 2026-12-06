@@ -4,14 +4,17 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type AnchorHTMLAttributes,
+  type MouseEvent,
 } from 'react'
 import Markdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { mathRemarkPlugins, mathRehypePlugins, normalizeMathMarkdown } from '../lib/scientificMath'
+import { safeHref } from '../lib/safeHref'
 import {
   CITE_HREF_PREFIX,
   citedSources,
@@ -40,7 +43,6 @@ import { verificationText } from '../lib/verificationText'
 const REMARK_PLUGINS = [remarkGfm, ...mathRemarkPlugins, remarkCitations]
 
 interface ReportCitationContextValue {
-  activeTarget: string | null
   targets: string[]
   findings: Finding[]
   streaming: boolean
@@ -54,6 +56,7 @@ interface ReportCitationContextValue {
 }
 
 const ReportCitationContext = createContext<ReportCitationContextValue | null>(null)
+const ActiveCitationContext = createContext<string | null>(null)
 
 function ReportCitationLink({
   href,
@@ -61,15 +64,25 @@ function ReportCitationLink({
   ...rest
 }: AnchorHTMLAttributes<HTMLAnchorElement>) {
   const ctx = useContext(ReportCitationContext)
+  const activeTarget = useContext(ActiveCitationContext)
   const link = href ?? ''
   if (!link.startsWith(CITE_HREF_PREFIX) || !ctx) {
+    const safe = safeHref(link)
+    if (!safe && !link.startsWith('#')) {
+      return <span>{children}</span>
+    }
     return (
-      <a href={link} target="_blank" rel="noreferrer" {...rest}>
+      <a
+        href={safe ?? link}
+        target={safe ? '_blank' : undefined}
+        rel={safe ? 'noreferrer' : undefined}
+        {...rest}
+      >
         {children}
       </a>
     )
   }
-  const { activeTarget, targets, findings, streaming, catalog, onSelectCitation } = ctx
+  const { targets, findings, streaming, catalog, onSelectCitation } = ctx
   const occurrence = citationOccurrence(link, catalog)
   const indices = occurrence?.locations ?? citationLocations(link)
   const n = indices[0]
@@ -99,11 +112,46 @@ function ReportCitationLink({
   )
 }
 
+function StructuredCitationButton({
+  indices,
+  label,
+  link,
+  onSelect,
+  children,
+}: {
+  indices: number[]
+  label: string
+  link: string
+  onSelect: (trigger: HTMLButtonElement, indices: number[], link: string) => void
+  children: React.ReactNode
+}) {
+  const activeTarget = useContext(ActiveCitationContext)
+  const isActive = activeTarget === link
+  return (
+    <button
+      type="button"
+      className={`cite-ref${isActive ? ' active' : ''}`}
+      aria-label={label}
+      aria-controls="evidence-panel"
+      aria-expanded={isActive}
+      aria-pressed={isActive}
+      onClick={(event) => onSelect(event.currentTarget, indices, link)}
+    >
+      {children}
+    </button>
+  )
+}
+
 const MARKDOWN_COMPONENTS: Components = {
   pre: ({ children }) => (
     <pre tabIndex={0} aria-label="代码示例">
       {children}
     </pre>
+  ),
+  table: ({ children }) => (
+    <div className="markdown-table-scroll" tabIndex={0}>
+      <table className="booktabs">{children}</table>
+    </div>
   ),
   a: ReportCitationLink,
 }
@@ -135,6 +183,8 @@ export default function ReportView({
   finalReview,
   bibliography,
   document,
+  evidencePortalTarget,
+  onActiveCitationChange,
 }: {
   markdown: string
   streaming: boolean
@@ -145,19 +195,52 @@ export default function ReportView({
   finalReview?: { status: string; issues: string[]; fallback?: boolean }
   bibliography?: ReportBibliography | null
   document?: ReportDocument
+  evidencePortalTarget?: HTMLElement | null
+  onActiveCitationChange?: (citation: number | null) => void
 }) {
   const [activeLocations, setActiveLocations] = useState<number[]>([])
   const [activeTarget, setActiveTarget] = useState<string | null>(null)
   const [selectedOccurrenceId, setSelectedOccurrenceId] = useState<string | null>(null)
   const [browsingSource, setBrowsingSource] = useState(false)
   const activeCitation = activeLocations[0] ?? null
+  const citationTriggerRef = useRef<HTMLButtonElement | null>(null)
+  const citationViewportAnchorRef = useRef<{ element: HTMLElement; top: number } | null>(null)
+
+  const recordAnchor = useCallback((trigger: HTMLElement | null) => {
+    if (!trigger || !trigger.isConnected) {
+      citationViewportAnchorRef.current = null
+      return
+    }
+    citationViewportAnchorRef.current = {
+      element: trigger,
+      top: trigger.getBoundingClientRect().top,
+    }
+  }, [])
+
+  useLayoutEffect(() => {
+    const anchor = citationViewportAnchorRef.current
+    citationViewportAnchorRef.current = null
+    if (!anchor || !anchor.element.isConnected) return
+    const deltaY = anchor.element.getBoundingClientRect().top - anchor.top
+    if (Math.abs(deltaY) >= 0.5 && typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+      try {
+        window.scrollTo({ top: window.scrollY + deltaY, left: window.scrollX, behavior: 'auto' })
+      } catch {
+        window.scrollTo(window.scrollX, window.scrollY + deltaY)
+      }
+    }
+  }, [activeCitation, activeTarget, selectedOccurrenceId])
+
+  useEffect(() => {
+    onActiveCitationChange?.(activeCitation)
+  }, [activeCitation, onActiveCitationChange])
+
   const setActiveCitation = useCallback((value: number | null) => {
     setActiveLocations(value == null ? [] : [value])
     setActiveTarget(value == null ? null : `#cite-${value}`)
     setSelectedOccurrenceId(null)
     setBrowsingSource(value != null)
   }, [])
-  const citationTriggerRef = useRef<HTMLButtonElement | null>(null)
   const targets = useMemo(
     () => (streaming ? [] : resolveCitationTargets(markdown, citations)),
     [markdown, citations, streaming],
@@ -199,25 +282,25 @@ export default function ReportView({
       link: string,
       occurrenceId: string | null,
     ) => {
+      recordAnchor(trigger)
       citationTriggerRef.current = trigger
       setActiveLocations(indices)
       setActiveTarget(link)
       setSelectedOccurrenceId(occurrenceId)
       setBrowsingSource(false)
     },
-    [],
+    [recordAnchor],
   )
 
   const citationContextValue = useMemo<ReportCitationContextValue>(
     () => ({
-      activeTarget,
       targets,
       findings,
       streaming,
       catalog,
       onSelectCitation,
     }),
-    [activeTarget, targets, findings, streaming, catalog, onSelectCitation],
+    [targets, findings, streaming, catalog, onSelectCitation],
   )
 
   const referenceUrlByIndex = useMemo(() => {
@@ -227,6 +310,33 @@ export default function ReportView({
     }
     return map
   }, [document?.references])
+
+  const onSelectStructuredCitation = useCallback(
+    (trigger: HTMLButtonElement, indices: number[], link: string) => {
+      recordAnchor(trigger)
+      citationTriggerRef.current = trigger
+      setActiveLocations(indices)
+      setActiveTarget(link)
+      setSelectedOccurrenceId(null)
+      setBrowsingSource(true)
+    },
+    [recordAnchor],
+  )
+
+  const handleTableRowPin = useCallback((event: MouseEvent<HTMLDivElement>) => {
+    const target = event.target
+    if (!(target instanceof Element)) return
+    if (target.closest('a, button, input, select, summary')) return
+    const row = target.closest('tbody tr')
+    if (!row || !row.parentElement) return
+    const alreadyPinned = row.classList.contains('is-pinned-row')
+    for (const sibling of Array.from(row.parentElement.children)) {
+      sibling.classList.remove('is-pinned-row')
+    }
+    if (!alreadyPinned) {
+      row.classList.add('is-pinned-row')
+    }
+  }, [])
 
   const renderStructuredCitation = useCallback<CitationRenderer>(
     (indices, children) => {
@@ -242,28 +352,30 @@ export default function ReportView({
           </span>
         )
       const link = `#cite-${indices.join('-')}`
-      const isActive = activeTarget === link
+      const label = `查看引用 ${indices.map((n) => documentNumber(catalog, n)).join(', ')} 的证据`
       return (
-        <button
-          type="button"
-          className={`cite-ref${isActive ? ' active' : ''}`}
-          aria-label={`查看引用 ${indices.map((n) => documentNumber(catalog, n)).join(', ')} 的证据`}
-          aria-controls="evidence-panel"
-          aria-expanded={isActive}
-          aria-pressed={isActive}
-          onClick={(event) => {
-            citationTriggerRef.current = event.currentTarget
-            setActiveLocations(indices)
-            setActiveTarget(link)
-            setSelectedOccurrenceId(null)
-            setBrowsingSource(true)
-          }}
+        <StructuredCitationButton
+          indices={indices}
+          label={label}
+          link={link}
+          onSelect={onSelectStructuredCitation}
         >
           {children}
-        </button>
+        </StructuredCitationButton>
       )
     },
-    [targets, referenceUrlByIndex, catalog, activeTarget],
+    [targets, referenceUrlByIndex, catalog, onSelectStructuredCitation],
+  )
+
+  const evidenceSources = useMemo(
+    () =>
+      cited.map((source) => ({
+        ...source,
+        label: catalog
+          ? `[${documentNumber(catalog, source.n)}] ${catalog.locations.find((item) => item.index === source.n)?.label || source.url}`
+          : undefined,
+      })),
+    [cited, catalog],
   )
 
   if (!markdown) {
@@ -333,22 +445,24 @@ export default function ReportView({
           </button>
         </div>
       )}
-      <div className="report-view-body">
+      <div className="report-view-body" onClick={handleTableRowPin}>
         <div className="report markdown-content">
-          {streaming ? (
-            <ReportStreamingText body={body} />
-          ) : (
-            <ReportCitationContext.Provider value={citationContextValue}>
-              <ReportMarkdownBody body={normalizedBody} />
-            </ReportCitationContext.Provider>
-          )}
-          {streaming && <span className="report-caret" aria-hidden="true" />}
-          {!streaming && document && (
-            <StructuredDocumentPreview
-              document={document}
-              renderCitation={renderStructuredCitation}
-            />
-          )}
+          <ActiveCitationContext.Provider value={activeTarget}>
+            {streaming ? (
+              <ReportStreamingText body={body} />
+            ) : (
+              <ReportCitationContext.Provider value={citationContextValue}>
+                <ReportMarkdownBody body={normalizedBody} />
+              </ReportCitationContext.Provider>
+            )}
+            {streaming && <span className="report-caret" aria-hidden="true" />}
+            {!streaming && document && (
+              <StructuredDocumentPreview
+                document={document}
+                renderCitation={renderStructuredCitation}
+              />
+            )}
+          </ActiveCitationContext.Provider>
           {/* 流式阶段不渲染来源节：正文还在写，此时的 citations 是残缺快照，
               先给出一份会随后变化的清单，比暂时不给更容易误导。 */}
           {!streaming && (catalog ? citedDocuments(catalog).length : cited.length) > 0 && (
@@ -356,50 +470,62 @@ export default function ReportView({
               <h2>{catalog ? '参考文献' : '参考来源'}</h2>
               <ol>
                 {catalog
-                  ? citedDocuments(catalog).map((document) => (
-                      <li key={document.identity} value={document.index}>
-                        {document.url ? (
-                          <a href={document.url} target="_blank" rel="noreferrer">
-                            {document.reference}
-                          </a>
-                        ) : (
-                          <span>{document.reference}</span>
-                        )}
-                        <button
-                          type="button"
-                          className="reference-evidence-button"
-                          aria-label={`查看文献 ${document.index} 的证据`}
-                          onClick={(event) => {
-                            citationTriggerRef.current = event.currentTarget
-                            setActiveLocations(document.locations)
-                            setSelectedOccurrenceId(null)
-                            setBrowsingSource(true)
-                            setActiveTarget(null)
-                          }}
-                        >
-                          <AppIcon name="file-search" size={15} aria-hidden="true" />
-                        </button>
-                      </li>
-                    ))
-                  : cited.map(({ n, url }) => (
-                      <li key={`${n}-${url}`} value={n}>
-                        <a href={url} target="_blank" rel="noreferrer">
-                          {referenceTextFor(findings, url)}
-                        </a>
-                        <button
-                          type="button"
-                          className="reference-evidence-button"
-                          title={`查看来源 ${n} 的证据`}
-                          aria-label={`查看来源 ${n} 的证据`}
-                          onClick={(event) => {
-                            citationTriggerRef.current = event.currentTarget
-                            setActiveCitation(n)
-                          }}
-                        >
-                          <AppIcon name="file-search" size={15} aria-hidden="true" />
-                        </button>
-                      </li>
-                    ))}
+                  ? citedDocuments(catalog).map((document) => {
+                      const docHref = safeHref(document.url)
+                      return (
+                        <li key={document.identity} value={document.index}>
+                          {docHref ? (
+                            <a href={docHref} target="_blank" rel="noreferrer">
+                              {document.reference}
+                            </a>
+                          ) : (
+                            <span>{document.reference}</span>
+                          )}
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm icon-button reference-evidence-button"
+                            aria-label={`查看文献 ${document.index} 的证据`}
+                            onClick={(event) => {
+                              recordAnchor(event.currentTarget)
+                              citationTriggerRef.current = event.currentTarget
+                              setActiveLocations(document.locations)
+                              setSelectedOccurrenceId(null)
+                              setBrowsingSource(true)
+                              setActiveTarget(null)
+                            }}
+                          >
+                            <AppIcon name="file-search" size={15} aria-hidden="true" />
+                          </button>
+                        </li>
+                      )
+                    })
+                  : cited.map(({ n, url }) => {
+                      const itemHref = safeHref(url)
+                      return (
+                        <li key={`${n}-${url}`} value={n}>
+                          {itemHref ? (
+                            <a href={itemHref} target="_blank" rel="noreferrer">
+                              {referenceTextFor(findings, url)}
+                            </a>
+                          ) : (
+                            <span>{referenceTextFor(findings, url)}</span>
+                          )}
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm icon-button reference-evidence-button"
+                            title={`查看来源 ${n} 的证据`}
+                            aria-label={`查看来源 ${n} 的证据`}
+                            onClick={(event) => {
+                              recordAnchor(event.currentTarget)
+                              citationTriggerRef.current = event.currentTarget
+                              setActiveCitation(n)
+                            }}
+                          >
+                            <AppIcon name="file-search" size={15} aria-hidden="true" />
+                          </button>
+                        </li>
+                      )
+                    })}
               </ol>
             </section>
           )}
@@ -408,6 +534,7 @@ export default function ReportView({
           <EvidencePanel
             id="evidence-panel"
             citation={activeCitation}
+            portalTarget={evidencePortalTarget}
             selectedLocationCount={catalog ? activeLocations.length : undefined}
             selectionScope={
               browsingSource ? 'source_location' : scoped ? selectedOccurrence.scope : 'unbound'
@@ -431,12 +558,7 @@ export default function ReportView({
             allFindings={findings}
             onClose={closeEvidence}
             returnFocus={() => citationTriggerRef.current}
-            sources={cited.map((source) => ({
-              ...source,
-              label: catalog
-                ? `[${documentNumber(catalog, source.n)}] ${catalog.locations.find((item) => item.index === source.n)?.label || source.url}`
-                : undefined,
-            }))}
+            sources={evidenceSources}
             onSelect={setActiveCitation}
           />
         )}

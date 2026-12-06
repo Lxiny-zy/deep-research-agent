@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { memo, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { AppIcon } from './AppIcon'
 import { readWorkspaceFile } from '../api/client'
@@ -66,7 +66,7 @@ function Preview({ runId, file }: { runId: string; file: WorkspaceFile }) {
  * 右栏：运行产物文件树。成品在前、中间产物默认折叠；文本类产物可内联预览
  * （服务端按清单哈希复核后返回，HTML 产物也只以纯文本展示，不在页面里执行）。
  */
-export default function FileTree({
+function FileTree({
   runId,
   workspace,
   error,
@@ -153,3 +153,5 @@ export default function FileTree({
     </section>
   )
 }
+
+export default memo(FileTree)

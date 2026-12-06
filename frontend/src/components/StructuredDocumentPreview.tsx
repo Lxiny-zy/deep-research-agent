@@ -212,7 +212,14 @@ function DataTable({
   )
 }
 
-const COLORS = ['#146b8c', '#a24720', '#6d4ca0', '#25754b', '#a33a6c', '#74621b']
+const COLORS = [
+  'var(--chart-1, #1b4f8a)',
+  'var(--chart-2, #a8431e)',
+  'var(--chart-3, #206b4f)',
+  'var(--chart-4, #6a4499)',
+  'var(--chart-5, #99325f)',
+  'var(--chart-6, #7d5610)',
+]
 const finite = (value: number | null | undefined): value is number =>
   typeof value === 'number' && Number.isFinite(value)
 
@@ -361,7 +368,7 @@ function Chart({
                       cy={yAt(p.y)}
                       r={4 + (p.s % 3)}
                       fill={COLORS[p.s % COLORS.length]}
-                      stroke="white"
+                      stroke="var(--surface-solid, #ffffff)"
                     />
                   )}
                 </g>

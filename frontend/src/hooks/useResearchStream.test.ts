@@ -195,10 +195,15 @@ describe('reduceStream', () => {
     expect(s.elapsed).toBe(1.2)
     expect(s.tokens).toBe(30)
     expect(s.findings).toBe(4)
-    // 乱序到达的旧 elapsed 不应回退；缺省 tokens 沿用旧值
+    // 乱序到达的旧 elapsed 不应回退；缺省 tokens 沿用旧值；优先读取 verified_count 避免虚高
     s = reduceStream(
       s,
-      ev({ stage: 'RESEARCHER', type: 'finding', elapsed: 0.8, data: { count: 1 } }),
+      ev({
+        stage: 'RESEARCHER',
+        type: 'finding',
+        elapsed: 0.8,
+        data: { count: 9, verified_count: 1 },
+      }),
     )
     expect(s.elapsed).toBe(1.2)
     expect(s.tokens).toBe(30)
@@ -333,5 +338,38 @@ describe('useResearchStream batching & historical CoT pruning', () => {
     expect(
       result.current.events.some((item) => typeof item.data?.reasoning_delta === 'string'),
     ).toBe(false)
+  })
+
+  it('sustains capped 15s exponential backoff past 5 transient disconnects and self-heals to streaming', async () => {
+    let attempts = 0
+    streamRunMock.mockImplementation(async (_runId, onMessage) => {
+      attempts += 1
+      if (attempts <= 7) {
+        throw new Error('network transient')
+      }
+      onMessage(
+        JSON.stringify(ev({ stage: 'RESEARCHER', type: 'finding', data: { verified_count: 2 } })),
+        '12',
+      )
+      onMessage(
+        JSON.stringify(
+          ev({
+            stage: 'ORCHESTRATOR',
+            type: 'done',
+            data: { elapsed: 10, total_tokens: 80, sources: 2 },
+          }),
+        ),
+        '13',
+      )
+    })
+
+    const { result } = renderHook(() => useResearchStream('run-recover'))
+    // Advance past 7 retries (250 + 500 + 1000 + 2000 + 4000 + 8000 + 15000 ms = 30.75s)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(35_000)
+    })
+    expect(attempts).toBe(8)
+    expect(result.current.status).toBe('done')
+    expect(result.current.findings).toBe(2)
   })
 })

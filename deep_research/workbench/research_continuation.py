@@ -102,9 +102,12 @@ async def prepare_continuation(
         name=name, description="复用已验证材料补足研究缺口", steps=workflow.steps
     ).model_dump(mode="json")
     scratch = execution.checkpoint["scratch"]
-    # 领域档案随任务带走：补充研究会重新规划和检索，规划器要继续按同一学科口径取证，
-    # 新任务的报告也继续附同一套固定表。
-    for key in ("attachments", "project_id", "project_owner_id", DOMAIN_PROFILE_KEY):
+    # 领域档案与服务端核验过的附件原件登记一并带走：补充研究继续按同一学科口径取证，
+    # 新任务的报告、精读原版 PDF 与幻灯片裁图也继续保有原上传凭证。
+    from .attachments import copy_attachment_provenance
+
+    copy_attachment_provenance(previous, scratch)
+    for key in ("project_id", "project_owner_id", DOMAIN_PROFILE_KEY):
         if key in previous:
             scratch[key] = deepcopy(previous[key])
     scratch[CONTRACT_SCRATCH_KEY] = contract.model_copy(update={

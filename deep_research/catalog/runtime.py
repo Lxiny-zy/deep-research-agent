@@ -10,7 +10,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from typing import Protocol
+from typing import Protocol, cast
 
 from ..agents.base import Agent
 from ..agents.card_agent import CardAgent
@@ -29,6 +29,7 @@ from .dto import (
     ModelProfileSnapshot,
     SearchProfileView,
 )
+from .model_pool import ModelKeyPool
 from .search import SearchRuntime, default_search_ids, freeze_search_profiles
 
 
@@ -59,8 +60,10 @@ def terminal_roles_for_cards(cards: Iterable[AgentCardView]) -> set[str]:
     overrides = {card.name: card for card in cards if card.enabled}
     terminals = _BUILTIN_TERMINAL_ROLES - overrides.keys()
     terminals.update(
-        card.name for card in overrides.values()
-        if card.behavior in {"synthesize", *CARD_WRITER_BEHAVIORS}
+        card.name
+        for card in overrides.values()
+        if card.name != "reader_translation"
+        and card.behavior in {"synthesize", *CARD_WRITER_BEHAVIORS}
     )
     return terminals
 
@@ -123,7 +126,9 @@ async def create_catalog_runtime_snapshot(
                 for pid in (card.search_profile_ids or [])
             }
             | set(search_defaults),
-        ) if include_search else [],
+        )
+        if include_search
+        else [],
     )
 
 
@@ -153,7 +158,7 @@ class CatalogRuntime:
         )
         self._tracer = tracer
         self._settings = settings
-        self._llm_cache: dict[str, LLM] = {}  # profile_id -> LLM（运行内复用）
+        self._llm_cache: dict[str, LLM] = {}  # profile_id -> LLM-like client（运行内复用）
         self._reported_bindings: set[str] = set()
         self.search_runtime = SearchRuntime(search_profiles or [], catalog_repo, settings, tracer)
         self._default_search_ids = (
@@ -241,34 +246,40 @@ class CatalogRuntime:
     def covers_roles(self, roles: Iterable[str]) -> bool:
         """Whether these roles can run without opening the global fallback model."""
         return self.has_default_profile or all(
-            (card := self._cards.get(role)) is not None
-            and card.model_profile_id in self._profiles
+            (card := self._cards.get(role)) is not None and card.model_profile_id in self._profiles
             for role in roles
         )
 
     # ── 模型解析 ────────────────────────────────────────────────────────
-    def resolve_llm(self, agent_name: str) -> LLM | None:
+    def resolve_llm(self, agent_name: str, *, include_default: bool = True) -> LLM | None:
         """角色卡片绑定了档案 → 用该档案的 LLM；否则 None（由 RunContext 回退默认）。"""
         card = self._cards.get(agent_name)
         profile: ModelProfileFull | None = None
         if card is not None and card.model_profile_id:
             profile = self._profiles.get(card.model_profile_id)
-        if profile is None:
+        if profile is None and include_default:
             profile = self._default_profile  # 卡片未绑则用全局默认档案
         if agent_name not in self._reported_bindings:
             self._reported_bindings.add(agent_name)
             self._tracer.emit(
-                "ORCHESTRATOR", "info", f"已解析角色 {agent_name} 的执行配置",
-                data={"role_binding": {
-                    "role": agent_name,
-                    "card": card.display_name or card.name if card is not None else None,
-                    "behavior": card.behavior if card is not None else None,
-                    "profile": profile.name if profile is not None else None,
-                    "model": profile.model if profile is not None else None,
-                    "model_source": "card" if card and card.model_profile_id in self._profiles
-                    else "default" if profile is not None else "runtime",
-                    "prompt_mode": card.prompt_mode if card is not None else None,
-                }},
+                "ORCHESTRATOR",
+                "info",
+                f"已解析角色 {agent_name} 的执行配置",
+                data={
+                    "role_binding": {
+                        "role": agent_name,
+                        "card": card.display_name or card.name if card is not None else None,
+                        "behavior": card.behavior if card is not None else None,
+                        "profile": profile.name if profile is not None else None,
+                        "model": profile.model if profile is not None else None,
+                        "model_source": "card"
+                        if card and card.model_profile_id in self._profiles
+                        else "default"
+                        if profile is not None
+                        else "runtime",
+                        "prompt_mode": card.prompt_mode if card is not None else None,
+                    }
+                },
             )
         if profile is None:
             return None
@@ -278,23 +289,41 @@ class CatalogRuntime:
         cached = self._llm_cache.get(profile.id)
         if cached is not None:
             return cached
-        llm = LLM.from_params(
-            self._tracer,
-            api_key=profile.api_key,
-            base_url=profile.base_url,
-            model=profile.model,
-            timeout=self._settings.request_timeout,
-            user_agent=self._settings.llm_user_agent,
-            temperature=profile.temperature,
-            parameter_mode=profile.parameter_mode,
-            reasoning_effort=profile.reasoning_effort,
-            context_window_tokens=profile.context_window_tokens,
-            max_output_tokens=profile.max_output_tokens,
-            allow_private_provider_urls=self._settings.allow_private_provider_urls,
-            base_settings=self._settings,
+        api_keys = list(
+            dict.fromkeys(key for key in (profile.api_key_pool or [profile.api_key]) if key)
         )
-        self._llm_cache[profile.id] = llm
-        return llm
+        if not api_keys:
+            api_keys = [""]
+        def make_client(api_key: str) -> LLM:
+            return LLM.from_params(
+                self._tracer,
+                api_key=api_key,
+                base_url=profile.base_url,
+                model=profile.model,
+                timeout=self._settings.request_timeout,
+                user_agent=self._settings.llm_user_agent,
+                temperature=profile.temperature,
+                parameter_mode=profile.parameter_mode,
+                reasoning_effort=profile.reasoning_effort,
+                context_window_tokens=profile.context_window_tokens,
+                max_output_tokens=profile.max_output_tokens,
+                allow_private_provider_urls=self._settings.allow_private_provider_urls,
+                base_settings=self._settings,
+            )
+
+        llm: LLM | ModelKeyPool = (
+            make_client(api_keys[0])
+            if len(api_keys) == 1
+            else ModelKeyPool(
+                profile.id,
+                keys=api_keys,
+                factory=make_client,
+                base_url=profile.base_url,
+            )
+        )
+        compatible = cast(LLM, llm)
+        self._llm_cache[profile.id] = compatible
+        return compatible
 
     async def aclose(self) -> None:
         """释放本运行期新建的所有 LLM client 连接池。"""
@@ -350,7 +379,9 @@ async def load_catalog_runtime(
                 frozen_profile = frozen_profiles.get(profile_id)
                 if live_profile is not None and frozen_profile is not None:
                     snapshot_profiles[profile_id] = ModelProfileFull(
-                        **frozen_profile.model_dump(), api_key=live_profile.api_key
+                        **frozen_profile.model_dump(),
+                        api_key=live_profile.api_key,
+                        api_key_pool=live_profile.api_key_pool,
                     )
                 elif live_profile is not None:
                     snapshot_profiles[live_profile.id] = live_profile
@@ -428,7 +459,9 @@ async def load_catalog_runtime(
             settings,
             {pid for card in cards if card.enabled for pid in (card.search_profile_ids or [])}
             | set(search_defaults),
-        ) if include_search else [],
+        )
+        if include_search
+        else [],
         catalog_repo=catalog_repo,
         default_search_profile_ids=search_defaults,
     )

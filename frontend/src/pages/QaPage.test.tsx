@@ -305,9 +305,9 @@ describe('QaPage', () => {
       .mockRejectedValueOnce(new Error('服务暂不可用'))
       .mockResolvedValue([{ id: 'p1', name: '光谱项目', source_count: 1, corpus_count: 1 }])
     renderAt('/qa')
-    fireEvent.click(screen.getByRole('checkbox', { name: /私有知识库/ }))
-    expect(await screen.findByText(/知识库项目列表加载失败/)).toBeInTheDocument()
-    expect(screen.queryByText('还没有知识库项目')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('checkbox', { name: /资料库/ }))
+    expect(await screen.findByText(/资料库项目列表加载失败/)).toBeInTheDocument()
+    expect(screen.queryByText('还没有资料库项目')).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '重试加载项目' }))
     expect(await screen.findByRole('option', { name: '光谱项目' })).toBeInTheDocument()
   })
@@ -555,7 +555,7 @@ describe('QaPage', () => {
     const item = panel.querySelector('#qa-session-source-0')
     expect(item).not.toBeNull()
     expect(item).toHaveTextContent('内部技术报告')
-    expect(item).toHaveTextContent('私有知识库')
+    expect(item).toHaveTextContent('资料库')
     expect(item).toHaveTextContent('第 6 页')
     expect(within(panel).getByRole('link', { name: '在资料库查看' })).toHaveAttribute(
       'href',
@@ -571,7 +571,7 @@ describe('QaPage', () => {
     expect(item).toHaveClass('is-highlighted')
   })
 
-  it('auto-enables web search scope when clicking the literature-search starter', async () => {
+  it('fills draft without auto-sending when clicking a starter and pre-selects web search for literature starters', async () => {
     mocks.createConversation.mockResolvedValue({ ...conversation, id: 'c-starter', messages: [] })
     mocks.askQuestion.mockResolvedValue(conversation.messages[0])
     renderAt('/qa')
@@ -579,6 +579,15 @@ describe('QaPage', () => {
     const searchStarter = within(starters).getAllByRole('button')[0]
     expect(searchStarter).toHaveTextContent('文献检索')
     fireEvent.click(searchStarter)
+    expect(mocks.createConversation).not.toHaveBeenCalled()
+    expect(mocks.askQuestion).not.toHaveBeenCalled()
+    const input = screen.getByLabelText('输入问题')
+    expect(input).toHaveValue(
+      '检索近三年扩散模型用于蛋白质结构生成的代表性工作与评测基准',
+    )
+    expect(screen.getByRole('checkbox', { name: /联网检索/ })).toBeChecked()
+
+    fireEvent.click(screen.getByRole('button', { name: '提问' }))
     await waitFor(() =>
       expect(mocks.askQuestion).toHaveBeenCalledWith(
         'c-starter',
@@ -592,5 +601,38 @@ describe('QaPage', () => {
         expect.any(Function),
       ),
     )
+  })
+
+  it('auto-checks web search when toggling verified mode without any selected reference source', async () => {
+    renderAt('/qa')
+    const webCheckbox = screen.getByRole('checkbox', { name: /联网检索/ })
+    expect(webCheckbox).not.toBeChecked()
+    const verifiedBtn = screen.getByRole('button', { name: '循证核验' })
+    expect(verifiedBtn).toBeEnabled()
+    fireEvent.click(verifiedBtn)
+    expect(webCheckbox).toBeChecked()
+    expect(verifiedBtn).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('keeps sidebar session switching unlocked while a stream is in flight and exposes turn anchors', async () => {
+    mocks.listConversations.mockResolvedValue([
+      { ...conversation, id: 'c1', title: '第一卷', messages: [] },
+      { ...conversation, id: 'c2', title: '第二卷', messages: [] },
+    ])
+    mocks.askQuestion.mockImplementationOnce(
+      () => new Promise(() => undefined),
+    )
+    renderAt('/qa/c1')
+    expect(await screen.findByText('CASSI 是什么？')).toBeInTheDocument()
+    const outline = await screen.findByRole('list', { name: '本会话轮次速跳' })
+    expect(outline).toHaveTextContent('Q·01')
+
+    fireEvent.change(screen.getByLabelText('输入问题'), { target: { value: '流式中的新问题' } })
+    fireEvent.click(screen.getByRole('button', { name: '提问' }))
+    await waitFor(() => expect(mocks.askQuestion).toHaveBeenCalledTimes(1))
+
+    expect(screen.getByRole('button', { name: /新会话/ })).toBeEnabled()
+    const secondConvBtn = screen.getByRole('button', { name: /^第二卷/ })
+    expect(secondConvBtn).toBeEnabled()
   })
 })

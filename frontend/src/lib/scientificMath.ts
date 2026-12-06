@@ -2,76 +2,113 @@ import remarkMath from 'remark-math'
 import rehypeKatex from 'rehype-katex'
 import 'katex/dist/katex.min.css'
 
+const FENCE_RE = /( {0,3})(`{3,}|~{3,})[^\n]*\n/y
+const BACKTICKS_RE = /`+/y
+
+function isEscaped(source: string, index: number): boolean {
+  let back = index - 1
+  while (back >= 0 && source.charCodeAt(back) === 92) back -= 1
+  return (index - back - 1) % 2 === 1
+}
+
 /** Preserve code while accepting the bracket delimiters commonly returned by models. */
 export function normalizeMathMarkdown(source: string): string {
-  let output = ''
-  for (let i = 0; i < source.length; ) {
-    if (i === 0 || source[i - 1] === '\n') {
-      const fence = /^( {0,3})(`{3,}|~{3,})[^\n]*\n/.exec(source.slice(i))
+  const parts: string[] = []
+  let plainStart = 0
+  const flushPlain = (end: number) => {
+    if (end > plainStart) parts.push(source.slice(plainStart, end))
+  }
+  const len = source.length
+  for (let i = 0; i < len; ) {
+    const ch = source.charCodeAt(i)
+    if (i === 0 || source.charCodeAt(i - 1) === 10) {
+      FENCE_RE.lastIndex = i
+      const fence = FENCE_RE.exec(source)
       if (fence) {
-        const closing = new RegExp(`^ {0,3}${fence[2][0]}{${fence[2].length},}[^\\S\\n]*$`, 'm')
-        const rest = source.slice(i + fence[0].length)
-        const match = closing.exec(rest)
-        const end = match ? i + fence[0].length + match.index + match[0].length : source.length
-        output += source.slice(i, end)
+        const closing = new RegExp(`^ {0,3}${fence[2][0]}{${fence[2].length},}[^\\S\\n]*$`, 'gm')
+        closing.lastIndex = i + fence[0].length
+        const match = closing.exec(source)
+        const end = match ? match.index + match[0].length : len
         i = end
         continue
       }
     }
-    if (source[i] === '`') {
-      const marker = /^`+/.exec(source.slice(i))![0]
+    if (ch === 96 /* ` */) {
+      BACKTICKS_RE.lastIndex = i
+      const marker = BACKTICKS_RE.exec(source)![0]
       const end = source.indexOf(marker, i + marker.length)
       if (end >= 0) {
-        output += source.slice(i, end + marker.length)
         i = end + marker.length
         continue
       }
     }
-    if (source.startsWith('\\\\', i)) {
-      output += '\\\\'
-      i += 2
-      continue
+    if (ch === 92 /* \ */) {
+      const next = i + 1 < len ? source.charCodeAt(i + 1) : -1
+      if (next === 92 /* \ */) {
+        i += 2
+        continue
+      }
+      if (next === 40 /* ( */ || next === 91 /* [ */) {
+        const closing = next === 40 ? '\\)' : '\\]'
+        let end = source.indexOf(closing, i + 2)
+        while (end >= 0 && isEscaped(source, end)) {
+          end = source.indexOf(closing, end + 2)
+        }
+        if (end >= 0) {
+          flushPlain(i)
+          const marker = next === 40 ? '$' : '$$'
+          parts.push(marker, source.slice(i + 2, end), marker)
+          i = end + 2
+          plainStart = i
+          continue
+        }
+      }
     }
-    if (source[i] === '$' && source[i - 1] !== '\\') {
-      const marker = source[i + 1] === '$' ? '$$' : '$'
+    if (ch === 36 /* $ */ && !isEscaped(source, i)) {
+      const isDouble = i + 1 < len && source.charCodeAt(i + 1) === 36
+      const marker = isDouble ? '$$' : '$'
+      const afterCode = i + 1 < len ? source.charCodeAt(i + 1) : -1
+      const startsWithDigit = !isDouble && afterCode >= 48 && afterCode <= 57
       let end = source.indexOf(marker, i + marker.length)
-      while (end >= 0 && source[end - 1] === '\\') end = source.indexOf(marker, end + marker.length)
-      const candidate = end >= 0 ? source.slice(i + marker.length, end) : ''
-      const valid =
+      while (end >= 0 && isEscaped(source, end)) {
+        end = source.indexOf(marker, end + marker.length)
+      }
+      if (!isDouble && end >= 0) {
+        const paraBreak = source.indexOf('\n\n', i + 1)
+        if (paraBreak >= 0 && paraBreak < end) end = -1
+      }
+      const nextDigit = end >= 0 && end + 1 < len ? source.charCodeAt(end + 1) : -1
+      const backtick = end >= 0 ? source.indexOf('`', i + marker.length) : -1
+      const noBacktick = backtick === -1 || backtick >= end
+      const body = end >= 0 ? source.slice(i + marker.length, end) : ''
+      const looksLikeCurrency =
+        startsWithDigit &&
+        (body.includes('\n') ||
+          body.includes('\\(') ||
+          body.includes('\\[') ||
+          /[.!?。！？,，;；]\s/.test(body))
+      const isValidMath =
         end >= 0 &&
-        !candidate.includes('`') &&
-        (marker === '$$' || !/^\d/.test(source.slice(end + 1)))
-      if (valid) {
-        output += source.slice(i, end + marker.length)
+        noBacktick &&
+        !looksLikeCurrency &&
+        (isDouble || nextDigit < 48 || nextDigit > 57)
+      if (isValidMath) {
         i = end + marker.length
         continue
       }
-      if (marker === '$' && /^\d/.test(source.slice(i + 1))) {
-        output += '\\$'
+      if (startsWithDigit) {
+        flushPlain(i)
+        parts.push('\\$')
         i += 1
+        plainStart = i
         continue
       }
     }
-    const opening = source.slice(i, i + 2)
-    if (opening === '\\(' || opening === '\\[') {
-      const closing = opening === '\\(' ? '\\)' : '\\]'
-      let end = source.indexOf(closing, i + 2)
-      while (end >= 0) {
-        let back = end - 1
-        while (back >= 0 && source[back] === '\\') back -= 1
-        if ((end - back - 1) % 2 === 0) break
-        end = source.indexOf(closing, end + 2)
-      }
-      if (end >= 0) {
-        const marker = opening === '\\(' ? '$' : '$$'
-        output += marker + source.slice(i + 2, end) + marker
-        i = end + 2
-        continue
-      }
-    }
-    output += source[i++]
+    i += 1
   }
-  return output
+  if (plainStart === 0) return source
+  flushPlain(len)
+  return parts.join('')
 }
 
 type MathNode = {

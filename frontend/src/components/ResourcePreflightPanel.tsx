@@ -1,10 +1,17 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { checkResourcePreflight } from '../api/client'
+import { stepLabel } from '../lib/workbench'
 import type { ResourcePreflight } from '../types'
 import { AppIcon } from './AppIcon'
 
-export default function ResourcePreflightPanel({ workflow }: { workflow: string }) {
+export default function ResourcePreflightPanel({
+  workflow,
+  canManageResources = true,
+}: {
+  workflow: string
+  canManageResources?: boolean
+}) {
   const [result, setResult] = useState<ResourcePreflight | null>(null)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
@@ -48,7 +55,7 @@ export default function ResourcePreflightPanel({ workflow }: { workflow: string 
     <section className="preflight" aria-label="运行前配置检查">
       <button
         type="button"
-        className="btn btn-ghost btn-sm preflight-button"
+        className="btn btn-secondary btn-sm preflight-button"
         onClick={check}
         disabled={pending}
       >
@@ -79,7 +86,7 @@ export default function ResourcePreflightPanel({ workflow }: { workflow: string 
           <ul className="preflight-roles">
             {result.roles.map((role) => (
               <li key={role.role}>
-                <strong>{role.role}</strong>
+                <strong>{stepLabel(role.role, role.role)}</strong>
                 <span className="hint">
                   {role.model_profile} / {role.model}
                 </span>
@@ -103,9 +110,13 @@ export default function ResourcePreflightPanel({ workflow }: { workflow: string 
             </p>
           ))}
           <p className="hint">结果仅代表本次检查；开始研究时会再次校验配置。</p>
-          <Link className="inline-link" to="/agents?tab=keys">
-            管理检索资源
-          </Link>
+          {canManageResources ? (
+            <Link className="inline-link" to="/agents?tab=keys">
+              管理检索资源
+            </Link>
+          ) : (
+            <p className="hint">如需调整模型或检索凭据，请联系工作区管理员。</p>
+          )}
         </div>
       )}
     </section>

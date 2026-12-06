@@ -60,21 +60,55 @@ QUERY_INTENTS: tuple[QueryIntent, ...] = (
     "unknown",
 )
 
+HSI_DOMAIN_INTENTS: frozenset[QueryIntent] = frozenset(
+    {
+        "literature_review",
+        "method_comparison",
+        "benchmark_survey",
+        "reproducibility_check",
+        "dataset_discovery",
+    }
+)
+
+GENERIC_QUERY_INTENTS: tuple[QueryIntent, ...] = tuple(
+    intent for intent in QUERY_INTENTS if intent not in HSI_DOMAIN_INTENTS
+)
+
+HSI_TO_GENERIC_INTENT: dict[QueryIntent, QueryIntent] = {
+    "literature_review": "exploratory",
+    "method_comparison": "comparative",
+    "benchmark_survey": "comparative",
+    "reproducibility_check": "fact_check",
+    "dataset_discovery": "exploratory",
+}
+
 # 旧模型、旧客户端和常见 LLM 输出使用过多套标签命名。规范化只在
 # 已知别名上生效，未知值仍返回 ``unknown``（模型内部的任意 toy label
 # 不会被误改，见 ``model.TextClassifier`` 的兼容逻辑）。
+# 注意：通用词（literature / benchmark / dataset）映射到通用意图，避免非光学
+# 课题因别名归一化被误导入 hsi_review 流程。
 QUERY_INTENT_ALIASES: dict[str, QueryIntent] = {
-    "literature": "literature_review",
-    "lit_review": "literature_review",
-    "literature-review": "literature_review",
-    "method_compare": "method_comparison",
-    "method-comparison": "method_comparison",
-    "benchmark": "benchmark_survey",
-    "benchmark-survey": "benchmark_survey",
-    "reproducibility": "reproducibility_check",
-    "reproducibility-check": "reproducibility_check",
-    "dataset": "dataset_discovery",
-    "dataset-discovery": "dataset_discovery",
+    "hsi_literature_review": "literature_review",
+    "hsi-literature-review": "literature_review",
+    "literature-review": "exploratory",
+    "literature": "exploratory",
+    "lit_review": "exploratory",
+    "hsi_method_comparison": "method_comparison",
+    "hsi-method-comparison": "method_comparison",
+    "method_compare": "comparative",
+    "method-comparison": "comparative",
+    "hsi_benchmark_survey": "benchmark_survey",
+    "hsi-benchmark-survey": "benchmark_survey",
+    "benchmark": "comparative",
+    "benchmark-survey": "comparative",
+    "hsi_reproducibility_check": "reproducibility_check",
+    "hsi-reproducibility-check": "reproducibility_check",
+    "reproducibility": "fact_check",
+    "reproducibility-check": "fact_check",
+    "hsi_dataset_discovery": "dataset_discovery",
+    "hsi-dataset-discovery": "dataset_discovery",
+    "dataset": "exploratory",
+    "dataset-discovery": "exploratory",
     "fact": "factual_lookup",
     "factual": "factual_lookup",
     "lookup": "factual_lookup",

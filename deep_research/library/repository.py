@@ -10,6 +10,7 @@ from uuid import uuid4
 from sqlalchemy import case, func, literal, select
 from sqlalchemy import delete as sa_delete
 from sqlalchemy.engine import CursorResult
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -139,6 +140,11 @@ def _chunk(row: orm.SourceChunkRow) -> SourceChunk:
     )
 
 
+def _is_fk_error(exc: IntegrityError) -> bool:
+    detail = str(getattr(exc, "orig", exc)).casefold()
+    return "foreign key" in detail or "23503" in detail
+
+
 class SqlLibraryRepository:
     def __init__(self, sessionmaker: async_sessionmaker[AsyncSession]) -> None:
         self._sm = sessionmaker
@@ -148,18 +154,21 @@ class SqlLibraryRepository:
             owner_id=owner_id, name=name.strip(), description=description.strip()
         )
         project.corpora = [orm.CorpusRow(name="主资料库", description="项目默认资料库")]
-        async with self._sm() as session, session.begin():
-            duplicate = await session.scalar(
-                select(orm.ResearchProjectRow.id).where(
-                    orm.ResearchProjectRow.owner_id == owner_id,
-                    func.lower(orm.ResearchProjectRow.name) == name.strip().lower(),
+        try:
+            async with self._sm() as session, session.begin():
+                duplicate = await session.scalar(
+                    select(orm.ResearchProjectRow.id).where(
+                        orm.ResearchProjectRow.owner_id == owner_id,
+                        func.lower(orm.ResearchProjectRow.name) == name.strip().lower(),
+                    )
                 )
-            )
-            if duplicate is not None:
-                raise LibraryConflictError("同名研究项目已存在")
-            session.add(project)
-            await session.flush()
-            await session.refresh(project)
+                if duplicate is not None:
+                    raise LibraryConflictError("同名研究项目已存在")
+                session.add(project)
+                await session.flush()
+                await session.refresh(project)
+        except IntegrityError as exc:
+            raise LibraryConflictError("同名研究项目已存在") from exc
         return _project(project, (1, 0, 0))
 
     async def list_projects(self, owner_id: str | None = None) -> list[ProjectSummary]:
@@ -231,24 +240,29 @@ class SqlLibraryRepository:
         row = orm.CorpusRow(
             project_id=project_id, name=name.strip(), description=description.strip()
         )
-        async with self._sm() as session, session.begin():
-            # 先确认项目存在再 add：add 之后的 get 会触发自动 flush，项目已被删除时
-            # 直接抛外键 IntegrityError（500），走不到这里的 KeyError。
-            project = await session.get(orm.ResearchProjectRow, project_id)
-            if project is None:
-                raise KeyError(project_id)
-            duplicate = await session.scalar(
-                select(orm.CorpusRow.id).where(
-                    orm.CorpusRow.project_id == project_id,
-                    func.lower(orm.CorpusRow.name) == name.strip().lower(),
+        try:
+            async with self._sm() as session, session.begin():
+                # 先确认项目存在再 add：add 之后的 get 会触发自动 flush，项目已被删除时
+                # 直接抛外键 IntegrityError（500），走不到这里的 KeyError。
+                project = await session.get(orm.ResearchProjectRow, project_id)
+                if project is None:
+                    raise KeyError(project_id)
+                duplicate = await session.scalar(
+                    select(orm.CorpusRow.id).where(
+                        orm.CorpusRow.project_id == project_id,
+                        func.lower(orm.CorpusRow.name) == name.strip().lower(),
+                    )
                 )
-            )
-            if duplicate is not None:
-                raise LibraryConflictError("该项目中已存在同名资料库")
-            session.add(row)
-            project.updated_at = datetime.now(UTC)
-            await session.flush()
-            await session.refresh(row)
+                if duplicate is not None:
+                    raise LibraryConflictError("该项目中已存在同名资料库")
+                session.add(row)
+                project.updated_at = datetime.now(UTC)
+                await session.flush()
+                await session.refresh(row)
+        except IntegrityError as exc:
+            if _is_fk_error(exc):
+                raise KeyError(project_id) from exc
+            raise LibraryConflictError("该项目中已存在同名资料库") from exc
         return _corpus(row)
 
     async def list_corpora(self, project_id: str) -> list[Corpus]:
@@ -292,24 +306,30 @@ class SqlLibraryRepository:
             source_metadata=metadata,
         )
         row.chunks = [orm.SourceChunkRow(**chunk) for chunk in chunks]
-        async with self._sm() as session, session.begin():
-            corpus = await session.get(orm.CorpusRow, corpus_id)
-            if corpus is None or corpus.project_id != project_id:
-                raise KeyError(corpus_id)
-            duplicate = await session.scalar(
-                select(orm.LibrarySourceRow.id).where(
-                    orm.LibrarySourceRow.corpus_id == corpus_id,
-                    orm.LibrarySourceRow.content_hash == content_hash,
+        try:
+            async with self._sm() as session, session.begin():
+                corpus = await session.get(orm.CorpusRow, corpus_id)
+                if corpus is None or corpus.project_id != project_id:
+                    raise KeyError(corpus_id)
+                project = await session.get(orm.ResearchProjectRow, project_id)
+                if project is None:
+                    raise KeyError(corpus_id)
+                duplicate = await session.scalar(
+                    select(orm.LibrarySourceRow.id).where(
+                        orm.LibrarySourceRow.corpus_id == corpus_id,
+                        orm.LibrarySourceRow.content_hash == content_hash,
+                    )
                 )
-            )
-            if duplicate is not None:
-                raise LibraryConflictError("相同内容已经导入该资料库")
-            session.add(row)
-            project = await session.get(orm.ResearchProjectRow, project_id)
-            assert project is not None
-            project.updated_at = datetime.now(UTC)
-            await session.flush()
-            await session.refresh(row)
+                if duplicate is not None:
+                    raise LibraryConflictError("相同内容已经导入该资料库")
+                session.add(row)
+                project.updated_at = datetime.now(UTC)
+                await session.flush()
+                await session.refresh(row)
+        except IntegrityError as exc:
+            if _is_fk_error(exc):
+                raise KeyError(corpus_id) from exc
+            raise LibraryConflictError("相同内容已经导入该资料库") from exc
         return _source(row, len(chunks))
 
     async def list_sources(
@@ -381,23 +401,26 @@ class SqlLibraryRepository:
         self, project_id: str, name: str, description: str | None
     ) -> Project:
         cleaned = name.strip()
-        async with self._sm() as session, session.begin():
-            project = await session.get(orm.ResearchProjectRow, project_id)
-            if project is None:
-                raise KeyError(project_id)
-            duplicate = await session.scalar(
-                select(orm.ResearchProjectRow.id).where(
-                    orm.ResearchProjectRow.owner_id == project.owner_id,
-                    func.lower(orm.ResearchProjectRow.name) == cleaned.lower(),
-                    orm.ResearchProjectRow.id != project_id,
+        try:
+            async with self._sm() as session, session.begin():
+                project = await session.get(orm.ResearchProjectRow, project_id)
+                if project is None:
+                    raise KeyError(project_id)
+                duplicate = await session.scalar(
+                    select(orm.ResearchProjectRow.id).where(
+                        orm.ResearchProjectRow.owner_id == project.owner_id,
+                        func.lower(orm.ResearchProjectRow.name) == cleaned.lower(),
+                        orm.ResearchProjectRow.id != project_id,
+                    )
                 )
-            )
-            if duplicate is not None:
-                raise LibraryConflictError("同名研究项目已存在")
-            project.name = cleaned
-            if description is not None:
-                project.description = description.strip()
-            project.updated_at = datetime.now(UTC)
+                if duplicate is not None:
+                    raise LibraryConflictError("同名研究项目已存在")
+                project.name = cleaned
+                if description is not None:
+                    project.description = description.strip()
+                project.updated_at = datetime.now(UTC)
+        except IntegrityError as exc:
+            raise LibraryConflictError("同名研究项目已存在") from exc
         updated = await self.get_project(project_id)
         if updated is None:
             raise KeyError(project_id)
@@ -416,35 +439,40 @@ class SqlLibraryRepository:
         self, project_id: str, corpus_id: str, name: str, description: str | None
     ) -> Corpus:
         cleaned = name.strip()
-        async with self._sm() as session, session.begin():
-            corpus = await session.get(orm.CorpusRow, corpus_id)
-            if corpus is None or corpus.project_id != project_id:
-                raise KeyError(corpus_id)
-            duplicate = await session.scalar(
-                select(orm.CorpusRow.id).where(
-                    orm.CorpusRow.project_id == project_id,
-                    func.lower(orm.CorpusRow.name) == cleaned.lower(),
-                    orm.CorpusRow.id != corpus_id,
+        try:
+            async with self._sm() as session, session.begin():
+                corpus = await session.get(orm.CorpusRow, corpus_id)
+                if corpus is None or corpus.project_id != project_id:
+                    raise KeyError(corpus_id)
+                duplicate = await session.scalar(
+                    select(orm.CorpusRow.id).where(
+                        orm.CorpusRow.project_id == project_id,
+                        func.lower(orm.CorpusRow.name) == cleaned.lower(),
+                        orm.CorpusRow.id != corpus_id,
+                    )
                 )
-            )
-            if duplicate is not None:
-                raise LibraryConflictError("该项目中已存在同名资料库")
-            corpus.name = cleaned
-            if description is not None:
-                corpus.description = description.strip()
-            now = datetime.now(UTC)
-            corpus.updated_at = now
-            project = await session.get(orm.ResearchProjectRow, project_id)
-            if project is not None:
-                project.updated_at = now
-            await session.flush()
-            source_count = await session.scalar(
-                select(func.count(orm.LibrarySourceRow.id)).where(
-                    orm.LibrarySourceRow.corpus_id == corpus_id
+                if duplicate is not None:
+                    raise LibraryConflictError("该项目中已存在同名资料库")
+                corpus.name = cleaned
+                if description is not None:
+                    corpus.description = description.strip()
+                now = datetime.now(UTC)
+                corpus.updated_at = now
+                project = await session.get(orm.ResearchProjectRow, project_id)
+                if project is not None:
+                    project.updated_at = now
+                await session.flush()
+                source_count = await session.scalar(
+                    select(func.count(orm.LibrarySourceRow.id)).where(
+                        orm.LibrarySourceRow.corpus_id == corpus_id
+                    )
                 )
-            )
-            await session.refresh(corpus)
-            return _corpus(corpus, int(source_count or 0))
+                await session.refresh(corpus)
+                return _corpus(corpus, int(source_count or 0))
+        except IntegrityError as exc:
+            if _is_fk_error(exc):
+                raise KeyError(corpus_id) from exc
+            raise LibraryConflictError("该项目中已存在同名资料库") from exc
 
     async def delete_corpus(self, project_id: str, corpus_id: str) -> bool:
         async with self._sm() as session, session.begin():

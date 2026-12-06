@@ -81,6 +81,7 @@ IFS=',' read -r -a previous_files <<< "$previous"
 compose_files=()
 for file in "${{previous_files[@]}}"; do
     case "$file" in
+        /www/wwwroot/deep-research-agent/docker-compose.yml) ;;
         /www/wwwroot/deep-research-agent-deploy/*) ;;
         *) printf 'Unexpected Compose path\\n'; exit 13 ;;
     esac

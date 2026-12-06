@@ -620,10 +620,16 @@ class DeepResearchAgent:
                 else self._completion_detail
             )
             completion = None
-            if detail is not None and promised_formats(detail) is not None:
-                self.tracer.emit("DELIVERY", "info", "正在生成并检查任务承诺的交付文件…")
+            if detail is not None:
+                has_promised_formats = promised_formats(detail) is not None
+                if has_promised_formats:
+                    self.tracer.emit("DELIVERY", "info", "正在生成并检查任务承诺的交付文件…")
                 completion = await prepare_completion(detail, self.settings, repo=self.repo)
-                if completion is not None and self._completion_repair_runner is not None:
+                if (
+                    completion is not None
+                    and has_promised_formats
+                    and self._completion_repair_runner is not None
+                ):
                     old_report = report.model_dump(mode="json")
                     detail, completion = await self._completion_repair_runner(detail, completion)
                     report = detail.report or report
@@ -1372,10 +1378,26 @@ class DeepResearchAgent:
                 sources=ctx.evidence_sources,
             )
             if prose_reviewer is not None:
+                fallback_replaced = diagnostic_fallback or bool(
+                    bb.scratch.get("_report_validation", {}).get("fallback")
+                )
                 if reviewed_prose:
                     audit = previous_review
-                elif diagnostic_fallback:
+                elif fallback_replaced:
                     audit = prose_reviewer.diagnostic_record(bb.report.markdown)
+                    prior_validation = bb.scratch.get("_report_validation")
+                    recorded_issues = (
+                        prior_validation.get("issues", [])
+                        if isinstance(prior_validation, dict)
+                        else []
+                    )
+                    if recorded_issues:
+                        audit = {
+                            **audit,
+                            "issues": list(
+                                dict.fromkeys([*recorded_issues, *audit.get("issues", [])])
+                            ),
+                        }
                 else:
                     self.tracer.emit("ORCHESTRATOR", "info", "核对最终正文的事实与引用支持关系…")
                     audit = await prose_reviewer.review(bb.report.markdown)

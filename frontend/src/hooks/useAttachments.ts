@@ -61,14 +61,17 @@ export function useAttachments() {
   const queue = useRef(Promise.resolve())
   const wanted = useRef(new Set<string>())
   const controllers = useRef(new Map<string, AbortController>())
+  const filesRef = useRef(new Map<string, File>())
 
   useEffect(() => {
     const pending = wanted.current
     const active = controllers.current
+    const files = filesRef.current
     return () => {
       pending.clear()
       for (const controller of active.values()) controller.abort()
       active.clear()
+      files.clear()
     }
   }, [])
 
@@ -123,7 +126,7 @@ export function useAttachments() {
           size: file.size,
           status: problem ? 'error' : 'queued',
           error: problem ?? undefined,
-          file: !problem && file.name.toLowerCase().endsWith('.pdf') ? file : undefined,
+          file: !problem ? file : undefined,
         }
         return { item, file, problem }
       })
@@ -131,6 +134,7 @@ export function useAttachments() {
       setItems((current) => [...current, ...accepted.map((entry) => entry.item)])
       for (const entry of accepted) {
         if (entry.problem) continue
+        filesRef.current.set(entry.item.key, entry.file)
         wanted.current.add(entry.item.key)
         queue.current = queue.current.then(() => upload(entry.item.key, entry.file))
       }
@@ -138,8 +142,20 @@ export function useAttachments() {
     [upload],
   )
 
+  const retry = useCallback(
+    (key: string) => {
+      const file = filesRef.current.get(key)
+      if (!file || wanted.current.has(key) || controllers.current.has(key)) return
+      wanted.current.add(key)
+      update(key, { status: 'queued', error: undefined })
+      queue.current = queue.current.then(() => upload(key, file))
+    },
+    [update, upload],
+  )
+
   const remove = useCallback((key: string) => {
     wanted.current.delete(key)
+    filesRef.current.delete(key)
     controllers.current.get(key)?.abort()
     setItems((current) => current.filter((item) => item.key !== key))
     setSelectionError(null)
@@ -147,6 +163,7 @@ export function useAttachments() {
 
   const clear = useCallback(() => {
     wanted.current.clear()
+    filesRef.current.clear()
     for (const controller of controllers.current.values()) controller.abort()
     setItems([])
     setSelectionError(null)
@@ -171,6 +188,7 @@ export function useAttachments() {
   return {
     items,
     add,
+    retry,
     remove,
     clear,
     setImageRegions,

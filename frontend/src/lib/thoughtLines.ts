@@ -11,7 +11,7 @@ export type ThoughtState = 'lit' | 'dark' | 'pending'
 
 export interface ThoughtLine {
   question: string
-  /** 0 为初次拆解；n 为第 n 轮反思补洞新增 */
+  /** 0 为初次拆解；n 为第 n 轮查漏补缺新增 */
   round: number
   /** 通过逐字核验、可进入报告的发现数 */
   verified: number
@@ -117,28 +117,6 @@ export function stripFromSummary(spectrum: readonly number[] | undefined, finish
       verified: Math.max(0, value),
     }),
   )
-}
-
-/** 谱纹横跨的波段：两端颜色太暗，不用。 */
-export const STRIP_FROM = 400
-export const STRIP_TO = 700
-
-/** 第 index 条（共 total 条）在光谱上的位置：410–690 nm 均匀排开，颜色随位置由紫到红。 */
-export function thoughtNm(index: number, total: number): number {
-  return 410 + ((index + 0.5) * 280) / Math.max(1, total)
-}
-
-/** 第 index 条线在谱纹上的横向比例（0..1），供叠加在上面的 HTML 标记对齐。 */
-export function stripX(index: number, total: number): number {
-  return (thoughtNm(index, total) - STRIP_FROM) / (STRIP_TO - STRIP_FROM)
-}
-
-/**
- * 任务记录谱纹里第 index 条线的色相（OKLCH）：与研究谱同一走向，由紫到红。
- * 列表里按等亮度取色，黄、绿线在浅色底上也和蓝、红线一样清楚。
- */
-export function thoughtHue(index: number, total: number): number {
-  return Math.round(300 - (275 * (index + 0.5)) / Math.max(1, total))
 }
 
 /** 亮度：一条证据即亮，四条及以上最亮。 */

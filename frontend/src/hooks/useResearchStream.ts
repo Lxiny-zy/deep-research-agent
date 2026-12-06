@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
-import { streamRun } from '../api/client'
+import { ApiError, streamRun } from '../api/client'
 import { appendResearchEvent } from '../lib/researchEvents'
 import { isTerminalRunStatus } from '../lib/runStatus'
 import type { DagData, Report, ResearchEvent, RunStats, TerminalRunStatus } from '../types'
 
-// disconnected：连接中断但运行未到终态——由 RunPage 的详情轮询接管兜底
+// disconnected：连接暂断但运行未到终态——后台按上限 15s 指数退避持续自愈重连，同时激活详情轮询兜底
 export type StreamStatus = 'idle' | 'streaming' | 'disconnected' | TerminalRunStatus
 
 export interface ResearchStreamState {
@@ -16,7 +16,7 @@ export interface ResearchStreamState {
   elapsed: number // 直播耗时下界（已收到事件里的最大 elapsed）
   tokens: number // 直播累计 token（最新事件携带）
   tokensEstimated: boolean // Token 是否包含实时估算值
-  findings: number // 直播累计发现数（finding 事件 data.count 之和）
+  findings: number // 直播累计核验发现数（优先读取 finding 事件 data.verified_count ?? data.count）
 }
 
 export interface UseResearchStreamOptions {
@@ -25,6 +25,8 @@ export interface UseResearchStreamOptions {
 }
 
 const BATCH_FLUSH_MS = 60
+const MAX_BACKOFF_MS = 15_000
+const DISCONNECTED_BANNER_THRESHOLD = 3
 
 const INITIAL: ResearchStreamState = {
   events: [],
@@ -80,6 +82,7 @@ export function reduceStream(prev: ResearchStreamState, ev: ResearchEvent): Rese
   // 含 token 事件——合成阶段 token 增量持续到达，可让耗时平滑推进。
   const base: ResearchStreamState = {
     ...prev,
+    status: prev.status === 'disconnected' ? 'streaming' : prev.status,
     elapsed: Math.max(prev.elapsed, ev.elapsed ?? 0),
     tokens: ev.tokens ?? prev.tokens,
     tokensEstimated: ev.tokens_estimated ?? prev.tokensEstimated,
@@ -99,7 +102,9 @@ export function reduceStream(prev: ResearchStreamState, ev: ResearchEvent): Rese
       return report?.markdown ? { ...base, reportMarkdown: report.markdown } : base
     }
     case 'finding': {
-      const count = (ev.data as { count?: number } | null)?.count ?? 0
+      const payload = ev.data as { verified_count?: number; count?: number } | null
+      const raw = payload?.verified_count ?? payload?.count ?? 0
+      const count = typeof raw === 'number' && Number.isFinite(raw) ? Math.max(0, raw) : 0
       return { ...base, findings: base.findings + count, events }
     }
     case 'done':
@@ -138,7 +143,8 @@ export function reduceStream(prev: ResearchStreamState, ev: ResearchEvent): Rese
  * 订阅某次研究的 SSE 事件流。后端 /api/runs/{id}/stream 自动二选一：
  * 进行中实时推送，已结束则从库回放（回放也包含 done/error 事件）。
  *
- * 连接中断时携带 Last-Event-ID 有界重连；多次失败后由详情轮询兜底。
+ * 活跃运行期连接中断时携带 Last-Event-ID 按上限 15s 的指数退避持续重连，
+ * 短暂网络切换或切片让出不再永久断流；高频思考与正文增量在窗口内合并以消除重绘闪烁。
  */
 export function useResearchStream(
   runId: string | null,
@@ -191,12 +197,84 @@ export function useResearchStream(
       tokenParts = []
     }
 
+    const coalesceBatch = (items: ResearchEvent[]): ResearchEvent[] => {
+      if (items.length <= 1) return items
+      const out: ResearchEvent[] = []
+      const reasoningIndex = new Map<string, number>()
+      for (const item of items) {
+        const data = item.data
+        if (
+          item.type === 'info' &&
+          typeof data?.reasoning_delta === 'string' &&
+          typeof data.call_id === 'string'
+        ) {
+          const key = `${item.stage}\0${data.call_id}`
+          const existingIdx = reasoningIndex.get(key)
+          if (existingIdx !== undefined) {
+            const existing = out[existingIdx]
+            out[existingIdx] = {
+              ...existing,
+              elapsed: Math.max(existing.elapsed ?? 0, item.elapsed ?? 0),
+              tokens: item.tokens ?? existing.tokens,
+              tokens_estimated: item.tokens_estimated ?? existing.tokens_estimated,
+              data: {
+                ...existing.data,
+                ...data,
+                reasoning_delta: String(existing.data?.reasoning_delta ?? '') + data.reasoning_delta,
+              },
+            }
+            continue
+          }
+          reasoningIndex.set(key, out.length)
+        } else if (item.type === 'token' && data?.replace !== true && out.length > 0) {
+          const prevItem = out[out.length - 1]
+          if (prevItem.type === 'token' && prevItem.data?.replace !== true) {
+            out[out.length - 1] = {
+              ...prevItem,
+              elapsed: Math.max(prevItem.elapsed ?? 0, item.elapsed ?? 0),
+              tokens: item.tokens ?? prevItem.tokens,
+              tokens_estimated: item.tokens_estimated ?? prevItem.tokens_estimated,
+              data: {
+                ...prevItem.data,
+                delta:
+                  String((prevItem.data as { delta?: string } | null)?.delta ?? '') +
+                  String((data as { delta?: string } | null)?.delta ?? ''),
+              },
+            }
+            continue
+          }
+        }
+        out.push(item)
+      }
+      return out
+    }
+
+    const applyBatch = (items: ResearchEvent[]) => {
+      setState((prev) => {
+        const next = items.reduce(reduceStream, prev)
+        if (
+          next.events === prev.events &&
+          next.reportMarkdown === prev.reportMarkdown &&
+          next.status === prev.status &&
+          next.stats === prev.stats &&
+          next.dag === prev.dag &&
+          next.elapsed === prev.elapsed &&
+          next.tokens === prev.tokens &&
+          next.tokensEstimated === prev.tokensEstimated &&
+          next.findings === prev.findings
+        ) {
+          return prev
+        }
+        return next
+      })
+    }
+
     const flushPending = () => {
       clearTimeout(batchTimer)
       batchTimer = undefined
       pushBufferedTokens()
       if (disposed || pendingEvents.length === 0) return
-      const batch = pendingEvents
+      const batch = coalesceBatch(pendingEvents)
       pendingEvents = []
       if (skipReasoningRef.current) {
         const filtered: ResearchEvent[] = []
@@ -205,17 +283,21 @@ export function useResearchStream(
           if (stripped) filtered.push(stripped)
         }
         if (filtered.length === 0) return
-        setState((prev) => filtered.reduce(reduceStream, prev))
+        applyBatch(filtered)
         return
       }
-      setState((prev) => batch.reduce(reduceStream, prev))
+      applyBatch(batch)
     }
+
+    let receivedInAttempt = false
+    let backoffTimer: ReturnType<typeof setTimeout> | undefined
 
     const onMessage = (data: string, eventId?: string) => {
       // streamRun may dispatch several already-buffered SSE events
       // synchronously. Abort stops future reads, but not callbacks already
       // queued in the current buffer.
       if (disposed || terminal) return
+      receivedInAttempt = true
       let ev: ResearchEvent
       try {
         ev = JSON.parse(data) as ResearchEvent
@@ -240,7 +322,10 @@ export function useResearchStream(
         batchTimer ??= setTimeout(flushPending, BATCH_FLUSH_MS)
         return
       }
-      pushBufferedTokens()
+      // 纯思考增量到达时不打断正在缓冲的正文 token 拼接，交由同一节流窗口平滑合并。
+      if (!isPureReasoningEvent(ev)) {
+        pushBufferedTokens()
+      }
       pendingEvents.push(ev)
       if (isTerminal(ev)) {
         flushPending()
@@ -252,8 +337,10 @@ export function useResearchStream(
     }
 
     void (async () => {
-      const maxReconnects = 5
-      for (let retry = 0; retry <= maxReconnects && !disposed && !terminal; retry += 1) {
+      let retry = 0
+      while (!disposed && !terminal && !skipReasoningRef.current) {
+        receivedInAttempt = false
+        let retryAfterMs: number | undefined
         try {
           await streamRun(runId, onMessage, controller.signal, lastEventId)
           flushPending()
@@ -266,10 +353,67 @@ export function useResearchStream(
           ) {
             return
           }
+          if (error instanceof ApiError) {
+            if (
+              error.status >= 400 &&
+              error.status < 500 &&
+              error.status !== 408 &&
+              error.status !== 429
+            ) {
+              break
+            }
+            if (error.retryAfterSeconds && error.retryAfterSeconds > 0) {
+              retryAfterMs = Math.min(MAX_BACKOFF_MS, error.retryAfterSeconds * 1000)
+            }
+          }
         }
         if (disposed || terminal) return
-        if (retry === maxReconnects) break
-        await new Promise((resolve) => window.setTimeout(resolve, Math.min(4000, 250 * 2 ** retry)))
+        // 历史已完结任务（skipReasoning=true）只回放一次，不在无终态事件时死循环重连。
+        if (skipReasoningRef.current) break
+        if (receivedInAttempt) {
+          retry = 0
+          setState((prev) =>
+            prev.status === 'disconnected' ? { ...prev, status: 'streaming' } : prev,
+          )
+        } else {
+          retry += 1
+          if (retry >= DISCONNECTED_BANNER_THRESHOLD) {
+            setState((prev) =>
+              prev.status === 'streaming' ? { ...prev, status: 'disconnected' } : prev,
+            )
+          }
+        }
+        const computedDelay = Math.min(
+          MAX_BACKOFF_MS,
+          250 * 2 ** Math.min(10, Math.max(0, retry - 1)),
+        )
+        const waitMs = retryAfterMs !== undefined ? Math.max(computedDelay, retryAfterMs) : computedDelay
+        await new Promise<void>((resolve) => {
+          const onAbort = () => {
+            if (backoffTimer !== undefined) clearTimeout(backoffTimer)
+            backoffTimer = undefined
+            resolve()
+          }
+          if (controller.signal.aborted) {
+            resolve()
+            return
+          }
+          controller.signal.addEventListener('abort', onAbort, { once: true })
+          backoffTimer = setTimeout(() => {
+            backoffTimer = undefined
+            controller.signal.removeEventListener('abort', onAbort)
+            resolve()
+          }, waitMs)
+        })
+      }
+      // 当初始挂载时 skipReasoning 已为 true，仍允许首轮从仓储回放完结事件。
+      if (!disposed && !terminal && skipReasoningRef.current && lastEventId === undefined) {
+        try {
+          await streamRun(runId, onMessage, controller.signal, lastEventId)
+          flushPending()
+        } catch {
+          flushPending()
+        }
       }
       if (!disposed && !terminal) {
         flushPending()
@@ -282,6 +426,7 @@ export function useResearchStream(
     return () => {
       disposed = true
       clearTimeout(batchTimer)
+      if (backoffTimer !== undefined) clearTimeout(backoffTimer)
       controller.abort()
     }
   }, [restartToken, runId])

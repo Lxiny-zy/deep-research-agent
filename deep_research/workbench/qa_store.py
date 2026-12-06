@@ -152,7 +152,15 @@ class SqlQaStore:
             row = orm.QaConversationRow(owner_id=owner_id, title=title[:200], run_id=run_id)
             s.add(row)
             await s.flush()
-            return QaConversation(id=row.id, owner_id=owner_id, title=row.title, run_id=run_id)
+            await s.refresh(row)
+            return QaConversation(
+                id=row.id,
+                owner_id=owner_id,
+                title=row.title,
+                run_id=run_id,
+                created_at=row.created_at,
+                updated_at=row.updated_at,
+            )
 
     async def list(
         self,

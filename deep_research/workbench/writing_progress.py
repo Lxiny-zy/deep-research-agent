@@ -5,7 +5,9 @@ from __future__ import annotations
 import inspect
 import json
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from copy import deepcopy
 from dataclasses import asdict
 from typing import Any
@@ -47,6 +49,7 @@ class SavedDraft(BaseModel):
     body: str
     assessment: SavedAssessment | None = None
     context: dict[str, Any] = Field(default_factory=dict)
+    unit_verdicts: dict[str, dict[str, Any]] = Field(default_factory=dict)
 
 
 class WritingState(BaseModel):
@@ -206,6 +209,43 @@ class WritingProgress:
             raise WritingProgressError("核验进度不属于当前草稿")
         state.drafts[-1].context = context
         await self.save(state)
+
+    def current_unit_verdicts(self, *, body: str | None = None) -> dict[str, dict[str, Any]]:
+        """Return incrementally persisted unit/batch verdicts for the active unassessed draft."""
+        state = self._state
+        if state is None or not state.drafts or state.drafts[-1].assessment is not None:
+            return {}
+        if body is not None and state.drafts[-1].body != body:
+            return {}
+        return deepcopy(state.drafts[-1].unit_verdicts)
+
+    async def save_unit_verdicts(
+        self,
+        verdicts: Mapping[str, Mapping[str, Any]],
+        *,
+        body: str | None = None,
+    ) -> bool:
+        """Persist completed, non-uncertain unit verdicts before full draft assessment finishes."""
+        state = self._state
+        if state is None or not state.drafts or state.drafts[-1].assessment is not None:
+            return False
+        draft = state.drafts[-1]
+        if body is not None and draft.body != body:
+            raise WritingProgressError("单元核验进度不属于当前草稿")
+        changed = False
+        for unit_key, raw in verdicts.items():
+            if not isinstance(unit_key, str) or not unit_key or not isinstance(raw, Mapping):
+                continue
+            if raw.get("verdict") == "uncertain" or raw.get("error"):
+                continue
+            serialized = dict(deepcopy(raw))
+            if draft.unit_verdicts.get(unit_key) != serialized:
+                draft.unit_verdicts[unit_key] = serialized
+                changed = True
+        if not changed:
+            return False
+        await self.save(state)
+        return True
 
     async def save(self, state: WritingState) -> None:
         if self.tracer:
@@ -438,3 +478,17 @@ def restore_prose(reviewer: Any, body: str, record: Any) -> bool:
         if signature == coverage.get("input_hash"):
             reviewer.coverage.records[signature] = deepcopy(coverage)
     return True
+
+
+current_writing_progress: ContextVar[WritingProgress | None] = ContextVar(
+    "writing_progress", default=None
+)
+
+
+@contextmanager
+def writing_progress_scope(progress: WritingProgress | None) -> Iterator[None]:
+    token = current_writing_progress.set(progress)
+    try:
+        yield
+    finally:
+        current_writing_progress.reset(token)

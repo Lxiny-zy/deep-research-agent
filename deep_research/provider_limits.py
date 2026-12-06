@@ -127,8 +127,10 @@ class ProviderCoordinator:
                 cooling = gate.retry_at - time.monotonic()
                 if cooling > 0:
                     # Soft limit: wait out a provider cooldown in place when it fits the
-                    # queue budget instead of aborting the whole attempt.
-                    if cooling > remaining:
+                    # queue budget instead of aborting the whole attempt. When a model
+                    # key pool still has another ready backup key, fail fast so it can
+                    # switch credentials immediately instead of sleeping on key 1.
+                    if current_fail_fast_on_limit.get() or cooling > remaining:
                         raise ProviderBusyError(cooling)
                     await asyncio.sleep(cooling)
                     continue
@@ -150,7 +152,10 @@ class ProviderCoordinator:
                         lease, earliest = await self._try_acquire(identity)
                     except ProviderBusyError as exc:
                         gate.retry_at = time.monotonic() + exc.retry_after
-                        if exc.retry_after > deadline - time.monotonic():
+                        if (
+                            current_fail_fast_on_limit.get()
+                            or exc.retry_after > deadline - time.monotonic()
+                        ):
                             raise
                         continue
                     if lease is not None:
@@ -269,7 +274,7 @@ class ProviderCoordinator:
 
     async def fail(self, identity: str, error: Exception) -> None:
         kind = failure_kind(error)
-        if kind is None:
+        if kind != "limited":
             return
         async with self.sessions() as session, session.begin():
             await transaction_lock(session, identity)
@@ -278,7 +283,7 @@ class ProviderCoordinator:
                 state.retry_at = max(
                     state.retry_at, time.time() + min(86400, retry_delay(error, kind))
                 )
-                state.limited += int(kind == "limited")
+                state.limited += 1
 
     async def admit_request(self, identity: str, *, limit: int, window: float) -> bool:
         key = hashlib.sha256(identity.encode()).hexdigest()
@@ -327,28 +332,33 @@ class ProviderCoordinator:
             raise
         except asyncio.CancelledError:
             if lost:
-                # 只撤销心跳发出的那一次取消；否则外层 asyncio.timeout 到期时
-                # 会漏出 CancelledError 而不是 TimeoutError，被误当成进程关闭。
-                if owner is not None:
-                    owner.uncancel()
-                raise ProviderBusyError(self.lease_seconds) from None
+                # 只撤销心跳发出的那一次取消；若外层 asyncio.timeout 或请求断开同时取消，
+                # uncancel() 返回值仍大于 0，须继续上抛 CancelledError。
+                if owner is not None and owner.uncancel() == 0:
+                    raise ProviderBusyError(self.lease_seconds) from None
             raise
         finally:
+            import anyio
+
             task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
-            # A cancelled request still releases its slot; a crashed process is covered by TTL.
-            cleanup = asyncio.create_task(self.release(lease))
-            try:
-                await asyncio.shield(cleanup)
-            except asyncio.CancelledError:
-                await cleanup
-                raise
+            with anyio.CancelScope(shield=True):
+                await asyncio.gather(task, return_exceptions=True)
+                # Under AnyIO level-triggered cancellation (e.g. HTTP disconnect),
+                # shielding ensures the DB lease is always released promptly.
+                try:
+                    async with asyncio.timeout(5.0):
+                        await self.release(lease)
+                except Exception:
+                    pass
 
 
 current_coordinator: ContextVar[ProviderCoordinator | None] = ContextVar(
     "provider_coordinator", default=None
 )
 current_interactive: ContextVar[bool] = ContextVar("provider_interactive", default=False)
+current_fail_fast_on_limit: ContextVar[bool] = ContextVar(
+    "provider_fail_fast_on_limit", default=False
+)
 
 
 def coordinator_for(repo: Any, settings: Settings) -> ProviderCoordinator | None:

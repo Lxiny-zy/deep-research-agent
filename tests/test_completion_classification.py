@@ -247,7 +247,7 @@ async def test_advisory_status_slide_shortfall_and_continuation_provenance(setti
     from deep_research.workbench.gates import structure_gate
     from deep_research.workbench.scholarly import check_register
 
-    findings = check_register("该方法不仅提升了重建精度，而且降低了参数开销。", QualityPolicy())
+    findings = check_register("该方法看似提升了重建精度，实则增加了参数开销。", QualityPolicy())
     paired = [item for item in findings if item.code == "paired-frame"]
     assert paired and all(item.severity == "warning" for item in paired)
 

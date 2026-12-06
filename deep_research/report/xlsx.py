@@ -43,8 +43,8 @@ class XlsxTableSelectionError(XlsxExportError):
 # characters.  Keep the title deterministic so downloads are easy to inspect.
 _INVALID_SHEET_CHARS = re.compile(r"[\\/*?:\[\]]")
 _MAX_CELL_TEXT = 32_767
-# XML 1.0 不允许的控制字符（保留 \t \n \r）
-_XML_ILLEGAL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+# XML 1.0 不允许的控制字符及孤立 UTF-16 代理项（保留 \t \n \r）
+_XML_ILLEGAL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
 
 
 def render_xlsx(
@@ -173,8 +173,8 @@ def _select_xlsx_table(document: ReportDocument, table_id: str | None) -> TableB
 def _sheet_title(table: TableBlock | None) -> str:
     if table is None:
         return "Report"
-    raw = table.title.strip() or table.id.strip() or "Report"
-    title = _INVALID_SHEET_CHARS.sub("_", raw).strip("'")[:31]
+    raw = _XML_ILLEGAL.sub("", table.title).strip() or _XML_ILLEGAL.sub("", table.id).strip()
+    title = _INVALID_SHEET_CHARS.sub("_", raw or "Report").strip("'")[:31].strip("'")
     return title or "Report"
 
 

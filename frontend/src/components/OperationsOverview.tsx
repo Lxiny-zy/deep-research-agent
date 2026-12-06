@@ -54,7 +54,7 @@ function OperationsContent({ allowWorkspace }: { allowWorkspace: boolean }) {
           <div><dt>请求重试</dt><dd>{data.model_calls.retries}</dd></div>
         </dl>
         {data.scenarios.length ? <div className="operations-table-wrap" tabIndex={0} aria-label="各场景运行统计，可横向滚动">
-          <table className="operations-table">
+          <table className="operations-table booktabs">
             <caption>场景执行情况</caption>
             <thead><tr><th>场景</th><th>任务数</th><th>系统完成</th><th>首次交付通过</th><th>继续 / 恢复</th><th>待复核</th><th>降级回答</th><th>失败</th></tr></thead>
             <tbody>{data.scenarios.map((row) => <tr key={row.scenario}>
@@ -67,7 +67,7 @@ function OperationsContent({ allowWorkspace }: { allowWorkspace: boolean }) {
         </div> : <p className="hint">这个时间范围内没有可归入统计的记录。</p>}
         <p className="hint">首次交付按第一次保存的检查结果计数，不包含显式继续或执行重启；{data.coverage.unknown_research_first_results} 项研究缺少首次记录，不补算为通过。费用未知：当前没有核实的计价配置。</p>
         <div className="operations-table-wrap" tabIndex={0} aria-label="已知模型用量，可横向滚动">
-          <table className="operations-table">
+          <table className="operations-table booktabs">
             <caption>提供方返回的用量</caption>
             <thead><tr><th>字段</th><th>已知部分合计</th><th>已返回请求</th><th>未返回请求</th></tr></thead>
             <tbody>{[['input_tokens', '输入'], ['output_tokens', '输出'], ['reasoning_tokens', '推理'], ['total_tokens', '总量']].map(([key, label]) => {
@@ -84,7 +84,7 @@ function OperationsContent({ allowWorkspace }: { allowWorkspace: boolean }) {
         {data.daily.length > 0 && <details>
           <summary>按日查看执行趋势</summary>
           <div className="operations-table-wrap" tabIndex={0} aria-label="每日执行情况，可横向滚动">
-            <table className="operations-table"><thead><tr><th>创建日期（UTC）</th><th>系统完成</th><th>待复核</th><th>降级回答</th><th>失败</th><th>取消</th></tr></thead>
+            <table className="operations-table booktabs"><thead><tr><th>创建日期（UTC）</th><th>系统完成</th><th>待复核</th><th>降级回答</th><th>失败</th><th>取消</th></tr></thead>
               <tbody>{data.daily.map((row) => <tr key={row.date}><th scope="row">{row.date}</th>{['done', 'needs_review', 'fallback', 'error', 'cancelled'].map((status) => <td key={status}>{row.statuses[status] ?? 0}</td>)}</tr>)}</tbody>
             </table>
           </div>

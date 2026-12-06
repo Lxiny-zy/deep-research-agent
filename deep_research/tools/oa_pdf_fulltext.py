@@ -708,7 +708,11 @@ class OaPdfFetcher:
                 if not 200 <= response.status_code < 300:
                     raise OaPdfFetchError(f"OA PDF request returned HTTP {response.status_code}")
                 content_length = response.headers.get("content-length", "").strip()
-                if content_length.isdigit() and int(content_length) > self._limits.max_input_bytes:
+                if (
+                    content_length.isascii()
+                    and content_length.isdigit()
+                    and int(content_length) > self._limits.max_input_bytes
+                ):
                     raise OaPdfFetchError("OA PDF exceeds input size limit")
                 media_type = (
                     response.headers.get("content-type", "").split(";", 1)[0].strip().lower()

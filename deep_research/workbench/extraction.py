@@ -422,7 +422,37 @@ def _content_key(finding: FindingContent) -> str:
     return json.dumps(data, ensure_ascii=False, sort_keys=True)
 
 
-def _mechanical(proposal: FindingContent, sources: list[Source], researcher: Any) -> CandidateCheck:
+def _sanitize_domain_conditions(
+    proposal: FindingContent,
+    sources: list[Source],
+    researcher: Any,
+    question: str = "",
+) -> FindingContent:
+    """Drop optical-only condition fields when neither run context nor source is optics/HSI."""
+    if proposal.conditions is None:
+        return proposal
+    if getattr(researcher, "hsi_context", False):
+        return proposal
+    from ..intent.rules import has_hsi_domain_qualifier
+
+    probe_parts = [question, proposal.statement, proposal.evidence_quote]
+    for src in sources:
+        if src.url == proposal.source_url:
+            probe_parts.append(src.title)
+            probe_parts.append(src.content[:2000])
+            break
+    if has_hsi_domain_qualifier("\n".join(p for p in probe_parts if p)):
+        return proposal
+    return proposal.model_copy(update={"conditions": proposal.conditions.without_hsi_fields()})
+
+
+def _mechanical(
+    proposal: FindingContent,
+    sources: list[Source],
+    researcher: Any,
+    question: str = "",
+) -> CandidateCheck:
+    proposal = _sanitize_domain_conditions(proposal, sources, researcher, question)
     finding = proposal.as_unverified()
     matching = [source for source in sources if source.url == finding.source_url]
     if not matching:
@@ -608,7 +638,7 @@ async def check_extraction(
             "首次抽取意外返回修复操作，未将其当作事实：" + extracted.model_dump_json()
         )
     for index, original in enumerate(extracted.findings):
-        check = _mechanical(original, audit.sources, researcher)
+        check = _mechanical(original, audit.sources, researcher, question)
         audit.candidates.append(
             ExtractionCandidate(
                 id=f"c{index + 1}",
@@ -728,7 +758,7 @@ async def check_extraction(
                             audit.sources,
                             max_quote_chars=policy.max_evidence_quote_chars,
                         )
-                        check = _mechanical(resolved, audit.sources, researcher)
+                        check = _mechanical(resolved, audit.sources, researcher, question)
                         check.problems.extend(quote_problems)
                         if proposal.source_url != item.original.source_url:
                             check.problems.append("repair_changed_source")

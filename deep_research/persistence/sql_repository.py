@@ -472,12 +472,17 @@ class SqlRepository:
             cleanup_pending = await s.scalar(
                 select(func.count()).select_from(orm.ArtifactCleanupRow)
             )
+            oldest_utc = (
+                oldest.astimezone(UTC)
+                if oldest and oldest.tzinfo
+                else (oldest.replace(tzinfo=UTC) if oldest else None)
+            )
             return {
                 "workers": len(workers),
                 "active": sum(w.active for w in workers),
                 "queued": queued,
-                "oldest_queued_seconds": max(0, (now - oldest.replace(tzinfo=UTC)).total_seconds())
-                if oldest
+                "oldest_queued_seconds": max(0, (now - oldest_utc).total_seconds())
+                if oldest_utc
                 else 0,
                 "done": counts.get("done", 0),
                 "error": counts.get("error", 0),
@@ -1107,13 +1112,20 @@ class SqlRepository:
                 workflow.lease_owner = None
                 workflow.lease_expires_at = None
                 return False
+            reopen_values: dict[str, Any] = {
+                "status": "running",
+                "claimable_at": now,
+                "finished_at": None,
+            }
+            if restart_seconds is not None:
+                reopen_values["claim_attempts"] = 0
             reopened = await s.execute(
                 update(orm.ResearchRun)
                 .where(
                     orm.ResearchRun.id == run_id,
                     orm.ResearchRun.status == "error",
                 )
-                .values(status="running", claimable_at=now, finished_at=None)
+                .values(**reopen_values)
             )
             if not cast("CursorResult[Any]", reopened).rowcount:
                 workflow.lease_owner = None
@@ -1189,7 +1201,8 @@ class SqlRepository:
             ).all()
 
             def stamp(value: datetime) -> float:
-                return value.replace(tzinfo=UTC).timestamp()
+                normalized = value.astimezone(UTC) if value.tzinfo else value.replace(tzinfo=UTC)
+                return normalized.timestamp()
 
             candidates = []
             for run in rows:
@@ -1490,7 +1503,8 @@ class SqlRepository:
             if owner_id is not None:
                 stmt = stmt.where(orm.ResearchRun.owner_id == owner_id)
             if q:
-                stmt = stmt.where(orm.ResearchRun.query.ilike(f"%{q}%"))
+                escaped = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+                stmt = stmt.where(orm.ResearchRun.query.ilike(f"%{escaped}%", escape="\\"))
             if tag:
                 # join 标签表筛选；distinct 防一行多标签时重复
                 stmt = stmt.join(orm.RunTagRow).where(orm.RunTagRow.tag == tag).distinct()

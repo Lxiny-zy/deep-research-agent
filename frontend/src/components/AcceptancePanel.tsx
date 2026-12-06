@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useConfig } from '../hooks/useConfig'
+import { randomId } from '../lib/crypto'
 import { downloadBlob } from '../lib/download'
 import {
   AcceptanceError,
@@ -225,7 +226,7 @@ export default function AcceptancePanel({
     }
     const fingerprint = JSON.stringify(payload)
     if (submission.current?.payload !== fingerprint)
-      submission.current = { payload: fingerprint, id: crypto.randomUUID() }
+      submission.current = { payload: fingerprint, id: randomId() }
     setError('')
     save.mutate({ ...payload, request_id: submission.current.id })
   }

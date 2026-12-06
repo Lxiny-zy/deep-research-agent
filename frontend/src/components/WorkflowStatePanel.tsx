@@ -1,3 +1,4 @@
+import { memo } from 'react'
 import type { WorkflowAction, WorkflowPhaseStatus, WorkflowState } from '../types'
 import { AppIcon } from './AppIcon'
 
@@ -11,7 +12,7 @@ const ACTION: Record<WorkflowAction, string> = {
 }
 
 /** 只呈现阶段进度；要做什么操作统一在任务页顶部的「下一步」里。 */
-export default function WorkflowStatePanel({ state }: { state?: WorkflowState | null }) {
+function WorkflowStatePanel({ state }: { state?: WorkflowState | null }) {
   if (!state) return null
   return (
     <section className="panel workflow-state-panel" aria-labelledby="workflow-state-title">
@@ -46,3 +47,5 @@ export default function WorkflowStatePanel({ state }: { state?: WorkflowState | 
     </section>
   )
 }
+
+export default memo(WorkflowStatePanel)

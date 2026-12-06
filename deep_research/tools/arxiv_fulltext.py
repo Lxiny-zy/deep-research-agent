@@ -688,8 +688,22 @@ def _arxiv_redirect_target(current: str, location: str) -> str:
 
 
 def _retry_after(response: httpx.Response) -> float | None:
+    from datetime import UTC, datetime
+    from email.utils import parsedate_to_datetime
+
     value = response.headers.get("retry-after", "").strip()
-    return float(value) if value.isdigit() else None
+    if not value:
+        return None
+    if value.isascii() and value.isdigit():
+        return min(86400.0, float(value))
+    try:
+        deadline = parsedate_to_datetime(value)
+    except (ValueError, TypeError, OverflowError):
+        return None
+    if deadline.tzinfo is None:
+        deadline = deadline.replace(tzinfo=UTC)
+    seconds = (deadline - datetime.now(UTC)).total_seconds()
+    return max(1.0, min(86400.0, seconds)) if seconds < float("inf") else None
 
 
 def _section_source(source: Source, section: LatexSection) -> Source:

@@ -148,35 +148,48 @@ export default function ScientificDocumentPreviewPage() {
     ],
   }
   return (
-    <main style={{ maxWidth: 1100, padding: 20, margin: '0 auto' }}>
-      <p>本地验收样例 · 真实组件 · 合成科学数据</p>
-      <label>
-        图形类型{' '}
-        <select
-          value={form}
-          onChange={(event) => setForm(event.target.value as ChartBlock['form'])}
-        >
-          {['bar', 'dot', 'grouped_bar', 'scatter', 'line'].map((value) => (
-            <option key={value}>{value}</option>
-          ))}
-        </select>
-      </label>
-      <ReportActions
-        markdown={markdown}
-        query="科研验收"
-        runId="scientific-fixture"
-        documentReady
-        contentVersion={document.content_version}
-        capabilities={{ pdf: true, xlsx: true }}
-        tableOptions={[{ id: table.id, label: table.title }]}
-      />
-      <ReportView
-        markdown={markdown}
-        streaming={false}
-        document={selected}
-        citations={[url]}
-        findings={[finding]}
-      />
+    <main className="run-page scientific-preview-page">
+      <header className="page-header">
+        <div>
+          <span className="stamp stamp-muted">本地验收样例 · 合成科学数据</span>
+          <h1>科学文档三线表与图版预览</h1>
+        </div>
+        <label className="scientific-preview-control">
+          <span>图形类型</span>
+          <select
+            className="input"
+            value={form}
+            onChange={(event) => setForm(event.target.value as ChartBlock['form'])}
+          >
+            {['bar', 'dot', 'grouped_bar', 'scatter', 'line'].map((value) => (
+              <option key={value}>{value}</option>
+            ))}
+          </select>
+        </label>
+      </header>
+      <section className="panel run-report-card">
+        <div className="run-report-toolbar">
+          <div className="panel-title">研究专著正文与结构化图版</div>
+          <div className="report-panel-tools">
+            <ReportActions
+              markdown={markdown}
+              query="科研验收"
+              runId="scientific-fixture"
+              documentReady
+              contentVersion={document.content_version}
+              capabilities={{ pdf: true, xlsx: true }}
+              tableOptions={[{ id: table.id, label: table.title }]}
+            />
+          </div>
+        </div>
+        <ReportView
+          markdown={markdown}
+          streaming={false}
+          document={selected}
+          citations={[url]}
+          findings={[finding]}
+        />
+      </section>
     </main>
   )
 }

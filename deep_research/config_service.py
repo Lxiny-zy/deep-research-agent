@@ -24,6 +24,17 @@ class ConfigStore:
         self.sessions = sessions
         self.cipher = cipher
 
+    async def latest_version(self) -> int:
+        async with self.sessions() as session:
+            return (
+                await session.scalar(
+                    select(RuntimeConfigRow.version)
+                    .order_by(RuntimeConfigRow.version.desc())
+                    .limit(1)
+                )
+                or 0
+            )
+
     async def load(self, base: Settings) -> Settings:
         async with self.sessions() as session:
             row = await session.scalar(
@@ -71,3 +82,14 @@ class ConfigStore:
 async def effective_settings(base: Settings, catalog: Any) -> Settings:
     store = getattr(catalog, "config_store", None)
     return await store.load(base) if isinstance(store, ConfigStore) else base
+
+
+async def sync_effective_settings(current: Settings, catalog: Any) -> Settings:
+    """Reload DB-backed runtime config only when a newer version has been committed."""
+    store = getattr(catalog, "config_store", None)
+    if not isinstance(store, ConfigStore):
+        return current
+    latest = await store.latest_version()
+    if latest <= 0 or latest == current.runtime_config_version:
+        return current
+    return await store.load(current)

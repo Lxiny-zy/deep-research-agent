@@ -1,5 +1,5 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { MemoryRouter, Outlet, Route, Routes } from 'react-router-dom'
 import { appendTurn } from '../lib/conversation'
 import type { AssessResponse } from '../types'
 import NewResearchPage from './NewResearchPage'
@@ -7,12 +7,14 @@ import NewResearchPage from './NewResearchPage'
 const mocks = vi.hoisted(() => ({
   createRun: vi.fn(),
   assessIntent: vi.fn(),
+  checkResourcePreflight: vi.fn(),
   useConfig: vi.fn(),
 }))
 
 vi.mock('../api/client', () => ({
   createRun: mocks.createRun,
   assessIntent: mocks.assessIntent,
+  checkResourcePreflight: mocks.checkResourcePreflight,
 }))
 
 vi.mock('../hooks/useConfig', () => ({
@@ -63,6 +65,7 @@ describe('NewResearchPage composer', () => {
     mocks.createRun.mockReset()
     mocks.assessIntent.mockReset()
     mocks.assessIntent.mockImplementation(ready)
+    mocks.checkResourcePreflight.mockReset()
     mocks.useConfig.mockReset()
     mocks.useConfig.mockReturnValue({ data: { require_corroboration: false } })
   })
@@ -92,9 +95,10 @@ describe('NewResearchPage composer', () => {
       </MemoryRouter>,
     )
 
-    fireEvent.click(screen.getByText('高级调校'))
+    fireEvent.click(screen.getByRole('button', { name: /契约调校/ }))
     expect(screen.queryByLabelText(/编排流程/)).not.toBeInTheDocument()
     expect(screen.queryByRole('combobox')).not.toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText(/研究问题/), { target: { value: '测试跨源课题调研' } })
     fireEvent.click(screen.getByRole('button', { name: '开始研究' }))
 
     await waitFor(() => expect(mocks.createRun).toHaveBeenCalledTimes(1))
@@ -131,16 +135,22 @@ describe('NewResearchPage composer', () => {
     expect(body).not.toHaveProperty('workflow')
   })
 
-  it('说明高光谱 / 计算光学题目会自动按学科口径取证', () => {
+  it('默认不预填高光谱题目且不展示硬编码高光谱学科提示；点击参考命题仅填入草稿不自动提交', () => {
     render(
       <MemoryRouter initialEntries={['/']}>
         <NewResearchPage />
       </MemoryRouter>,
     )
 
-    expect(
-      screen.getByText(/题目属于高光谱 \/ 计算光学成像时，课题调研与文献综述会自动按该学科口径取证/),
-    ).toBeInTheDocument()
+    const input = screen.getByLabelText(/研究问题/)
+    expect(input).toHaveValue('')
+    expect(screen.queryByText(/会自动按该学科口径取证/)).not.toBeInTheDocument()
+
+    const sampleButtons = within(screen.getByLabelText('示例输入')).getAllByRole('button')
+    expect(sampleButtons.length).toBeGreaterThanOrEqual(3)
+    fireEvent.click(sampleButtons[0])
+    expect((input as HTMLTextAreaElement).value.length).toBeGreaterThan(10)
+    expect(mocks.createRun).not.toHaveBeenCalled()
   })
 
   it('把严格双源门禁的单次覆盖随创建请求提交', async () => {
@@ -152,8 +162,10 @@ describe('NewResearchPage composer', () => {
       </MemoryRouter>,
     )
 
-    fireEvent.click(screen.getByRole('button', { name: /高级设置/ }))
+    fireEvent.click(screen.getByRole('button', { name: /契约调校/ }))
     fireEvent.click(screen.getByRole('switch', { name: '本次研究启用严格双源门禁' }))
+    expect(screen.getByRole('button', { name: /已改 1 项/ })).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText(/研究问题/), { target: { value: '双源核验测试题目' } })
     fireEvent.click(screen.getByRole('button', { name: '开始研究' }))
 
     await waitFor(() =>
@@ -174,7 +186,7 @@ describe('NewResearchPage composer', () => {
       </MemoryRouter>,
     )
 
-    fireEvent.click(screen.getByRole('button', { name: /高级设置/ }))
+    fireEvent.click(screen.getByRole('button', { name: /契约调校/ }))
 
     expect(screen.getByRole('switch', { name: '本次研究启用严格双源门禁' })).toBeChecked()
   })
@@ -188,6 +200,7 @@ describe('NewResearchPage 追问上下文', () => {
     mocks.createRun.mockReset()
     mocks.assessIntent.mockReset()
     mocks.assessIntent.mockImplementation(ready)
+    mocks.checkResourcePreflight.mockReset()
     mocks.useConfig.mockReset()
     mocks.useConfig.mockReturnValue({ data: { require_corroboration: false } })
     mocks.createRun.mockResolvedValue({ run_id: 'run-2' })
@@ -481,5 +494,75 @@ describe('NewResearchPage 澄清循环', () => {
     await waitFor(() => expect(screen.getByText('想研究什么方向？')).toBeInTheDocument())
 
     expect(screen.getByRole('button', { name: /开始研究/ })).toBeDisabled()
+  })
+
+  it('追问顶部展示已答条件链，支持单步回退重答而无需从头清空', async () => {
+    mocks.assessIntent
+      .mockResolvedValueOnce(asking('想研究什么方向？', ['原理与机制', '方案对比'], 'direction'))
+      .mockResolvedValueOnce(asking('希望限定什么时间范围？', ['近三年', '近五年'], 'time_range'))
+
+    renderPage()
+    await ask('帮我看看')
+    await waitFor(() => expect(screen.getByText('想研究什么方向？')).toBeInTheDocument())
+
+    await clickButton('原理与机制')
+    await waitFor(() => expect(screen.getByText('希望限定什么时间范围？')).toBeInTheDocument())
+
+    const rollbackBtn = screen.getByRole('button', { name: '回退条件：原理与机制' })
+    expect(rollbackBtn).toBeInTheDocument()
+    fireEvent.click(rollbackBtn)
+
+    expect(screen.getByText('想研究什么方向？')).toBeInTheDocument()
+    expect(screen.queryByText('希望限定什么时间范围？')).not.toBeInTheDocument()
+  })
+})
+
+describe('NewResearchPage 冷启动预检闭环与权限分流', () => {
+  beforeEach(() => {
+    localStorage.clear()
+    sessionStorage.clear()
+    mocks.createRun.mockReset()
+    mocks.assessIntent.mockReset()
+    mocks.assessIntent.mockImplementation(ready)
+    mocks.checkResourcePreflight.mockReset()
+    mocks.useConfig.mockReset()
+    mocks.useConfig.mockReturnValue({ data: { require_corroboration: false } })
+  })
+
+  function renderWithRole(role: 'admin' | 'researcher') {
+    return render(
+      <MemoryRouter initialEntries={['/']}>
+        <Routes>
+          <Route element={<Outlet context={{ role }} />}>
+            <Route path="/" element={<NewResearchPage />} />
+          </Route>
+        </Routes>
+      </MemoryRouter>,
+    )
+  }
+
+  it('未配置模型凭据时对管理员提供配置直达链接，对普通研究员隐藏无权限后台死链并阻断空跑', async () => {
+    mocks.checkResourcePreflight.mockResolvedValue({
+      ok: false,
+      workflow: 'deep',
+      errors: ['尚未配置可用模型'],
+      warnings: [],
+      roles: [],
+      model_ready: false,
+      search_ready: false,
+    })
+
+    const adminView = renderWithRole('admin')
+    expect(await screen.findByText(/尚未配置可用的语言模型凭据/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '前往配置模型' })).toHaveAttribute('href', '/agents')
+    fireEvent.change(screen.getByLabelText(/研究问题/), { target: { value: '测试冷启动拦截' } })
+    expect(screen.getByRole('button', { name: '开始研究' })).toBeDisabled()
+    adminView.unmount()
+
+    renderWithRole('researcher')
+    expect(await screen.findByText(/请联系工作区管理员/)).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: '前往配置模型' })).not.toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText(/研究问题/), { target: { value: '测试冷启动拦截' } })
+    expect(screen.getByRole('button', { name: '开始研究' })).toBeDisabled()
   })
 })

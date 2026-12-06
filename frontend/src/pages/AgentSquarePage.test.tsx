@@ -13,6 +13,8 @@ const mocks = vi.hoisted(() => ({
   keyCreate: vi.fn(),
   keyUpdate: vi.fn(),
   keyRemove: vi.fn(),
+  modelsData: [] as ModelProfile[],
+  rolesData: null as RoleInfo[] | null,
 }))
 
 // /api/roles 已按管线序返回内置角色；混入一个自定义角色验证内置区会过滤
@@ -53,14 +55,19 @@ function renderPage(path = '/agents') {
   )
 }
 vi.mock('../hooks/useSearchProfiles', () => ({
-  useSearchProfiles: () => ({ data: [] }),
+  useSearchProfiles: () => ({ data: [], isLoading: false, isError: false }),
   useSearchResourceImpact: () => ({ data: { profiles: {}, keys: {} } }),
+  useSearchProfileMutations: () => ({
+    save: { mutate: vi.fn(), isPending: false },
+    remove: { mutate: vi.fn(), isPending: false, isError: false },
+    test: { mutate: vi.fn() },
+  }),
 }))
 
 vi.mock('../hooks/useCatalog', () => ({
   useAgents: () => ({ data: [agent], isLoading: false, isError: false }),
-  useRoles: () => ({ data: ROLES, isLoading: false, isError: false }),
-  useModels: () => ({ data: [], isLoading: false, isError: false }),
+  useRoles: () => ({ data: mocks.rolesData ?? ROLES, isLoading: false, isError: false }),
+  useModels: () => ({ data: mocks.modelsData, isLoading: false, isError: false }),
   useSearchKeys: () => ({ data: [], isLoading: false, isError: false }),
   useAgentMutations: () => ({
     create: { mutate: mocks.agentCreate },
@@ -182,6 +189,8 @@ describe('AgentSquarePage custom role cards', () => {
 describe('AgentSquarePage edit sessions', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mocks.modelsData = []
+    mocks.rolesData = null
   })
 
   it('does not leak an agent save failure into the next editor session', () => {
@@ -257,5 +266,74 @@ describe('AgentSquarePage edit sessions', () => {
       callbacks.onSettled()
     })
     expect(screen.queryByTestId('agent-editor')).not.toBeInTheDocument()
+  })
+
+  it('supports V2 batch group apply, inline diff badges, reader_translation naming, and step-1 key pool ordering', () => {
+    mocks.modelsData = [
+      {
+        id: 'm-r1',
+        name: 'DeepSeek-R1',
+        base_url: 'https://api.example.com/v1',
+        model: 'deepseek-r1',
+        temperature: 0.2,
+        parameter_mode: 'reasoning',
+        reasoning_effort: 'high',
+        context_window_tokens: 128000,
+        max_output_tokens: 16384,
+        is_default: true,
+        api_key_set: true,
+        api_key_hint: '…8f2a',
+        api_key_count: 3,
+        api_key_hints: ['…8f2a', '…4c91', '…1d09'],
+      },
+      {
+        id: 'm-fast',
+        name: 'Qwen-Fast',
+        base_url: 'https://api.example.com/v1',
+        model: 'qwen-plus',
+        temperature: 0.1,
+        parameter_mode: 'temperature',
+        reasoning_effort: 'low',
+        context_window_tokens: 131072,
+        max_output_tokens: 8192,
+        is_default: false,
+        api_key_set: true,
+        api_key_hint: '…2201',
+        api_key_count: 2,
+      },
+    ]
+    mocks.rolesData = [
+      ...ROLES,
+      {
+        name: 'reader_translation',
+        label: '精读译者',
+        description: '双语对照翻译',
+        icon: '',
+        builtin: true,
+      },
+    ]
+
+    const { container } = renderPage()
+    // reader_translation 正名与实时交互防呆提示
+    expect(screen.getByText('文献对勘翻译（双语精读）')).toBeInTheDocument()
+    expect(screen.getByText(/实时交互防呆.*自动锁定低思考档/)).toBeInTheDocument()
+
+    // 批量套用至推理与核验组 -> 展示未保存 Diff 与撤销/保存栏
+    fireEvent.change(screen.getByLabelText('批量套用目标模型档案'), {
+      target: { value: 'm-fast' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: '套用至「推理与核验组」' }))
+    expect(screen.getAllByText(/已变更：/).length).toBeGreaterThanOrEqual(3)
+    expect(screen.getByRole('button', { name: /保存 \d+ 项变更/ })).toBeEnabled()
+
+    fireEvent.click(screen.getByRole('button', { name: /撤销变更/ }))
+    expect(screen.queryByText(/已变更：/)).not.toBeInTheDocument()
+
+    // 检索资源标签页：第 1 步 API 密钥池 必须位于 第 2 步 检索档案 上方
+    fireEvent.click(screen.getByRole('tab', { name: /检索资源/ }))
+    const sections = [...container.querySelectorAll('.search-step-section')]
+    expect(sections).toHaveLength(2)
+    expect(sections[0]).toHaveAttribute('aria-label', '第 1 步：API 密钥池')
+    expect(sections[1]).toHaveAttribute('aria-label', '第 2 步：检索档案')
   })
 })

@@ -1,3 +1,4 @@
+import { randomId, sha256Hex } from '../lib/crypto'
 // 类型化的 HTTP 客户端：统一错误处理，所有路径走 Vite proxy / 同源后端。
 import type {
   ResourcePreflight,
@@ -49,6 +50,10 @@ import type {
   ReaderQuestionContext,
   RunNarrative,
   ReaderPassages,
+  ReaderTermRequest,
+  ReaderTermExplanation,
+  ReaderPageTranslateRequest,
+  ReaderPageTranslation,
   RunReader,
   RunWorkspace,
   TierSpec,
@@ -64,7 +69,12 @@ export const checkResourcePreflight = (workflow: string, signal?: AbortSignal) =
 export const getSearchResourceImpact = () =>
   request<SearchResourceImpact>('/api/search-resources/impact')
 import { normalizeReportDocument } from '../lib/reportDocument'
-import { withResponse } from './transport'
+import {
+  isBareNetworkError,
+  QaStreamInterruptedError,
+  RequestTimeoutError,
+  withResponse,
+} from './transport'
 import {
   cacheReaderPdf,
   cachedReaderPdf,
@@ -73,14 +83,13 @@ import {
   persistReaderPdf,
   readerPdfCacheGeneration,
 } from '../lib/readerPdfCache'
-import { QaStreamInterruptedError, RequestTimeoutError } from './transport'
-import type { components } from './schema'
 
 export class ApiError extends Error {
   qaTerminal = false
   code?: string
   requestId?: string
   retryable?: boolean
+  retryAfterSeconds?: number
   constructor(
     public readonly status: number,
     message: string,
@@ -131,6 +140,78 @@ export function formatErrorBody(body: unknown, fallback: string): string {
   if (code === 'validation_error' && topMessage) return topMessage
   if (detail != null) return formatDetail(detail, fallback)
   return topMessage || fallback
+}
+
+const CJK_RE = /[\u4e00-\u9fff]/
+const GENERIC_HTTP_FALLBACK_RE = /^请求失败（HTTP \d+）$/
+
+function parseRetryAfterSeconds(
+  headerValue: string | null,
+  payload?: Record<string, unknown>,
+): number | undefined {
+  const fromHeader = Number(headerValue)
+  if (Number.isFinite(fromHeader) && fromHeader > 0) return Math.ceil(fromHeader)
+  const fromBody = Number(payload?.retry_after ?? payload?.retryAfterSeconds)
+  if (Number.isFinite(fromBody) && fromBody > 0) return Math.ceil(fromBody)
+  return undefined
+}
+
+/**
+ * 将裸英文状态名（Unauthorized / Too Many Requests / Bad Gateway 等）及缺少等待指引的 429
+ * 统一转化为包含明确可执行下一步的中文恢复提示，同时完整保留后端返回的中文业务诊断。
+ */
+export function formatHttpRecoveryMessage(
+  status: number,
+  rawMessage: string,
+  retryAfterSeconds?: number,
+  url?: string,
+): string {
+  const trimmed = rawMessage.trim()
+  const isBareOrGeneric =
+    !trimmed || !CJK_RE.test(trimmed) || GENERIC_HTTP_FALLBACK_RE.test(trimmed)
+
+  if (status === 401) {
+    return isBareOrGeneric
+      ? '登录凭据已失效或未填写（HTTP 401），请重新输入访问密钥后再试。'
+      : trimmed
+  }
+  if (status === 429) {
+    const waitClause =
+      retryAfterSeconds && retryAfterSeconds > 0
+        ? `请等待约 ${retryAfterSeconds} 秒后重试。`
+        : '请稍等片刻后重试，或在「角色与模型」中补充备用 API Key。'
+    if (isBareOrGeneric) {
+      return `请求过于频繁（HTTP 429），${waitClause}`
+    }
+    if (retryAfterSeconds && retryAfterSeconds > 0 && !/\d+\s*秒/.test(trimmed)) {
+      const base = trimmed.replace(
+        /(?:[，,。；;\s]*(?:请稍后再试|请稍后重试|请稍候重试))?[。！!]?$/,
+        '',
+      )
+      return `${base}，请等待约 ${retryAfterSeconds} 秒后重试。`
+    }
+    return trimmed
+  }
+  if (status === 502 && isBareOrGeneric) {
+    return url && /\/api\/(?:models|search-profiles|search-keys)/.test(url)
+      ? '上游模型或检索接口连通失败（HTTP 502），请检查接口地址（Base URL）、密钥权限与网络代理设置后重试。'
+      : '上游模型或检索网关响应异常（HTTP 502），请稍后重试，或前往「角色与模型」检查渠道配置。'
+  }
+  if (status === 503 && isBareOrGeneric) {
+    return '服务暂时繁忙或正在维护（HTTP 503），请稍候片刻后重试。'
+  }
+  if (status === 504 && isBareOrGeneric) {
+    return '上游模型或检索网关响应超时（HTTP 504），请稍后重试，或切换响应更快的模型档案。'
+  }
+  return trimmed || `请求失败（HTTP ${status}），请稍后重试。`
+}
+
+function normalizeProbeResult(result: TestResult): TestResult {
+  if (result.ok || !result.detail || CJK_RE.test(result.detail)) return result
+  return {
+    ...result,
+    detail: `无法连通目标接口（${result.detail.trim()}），请检查接口地址（Base URL）、API 密钥与网络代理设置后重试。`,
+  }
 }
 
 const API_KEY_STORAGE = 'dr_api_key'
@@ -251,12 +332,17 @@ async function request<T>(url: string, init?: RequestInit, timeoutMs = 30_000): 
         } catch {
           // 错误体非 JSON，沿用 statusText
         }
-        const error = new ApiError(res.status, detail)
+        const retryAfterSeconds = parseRetryAfterSeconds(res.headers.get('Retry-After'), payload)
+        const error = new ApiError(
+          res.status,
+          formatHttpRecoveryMessage(res.status, detail, retryAfterSeconds, url),
+        )
         error.code = typeof payload.code === 'string' ? payload.code : undefined
         error.requestId = res.headers.get('X-Request-ID') ??
           (typeof payload.request_id === 'string' ? payload.request_id : undefined)
         error.retryable = typeof payload.retryable === 'boolean' ? payload.retryable :
           [408, 429, 502, 503, 504].includes(res.status)
+        if (retryAfterSeconds !== undefined) error.retryAfterSeconds = retryAfterSeconds
         throw error
       }
       if (res.status === 204) return undefined as T
@@ -512,7 +598,9 @@ export function getRunDocument(
 ): Promise<ReportDocument> {
   const query = new URLSearchParams()
   if (options.version) query.set('version', options.version)
-  if (options.includeHsiTables) query.set('include_hsi_tables', 'true')
+  if (options.includeHsiTables !== undefined) {
+    query.set('include_hsi_tables', String(options.includeHsiTables))
+  }
   const suffix = query.toString() ? `?${query.toString()}` : ''
   return request<unknown>(`/api/runs/${encodeURIComponent(id)}/document${suffix}`, {
     signal: options.signal,
@@ -579,7 +667,9 @@ export async function downloadRunDocument(
 ): Promise<RunDocumentDownload> {
   const query = new URLSearchParams()
   if (options.version) query.set('version', options.version)
-  if (options.includeHsiTables) query.set('include_hsi_tables', 'true')
+  if (options.includeHsiTables !== undefined) {
+    query.set('include_hsi_tables', String(options.includeHsiTables))
+  }
   if (options.profile && (format === 'tex' || format === 'paper_pdf')) {
     query.set('profile', options.profile)
   }
@@ -628,13 +718,21 @@ export async function downloadRunDocument(
       if (!res.ok) {
         if (res.status === 401) signalUnauthorized(key)
         let detail = res.statusText
+        let payload: Record<string, unknown> = {}
         try {
-          const body = (await res.json()) as unknown
+          const body = (await res.json()) as Record<string, unknown>
           detail = formatErrorBody(body, res.statusText)
+          payload = body
         } catch {
           // Error responses are allowed to be non-JSON; retain statusText.
         }
-        throw new ApiError(res.status, detail)
+        const retryAfterSeconds = parseRetryAfterSeconds(res.headers.get('Retry-After'), payload)
+        const error = new ApiError(
+          res.status,
+          formatHttpRecoveryMessage(res.status, detail, retryAfterSeconds),
+        )
+        if (retryAfterSeconds !== undefined) error.retryAfterSeconds = retryAfterSeconds
+        throw error
       }
       return {
         blob: await res.blob(),
@@ -724,9 +822,24 @@ export async function streamRun(
     ])
     if (!res.ok) {
       if (res.status === 401) signalUnauthorized(key)
-      throw new ApiError(res.status, res.statusText)
+      let detail = res.statusText || `请求失败（HTTP ${res.status}）`
+      let payload: Record<string, unknown> = {}
+      try {
+        const body = (await res.json()) as Record<string, unknown>
+        detail = formatErrorBody(body, detail)
+        payload = body
+      } catch {
+        // Keep status text when the error body is not JSON.
+      }
+      const retryAfterSeconds = parseRetryAfterSeconds(res.headers.get('Retry-After'), payload)
+      const error = new ApiError(
+        res.status,
+        formatHttpRecoveryMessage(res.status, detail, retryAfterSeconds),
+      )
+      if (retryAfterSeconds !== undefined) error.retryAfterSeconds = retryAfterSeconds
+      throw error
     }
-    if (!res.body) throw new ApiError(0, 'SSE response has no body')
+    if (!res.body) throw new ApiError(0, '事件流响应为空，请稍后重试。')
 
     const reader = res.body.getReader()
     const decoder = new TextDecoder()
@@ -769,6 +882,13 @@ export async function streamRun(
     }
   } catch (error) {
     if (!signal?.aborted && controller.signal.aborted) throw new RequestTimeoutError()
+    if (!signal?.aborted && !controller.signal.aborted && isBareNetworkError(error)) {
+      const wrapped = new Error('实时事件流连接中断，正在尝试重新连接或检查网络状态。', {
+        cause: error,
+      })
+      wrapped.name = 'NetworkRecoveryError'
+      throw wrapped
+    }
     throw error
   } finally {
     clearTimeout(idleTimer!)
@@ -819,14 +939,16 @@ export function deleteModel(id: string): Promise<void> {
 }
 
 export function testModel(id: string): Promise<TestResult> {
-  return request<TestResult>(`/api/models/${encodeURIComponent(id)}/test`, { method: 'POST' })
+  return request<TestResult>(`/api/models/${encodeURIComponent(id)}/test`, {
+    method: 'POST',
+  }).then(normalizeProbeResult)
 }
 
 export function testModelConfig(body: ModelProbeInput): Promise<TestResult> {
   return request<TestResult>('/api/models/test-config', {
     method: 'POST',
     body: JSON.stringify(body),
-  })
+  }).then(normalizeProbeResult)
 }
 
 export function discoverModels(body: ModelProbeInput): Promise<ModelDiscoveryResult> {
@@ -876,7 +998,7 @@ export function deleteSearchProfile(id: string): Promise<void> {
 export function testSearchProfile(id: string): Promise<TestResult> {
   return request<TestResult>(`/api/search-profiles/${encodeURIComponent(id)}/test`, {
     method: 'POST',
-  })
+  }).then(normalizeProbeResult)
 }
 
 export function previewRolePrompt(
@@ -910,7 +1032,9 @@ export function deleteSearchKey(id: string): Promise<void> {
 }
 
 export function testSearchKey(id: string): Promise<TestResult> {
-  return request<TestResult>(`/api/search-keys/${encodeURIComponent(id)}/test`, { method: 'POST' })
+  return request<TestResult>(`/api/search-keys/${encodeURIComponent(id)}/test`, {
+    method: 'POST',
+  }).then(normalizeProbeResult)
 }
 
 // ---- 科研工作台 ------------------------------------------------------------
@@ -971,7 +1095,7 @@ export interface RenderOperationReceipt {
   content_version?: string
   status_url: string
   result_url?: string | null
-  error?: unknown
+  error?: string | { kind?: string; message?: string } | null
 }
 
 export function createRenderOperation(
@@ -1034,10 +1158,7 @@ export function downloadRenderResult(
       const blob = new Blob([bytes], {
         type: res.headers.get('Content-Type') ?? 'application/octet-stream',
       })
-      const digest = await crypto.subtle.digest('SHA-256', bytes)
-      const hash = Array.from(new Uint8Array(digest), (n) => n.toString(16).padStart(2, '0')).join(
-        '',
-      )
+      const hash = await sha256Hex(bytes)
       if (res.headers.get('X-Content-SHA256') !== hash) throw new Error('下载文件完整性核验失败。')
       return {
         blob,
@@ -1051,6 +1172,7 @@ export function reviseRunContent(
   runId: string,
   sourceVersion: string,
   mode: 'rewrite' | 'research' | DerivedTemplate = 'rewrite',
+  signal?: AbortSignal,
 ): Promise<CreateRunResponse> {
   const key = `${runId}/${sourceVersion}/${mode}`
   const storageKey = `dr_pending_run_revision:${runId}${mode === 'rewrite' ? '' : `:${mode}`}`
@@ -1067,7 +1189,7 @@ export function reviseRunContent(
   } catch {
     /* A tab can still retry using its in-memory identity. */
   }
-  requestId ??= crypto.randomUUID()
+  requestId ??= randomId()
   revisionRequests.set(key, requestId)
   try {
     sessionStorage.setItem(storageKey, JSON.stringify({ version: sourceVersion, id: requestId }))
@@ -1083,6 +1205,7 @@ export function reviseRunContent(
           ? { source_version: sourceVersion, request_id: requestId }
           : { source_version: sourceVersion, request_id: requestId, mode },
       ),
+      signal,
     },
     120_000,
   )
@@ -1278,73 +1401,118 @@ async function askQuestionStream(
     if (!response.ok) {
       if (response.status === 401) signalUnauthorized(key)
       let detail = response.statusText || `请求失败（HTTP ${response.status}）`
+      let payload: Record<string, unknown> = {}
       try {
-        const payload = (await response.json()) as unknown
-        detail = formatErrorBody(payload, detail)
+        const parsed = (await response.json()) as Record<string, unknown>
+        detail = formatErrorBody(parsed, detail)
+        payload = parsed
       } catch {
         // Keep status text when the error body is not JSON.
       }
-      throw new ApiError(response.status, detail)
+      const retryAfterSeconds = parseRetryAfterSeconds(response.headers.get('Retry-After'), payload)
+      const error = new ApiError(
+        response.status,
+        formatHttpRecoveryMessage(response.status, detail, retryAfterSeconds),
+      )
+      if (retryAfterSeconds !== undefined) error.retryAfterSeconds = retryAfterSeconds
+      throw error
     }
     if (!response.body) throw new ApiError(0, '问答流没有响应内容')
 
     const reader = response.body.getReader()
     const decoder = new TextDecoder()
     let buffer = ''
+    let rejectAbort: (() => void) | undefined
+    const aborted = new Promise<never>((_, reject) => {
+      rejectAbort = () => reject(new DOMException('Aborted', 'AbortError'))
+      if (controller.signal.aborted) rejectAbort()
+      else controller.signal.addEventListener('abort', rejectAbort, { once: true })
+    })
+    const parseJson = (raw: string): unknown => {
+      try {
+        return JSON.parse(raw) as unknown
+      } catch {
+        throw new QaStreamInterruptedError()
+      }
+    }
+    const dispatchBlock = (block: string): QaMessage | null => {
+      const event = block
+        .split(/\r?\n/)
+        .find((line) => line.startsWith('event:'))
+        ?.slice(6)
+        .trim()
+      const data = block
+        .split(/\r?\n/)
+        .filter((line) => line.startsWith('data:'))
+        .map((line) => line.slice(5).replace(/^ /, ''))
+        .join('\n')
+      if (event === 'delta' && data) {
+        const payload = parseJson(data) as { delta?: unknown }
+        if (typeof payload.delta === 'string') {
+          deltaParts.push(payload.delta)
+          deltaSize += payload.delta.length
+          if (deltaSize >= 2048) flushDeltas()
+          else deltaTimer ??= setTimeout(flushDeltas, 60)
+        }
+      }
+      if (event === 'complete' && data) {
+        flushDeltas()
+        return parseJson(data) as QaMessage
+      }
+      if (
+        event &&
+        ['reasoning', 'usage', 'status', 'cache', 'reset', 'model_call'].includes(event) &&
+        data
+      ) {
+        const payload = parseJson(data) as Record<string, unknown>
+        if (payload && typeof payload === 'object') {
+          if (event === 'reset') flushDeltas()
+          onActivity?.({ ...payload, type: event as QaActivity['type'] })
+        }
+      }
+      if (event === 'error' && data) {
+        const payload = parseJson(data) as { status?: number; detail?: unknown }
+        const failure = new ApiError(
+          payload.status ?? 502,
+          formatErrorBody(payload, '问答失败'),
+        )
+        failure.qaTerminal = true
+        throw failure
+      }
+      return null
+    }
+    const dispatchBlocks = (flushTrailing = false): QaMessage | null => {
+      let boundary = buffer.match(/\r?\n\r?\n/)
+      while (boundary?.index != null) {
+        const block = buffer.slice(0, boundary.index)
+        buffer = buffer.slice(boundary.index + boundary[0].length)
+        const completed = dispatchBlock(block)
+        if (completed) return completed
+        boundary = buffer.match(/\r?\n\r?\n/)
+      }
+      if (flushTrailing && buffer.trim()) {
+        const trailing = buffer
+        buffer = ''
+        return dispatchBlock(trailing)
+      }
+      return null
+    }
     refreshIdleTimer()
     try {
       while (true) {
-        const { done, value } = await reader.read()
+        const { done, value } = await Promise.race([reader.read(), aborted])
         if (done) break
         refreshIdleTimer()
         buffer += decoder.decode(value, { stream: true })
-        let boundary = buffer.match(/\r?\n\r?\n/)
-        while (boundary?.index != null) {
-          const block = buffer.slice(0, boundary.index)
-          buffer = buffer.slice(boundary.index + boundary[0].length)
-          const event = block
-            .split(/\r?\n/)
-            .find((line) => line.startsWith('event:'))
-            ?.slice(6)
-            .trim()
-          const data = block
-            .split(/\r?\n/)
-            .filter((line) => line.startsWith('data:'))
-            .map((line) => line.slice(5).replace(/^ /, ''))
-            .join('\n')
-          if (event === 'delta' && data) {
-            const payload = JSON.parse(data) as { delta?: unknown }
-            if (typeof payload.delta === 'string') {
-              deltaParts.push(payload.delta)
-              deltaSize += payload.delta.length
-              if (deltaSize >= 2048) flushDeltas()
-              else deltaTimer ??= setTimeout(flushDeltas, 60)
-            }
-          }
-          if (event === 'complete' && data) {
-            flushDeltas()
-            return JSON.parse(data) as QaMessage
-          }
-          if (event && ['reasoning', 'usage', 'status', 'cache', 'reset', 'model_call'].includes(event) && data) {
-            const payload = JSON.parse(data) as Record<string, unknown>
-            if (payload && typeof payload === 'object') {
-              if (event === 'reset') flushDeltas()
-              onActivity?.({ ...payload, type: event as QaActivity['type'] })
-            }
-          }
-          if (event === 'error' && data) {
-            const payload = JSON.parse(data) as { status?: number; detail?: unknown }
-            const failure = new ApiError(
-              payload.status ?? 502,
-              formatErrorBody(payload, '问答失败'),
-            )
-            failure.qaTerminal = true
-            throw failure
-          }
-          boundary = buffer.match(/\r?\n\r?\n/)
-        }
+        if (buffer.length > 16_000_000) throw new ApiError(0, '问答响应过大，请重新连接')
+        const completed = dispatchBlocks(false)
+        if (completed) return completed
       }
+      buffer += decoder.decode()
+      const completed = dispatchBlocks(true)
+      if (completed) return completed
     } finally {
+      if (rejectAbort) controller.signal.removeEventListener('abort', rejectAbort)
       await reader.cancel().catch(() => {})
       reader.releaseLock()
     }
@@ -1370,17 +1538,25 @@ function readerDocumentPath(runId: string | null, documentId: string) {
   return runId === null ? `/api/reader/uploads/${doc}` : `/api/runs/${encodeURIComponent(runId)}/reader/${doc}`
 }
 
-/** Explicit, single-page model call; never send QA history or PDF contents from the browser. */
+/** User-triggered contextual translation for selected PDF text; no automatic provider call. */
+export function explainReaderTerm(
+  body: ReaderTermRequest,
+  signal?: AbortSignal,
+): Promise<ReaderTermExplanation> {
+  return request('/api/reader/lookup', { method: 'POST', body: JSON.stringify(body), signal }, 60_000)
+}
+
+/** Explicit visual-fidelity page layout translation bound to the exact PDF digest. */
 export function translateReaderPage(
   runId: string | null,
   documentId: string,
-  page: components['schemas']['ReaderTranslationRequest'],
-  signal: AbortSignal,
-): Promise<components['schemas']['ReaderPageTranslation']> {
-  return request(
+  body: ReaderPageTranslateRequest,
+  signal?: AbortSignal,
+): Promise<ReaderPageTranslation> {
+  return request<ReaderPageTranslation>(
     `${readerDocumentPath(runId, documentId)}/translation`,
-    { method: 'POST', body: JSON.stringify(page), signal },
-    180_000,
+    { method: 'POST', body: JSON.stringify(body), signal },
+    105_000,
   )
 }
 

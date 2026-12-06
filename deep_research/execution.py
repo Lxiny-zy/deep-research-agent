@@ -72,8 +72,12 @@ async def latest_event_seq(repo: ResearchRepository, run_id: str) -> int | None:
         value = await direct(run_id)
         return value if isinstance(value, int) else None
 
+    get_events = getattr(repo, "get_events", None)
+    if not callable(get_events):
+        return None
+
     async def first_at_or_after(seq: int) -> int | None:
-        rows = await repo.get_events(run_id, after_seq=seq, limit=1)
+        rows = await get_events(run_id, after_seq=seq, limit=1)
         return rows[0].seq if rows and rows[0].seq is not None else None
 
     low = await first_at_or_after(0)
@@ -675,12 +679,11 @@ class RunExecutor:
                 search_overlay=search_overlay,
             )
             agent.managed_recovery = lease_owner is not None
-            if resume_execution is not None:
-                # 只需让实时序号接在已落库事件之后。历史事件由 SSE 从仓储回放，
-                # 不再整段读出再塞进 hub：长任务每次续跑都读全部历史既慢又占内存。
-                last_seq = await latest_event_seq(ctx.repo, run_id)
-                if last_seq is not None:
-                    hub.prime_sequence([Event(seq=last_seq, stage="ORCHESTRATOR", type="info")])
+            # 无论首轮或续跑，均让实时序号接在已落库事件（如 schedule_dispatch）之后，
+            # 消除首帧 seq=0 碰撞与 Last-Event-ID 断线重连偏移。
+            last_seq = await latest_event_seq(ctx.repo, run_id)
+            if last_seq is not None:
+                hub.prime_sequence([Event(seq=last_seq, stage="ORCHESTRATOR", type="info")])
             agent.tracer.add_sink(hub.publish)
             from .resume_window import remaining_seconds
 

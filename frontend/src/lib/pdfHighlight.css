@@ -1,4 +1,5 @@
 /* PDF.js glyph geometry is shared by offscreen quote measurement and live selection. */
+@layer views {
 :is(.pdf-text-measure, .pdf-selectable-text) {
   --min-font-size: 1;
   --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
@@ -40,4 +41,5 @@
 
 :is(.pdf-text-measure, .pdf-selectable-text) .markedContent {
   display: contents;
+}
 }

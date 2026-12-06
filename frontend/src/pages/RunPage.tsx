@@ -1,8 +1,7 @@
 import '../styles/views/run-stage.css'
-import '../styles/print.css'
-import { Suspense, useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
-import { useNavigate, useOutletContext, useParams } from 'react-router-dom'
+import { Link, useNavigate, useOutletContext, useParams } from 'react-router-dom'
 import { ApiError, getDeliverables, reviseRunContent } from '../api/client'
 import DagView from '../components/DagView'
 import EventTimeline from '../components/EventTimeline'
@@ -19,6 +18,7 @@ import ModelReasoningPanel from '../components/ModelReasoningPanel'
 import RoleBindingSummary from '../components/RoleBindingSummary'
 import StatusBadge from '../components/StatusBadge'
 import TagEditor from '../components/TagEditor'
+import { useToast } from '../components/ToastProvider'
 import FileTree from '../components/FileTree'
 import RunNarrative from '../components/RunNarrative'
 import StepRail from '../components/StepRail'
@@ -41,16 +41,115 @@ import { AppIcon } from '../components/AppIcon'
 import { useResearchStream, type StreamStatus } from '../hooks/useResearchStream'
 import { useCancelRun, useResumeRun, useRunDetail, useRunDocument } from '../hooks/useRuns'
 import { countBlockedSources, flattenFindings, reportEvidenceToFindings } from '../lib/evidence'
+import { runIncludesHsiTables } from '../lib/hsiTables'
 import { displayReportTitle } from '../lib/reportTitle'
 import { deriveResearchProgress } from '../lib/runProgress'
 import { isTerminalRunStatus } from '../lib/runStatus'
 import { deriveThoughtLines } from '../lib/thoughtLines'
 import { finalProseReview } from '../lib/workbench'
-import type { ReportDocument, RunDetail, RunStatus, RunTemplateInfo } from '../types'
+import type { ReportDocument, ResearchEvent, RunDetail, RunStatus } from '../types'
 
-// 任务页分包一经加载就开始在后台下载报告渲染器（不阻塞任务页首屏）：
-// 悬停预取任务页时也会顺带取到，数据回来之前通常已就绪。
-void preloadReportRenderers().catch(() => undefined)
+interface ReportTocHeading {
+  index: number
+  level: 2 | 3
+  text: string
+  sectionNum: string
+}
+
+function cleanHeadingText(raw: string): string {
+  return raw
+    .replace(/\[\[(\d+(?:,\s*\d+)*)\]\]\([^)]*\)/g, '')
+    .replace(/\[(\d+(?:,\s*\d+)*)\]/g, '')
+    .replace(/[*_`~]/g, '')
+    .replace(/\s+#+\s*$/, '')
+    .trim()
+}
+
+function extractReportHeadings(markdown: string, document?: ReportDocument): ReportTocHeading[] {
+  const headings: ReportTocHeading[] = []
+  let inFence = false
+  let h2Count = 0
+  let h3Count = 0
+  for (const line of markdown.split(/\r?\n/)) {
+    if (/^\s*```/.test(line)) {
+      inFence = !inFence
+      continue
+    }
+    if (inFence) continue
+    const match = /^(#{2,3})\s+(.+?)\s*$/.exec(line)
+    if (!match) continue
+    const level = match[1].length as 2 | 3
+    const text = cleanHeadingText(match[2])
+    if (!text || /^参考(文献|来源)$/.test(text)) continue
+    if (level === 2) {
+      h2Count += 1
+      h3Count = 0
+    } else {
+      h3Count += 1
+    }
+    const sectionNum =
+      level === 2
+        ? String(h2Count).padStart(2, '0')
+        : `${Math.max(1, h2Count)}.${h3Count}`
+    headings.push({ index: headings.length, level, text, sectionNum })
+  }
+  if (headings.length === 0 && document?.sections?.length) {
+    let secIdx = 0
+    for (const section of document.sections) {
+      if (section.level !== 2 && section.level !== 3) continue
+      const text = cleanHeadingText(section.title)
+      if (!text) continue
+      secIdx += 1
+      headings.push({
+        index: headings.length,
+        level: section.level,
+        text,
+        sectionNum: String(secIdx).padStart(2, '0'),
+      })
+    }
+  }
+  return headings
+}
+
+function formatVerdictElapsed(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds <= 0) return '0.0s'
+  if (seconds < 60) return `${seconds.toFixed(1)}s`
+  const mins = Math.floor(seconds / 60)
+  const secs = Math.floor(seconds % 60)
+  return `${String(mins).padStart(2, '0')}m ${String(secs).padStart(2, '0')}s`
+}
+
+function deriveLiveSubStatus(
+  events: readonly ResearchEvent[],
+  workflow?: RunDetail['workflow'] | null,
+): { tone: 'caution' | 'active'; label: string } | null {
+  for (let idx = events.length - 1; idx >= Math.max(0, events.length - 12); idx -= 1) {
+    const ev = events[idx]
+    const msg = (ev.message || '').trim()
+    const kind = typeof ev.data?.kind === 'string' ? ev.data.kind : ''
+    if (
+      kind === 'provider_busy' ||
+      kind === 'model_queue' ||
+      /限流|退避|429|排队等待|并发队列/.test(msg)
+    ) {
+      return {
+        tone: 'caution',
+        label: msg ? msg.slice(0, 42) : '模型限流退避或并发队列等待中',
+      }
+    }
+    const reworkMatch = /第\s*\d+\s*轮.*?(?:返工|修订|核验|补证)/.exec(msg)
+    if (reworkMatch) {
+      return { tone: 'active', label: reworkMatch[0] }
+    }
+    if (/核验修订|局部修订|定向修订|逐段核验|双源互证/.test(msg)) {
+      return { tone: 'active', label: msg.slice(0, 36) }
+    }
+  }
+  if (workflow?.current_phase === 'revision') {
+    return { tone: 'active', label: '核验后定向修订中' }
+  }
+  return null
+}
 
 /** 任务结束后才出现的面板在分包到达前的占位，告诉读者这里还有内容 */
 function FinishedPanelFallback({ label }: { label: string }) {
@@ -73,31 +172,6 @@ function FinishedPanelFallback({ label }: { label: string }) {
  * 落到这份名单上，所以它漂移的代价有界——不是"新意图会漏判"，而是"某个历史 run
  * 的表可能不出现"。
  */
-const HSI_INTENTS = new Set([
-  'literature_review',
-  'method_comparison',
-  'benchmark_survey',
-  'reproducibility_check',
-  'dataset_discovery',
-])
-
-function runIncludesHsiTables(
-  intent: RunDetail['intent'] | undefined,
-  workflowName?: string | null,
-  templateKey?: string | null,
-  domainProfile?: RunTemplateInfo['domain_profile'],
-) {
-  // 领域档案在建任务时判定并冻结，是当前唯一的产品入口；其余规则只为历史任务保留。
-  if (domainProfile === 'hsi') return true
-  const effectiveWorkflow = intent?.execution_policy?.workflow || workflowName || ''
-  if (effectiveWorkflow === 'hsi_review') return true
-  if (templateKey && templateKey !== 'autoResearch') return false
-  if (effectiveWorkflow) return false
-  return Boolean(
-    intent && (HSI_INTENTS.has(intent.intent) || intent.intent.startsWith('hsi_')),
-  )
-}
-
 /**
  * 恢复是否仍未生效（即"这份快照还是恢复前那一份"）。
  *
@@ -149,13 +223,52 @@ export default function RunPage() {
 function RunWorkspace({ id }: { id?: string }) {
   const access = useOutletContext<{ role: string } | null>()
   const canBuildDelivery = access?.role === 'admin' || access?.role === 'researcher'
+  const canMutate = access?.role !== 'reader'
   const navigate = useNavigate()
+  const toast = useToast()
+  const reviseAbortRef = useRef<AbortController | null>(null)
+  useEffect(() => () => reviseAbortRef.current?.abort(), [])
   // 打印预览：在屏幕上按 A4 版心呈现打印布局，替换掉交互视图。
   const [printPreview, setPrintPreview] = useState(false)
   const [printMounted, setPrintMounted] = useState(false)
+  const [diagnosticsOpened, setDiagnosticsOpened] = useState(false)
+  const [telemetryOpenOverride, setTelemetryOpenOverride] = useState<boolean | null>(null)
+  const [leftTabChoice, setLeftTabChoice] = useState<'toc' | 'steps' | null>(null)
+  const [activeTocIndex, setActiveTocIndex] = useState(0)
+  const [evidenceRailHost, setEvidenceRailHost] = useState<HTMLDivElement | null>(null)
+  const [activeCitation, setActiveCitation] = useState<number | null>(null)
+  const [rightTabChoice, setRightTabChoice] = useState<'evidence' | 'artifacts' | null>(null)
+  const [isNarrowRail, setIsNarrowRail] = useState(() =>
+    typeof window !== 'undefined' && window.innerWidth > 0 ? window.innerWidth < 1180 : false,
+  )
   const workbenchRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
+    if (typeof window === 'undefined') return
+    const mql = window.matchMedia?.('(max-width: 1179px)')
+    const syncViewport = () => {
+      if (mql && mql.media === '(max-width: 1179px)') {
+        setIsNarrowRail(mql.matches)
+      } else if (window.innerWidth > 0) {
+        setIsNarrowRail(window.innerWidth < 1180)
+      }
+    }
+    syncViewport()
+    mql?.addEventListener?.('change', syncViewport)
+    window.addEventListener('resize', syncViewport)
+    return () => {
+      mql?.removeEventListener?.('change', syncViewport)
+      window.removeEventListener('resize', syncViewport)
+    }
+  }, [])
+
+  const handleActiveCitationChange = useCallback((next: number | null) => {
+    setActiveCitation(next)
+    setRightTabChoice(next != null ? 'evidence' : null)
+  }, [])
+
+  useEffect(() => {
+    void preloadReportRenderers().catch(() => undefined)
     if (import.meta.env.MODE === 'test') return
     const timer = window.setTimeout(
       () => void preloadRunFinishedPanels().catch(() => undefined),
@@ -206,6 +319,13 @@ function RunWorkspace({ id }: { id?: string }) {
   const dbStatus = detail.data?.status
   const persistedTerminal = isTerminalRunStatus(dbStatus)
   const resuming = resumePending(resumeBaseline, dbStatus, detail.data?.orchestration?.attempt)
+  // worker 模式恢复仅将 status 改为 running 而不递增 attempt；一旦服务端确认脱离旧 error，
+  // 立即清空 resumeBaseline，防止恢复后的二次失败重新触发 resuming=true 造成无限轮询并隐藏恢复按钮。
+  useEffect(() => {
+    if (resumeBaseline !== null && !resuming) {
+      setResumeBaseline(null)
+    }
+  }, [resumeBaseline, resuming])
   // A resume starts a new attempt while the cached detail still contains the
   // previous error. Treat that snapshot as stale until the server reports the
   // new attempt, otherwise the page would keep showing a terminal error and
@@ -239,9 +359,30 @@ function RunWorkspace({ id }: { id?: string }) {
   // 结构化文档「读取失败」与「尚未就绪」分开处理：失败时说明原因并给重试，不让导出、
   // 阅读导览和人工验收悄悄消失。
   const documentFailed = dbFinished && !structuredDocument.data && Boolean(structuredDocument.isError)
-  const retryDocument = () => void structuredDocument.refetch()
+  const refetchDocument = structuredDocument.refetch
+  const retryDocument = useCallback(() => {
+    void refetchDocument()
+  }, [refetchDocument])
+  const togglePrintPreview = useCallback(() => setPrintPreview((value) => !value), [])
+  const handleBeforePrint = useCallback(() => {
+    if (PrintableReport.isLoaded()) {
+      flushSync(() => setPrintMounted(true))
+      return
+    }
+    return PrintableReport.preload().then(() => {
+      flushSync(() => setPrintMounted(true))
+    })
+  }, [])
   const narrative = useNarrative(id, !dbFinished)
   const workspace = useWorkspace(id, !dbFinished)
+  const refetchNarrative = narrative.refetch
+  const retryNarrative = useCallback(() => {
+    void refetchNarrative()
+  }, [refetchNarrative])
+  const refetchWorkspace = workspace.refetch
+  const retryWorkspace = useCallback(() => {
+    void refetchWorkspace()
+  }, [refetchWorkspace])
 
   useEffect(() => {
     // 终态事件或断线时立刻拉一次详情，之后的兜底轮询由 refetchInterval 接管。
@@ -324,14 +465,16 @@ function RunWorkspace({ id }: { id?: string }) {
 
   // 追问绑定原任务，使用保存的来源和发现；具体材料可用性由问答入口检查。
   const runDetail = detail.data
-  const canFollowUp = (status === 'done' || status === 'needs_review') && Boolean(runDetail?.query)
-  const canCancel = Boolean(id) && (status === 'pending' || status === 'running')
+  const canFollowUp =
+    canMutate && (status === 'done' || status === 'needs_review') && Boolean(runDetail?.query)
+  const canCancel = canMutate && Boolean(id) && (status === 'pending' || status === 'running')
   const canResume = Boolean(
-    id &&
-    status === 'error' &&
-    !resuming &&
-    detail.data?.orchestration?.checkpoint &&
-    Object.keys(detail.data.orchestration.checkpoint).length > 0,
+    canMutate &&
+      id &&
+      status === 'error' &&
+      !resuming &&
+      detail.data?.orchestration?.checkpoint &&
+      Object.keys(detail.data.orchestration.checkpoint).length > 0,
   )
 
   function askFollowUp() {
@@ -344,12 +487,18 @@ function RunWorkspace({ id }: { id?: string }) {
     const registry = deliverables.data
     const offer = mode === 'research' ? registry?.research_continuation : registry?.content_revision
     if (!id || !offer?.available || registry?.can_retry === false || reviseBusy) return
+    reviseAbortRef.current?.abort()
+    const controller = new AbortController()
+    reviseAbortRef.current = controller
     setReviseBusy(mode)
     setReviseError(null)
     try {
-      const next = await reviseRunContent(id, offer.source_version, mode)
-      navigate(`/runs/${encodeURIComponent(next.run_id)}`)
+      const next = await reviseRunContent(id, offer.source_version, mode, controller.signal)
+      if (!controller.signal.aborted) {
+        navigate(`/runs/${encodeURIComponent(next.run_id)}`)
+      }
     } catch (cause) {
+      if (controller.signal.aborted) return
       setReviseError(
         cause instanceof Error
           ? cause.message
@@ -359,13 +508,15 @@ function RunWorkspace({ id }: { id?: string }) {
       )
       if (cause instanceof ApiError && cause.status === 409) {
         try {
-          deliverables.setRegistry(await getDeliverables(id, undefined, undefined, undefined, true))
+          const refreshed = await getDeliverables(id, controller.signal, undefined, undefined, true)
+          if (!controller.signal.aborted) deliverables.setRegistry(refreshed)
         } catch {
           /* 保留原错误。 */
         }
       }
     } finally {
-      setReviseBusy(null)
+      if (reviseAbortRef.current === controller) reviseAbortRef.current = null
+      if (!controller.signal.aborted) setReviseBusy(null)
     }
   }
 
@@ -417,17 +568,26 @@ function RunWorkspace({ id }: { id?: string }) {
         setPrintPreview(false)
         setStreamRestartToken((value) => value + 1)
         void refetchDetail()
+        toast.show({ tone: 'info', title: '已从检查点恢复运行' })
       },
     })
   }
 
-  const quality = deliverables.data
-    ? {
-        status: deliverables.data.status,
-        passed: deliverables.data.gates.filter((gate) => gate.status === 'pass').length,
-        total: deliverables.data.gates.length,
-      }
-    : null
+  const quality = useMemo(
+    () =>
+      deliverables.data
+        ? {
+            status: deliverables.data.status,
+            passed: deliverables.data.gates.filter((gate) => gate.status === 'pass').length,
+            total: deliverables.data.gates.length,
+          }
+        : null,
+    [deliverables.data],
+  )
+  const liveStats = useMemo(
+    () => ({ elapsed: stream.elapsed, tokens: stream.tokens, findings: stream.findings }),
+    [stream.elapsed, stream.tokens, stream.findings],
+  )
   const reviewIssues = useMemo(() => {
     const streamedCompletion = [...stream.events]
       .reverse()
@@ -472,6 +632,96 @@ function RunWorkspace({ id }: { id?: string }) {
         .length,
     [evidenceFindings],
   )
+  const lineage = useMemo(() => {
+    const info = runTemplate.data
+    if (!info) return null
+    if (info.revision_source?.parent_run_id) {
+      return { parentId: info.revision_source.parent_run_id, label: '修订稿' }
+    }
+    if (info.continuation_source?.parent_run_id) {
+      return { parentId: info.continuation_source.parent_run_id, label: '补充研究' }
+    }
+    if (info.derived_source?.parent_run_id) {
+      return { parentId: info.derived_source.parent_run_id, label: '派生产物' }
+    }
+    return null
+  }, [runTemplate.data])
+
+  const tocHeadings = useMemo(
+    () => (streaming ? [] : extractReportHeadings(markdown, structuredDocument.data)),
+    [markdown, streaming, structuredDocument.data],
+  )
+
+  useEffect(() => {
+    if (tocHeadings.length === 0) return
+    let frame = 0
+    const updateActiveHeading = () => {
+      frame = 0
+      const card = workbenchRef.current?.querySelector('.run-report-card')
+      if (!card) return
+      const nodes = card.querySelectorAll<HTMLElement>(
+        '.markdown-content h2, .markdown-content h3, .structured-document-preview h2, .structured-document-preview h3',
+      )
+      if (!nodes.length) return
+      let current = 0
+      for (let i = 0; i < Math.min(nodes.length, tocHeadings.length); i += 1) {
+        if (nodes[i].getBoundingClientRect().top <= 136) {
+          current = i
+        }
+      }
+      setActiveTocIndex(current)
+    }
+    const onScroll = () => {
+      if (!frame) frame = requestAnimationFrame(updateActiveHeading)
+    }
+    window.addEventListener('scroll', onScroll, { passive: true })
+    return () => {
+      window.removeEventListener('scroll', onScroll)
+      if (frame) cancelAnimationFrame(frame)
+    }
+  }, [tocHeadings])
+
+  const jumpToTocHeading = useCallback((headingIndex: number) => {
+    const card = workbenchRef.current?.querySelector('.run-report-card')
+    if (!card) return
+    const nodes = card.querySelectorAll<HTMLElement>(
+      '.markdown-content h2, .markdown-content h3, .structured-document-preview h2, .structured-document-preview h3',
+    )
+    const target = nodes[headingIndex]
+    if (!target) return
+    setActiveTocIndex(headingIndex)
+    const top = window.scrollY + target.getBoundingClientRect().top - 84
+    const reduced =
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    window.scrollTo({ top: Math.max(0, top), behavior: reduced ? 'auto' : 'smooth' })
+  }, [])
+
+  const prevDbFinishedRef = useRef(dbFinished)
+  if (prevDbFinishedRef.current !== dbFinished) {
+    prevDbFinishedRef.current = dbFinished
+    if (telemetryOpenOverride !== null) {
+      setTelemetryOpenOverride(null)
+    }
+  }
+  const telemetryOpen = telemetryOpenOverride ?? !dbFinished
+  const activeWorkflowState = detail.data?.workflow ?? detail.data?.completion?.workflow
+  const liveSubStatus = useMemo(
+    () => (liveActive ? deriveLiveSubStatus(stream.events, activeWorkflowState) : null),
+    [activeWorkflowState, liveActive, stream.events],
+  )
+  const verifiedSourceCount = citations.length || stream.stats?.sources || evidenceFindings.length || stream.findings
+  const displayElapsed = dbFinished
+    ? (stream.stats?.elapsed ?? detail.data?.elapsed ?? stream.elapsed)
+    : stream.elapsed || (detail.data?.elapsed ?? 0)
+
+  const hasStepLoadError = Boolean(narrative.isError || workspace.isError)
+  const effectiveLeftTab: 'toc' | 'steps' =
+    tocHeadings.length === 0
+      ? 'steps'
+      : (leftTabChoice ?? (hasStepLoadError || liveActive ? 'steps' : 'toc'))
+  const effectiveRightTab: 'evidence' | 'artifacts' =
+    !isNarrowRail && activeCitation != null ? (rightTabChoice ?? 'evidence') : 'artifacts'
 
   if (detail.isError) {
     const notFound = detail.error instanceof ApiError && detail.error.status === 404
@@ -522,6 +772,16 @@ function RunWorkspace({ id }: { id?: string }) {
                 #{id.slice(0, 8)}
               </span>
             )}
+            {lineage && (
+              <Link
+                className="stamp stamp-active run-lineage-link"
+                to={`/runs/${encodeURIComponent(lineage.parentId)}`}
+                title={`点击返回母任务 #${lineage.parentId.slice(0, 8)}`}
+              >
+                <AppIcon name="undo" size={12} aria-hidden="true" />
+                源自母任务 #{lineage.parentId.slice(0, 8)}（{lineage.label}）
+              </Link>
+            )}
             {runTemplate.data?.template && (
               <span className="run-head-type">
                 <AppIcon name="file" size={13} aria-hidden="true" />
@@ -541,7 +801,7 @@ function RunWorkspace({ id }: { id?: string }) {
             )}
           </div>
           <h1 className="run-q">{query || '加载中…'}</h1>
-          {id && <TagEditor runId={id} tags={detail.data?.tags ?? []} />}
+          {id && <TagEditor runId={id} tags={detail.data?.tags ?? []} readOnly={!canMutate} />}
           {stream.status === 'disconnected' && !dbFinished && (
             <span className="run-head-note" role="status">
               <AppIcon name="refresh" size={13} aria-hidden="true" />
@@ -583,7 +843,17 @@ function RunWorkspace({ id }: { id?: string }) {
               type="button"
               className="btn btn-sm danger"
               disabled={cancel.isPending || status === 'cancelling'}
-              onClick={() => cancel.mutate()}
+              onClick={() =>
+                cancel.mutate(undefined, {
+                  onSuccess: () => toast.show({ tone: 'info', title: '已请求取消运行' }),
+                  onError: (err) =>
+                    toast.show({
+                      tone: 'error',
+                      title: '取消运行失败',
+                      detail: err instanceof Error ? err.message : '请稍后重试',
+                    }),
+                })
+              }
             >
               <AppIcon name="stop" size={14} aria-hidden="true" />
               {status === 'cancelling' || cancel.isPending ? '取消中' : '取消运行'}
@@ -598,7 +868,7 @@ function RunWorkspace({ id }: { id?: string }) {
           {canFollowUp && (
             <button
               type="button"
-              className="btn btn-primary btn-sm run-followup"
+              className={`btn ${status === 'needs_review' ? 'btn-secondary' : 'btn-primary'} btn-sm run-followup`}
               onClick={askFollowUp}
             >
               <AppIcon name="chat" size={14} aria-hidden="true" />
@@ -607,6 +877,76 @@ function RunWorkspace({ id }: { id?: string }) {
           )}
         </div>
       </header>
+
+      {!printPreview && (
+        <div className="run-verdict-ruler" role="region" aria-label="审定与运行摘要">
+          <div className="run-verdict-metrics">
+            <span className={`run-verdict-state is-${status}`}>
+              <i className="run-verdict-dot" aria-hidden="true" />
+              <strong>
+                {liveActive
+                  ? progress.currentLabel || '正在执行研究'
+                  : status === 'done'
+                    ? '已完成审定'
+                    : (PROCESS_STATUS[status] ?? status)}
+              </strong>
+            </span>
+            {liveSubStatus && (
+              <>
+                <span className="run-verdict-sep" aria-hidden="true" />
+                <span
+                  className={`stamp ${liveSubStatus.tone === 'caution' ? 'stamp-caution' : 'stamp-active'} run-live-substatus`}
+                  role="status"
+                >
+                  {liveSubStatus.label}
+                </span>
+              </>
+            )}
+            <span className="run-verdict-sep" aria-hidden="true" />
+            <span className="run-verdict-cell">
+              <b>{verifiedSourceCount}</b> {citations.length > 0 ? '篇核验文献' : '条核验记录'}
+            </span>
+            {quality && (
+              <>
+                <span className="run-verdict-sep" aria-hidden="true" />
+                <span className="run-verdict-cell">
+                  <b>
+                    {quality.passed}/{quality.total}
+                  </b>{' '}
+                  质量门通过
+                </span>
+              </>
+            )}
+            <span className="run-verdict-sep" aria-hidden="true" />
+            <span className="run-verdict-cell">
+              耗时 <b>{formatVerdictElapsed(displayElapsed)}</b>
+            </span>
+            {thoughtLines.length > 0 && (
+              <>
+                <span className="run-verdict-sep" aria-hidden="true" />
+                <span className="run-engraving-ticks" aria-hidden="true">
+                  {thoughtLines.slice(0, 12).map((line, index) => (
+                    <i key={index} className={`is-${line.state}`} />
+                  ))}
+                </span>
+              </>
+            )}
+          </div>
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm run-telemetry-toggle"
+            aria-expanded={telemetryOpen}
+            onClick={() => setTelemetryOpenOverride(!telemetryOpen)}
+          >
+            <span>{telemetryOpen ? '收起调度谱系' : '展开调度谱系'}</span>
+            <AppIcon
+              name={telemetryOpen ? 'chevron-down' : 'chevron-right'}
+              size={14}
+              aria-hidden="true"
+            />
+          </button>
+        </div>
+      )}
 
       {!printPreview && <RunSectionNav scope={workbenchRef} />}
 
@@ -619,7 +959,7 @@ function RunWorkspace({ id }: { id?: string }) {
 
       <RunNextStep
         status={status}
-        workflow={detail.data?.workflow ?? detail.data?.completion?.workflow}
+        workflow={activeWorkflowState}
         issues={reviewIssues}
         flagged={flaggedItems}
         registry={deliverables.data}
@@ -632,72 +972,121 @@ function RunWorkspace({ id }: { id?: string }) {
       />
 
       {!printPreview && (
-        <div className="run-telemetry-bay">
-          <StatsBar
-            stats={stream.stats}
-            detail={detail.data ?? null}
-            progress={progress}
-            live={{ elapsed: stream.elapsed, tokens: stream.tokens, findings: stream.findings }}
-            liveActive={liveActive}
-            connectionStatus={connectionStatus}
-            tokensEstimated={stream.tokensEstimated}
-            quality={quality}
-          />
-          {id && (
-            <ObservationDeck
-              key={id}
-              events={stream.events}
-              live={liveActive}
-              statusText={PROCESS_STATUS[status] ?? status}
-              loading={!liveActive && (stream.status === 'idle' || stream.status === 'streaming')}
-              incomplete={!liveActive && stream.status === 'disconnected'}
+        <div className="run-telemetry-drawer" hidden={!telemetryOpen}>
+          <div className="run-telemetry-bay">
+            <StatsBar
+              stats={stream.stats}
+              detail={detail.data ?? null}
+              progress={progress}
+              live={liveStats}
+              liveActive={liveActive}
+              connectionStatus={connectionStatus}
+              tokensEstimated={stream.tokensEstimated}
+              quality={quality}
             />
-          )}
-          <ResearchSpectrum
-            lines={thoughtLines}
-            live={liveActive}
-            conflictedCount={conflictedCount}
-          />
-        </div>
-      )}
+            {id && (
+              <ObservationDeck
+                key={id}
+                events={stream.events}
+                live={liveActive}
+                statusText={PROCESS_STATUS[status] ?? status}
+                loading={!liveActive && (stream.status === 'idle' || stream.status === 'streaming')}
+                incomplete={!liveActive && stream.status === 'disconnected'}
+              />
+            )}
+            <ResearchSpectrum
+              lines={thoughtLines}
+              live={liveActive}
+              conflictedCount={conflictedCount}
+            />
+          </div>
 
-      {!printPreview && (
-        <div className="run-dossier">
-          <RunTaskSummary info={runTemplate.data} />
-          <WorkflowStatePanel state={detail.data?.workflow ?? detail.data?.completion?.workflow} />
-          {liveActive && <RoleBindingSummary key={`roles-${id}`} events={stream.events} />}
-          {liveActive && <ModelReasoningPanel events={stream.events} live />}
+          <div className="run-dossier">
+            <RunTaskSummary info={runTemplate.data} />
+            <WorkflowStatePanel state={activeWorkflowState} />
+            {liveActive && <RoleBindingSummary key={`roles-${id}`} events={stream.events} />}
+            {liveActive && <ModelReasoningPanel events={stream.events} live />}
+          </div>
         </div>
       )}
 
       {/* 打印预览独占阅读区域，屏幕中的运行活动由打印样式隐藏。 */}
       <div className={`run-columns run-workbench-grid${printPreview ? ' is-print-preview' : ''}`}>
-        {/* 左栏：先读人话进展；逐步骤的耗时、重试与补救放在可展开的明细里 */}
+        {/* 左栏：报告生成后默认呈现章节目录 TOC，一键可切回执行脉络 */}
         <aside className="run-left-pane" aria-label="运行步骤与进展">
-          <RunNarrative
-            narrative={narrative.data}
-            error={narrative.isError ? narrative.error : undefined}
-            onRetry={() => void narrative.refetch()}
-            retrying={Boolean(narrative.isFetching)}
-          />
-          {narrative.data ? (
-            <details className="run-step-details">
-              <summary>执行明细</summary>
+          {tocHeadings.length > 0 && (
+            <div className="rule-tabs rule-tabs-sm run-left-tabs" role="tablist" aria-label="左栏视图">
+              <button
+                type="button"
+                role="tab"
+                className={`rule-tab${effectiveLeftTab === 'toc' ? ' is-active' : ''}`}
+                aria-selected={effectiveLeftTab === 'toc'}
+                onClick={() => setLeftTabChoice('toc')}
+              >
+                专著章节
+              </button>
+              <button
+                type="button"
+                role="tab"
+                className={`rule-tab${effectiveLeftTab === 'steps' ? ' is-active' : ''}`}
+                aria-selected={effectiveLeftTab === 'steps'}
+                onClick={() => setLeftTabChoice('steps')}
+              >
+                执行脉络
+              </button>
+            </div>
+          )}
+
+          {tocHeadings.length > 0 && effectiveLeftTab === 'toc' && (
+            <nav className="run-toc-rail" aria-label="专著章节目录">
+              <ol className="run-toc-list">
+                {tocHeadings.map((heading) => (
+                  <li
+                    key={heading.index}
+                    className={`run-toc-entry is-h${heading.level}${activeTocIndex === heading.index ? ' is-active' : ''}`}
+                  >
+                    <button
+                      type="button"
+                      className="run-toc-link"
+                      onClick={() => jumpToTocHeading(heading.index)}
+                    >
+                      <span className="run-toc-num" aria-hidden="true">
+                        {heading.sectionNum}
+                      </span>
+                      <span className="run-toc-text">{heading.text}</span>
+                    </button>
+                  </li>
+                ))}
+              </ol>
+            </nav>
+          )}
+
+          <div className="run-left-steps-panel" hidden={effectiveLeftTab !== 'steps'}>
+            <RunNarrative
+              narrative={narrative.data}
+              error={narrative.isError ? narrative.error : undefined}
+              onRetry={retryNarrative}
+              retrying={Boolean(narrative.isFetching)}
+            />
+            {narrative.data ? (
+              <details className="run-step-details">
+                <summary>执行明细</summary>
+                <StepRail
+                  workspace={workspace.data}
+                  error={workspace.isError ? workspace.error : undefined}
+                  onRetry={retryWorkspace}
+                  retrying={Boolean(workspace.isFetching)}
+                />
+              </details>
+            ) : (
               <StepRail
                 workspace={workspace.data}
                 error={workspace.isError ? workspace.error : undefined}
-                onRetry={() => void workspace.refetch()}
+                onRetry={retryWorkspace}
                 retrying={Boolean(workspace.isFetching)}
               />
-            </details>
-          ) : (
-            <StepRail
-              workspace={workspace.data}
-              error={workspace.isError ? workspace.error : undefined}
-              onRetry={() => void workspace.refetch()}
-              retrying={Boolean(workspace.isFetching)}
-            />
-          )}
+            )}
+          </div>
         </aside>
         <div
           className={`report-panel run-report-column${liveActive ? ' is-streaming' : ''}${printPreview ? ' is-print-preview' : ''}`}
@@ -734,17 +1123,10 @@ function RunWorkspace({ id }: { id?: string }) {
                     finalProseReview(detail.data)?.status === 'fail'
                   }
                   previewing={printPreview}
-                  onTogglePreview={() => setPrintPreview((value) => !value)}
-                  onBeforePrint={() => {
-                    // 打印版式未到达时先等它，再挂载打印 DOM 并打开打印对话框
-                    if (PrintableReport.isLoaded()) {
-                      flushSync(() => setPrintMounted(true))
-                      return
-                    }
-                    return PrintableReport.preload().then(() => {
-                      flushSync(() => setPrintMounted(true))
-                    })
-                  }}
+                  streaming={streaming}
+                  deliverablesRegistry={deliverables.data}
+                  onTogglePreview={togglePrintPreview}
+                  onBeforePrint={handleBeforePrint}
                 />
               </div>
             </div>
@@ -812,6 +1194,8 @@ function RunWorkspace({ id }: { id?: string }) {
                   finalReview={finalProseReview(detail.data)}
                   bibliography={structuredDocument.data?.bibliography}
                   document={structuredDocument.data}
+                  evidencePortalTarget={!isNarrowRail && !printPreview ? evidenceRailHost : null}
+                  onActiveCitationChange={handleActiveCitationChange}
                 />
               </>
             )}
@@ -943,41 +1327,78 @@ function RunWorkspace({ id }: { id?: string }) {
             </>
           )}
         </div>
-        {/* 右栏：产物文件树 + 机器事件时间线（排查细节用） */}
+        {/* 右栏：原位引文对勘席 + 产物文件与事件流（宽屏点 [n] 原位切换，零版心横跳） */}
         {!printPreview && (
           <aside className="run-right-pane" aria-label="产物与活动">
-            {id && (
-              <FileTree
-                runId={id}
-                workspace={workspace.data}
-                error={workspace.isError ? workspace.error : undefined}
-                onRetry={() => void workspace.refetch()}
-                retrying={Boolean(workspace.isFetching)}
-              />
+            {!isNarrowRail && activeCitation != null && (
+              <div className="rule-tabs rule-tabs-sm run-right-tabs" role="tablist" aria-label="右栏视图">
+                <button
+                  type="button"
+                  role="tab"
+                  className={`rule-tab${effectiveRightTab === 'evidence' ? ' is-active' : ''}`}
+                  aria-selected={effectiveRightTab === 'evidence'}
+                  onClick={() => setRightTabChoice('evidence')}
+                >
+                  原位引文对勘 [{activeCitation}]
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  className={`rule-tab${effectiveRightTab === 'artifacts' ? ' is-active' : ''}`}
+                  aria-selected={effectiveRightTab === 'artifacts'}
+                  onClick={() => setRightTabChoice('artifacts')}
+                >
+                  产物与活动
+                </button>
+              </div>
             )}
-            <details className="panel run-timeline-panel" open={liveActive}>
-              <summary className="run-collapsible-head">
-                <span className="panel-title">
-                  <AppIcon name="activity" size={15} aria-hidden="true" />
-                  实时活动
-                </span>
-                <AppIcon name="chevron-down" size={15} aria-hidden="true" />
-              </summary>
-              <EventTimeline events={stream.events} streaming={streaming} />
-            </details>
-            {stream.dag && (
-              <section className="panel run-dag-panel">
-                <h3 className="panel-title">子问题依赖</h3>
-                <DagView dag={stream.dag} />
-              </section>
-            )}
+            <div
+              ref={setEvidenceRailHost}
+              className="run-evidence-rail-host"
+              hidden={effectiveRightTab !== 'evidence'}
+            />
+            <div
+              className="run-right-artifacts-panel"
+              hidden={effectiveRightTab !== 'artifacts'}
+            >
+              {id && (
+                <FileTree
+                  runId={id}
+                  workspace={workspace.data}
+                  error={workspace.isError ? workspace.error : undefined}
+                  onRetry={retryWorkspace}
+                  retrying={Boolean(workspace.isFetching)}
+                />
+              )}
+              <details className="panel run-timeline-panel" open={liveActive}>
+                <summary className="run-collapsible-head">
+                  <span className="panel-title">
+                    <AppIcon name="activity" size={15} aria-hidden="true" />
+                    实时活动
+                  </span>
+                  <AppIcon name="chevron-down" size={15} aria-hidden="true" />
+                </summary>
+                <EventTimeline events={stream.events} streaming={streaming} />
+              </details>
+              {stream.dag && (
+                <section className="panel run-dag-panel">
+                  <h3 className="panel-title">子问题依赖</h3>
+                  <DagView dag={stream.dag} />
+                </section>
+              )}
+            </div>
           </aside>
         )}
       </div>
 
       {/* 意图判定与编排流水线属于诊断信息：默认折叠，放在页面底部 */}
       {!printPreview && (
-        <details className="panel run-diagnostics">
+        <details
+          className="panel run-diagnostics"
+          onToggle={(event) => {
+            if (event.currentTarget.open && !diagnosticsOpened) setDiagnosticsOpened(true)
+          }}
+        >
           <summary className="run-collapsible-head">
             <span className="panel-title">
               <AppIcon name="gauge" size={15} aria-hidden="true" />
@@ -986,14 +1407,16 @@ function RunWorkspace({ id }: { id?: string }) {
             <span className="hint">诊断信息，用于排查路由与编排</span>
             <AppIcon name="chevron-down" size={15} aria-hidden="true" />
           </summary>
-          <div className="run-diagnostics-body">
-            <IntentPanel intent={detail.data?.intent ?? null} />
-            <OrchestrationPipeline
-              execution={detail.data?.orchestration}
-              events={stream.events}
-              runStatus={status}
-            />
-          </div>
+          {diagnosticsOpened && (
+            <div className="run-diagnostics-body">
+              <IntentPanel intent={detail.data?.intent ?? null} />
+              <OrchestrationPipeline
+                execution={detail.data?.orchestration}
+                events={stream.events}
+                runStatus={status}
+              />
+            </div>
+          )}
         </details>
       )}
     </div>

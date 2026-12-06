@@ -1,3 +1,4 @@
+import '../styles/views/reading-map.css'
 import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import Markdown from 'react-markdown'

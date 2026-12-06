@@ -1,24 +1,21 @@
 import type { PageKey } from './pageMeta'
 
 /**
- * 各页主题导语：紧扣循证科研、原文溯源与严谨交付的核心方法论。
- *
- * 导语作视觉主锚点，下方配具体场景说明；
- * 操作按钮、错误反馈、确认提示与核验状态保持准确直白。
+ * 各页面现代学术副题：以清晰克制的方法论短句替代仿古对仗口号。
  */
 export interface PageVoice {
   verse: string
-  /** 引用典籍原句时的出处说明；产品自拟导语留空 */
+  /** 引用原句出处说明；产品现代学术副题默认留空 */
   source?: string
 }
 
 export const PAGE_VOICE: Record<PageKey, PageVoice> = {
-  home: { verse: '立论必先穷源，落笔皆有实据。' },
-  qa: { verse: '审问慎思，孤证不立。' },
-  run: { verse: '实据入册，存疑留白。' },
-  reader: { verse: '披文相质，逐句对勘。' },
-  history: { verse: '前案可稽，新知可续。' },
-  library: { verse: '蓄积一手文献，自成私域证库。' },
-  agents: { verse: '专司其职，交叉核验。' },
-  tools: { verse: '先立规矩，而后求真。' },
+  home: { verse: '设定研究命题与验收边界，生成句句可溯源的学术成果。' },
+  qa: { verse: '围绕概念、方法与实验细节开展带原文出处的学术探讨。' },
+  run: { verse: '实时追踪多源取证、逐字核验与定稿交付全过程。' },
+  reader: { verse: '对照原版版面、公式图表与核验引文逐段精读核查。' },
+  history: { verse: '检索历史任务记录、核验指标与交付文件，随时续问或派生。' },
+  library: { verse: '按研究项目归集与管理文献资料，与公开检索同权参与核验。' },
+  agents: { verse: '按职能配置规划、取证、核验、成稿与对勘翻译的模型及检索资源。' },
+  tools: { verse: '管理全局默认模型、并发限额、关键结论双源互证与交付标准。' },
 }

@@ -10,7 +10,10 @@ const PdfRegionPicker = lazy(() => import('./PdfRegionPicker'))
 interface Props {
   items: AttachmentItem[]
   onAdd: (files: FileList | File[]) => void
+  onRetry?: (key: string) => void
   onRemove: (key: string) => void
+  /** 点击某份已校验 PDF 行的「双栏精读」按钮时按该文件 ID 直接打开阅读台 */
+  onOpenPdf?: (documentId: string) => void
   disabled?: boolean
   full?: boolean
   error?: string | null
@@ -43,7 +46,9 @@ function kindLabel(item: AttachmentItem): string {
 export default function AttachmentDropzone({
   items,
   onAdd,
+  onRetry,
   onRemove,
+  onOpenPdf,
   disabled,
   full,
   error,
@@ -77,15 +82,19 @@ export default function AttachmentDropzone({
         event.preventDefault()
         if (!disabled && !full) setDragging(true)
       }}
-      onDragLeave={() => setDragging(false)}
+      onDragLeave={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+          setDragging(false)
+        }
+      }}
       onDrop={onDrop}
     >
       <div
         className={`attach-zone attach-inline${dragging ? ' is-dragging' : ''}${disabled || full ? ' is-disabled' : ''}`}
       >
-        <label htmlFor={inputId} className="attach-pill">
+        <label htmlFor={inputId} className="btn btn-secondary btn-sm attach-pill">
           <AppIcon name="plus" size={14} aria-hidden="true" />
-          <span>添加文献 / 参考附件</span>
+          <span>挂载文献 / 参考附件</span>
         </label>
         <span className="attach-inline-hint">{hint ?? defaultHint}</span>
         <input
@@ -116,6 +125,13 @@ export default function AttachmentDropzone({
                 item.file &&
                 item.summary?.kind === 'pdf',
             )
+            const canDirectReadPdf = Boolean(
+              onOpenPdf &&
+                item.status === 'ready' &&
+                item.summary?.kind === 'pdf' &&
+                item.summary.direct_read &&
+                item.summary.id,
+            )
             return (
               <li
                 key={item.key}
@@ -129,7 +145,7 @@ export default function AttachmentDropzone({
                     {item.name}
                   </span>
                   <span className="attach-item-meta">
-                    <span className="attach-item-kind">{kindLabel(item)}</span>
+                    <span className="stamp attach-item-kind">{kindLabel(item)}</span>
                     {humanSize(item.size)}
                     {item.status === 'queued' && ' · 等待上传'}
                     {item.status === 'uploading' && ' · 正在解析…'}
@@ -150,34 +166,59 @@ export default function AttachmentDropzone({
                     <span className="attach-progress" aria-hidden="true" />
                   )}
                 </span>
-                <span className="attach-item-state" aria-hidden="true">
-                  {item.status === 'uploading' && (
-                    <AppIcon name="loader" size={14} className="spin" />
+                <span className="attach-item-actions">
+                  {canDirectReadPdf && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm attach-read-btn"
+                      disabled={disabled}
+                      aria-label={`双栏精读 ${item.name}`}
+                      onClick={() => onOpenPdf?.(item.summary!.id)}
+                    >
+                      <AppIcon name="book" size={13} aria-hidden="true" />
+                      双栏精读
+                    </button>
                   )}
-                  {item.status === 'ready' && <AppIcon name="check-circle" size={14} />}
-                  {item.status === 'error' && <AppIcon name="alert" size={14} />}
-                </span>
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm icon-button attach-item-remove"
-                  aria-label={`移除 ${item.name}`}
-                  onClick={() => onRemove(item.key)}
-                >
-                  <AppIcon name="x" size={13} aria-hidden="true" />
-                </button>
-                {canPickRegion && (
+                  {canPickRegion && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm attach-region-btn"
+                      disabled={disabled}
+                      onClick={() => setEditing(item.key)}
+                    >
+                      选择图像区域
+                      {imageRegions(item.payload?.image_regions).length
+                        ? `（${imageRegions(item.payload?.image_regions).length}）`
+                        : ''}
+                    </button>
+                  )}
+                  {item.status === 'error' && item.file && onRetry && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm attach-item-retry"
+                      disabled={disabled}
+                      onClick={() => onRetry(item.key)}
+                    >
+                      重试
+                    </button>
+                  )}
+                  <span className="attach-item-state" aria-hidden="true">
+                    {item.status === 'uploading' && (
+                      <AppIcon name="loader" size={14} className="spin" />
+                    )}
+                    {item.status === 'ready' && <AppIcon name="check-circle" size={14} />}
+                    {item.status === 'error' && <AppIcon name="alert" size={14} />}
+                  </span>
                   <button
                     type="button"
-                    className="btn btn-secondary btn-sm attach-region-btn"
+                    className="btn btn-ghost btn-sm icon-button attach-item-remove"
+                    aria-label={`移除 ${item.name}`}
                     disabled={disabled}
-                    onClick={() => setEditing(item.key)}
+                    onClick={() => onRemove(item.key)}
                   >
-                    选择图像区域
-                    {imageRegions(item.payload?.image_regions).length
-                      ? `（${imageRegions(item.payload?.image_regions).length}）`
-                      : ''}
+                    <AppIcon name="x" size={13} aria-hidden="true" />
                   </button>
-                )}
+                </span>
               </li>
             )
           })}

@@ -3,7 +3,7 @@ export const GATE_LABEL: Record<string, string> = {
   citation: '引用核查',
   scholarly: '学术质量',
   revision: '写作返工',
-  markdown: 'Markdown 卫生',
+  markdown: '排版与格式规范',
   structure: '章节结构',
   length: '篇幅',
   consistency: '跨格式一致性',

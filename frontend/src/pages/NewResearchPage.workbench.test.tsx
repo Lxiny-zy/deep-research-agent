@@ -179,7 +179,7 @@ describe('NewResearchPage task templates', () => {
     render(<MemoryRouter initialEntries={['/?template=paperRead']}><NewResearchPage /></MemoryRouter>)
     const add = screen.getByLabelText('上传附件')
     const start = screen.getByRole('button', { name: '开始论文精读' })
-    const direct = screen.getByRole('button', { name: '原文对照翻译' })
+    const direct = screen.getByRole('button', { name: '双栏精读（免建任务）' })
     expect(start).toBeDisabled()
     fireEvent.change(add, { target: { files: [new File(['text'], 'paper.txt')] } })
     await waitFor(() => expect(start).toBeEnabled())
@@ -259,7 +259,7 @@ describe('NewResearchPage task templates', () => {
     },
   )
 
-  it('keeps a primary deep link and shows the domain note only for topic tasks', async () => {
+  it('keeps a primary deep link and omits hardcoded HSI domain notes across templates', async () => {
     render(
       <MemoryRouter initialEntries={['/?template=peerReview']}>
         <NewResearchPage />
@@ -267,10 +267,9 @@ describe('NewResearchPage task templates', () => {
     )
     expect(screen.getByLabelText('同行评审输入')).toBeInTheDocument()
     expect(screen.getByRole('radio', { name: /同行评审/ })).toBeChecked()
-    // 领域档案只作用于按主题取证的课题调研与文献综述。
     expect(screen.queryByText(/会自动按该学科口径取证/)).not.toBeInTheDocument()
     fireEvent.click(screen.getByLabelText(/文献综述/))
-    expect(screen.getByText(/会自动按该学科口径取证/)).toBeInTheDocument()
+    expect(screen.queryByText(/会自动按该学科口径取证/)).not.toBeInTheDocument()
   })
 
   it('only offers a library project to templates that consume library search', async () => {
@@ -716,7 +715,7 @@ describe('NewResearchPage task templates', () => {
       </MemoryRouter>,
     )
     await screen.findByLabelText(/资料库项目/)
-    fireEvent.click(screen.getByRole('button', { name: /高级设置/ }))
+    fireEvent.click(screen.getByRole('button', { name: /契约调校/ }))
     fireEvent.click(screen.getByRole('switch', { name: '本次研究启用严格双源门禁' }))
     expect(screen.getByRole('switch', { name: '本次研究启用严格双源门禁' })).toBeChecked()
 
@@ -731,5 +730,53 @@ describe('NewResearchPage task templates', () => {
     fireEvent.click(screen.getByRole('button', { name: '开始同行评审' }))
     await waitFor(() => expect(mocks.createRun).toHaveBeenCalled())
     expect(mocks.createRun.mock.calls[0][0].params).toBeNull()
+  })
+
+  it('auto-diverts >2000 char pasted manuscript text into paper_text on paper tasks and supports per-PDF reader entry', async () => {
+    servedTemplates = [
+      ...TEMPLATES,
+      { ...template('paperRead', '论文精读', 'paper_read'), input_kind: 'paper' },
+    ]
+    mocks.uploadAttachment
+      .mockResolvedValueOnce({
+        attachment: { id: 'doc-a', filename: 'alpha.pdf' },
+        summary: { id: 'doc-a', kind: 'pdf', filename: 'alpha.pdf', direct_read: true, sections: [], chunk_count: 3 },
+      })
+      .mockResolvedValueOnce({
+        attachment: { id: 'doc-b', filename: 'beta.pdf' },
+        summary: { id: 'doc-b', kind: 'pdf', filename: 'beta.pdf', direct_read: true, sections: [], chunk_count: 4 },
+      })
+
+    render(
+      <MemoryRouter initialEntries={['/?template=paperRead']}>
+        <NewResearchPage />
+      </MemoryRouter>,
+    )
+
+    const queryBox = screen.getByLabelText('论文链接或关注点（上传后选填）')
+    const longBody = 'Abstract: ' + 'Section content '.repeat(160)
+    expect(longBody.length).toBeGreaterThan(2000)
+
+    fireEvent.paste(queryBox, {
+      clipboardData: { getData: () => longBody },
+    })
+
+    expect(queryBox).toHaveValue('')
+    expect(await screen.findByLabelText('论文正文或摘要')).toHaveValue(longBody)
+    expect(screen.getByText(/自动分流填入下方/)).toBeInTheDocument()
+
+    const add = screen.getByLabelText('上传附件')
+    fireEvent.change(add, {
+      target: {
+        files: [
+          new File(['%PDF-a'], 'alpha.pdf', { type: 'application/pdf' }),
+          new File(['%PDF-b'], 'beta.pdf', { type: 'application/pdf' }),
+        ],
+      },
+    })
+
+    expect(await screen.findByRole('button', { name: '双栏精读 alpha.pdf' })).toBeEnabled()
+    const readBeta = await screen.findByRole('button', { name: '双栏精读 beta.pdf' })
+    expect(readBeta).toBeEnabled()
   })
 })

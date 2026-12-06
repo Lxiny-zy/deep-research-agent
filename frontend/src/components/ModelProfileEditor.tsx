@@ -16,13 +16,18 @@ interface Props {
 /** 模型档案新建/编辑表单。api_key 留空＝保持不变（脱敏表单不回写清空）。 */
 export default function ModelProfileEditor({ initial, onSubmit, onCancel, pending, error }: Props) {
   const dialogRef = useRef<HTMLDivElement>(null)
+  const pointerDownOnBackdrop = useRef(false)
   useFocusTrap(dialogRef, onCancel)
   const editing = !!initial
   const [name, setName] = useState(initial?.name ?? '')
   const [baseUrl, setBaseUrl] = useState(initial?.base_url ?? '')
   const [model, setModel] = useState(initial?.model ?? 'gpt-4o-mini')
-  const [apiKey, setApiKey] = useState('')
-  const [replacingApiKey, setReplacingApiKey] = useState(false)
+  const keyRowSeq = useRef(1)
+  const [keyRows, setKeyRows] = useState<Array<{ id: number; value: string; visible: boolean }>>([
+    { id: 1, value: '', visible: false },
+  ])
+  const [editingApiKeys, setEditingApiKeys] = useState(!initial?.api_key_set)
+  const [clearAllKeys, setClearAllKeys] = useState(false)
   const [temperature, setTemperature] = useState(initial?.temperature ?? 0.3)
   const [parameterMode, setParameterMode] = useState<'temperature' | 'reasoning'>(
     initial?.parameter_mode ?? 'temperature',
@@ -46,12 +51,14 @@ export default function ModelProfileEditor({ initial, onSubmit, onCancel, pendin
   const [models, setModels] = useState<string[]>(initial?.model ? [initial.model] : [])
   const [modelQuery, setModelQuery] = useState('')
   const [manualModelEntry, setManualModelEntry] = useState(false)
+  const rawKeys = keyRows.map((row) => row.value.trim()).filter(Boolean)
+  const parsedKeys = [...new Set(rawKeys)]
   const probe = useModelProbe()
   const probeBody = {
     profile_id: initial?.id ?? null,
     base_url: baseUrl.trim() || null,
-    api_key: replacingApiKey ? apiKey.trim() : '',
-    model,
+    api_key: editingApiKeys && !clearAllKeys ? (parsedKeys[0] ?? '') : '',
+    model: model.trim(),
     parameter_mode: parameterMode,
     reasoning_effort: reasoningEffort,
     context_window_tokens: contextTokens,
@@ -60,6 +67,50 @@ export default function ModelProfileEditor({ initial, onSubmit, onCancel, pendin
   const filteredModels = models.filter((item) =>
     item.toLowerCase().includes(modelQuery.trim().toLowerCase()),
   )
+
+  function updateKeyRow(rowId: number, raw: string) {
+    const lines = raw.split(/\r?\n/)
+    if (lines.length <= 1) {
+      setKeyRows((rows) => rows.map((row) => (row.id === rowId ? { ...row, value: raw } : row)))
+      return
+    }
+    const parts = lines.map((line) => line.trim()).filter(Boolean)
+    if (!parts.length) return
+    setKeyRows((rows) => {
+      const idx = rows.findIndex((row) => row.id === rowId)
+      if (idx < 0) return rows
+      const inserted = parts.map((val, i) => ({
+        id: i === 0 ? rowId : ++keyRowSeq.current,
+        value: val,
+        visible: false,
+      }))
+      return [...rows.slice(0, idx), ...inserted, ...rows.slice(idx + 1)]
+    })
+  }
+
+  function addKeyRow() {
+    setKeyRows((rows) => [...rows, { id: ++keyRowSeq.current, value: '', visible: false }])
+  }
+
+  function removeKeyRow(rowId: number) {
+    setKeyRows((rows) => {
+      if (rows.length <= 1) return [{ id: rows[0]?.id ?? ++keyRowSeq.current, value: '', visible: false }]
+      return rows.filter((row) => row.id !== rowId)
+    })
+  }
+
+  function toggleKeyRowVisibility(rowId: number) {
+    setKeyRows((rows) =>
+      rows.map((row) => (row.id === rowId ? { ...row, visible: !row.visible } : row)),
+    )
+  }
+
+  function resetKeyEditor() {
+    keyRowSeq.current += 1
+    setKeyRows([{ id: keyRowSeq.current, value: '', visible: false }])
+    setClearAllKeys(false)
+    setEditingApiKeys(false)
+  }
 
   function discover() {
     probe.discover.mutate(probeBody, {
@@ -72,6 +123,7 @@ export default function ModelProfileEditor({ initial, onSubmit, onCancel, pendin
   }
 
   function submit() {
+    if (!name.trim() || !model.trim() || capacityError) return
     const body: ModelProfileInput = {
       name: name.trim(),
       base_url: baseUrl.trim() || null,
@@ -83,18 +135,31 @@ export default function ModelProfileEditor({ initial, onSubmit, onCancel, pendin
       max_output_tokens: outputTokens,
       is_default: isDefault,
     }
-    if (replacingApiKey && apiKey.trim()) body.api_key = apiKey.trim()
+    if (editingApiKeys) {
+      if (clearAllKeys) body.api_keys = []
+      else if (parsedKeys.length) body.api_keys = parsedKeys
+    }
     onSubmit(body)
   }
 
   return createPortal(
-    <div className="modal-backdrop drawer-backdrop" onClick={onCancel}>
+    <div
+      className="modal-backdrop drawer-backdrop"
+      onPointerDown={(e) => {
+        pointerDownOnBackdrop.current = e.target === e.currentTarget
+      }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget && pointerDownOnBackdrop.current) onCancel()
+        pointerDownOnBackdrop.current = false
+      }}
+    >
       <div
         ref={dialogRef}
         className="drawer editor-modal"
         role="dialog"
         aria-modal="true"
         aria-labelledby="model-editor-title"
+        tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="modal-header-row drawer-header">
@@ -132,6 +197,116 @@ export default function ModelProfileEditor({ initial, onSubmit, onCancel, pendin
               placeholder="https://api.openai.com/v1"
             />
           </label>
+          <div className="field-label api-key-field">
+            <span>API Keys（同渠道凭据池）</span>
+            {!editingApiKeys ? (
+              <div className="saved-credential-row">
+                <div>
+                  <strong>
+                    {initial?.api_key_set
+                      ? `${initial.api_key_count ?? 1} 个已保存 Key`
+                      : '尚未配置密钥'}
+                  </strong>
+                  <small>
+                    {initial?.api_key_set
+                      ? `${(initial.api_key_hints?.length ? initial.api_key_hints : [initial.api_key_hint]).join('、')} · 服务端加密保存`
+                      : '浏览器不会自动填入；点击右侧按钮后手动输入'}
+                  </small>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => setEditingApiKeys(true)}
+                >
+                  {initial?.api_key_set ? '管理 Key' : '添加 Key'}
+                </button>
+              </div>
+            ) : (
+              <div className="stack model-key-pool-editor">
+                {!clearAllKeys && (
+                  <div className="stack model-key-pool-rows">
+                    {keyRows.map((row, index) => (
+                      <div key={row.id} className="credential-input-row">
+                        <input
+                          className="input model-key-pool-input"
+                          type={row.visible ? 'text' : 'password'}
+                          name={`model-api-credential-${index + 1}`}
+                          aria-label={
+                            keyRows.length === 1
+                              ? '模型服务 API Key 1'
+                              : `模型服务 API Key ${index + 1}`
+                          }
+                          autoComplete="new-password"
+                          spellCheck={false}
+                          data-lpignore="true"
+                          data-1p-ignore="true"
+                          value={row.value}
+                          onPaste={(event) => {
+                            const pasted = event.clipboardData.getData('text/plain')
+                            if (/[\r\n]/.test(pasted)) {
+                              event.preventDefault()
+                              updateKeyRow(row.id, pasted)
+                            }
+                          }}
+                          onChange={(event) => updateKeyRow(row.id, event.target.value)}
+                          placeholder={`输入第 ${index + 1} 个 API Key（可直接粘贴多行自动拆分）`}
+                        />
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm icon-button"
+                          aria-label={row.visible ? `隐藏第 ${index + 1} 个 Key` : `显示第 ${index + 1} 个 Key`}
+                          onClick={() => toggleKeyRowVisibility(row.id)}
+                        >
+                          <AppIcon name={row.visible ? 'eye-off' : 'eye'} size={14} aria-hidden="true" />
+                        </button>
+                        {(keyRows.length > 1 || row.value) && (
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm icon-button"
+                            aria-label={`移除第 ${index + 1} 个 Key`}
+                            onClick={() => removeKeyRow(row.id)}
+                          >
+                            <AppIcon name="x" size={14} aria-hidden="true" />
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <div className="row between gap-sm">
+                  <div className="row gap-sm">
+                    {!clearAllKeys && (
+                      <button type="button" className="btn btn-outline btn-sm" onClick={addKeyRow}>
+                        <AppIcon name="plus" size={13} aria-hidden="true" />
+                        添加一条 Key
+                      </button>
+                    )}
+                    {initial?.api_key_set && (
+                      <label className="row gap-sm" style={{ alignItems: 'center' }}>
+                        <input
+                          type="checkbox"
+                          checked={clearAllKeys}
+                          onChange={(e) => setClearAllKeys(e.target.checked)}
+                        />
+                        <span className="muted small">清空已保存的全部 Key</span>
+                      </label>
+                    )}
+                  </div>
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={resetKeyEditor}>
+                    取消
+                  </button>
+                </div>
+                <small className="muted" role="status">
+                  {clearAllKeys
+                    ? '保存后将清空本档案全部已保存 Key。'
+                    : parsedKeys.length > 0
+                      ? `保存后将替换为 ${parsedKeys.length} 个有效 Key${rawKeys.length > parsedKeys.length ? `（已自动去重 ${rawKeys.length - parsedKeys.length} 条）` : ''}；服务端加密保存，界面仅显示尾号。`
+                      : '提交非空 Key 会替换本档案全部 Key；留空保持现有配置。支持直接粘贴多行 Key 自动拆分为多条。'}
+                </small>
+              </div>
+            )}
+          </div>
+
           <div className="model-discovery-box">
             <div className="row between">
               <div>
@@ -152,6 +327,7 @@ export default function ModelProfileEditor({ initial, onSubmit, onCancel, pendin
                   {manualModelEntry ? '使用模型列表' : '手动填写 ID'}
                 </button>
                 <button
+                  type="button"
                   className="btn btn-ghost btn-sm"
                   onClick={discover}
                   disabled={probe.discover.isPending}
@@ -199,6 +375,9 @@ export default function ModelProfileEditor({ initial, onSubmit, onCancel, pendin
                 {!models.length && (
                   <option value={model}>请先拉取模型列表，或切换为手动填写</option>
                 )}
+                {models.length > 0 && model && !filteredModels.includes(model) && (
+                  <option value={model}>{model}（当前已选）</option>
+                )}
                 {filteredModels.map((item) => (
                   <option key={item} value={item}>
                     {item}
@@ -207,80 +386,32 @@ export default function ModelProfileEditor({ initial, onSubmit, onCancel, pendin
               </select>
             )}
             {probe.discover.data && (
-              <span className="test-result test-ok">
+              <span className="test-result test-ok" role="status">
                 <AppIcon name="check-circle" size={14} aria-hidden="true" />
                 已发现 {probe.discover.data.models.length} 个模型 · {probe.discover.data.latency_ms}
                 ms
               </span>
             )}
             {probe.discover.isError && (
-              <span className="test-result test-fail">
+              <span className="test-result test-fail" role="alert">
                 <AppIcon name="circle-x" size={14} aria-hidden="true" />
                 {probe.discover.error.message}
               </span>
             )}
           </div>
-          <div className="field-label api-key-field">
-            <span>API Key</span>
-            {!replacingApiKey ? (
-              <div className="saved-credential-row">
-                <div>
-                  <strong>{initial?.api_key_set ? '使用已保存密钥' : '尚未配置密钥'}</strong>
-                  <small>
-                    {initial?.api_key_set
-                      ? `${initial.api_key_hint} · 拉取模型与测试时由后端安全读取`
-                      : '浏览器不会自动填入；点击右侧按钮后手动输入'}
-                  </small>
-                </div>
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm"
-                  onClick={() => setReplacingApiKey(true)}
-                >
-                  {initial?.api_key_set ? '更换密钥' : '输入密钥'}
-                </button>
-              </div>
-            ) : (
-              <div className="credential-input-row">
-                <input
-                  className="input"
-                  type="password"
-                  name="model-api-credential-new"
-                  aria-label="模型服务 API Key"
-                  autoComplete="new-password"
-                  autoCapitalize="none"
-                  autoCorrect="off"
-                  spellCheck={false}
-                  data-lpignore="true"
-                  data-1p-ignore="true"
-                  value={apiKey}
-                  onChange={(e) => setApiKey(e.target.value)}
-                  placeholder={
-                    initial?.api_key_set ? '输入新密钥；留空仍使用原密钥' : '输入模型服务 API Key'
-                  }
-                />
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm"
-                  onClick={() => {
-                    setApiKey('')
-                    setReplacingApiKey(false)
-                  }}
-                >
-                  {initial?.api_key_set ? '使用原密钥' : '取消输入'}
-                </button>
-              </div>
-            )}
-          </div>
-          <div className="parameter-mode-switch">
+          <div className="segmented" role="group" aria-label="采样与推理模式">
             <button
-              className={parameterMode === 'temperature' ? 'active' : ''}
+              type="button"
+              aria-pressed={parameterMode === 'temperature'}
+              className={parameterMode === 'temperature' ? 'is-selected' : ''}
               onClick={() => setParameterMode('temperature')}
             >
               采样温度
             </button>
             <button
-              className={parameterMode === 'reasoning' ? 'active' : ''}
+              type="button"
+              aria-pressed={parameterMode === 'reasoning'}
+              className={parameterMode === 'reasoning' ? 'is-selected' : ''}
               onClick={() => setParameterMode('reasoning')}
             >
               推理强度
@@ -301,15 +432,15 @@ export default function ModelProfileEditor({ initial, onSubmit, onCancel, pendin
               </label>
             ) : (
               <label className="field-label" style={{ flex: 1 }}>
-                Reasoning effort
+                推理深度（低 / 中 / 高）
                 <select
                   className="input"
                   value={reasoningEffort}
                   onChange={(e) => setReasoningEffort(e.target.value as 'low' | 'medium' | 'high')}
                 >
-                  <option value="low">Low · 更快、更省</option>
-                  <option value="medium">Medium · 平衡</option>
-                  <option value="high">High · 更深入</option>
+                  <option value="low">低 · 更快响应、节省耗时</option>
+                  <option value="medium">中 · 均衡推理</option>
+                  <option value="high">高 · 深度推演与复杂核验</option>
                 </select>
               </label>
             )}
@@ -333,6 +464,8 @@ export default function ModelProfileEditor({ initial, onSubmit, onCancel, pendin
                 min="1"
                 step="1"
                 value={contextWindow}
+                aria-invalid={Boolean(capacityError)}
+                aria-describedby={capacityError ? 'model-capacity-error' : undefined}
                 onChange={(event) => setContextWindow(event.target.value)}
                 placeholder="按渠道说明填写，例如 1000000"
               />
@@ -348,6 +481,8 @@ export default function ModelProfileEditor({ initial, onSubmit, onCancel, pendin
                 min="1"
                 step="1"
                 value={maxOutput}
+                aria-invalid={Boolean(capacityError)}
+                aria-describedby={capacityError ? 'model-capacity-error' : undefined}
                 onChange={(event) => setMaxOutput(event.target.value)}
                 placeholder="留空：使用渠道默认"
               />
@@ -356,14 +491,14 @@ export default function ModelProfileEditor({ initial, onSubmit, onCancel, pendin
               通常包含模型思考与回答正文。留空不发送输出上限；这不是任务累计 token 预算。
             </p>
             {capacityError && (
-              <p className="error-text" role="alert">
+              <p id="model-capacity-error" className="error-text" role="alert">
                 {capacityError}
               </p>
             )}
           </fieldset>
 
           {error && (
-            <p className="error-text">
+            <p className="error-text" role="alert">
               <AppIcon name="circle-x" size={14} aria-hidden="true" />
               {error}
             </p>
@@ -371,6 +506,7 @@ export default function ModelProfileEditor({ initial, onSubmit, onCancel, pendin
 
           {(probe.test.data || probe.test.isPending || probe.test.isError) && (
             <p
+              role={probe.test.isError || (probe.test.data && !probe.test.data.ok) ? 'alert' : 'status'}
               className={`test-result ${probe.test.isPending ? 'test-pending' : probe.test.data?.ok ? 'test-ok' : 'test-fail'}`}
             >
               {probe.test.isPending
@@ -387,9 +523,10 @@ export default function ModelProfileEditor({ initial, onSubmit, onCancel, pendin
                 取消
               </button>
               <button
-                className="btn btn-ghost"
+                className="btn btn-outline"
                 onClick={() => probe.test.mutate(probeBody)}
-                disabled={probe.test.isPending || !model || Boolean(capacityError)}
+                disabled={probe.test.isPending || !model.trim() || Boolean(capacityError)}
+                aria-busy={probe.test.isPending}
                 type="button"
               >
                 <AppIcon
@@ -404,7 +541,7 @@ export default function ModelProfileEditor({ initial, onSubmit, onCancel, pendin
             <button
               className="btn btn-primary"
               onClick={submit}
-              disabled={pending || !name.trim() || Boolean(capacityError)}
+              disabled={pending || !name.trim() || !model.trim() || Boolean(capacityError)}
               type="button"
             >
               <AppIcon

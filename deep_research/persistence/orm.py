@@ -583,6 +583,7 @@ class ModelProfileRow(Base):
     name: Mapped[str] = mapped_column(String(64), unique=True)  # 展示名，唯一
     base_url: Mapped[str | None] = mapped_column(Text, nullable=True)  # None=官方默认端点
     api_key: Mapped[str] = mapped_column(Text, default="")
+    additional_api_keys: Mapped[list[str] | None] = mapped_column(JSON, nullable=True, default=list)
     model: Mapped[str] = mapped_column(String(100), default="gpt-4o-mini")
     temperature: Mapped[float] = mapped_column(Float, default=0.3)
     parameter_mode: Mapped[str] = mapped_column(String(16), default="temperature")

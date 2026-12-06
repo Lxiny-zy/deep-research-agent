@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field, ValidationError, field_validator
 from ..config import Settings
 from ..domain_profile import HSI_PROFILE, stored_domain_profile
 from ..generation_policy import generation_options
+from ..intent import rules as intent_rules
 from ..intent.types import IntentSlots
 from ..llm import LLM
 from ..models import ResearchPlan, SubQuestion
@@ -32,17 +33,38 @@ SEARCH_QUERY_RULES = (
     "国际学术主题优先使用通行的英文术语；地域性事务和中文专名保留合适的中文关键词。"
     "明确指定的年份、地域、对象与任务范围不能丢失；不同具名方法需要分别检索时分成不同查询，"
     "不要把它们强行组合成必须同时出现的条件，不猜论文标题、作者或 DOI。"
+    "在覆盖核心方法与指标的同时，至少安排检索适用边界、消融局限、失效情形或反例对比"
+    "（如 limitations / ablation / failure cases / trade-off），避免只搜正面宣传结论。"
 )
 
 SYSTEM = (
     "你是一名资深研究规划师。把用户的研究问题拆解为若干互补、可独立检索的子问题，"
-    "覆盖问题的不同侧面（现状、关键玩家、技术/方法、争议或风险、趋势等），子问题之间尽量不重叠。"
+    "按问题所属文体覆盖核心维度（如学术综述与课题探索聚焦问题定义与理论脉络、方法分类学、"
+    "同基准可比实验证据、局限/失效边界与开放问题；方法或工程选型聚焦核心机制权衡、性能与资源开销、"
+    "适用条件与迁移风险；事实核查聚焦原始出处、成立条件与反证），避免套用空泛商业竞品八股，子问题之间尽量不重叠。"
     "若某子问题必须先得到另一子问题的检索结果才能展开（例如先确定主流框架，再逐一比较其取舍），"
     "在其 depends_on 中填写所依赖子问题的序号（基于本次输出列表的 0 起始下标）；无依赖则留空。"
     "依赖关系应尽量简单且无环。"
     "question 保留完整的研究问题与条件；每个子问题另外给出 search_queries。"
     + SEARCH_QUERY_RULES
 )
+
+_TEMPLATE_PLANNING_HINTS: dict[str, str] = {
+    "litReview": (
+        "当前交付为学术文献综述：子问题应按技术分类学脉络、相同数据集/协议下的横向实验对比、"
+        "代表性方法的假设与失效边界及未决开放问题展开，不要拆成商业市场趋势。"
+    ),
+    "autoResearch": (
+        "当前交付为课题深度调研：子问题应围绕核心科学/工程瓶颈、候选技术路线的机制异同、"
+        "关键实证指标与成立条件、以及已知反例与待验证风险展开。"
+    ),
+    "slides": (
+        "当前交付为研究汇报幻灯片：子问题应聚焦结论清晰的核心机制、关键定量对照证据与明确适用边界。"
+    ),
+    "mindmap": (
+        "当前交付为结构化知识导图：子问题应按正交层级分支（概念框架、方法谱系、关键证据、边界问题）拆解。"
+    ),
+}
 
 
 class SearchQueryPlan(BaseModel):
@@ -117,34 +139,33 @@ def _hsi_schema_contract() -> str:
 
 def _is_hsi_context(bb: Blackboard) -> bool:
     """Return whether the checkpoint explicitly selects the HSI report path."""
-    # 领域档案与工作流正交：建任务时按用户原话判定并冻结进 checkpoint。工作台的
-    # research / lit_review* 流程都显式指定自己的工作流，下面的标记要么要求工作流
-    # 就是 hsi_review，要么取决于意图分类恰好落在高光谱意图上，对这些流程都不稳定；
-    # 档案是它们唯一确定的高光谱标记。本函数只回答「是否追加取证约定」，多个标记
-    # 同时成立也只追加一次，且不读写任何预算键，子问题上限不受影响。
     if stored_domain_profile(bb.scratch) == HSI_PROFILE:
         return True
+    if bb.scratch.get("requested_workflow") == _HSI_WORKFLOW:
+        return True
+
+    effective_query = str(bb.scratch.get(INTENT_RESOLVED_QUERY_KEY) or bb.query or "")
+    has_hsi_qualifier = intent_rules.has_hsi_domain_qualifier(effective_query)
+
     policy = bb.scratch.get(INTENT_POLICY_KEY)
     if isinstance(policy, dict):
         if policy.get("workflow") == _HSI_WORKFLOW:
             return True
-        if policy.get("answer_mode") in _HSI_ANSWER_MODES:
+        if policy.get("answer_mode") in _HSI_ANSWER_MODES and has_hsi_qualifier:
             return True
 
     route = bb.scratch.get(INTENT_ROUTE_KEY)
-    if isinstance(route, dict):
+    if isinstance(route, dict) and route.get("applied") is True:
         if route.get("workflow") == _HSI_WORKFLOW:
             return True
         nested_policy = route.get("execution_policy")
         if isinstance(nested_policy, dict):
             if nested_policy.get("workflow") == _HSI_WORKFLOW:
                 return True
-            if nested_policy.get("answer_mode") in _HSI_ANSWER_MODES:
+            if nested_policy.get("answer_mode") in _HSI_ANSWER_MODES and has_hsi_qualifier:
                 return True
 
-    # Explicit workflow selection intentionally suppresses inferred policy, so
-    # this is the only HSI marker available for that path in old checkpoints.
-    return bb.scratch.get("requested_workflow") == _HSI_WORKFLOW
+    return False
 
 
 @register("planner")
@@ -185,13 +206,25 @@ class Planner:
             limit = budget
         # 多轮追问的原文（「那第二个呢」）无法独立检索，必须用消解后的完整问题。
         query = bb.scratch.get(INTENT_RESOLVED_QUERY_KEY) or bb.query
+        user_constraints, policy_notes = self._split_constraints(bb)
         bb.plan = await self.run(
             str(query),
             max_sub_questions=limit,
-            constraints=self._constraints(bb),
+            constraints=user_constraints,
+            policy_notes=policy_notes,
             evidence_needs=self._evidence_needs(bb),
+            genre_hint=self._genre_hint(bb),
         )
         return bb
+
+    @staticmethod
+    def _genre_hint(bb: Blackboard) -> str:
+        from ..workbench.contract import contract_from_scratch
+
+        contract = contract_from_scratch(bb.scratch)
+        if contract is not None and contract.template in _TEMPLATE_PLANNING_HINTS:
+            return _TEMPLATE_PLANNING_HINTS[contract.template]
+        return ""
 
     @staticmethod
     def _evidence_needs(bb: Blackboard) -> str:
@@ -208,13 +241,10 @@ class Planner:
         return template.evidence_needs if template is not None else ""
 
     @staticmethod
-    def _constraints(bb: Blackboard) -> str:
-        """把意图槽位渲染成给 LLM 的约束描述。
-
-        槽位是**用户明确说过的约束**（抽取层不猜、抽不到就留空），因此可以直接
-        进 prompt 要求遵守。为空时返回空串——不注入任何伪造的默认约束。
-        """
-        pieces: list[str] = []
+    def _split_constraints(bb: Blackboard) -> tuple[str, str]:
+        """将用户明确槽位约束与系统内部调度策略分离，避免内部代号混充用户原话。"""
+        user_pieces: list[str] = []
+        policy_pieces: list[str] = []
         raw_slots = bb.scratch.get(INTENT_SLOTS_KEY)
         if not isinstance(raw_slots, dict):
             raw_intent = bb.scratch.get(INTENT_SCRATCH_KEY)
@@ -226,28 +256,31 @@ class Planner:
             try:
                 slots = IntentSlots.model_validate(raw_slots)
             except ValidationError:
-                # 槽位来自 checkpoint，结构变更时不该让整次规划失败——降级为无槽位约束。
                 pass
             else:
                 if not slots.is_empty():
-                    pieces.append(slots.describe())
+                    user_pieces.append(slots.describe())
 
-        # API 预路由的工作流通常不包含 IntentRouter，因此执行策略直接来自
-        # 初始 checkpoint，不能依赖独立的槽位键是否已经由角色展开。
         policy = bb.scratch.get(INTENT_POLICY_KEY)
         if isinstance(policy, dict):
             answer_mode = policy.get("answer_mode")
             source_strategy = policy.get("source_strategy")
             freshness = policy.get("freshness")
             if isinstance(answer_mode, str) and answer_mode:
-                pieces.append(f"回答模式：{answer_mode}")
+                policy_pieces.append(f"回答模式：{answer_mode}")
             if isinstance(source_strategy, str) and source_strategy:
-                pieces.append(f"检索策略：{source_strategy}")
+                policy_pieces.append(f"检索策略：{source_strategy}")
             if isinstance(freshness, str) and freshness and freshness != "any":
-                pieces.append(f"时效要求：{freshness}")
+                policy_pieces.append(f"时效要求：{freshness}")
         if _is_hsi_context(bb):
-            pieces.append(_hsi_schema_contract())
-        return "；".join(pieces)
+            policy_pieces.append(_hsi_schema_contract())
+        return "；".join(user_pieces), "；".join(policy_pieces)
+
+    @staticmethod
+    def _constraints(bb: Blackboard) -> str:
+        """把意图槽位与生效策略渲染成完整约束快照（保留向后兼容单字符串视图）。"""
+        user_part, policy_part = Planner._split_constraints(bb)
+        return "；".join(part for part in (user_part, policy_part) if part)
 
     async def run(
         self,
@@ -255,7 +288,9 @@ class Planner:
         *,
         max_sub_questions: int | None = None,
         constraints: str = "",
+        policy_notes: str = "",
         evidence_needs: str = "",
+        genre_hint: str = "",
     ) -> ResearchPlan:
         limit = max_sub_questions or self.settings.max_sub_questions
         self.tracer.emit("PLANNER", "start", "拆解研究问题…")
@@ -264,14 +299,23 @@ class Planner:
             if constraints
             else ""
         )
+        policy_block = (
+            f"\n\n执行与领域取证策略（系统调度口径，非用户新增主题）：\n{policy_notes}"
+            if policy_notes
+            else ""
+        )
         needs_block = (
             f"\n\n交付物的取证需要（安排子问题时覆盖到，不扩大研究范围）：\n{evidence_needs}"
             if evidence_needs
             else ""
         )
+        base_system = f"{self.system}\n{genre_hint}" if genre_hint else self.system
         plan = await self.llm.parse(
-            leaf_system_prompt(self.system, self.global_rules),
-            f"研究问题：{query}{constraint_block}{needs_block}\n\n请给出不超过 {limit} 个子问题。",
+            leaf_system_prompt(base_system, self.global_rules),
+            (
+                f"研究问题：{query}{constraint_block}{policy_block}{needs_block}"
+                f"\n\n请给出不超过 {limit} 个子问题。"
+            ),
             ResearchPlan,
         )
         plan.sub_questions = plan.sub_questions[:limit]

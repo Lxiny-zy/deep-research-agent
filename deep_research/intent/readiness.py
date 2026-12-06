@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Sequence
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
@@ -56,12 +57,17 @@ SKIP_OPTION = "直接研究"
 # 只认**显式的无信息措辞**。刻意不含裸名词短语——那正是 bare_topic 的坑：
 # 「裸主题」与「简洁但明确的提问」在正则层面无法区分，而短查询在真实流量里
 # 占比极高，误伤面太大。
+_MULTI_TARGET_MARKERS = (
+    r"和|与|跟|及|同|对|或者|还是|、|,|，|/|\bvs\.?\b|\bversus\b|\band\b|\bor\b"
+    r"|主流|常见|各|几种|几类|不同|多个|多种|各大|两篇|三篇|多篇|现有"
+)
+
 _VAGUE_PATTERNS: tuple[tuple[Gap, re.Pattern[str]], ...] = (
     (
-        # 说了要对比，但没说对比谁
+        # 说了要对比，但没说对比谁（含只点出一个对象而缺对比参照物的单实体模糊比较）
         "entities",
         re.compile(
-            r"^(?:帮我|请)?(?:对比|比较)(?:一?下)?[^。！？\n]{0,4}$"
+            rf"^(?:帮我|请)?(?:对比|比较)(?:一?下)?(?:\s*(?!.*(?:{_MULTI_TARGET_MARKERS}))[^。！？\n]{{0,36}})?$"
             r"|^(?:选|用)哪(?:个|种)(?:好|比较好)?[？?]?$"
             r"|^(?:哪个更好|怎么选|如何选择|怎么选择)[？?]?$"
         ),
@@ -77,13 +83,49 @@ _VAGUE_PATTERNS: tuple[tuple[Gap, re.Pattern[str]], ...] = (
     ),
 )
 
-# --- 规则选项模板：零成本，覆盖第一轮 ---
+# --- 规则选项模板：零成本，覆盖第一轮（按模板与附件语境自适应） ---
 _DIRECTION_OPTIONS = [
     "某项技术的原理与机制",
     "几个方案的对比选型",
     "某个领域的现状调研",
     "最新进展与趋势",
 ]
+
+_TEMPLATE_DIRECTION_OPTIONS: dict[str, list[str]] = {
+    "litReview": [
+        "核心方法分类与技术演进脉络",
+        "同基准实验表现与协议可比性",
+        "已知适用边界、失效案例与开放问题",
+    ],
+    "autoResearch": [
+        "关键瓶颈拆解与候选技术路线权衡",
+        "代表性方法的理论机制与实验证据",
+        "工程落地的吞吐延迟与资源边界",
+    ],
+    "paperRead": [
+        "核心贡献、数学机制与关键假设核查",
+        "消融实验设计与基线对比可信度",
+        "可迁移设计思路与未覆盖边界",
+    ],
+    "peerReview": [
+        "创新性归属与理论推导严谨性审查",
+        "实验公平性、消融完整性与统计显著性",
+        "潜在缺陷、复现阻力与具体改进建议",
+    ],
+    "slides": [
+        "面向学术组会的方法机制与实验结论汇报",
+        "面向工程选型的方案权衡与落地风险汇报",
+        "面向领域导览的研究脉络与开放问题梳理",
+    ],
+    "mindmap": [
+        "按方法分类学、核心机制与实验基准展开导图",
+        "按问题瓶颈、解决路线与适用边界展开导图",
+    ],
+    "dataAnalysis": [
+        "核心指标的分组差异与统计分布检验",
+        "异常样本识别、相关性与潜在混杂因素",
+    ],
+}
 
 _GAP_QUESTIONS: dict[Gap, str] = {
     "direction": "想研究什么方向？",
@@ -168,16 +210,30 @@ def assess(decision: IntentDecision, query: str) -> Readiness:
     )
 
 
-def rule_options(gap: Gap) -> list[str]:
+def rule_options(
+    gap: Gap,
+    *,
+    template: str | None = None,
+    attachment_titles: Sequence[str] | None = None,
+) -> list[str]:
     """规则选项：零成本，用于第一轮。
 
     ``entities`` 与 ``topic`` 都不给候选——它们要的是**具体的名字**
     （对比谁、研究什么），而名字是开放集合，任何模板都只能是空话。
-    问「想对比哪几个对象」却给出「性能与效率」这种侧面选项，是答非所问：
-    用户点了它，gap 依然没消，下一轮还得再问一次。这类 gap 直接让用户填。
+    ``direction`` 结合当前选定的任务模板与已上传文献标题生成贴合语境的切入角度。
     """
     if gap == "direction":
-        return [*_DIRECTION_OPTIONS, SKIP_OPTION]
+        base = list(_TEMPLATE_DIRECTION_OPTIONS.get(template or "", _DIRECTION_OPTIONS))
+        titles = [t.strip() for t in (attachment_titles or ()) if t and t.strip()]
+        if titles:
+            lead = titles[0][:28]
+            prefix = (
+                f"围绕《{lead}》"
+                if len(titles) == 1
+                else f"围绕《{lead}》等 {len(titles)} 份材料"
+            )
+            base = [f"{prefix}：{opt}" for opt in base[:3]]
+        return [*base, SKIP_OPTION]
     return [SKIP_OPTION]
 
 
@@ -187,6 +243,8 @@ async def llm_options(
     slots: IntentSlots,
     *,
     llm: Any | None = None,
+    template: str | None = None,
+    attachment_titles: Sequence[str] | None = None,
 ) -> ClarifyOptions | None:
     """第二轮起的选项生成：让 LLM 给出贴合具体提问的候选。
 
@@ -196,9 +254,17 @@ async def llm_options(
     if llm is None:
         return None
     constraints = slots.describe()
+    extra_context: list[str] = []
+    if template:
+        extra_context.append(f"当前研究场景模板：{template}")
+    titles = [t.strip() for t in (attachment_titles or ()) if t and t.strip()]
+    if titles:
+        extra_context.append(f"已上传附件标题：{'、'.join(titles[:5])}")
+    context_block = ("\n" + "\n".join(extra_context) + "\n") if extra_context else "\n"
     user = (
         f"用户的原始提问：\n{query}\n\n"
-        f"已识别的约束：{constraints or '（无）'}\n\n"
+        f"已识别的约束：{constraints or '（无）'}"
+        f"{context_block}\n"
         f"仍然缺少的信息：{readiness.gap}（{readiness.question}）"
     )
     try:

@@ -740,3 +740,81 @@ describe('ReportView 参考来源', () => {
     expect(screen.queryByRole('region', { name: '参考来源' })).not.toBeInTheDocument()
   })
 })
+
+describe('ReportView 原位右脊对勘与宽表交互', () => {
+  it('传入 evidencePortalTarget 时原位渲染至右脊容器、不挂载全屏 overlay，且原句置顶于论断之前并提供回跳定位', async () => {
+    const id = 'a'.repeat(24)
+    const url = 'https://example.org/monograph'
+    const markdown = '实验结论成立 [1]。\n\n| 模型 | PSNR |\n| --- | --- |\n| Baseline | 31.2 |\n| Ours | 34.8 |'
+    const catalog: ReportBibliography = {
+      source_body: markdown,
+      body: `实验结论成立 [[1]](#cite-o-${id})。\n\n| 模型 | PSNR |\n| --- | --- |\n| Baseline | 31.2 |\n| Ours | 34.8 |`,
+      binding_status: 'bound',
+      documents: [{ index: 1, identity: 'doc1', title: 'Monograph Source', reference: '', url, locations: [1] }],
+      locations: [{ index: 1, document: 1, url, label: '第 4 页', content_hashes: [] }],
+      occurrences: [
+        {
+          id,
+          run: 0,
+          document: 1,
+          locations: [1],
+          unit_id: 'u1',
+          scope: 'reviewed_unit',
+          evidence_ids: ['claim-1'],
+          review_note: '',
+        },
+      ],
+    }
+    const finding = makeFinding({
+      statement: 'CLAIM_STATEMENT_SECOND',
+      source_url: url,
+      evidence_quote: 'VERBATIM_QUOTE_FIRST',
+      claim_id: 'claim-1',
+    })
+
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    try {
+      render(
+        <ReportView
+          markdown={markdown}
+          streaming={false}
+          citations={[url]}
+          findings={[finding]}
+          bibliography={catalog}
+          evidencePortalTarget={host}
+        />,
+      )
+
+      // 宽表包裹容器与点击钉选行高亮
+      const scrollWrap = document.querySelector('.markdown-table-scroll')
+      expect(scrollWrap).not.toBeNull()
+      const rows = scrollWrap!.querySelectorAll('tbody tr')
+      expect(rows).toHaveLength(2)
+      await userEvent.click(rows[1])
+      expect(rows[1]).toHaveClass('is-pinned-row')
+
+      // 点击角标原位渲染至 host，且不产生 .evidence-overlay
+      const citeBtn = screen.getByRole('button', { name: '查看引用 1 的证据' })
+      await userEvent.click(citeBtn)
+      expect(document.querySelector('.evidence-overlay')).toBeNull()
+      const inlineDrawer = host.querySelector('.evidence-drawer.is-inline-rail') as HTMLElement
+      expect(inlineDrawer).not.toBeNull()
+      const browseAll = within(inlineDrawer).queryByRole('button', { name: '查看这些位置的全部记录' })
+      if (browseAll) await userEvent.click(browseAll)
+
+      // 原句摘录必须排在核验论断之前（原句置顶）
+      const cardHtml = inlineDrawer.querySelector('.evidence-card')!.innerHTML
+      expect(cardHtml.indexOf('VERBATIM_QUOTE_FIRST')).toBeLessThan(
+        cardHtml.indexOf('CLAIM_STATEMENT_SECOND'),
+      )
+
+      // 点击「定位正文引用」将焦点交回对应角标
+      const locateBtn = within(inlineDrawer).getByRole('button', { name: '定位正文引用' })
+      await userEvent.click(locateBtn)
+      expect(citeBtn).toHaveFocus()
+    } finally {
+      host.remove()
+    }
+  })
+})

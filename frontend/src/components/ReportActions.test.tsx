@@ -5,6 +5,7 @@ import {
   ApiError,
   createRenderOperation,
   downloadRenderResult,
+  fetchDeliverable,
   getRenderOperation,
   setApiKey,
   type RenderOperationReceipt,
@@ -17,6 +18,7 @@ vi.mock('../api/client', async () => ({
   createRenderOperation: vi.fn(),
   getRenderOperation: vi.fn(),
   downloadRenderResult: vi.fn(),
+  fetchDeliverable: vi.fn(),
 }))
 vi.mock('../lib/download', () => ({
   downloadBlob: vi.fn(),
@@ -97,6 +99,7 @@ it.each(['CSV', 'PDF', '.md'])(
     expect(result).toHaveBeenCalledWith(
       'run-1',
       expect.objectContaining({ content_version: 'version-a' }),
+      expect.any(AbortSignal),
     )
   },
 )
@@ -212,4 +215,47 @@ it('keeps the not-ready hint while the run is still producing its document', () 
   renderActions({ documentReady: false, contentVersion: undefined })
   expect(screen.getByRole('button', { name: '下载 PDF' }).getAttribute('title')).toContain('尚未就绪')
   expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+})
+
+it('aggregates formal deliverables (.docx / .pptx) inside the top export menu', async () => {
+  vi.mocked(fetchDeliverable).mockResolvedValue({
+    blob: new Blob(['docx-bytes']),
+    filename: 'report.docx',
+  })
+  renderActions({
+    deliverablesRegistry: {
+      version: 1,
+      run_id: 'run-1',
+      template: 'autoResearch',
+      title: '交付',
+      status: 'pass',
+      generated_at: '',
+      primary: null,
+      content_version: 'version-a',
+      can_retry: true,
+      items: [
+        {
+          name: 'report.docx',
+          title: '正式专著 Word',
+          format: 'docx',
+          mime_type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+          size: 4096,
+          role: 'report',
+          sha256: 'a'.repeat(64),
+          status: 'pass',
+          issues: [],
+          available: true,
+        },
+      ],
+      gates: [],
+    },
+  })
+
+  const docxBtn = screen.getByRole('button', { name: /正式专著 Word/ })
+  expect(docxBtn).toBeEnabled()
+  await userEvent.click(docxBtn)
+  await waitFor(() =>
+    expect(fetchDeliverable).toHaveBeenCalledWith('run-1', 'report.docx', undefined, 'version-a'),
+  )
+  expect(downloadBlob).toHaveBeenCalledWith('report.docx', expect.any(Blob))
 })

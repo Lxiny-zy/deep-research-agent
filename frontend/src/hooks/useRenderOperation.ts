@@ -5,11 +5,16 @@ import { clearRender, executeRender, readRender, renderStorageKey } from '../lib
 export function useRenderOperation(
   runId: string | undefined,
   channel: string,
-  onComplete: (receipt: RenderOperationReceipt, request: RenderOperationRequest) => Promise<void>,
+  onComplete: (
+    receipt: RenderOperationReceipt,
+    request: RenderOperationRequest,
+    signal: AbortSignal,
+  ) => Promise<void>,
 ) {
   const [busy, setBusy] = useState(false)
   const [receipt, setReceipt] = useState<RenderOperationReceipt>()
   const [error, setError] = useState<string | null>(null)
+  const [canReconnect, setCanReconnect] = useState(false)
   const callback = useRef(onComplete)
   callback.current = onComplete
   const active = useRef<AbortController>()
@@ -19,8 +24,10 @@ export function useRenderOperation(
       const controller = new AbortController()
       active.current = controller
       const complete = callback.current
+      let resolvedKey: string | undefined
       try {
         const key = await renderStorageKey(runId, channel)
+        resolvedKey = key
         controller.signal.throwIfAborted()
         const saved = readRender(key)
         if (
@@ -31,21 +38,30 @@ export function useRenderOperation(
           clearRender(key)
         }
         const body = request ?? saved?.request
-        if (!body) return
+        if (!body) {
+          setCanReconnect(false)
+          return
+        }
         setBusy(true)
         setError(null)
+        setCanReconnect(true)
         const result = await executeRender(runId, key, body, controller.signal, setReceipt)
         if (controller.signal.aborted) return
         await complete(
           result,
           readRender(key)?.request ?? { ...body, request_id: result.request_id },
+          controller.signal,
         )
+        if (controller.signal.aborted) return
         clearRender(key)
+        setCanReconnect(false)
       } catch (cause) {
-        if (!controller.signal.aborted)
+        if (!controller.signal.aborted) {
+          setCanReconnect(Boolean(resolvedKey && readRender(resolvedKey)))
           setError(
             cause instanceof Error ? cause.message : '渲染连接中断；操作回执已保留，可重新连接。',
           )
+        }
       } finally {
         if (active.current === controller) {
           active.current = undefined
@@ -60,13 +76,18 @@ export function useRenderOperation(
     setBusy(false)
     setReceipt(undefined)
     setError(null)
+    setCanReconnect(false)
     const restore = () => {
       if (!runId) return
       void renderStorageKey(runId, channel)
         .then((key) => {
           if (disposed) return
           const saved = readRender(key)
-          if (!saved) return
+          if (!saved) {
+            setCanReconnect(false)
+            return
+          }
+          setCanReconnect(true)
           if (channel === 'delivery' && !saved.receipt) {
             setError('上次生成尚未取得回执，请手动重新连接以核对原操作。')
           } else void perform()
@@ -82,6 +103,7 @@ export function useRenderOperation(
       active.current = undefined
       setBusy(false)
       setReceipt(undefined)
+      setCanReconnect(false)
     }
     window.addEventListener('online', reconnect)
     window.addEventListener('dr:credentials-cleared', credentialsCleared)
@@ -93,5 +115,5 @@ export function useRenderOperation(
       window.removeEventListener('dr:credentials-cleared', credentialsCleared)
     }
   }, [perform, runId, channel])
-  return { busy, receipt, error, start: perform, reconnect: () => perform() }
+  return { busy, receipt, error, canReconnect, start: perform, reconnect: () => perform() }
 }

@@ -1,58 +1,129 @@
-import { act, render, screen } from '@testing-library/react'
-import { useRef } from 'react'
-import { afterEach, expect, it, vi } from 'vitest'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { createRef } from 'react'
+import { explainReaderTerm } from '../api/client'
 import PdfWordLookup from './PdfWordLookup'
 
-afterEach(() => {
-  vi.unstubAllGlobals()
-  document.getSelection()?.removeAllRanges()
+vi.mock('../api/client', () => ({ explainReaderTerm: vi.fn() }))
+vi.mock('../lib/readerWordLookup', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../lib/readerWordLookup')>()
+  return { ...actual, lookupReaderEntry: vi.fn().mockResolvedValue(null) }
 })
 
-function Page({ text }: { text: string }) {
-  const scroller = useRef<HTMLDivElement>(null)
-  return <div ref={scroller}>
-    <div className="pdf-selectable-text"><span>{text}</span></div>
-    <PdfWordLookup scroller={scroller} />
-  </div>
-}
-
-function select(text: string, part: string) {
-  const node = document.querySelector('.pdf-selectable-text span')!.firstChild!
-  expect(node.textContent).toBe(text)
-  const start = text.indexOf(part)
-  act(() => {
-    const range = document.createRange()
-    range.setStart(node, start)
-    range.setEnd(node, start + part.length)
-    const selection = document.getSelection()!
-    selection.removeAllRanges()
-    selection.addRange(range)
-    document.dispatchEvent(new Event('selectionchange'))
+it('does not call a model until a missing local entry is explicitly selected', async () => {
+  vi.mocked(explainReaderTerm).mockResolvedValue({
+    term: 'coded',
+    lemma: 'code',
+    pos: 'adjective',
+    gloss: 'context gloss',
+    sentence: 'Contextual sentence translation',
   })
-}
+  const scroller = createRef<HTMLDivElement>()
+  const { container } = render(
+    <div ref={scroller}>
+      <div className="pdf-selectable-text">
+        <span>The coded aperture modulates the spectral scene before dispersion by a prism.</span>
+      </div>
+      <PdfWordLookup scroller={scroller} />
+    </div>,
+  )
+  const textNode = container.querySelector('.pdf-selectable-text span')?.firstChild
+  expect(textNode).not.toBeNull()
+  const range = document.createRange()
+  range.setStart(textNode!, 4)
+  range.setEnd(textNode!, 9)
+  const selection = window.getSelection()
+  selection?.removeAllRanges()
+  selection?.addRange(range)
+  act(() => document.dispatchEvent(new Event('selectionchange')))
 
-it.each([
-  ['the method, which', 'method,', 'method', '方法'],
-  ['all results. Then', 'results.', 'results（result）', '结果'],
-  ['an (image of', '(image', 'image', '图像'],
-  ['the recon-\nstruction step', 'recon-\nstruction', 'recon-struction（reconstruction）', '重建'],
-])('shows the lookup for %j with punctuation or a line-break hyphen', async (text, part, shown, meaning) => {
-  vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
-    ok: true, json: async () => ({ forms: {}, words: { method: '方法', result: '结果', image: '图像' } }),
-  }))
-  render(<Page text={text} />)
-  select(text, part)
-  const box = await screen.findByRole('status', { name: '本地查词' })
-  expect(box).toHaveTextContent(shown)
-  await vi.waitFor(() => expect(box).toHaveTextContent(meaning))
+  await screen.findByRole('button', { name: '用翻译模型解释本句' })
+  expect(explainReaderTerm).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: '用翻译模型解释本句' }))
+
+  await screen.findByText('Contextual sentence translation')
+  await waitFor(() => expect(explainReaderTerm).toHaveBeenCalledTimes(1))
+  expect(explainReaderTerm).toHaveBeenCalledWith(
+    {
+      term: 'coded',
+      context: 'The coded aperture modulates the spectral scene before dispersion by a prism.',
+    },
+    expect.any(AbortSignal),
+  )
 })
 
-it('says the word is not in the local list instead of hiding the box', async () => {
-  const fetcher = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ forms: {}, words: {} }) })
-  vi.stubGlobal('fetch', fetcher)
-  render(<Page text="a quixotic idea" />)
-  select('a quixotic idea', 'quixotic')
-  const box = await screen.findByRole('status', { name: '本地查词' })
-  await vi.waitFor(() => expect(box).toHaveTextContent('本地词表未收录'))
-  expect(fetcher.mock.calls.flat().join(' ')).not.toContain('quixotic')
+it('anchors near the selected word rect and dismisses pinned card on outside pointerdown or page turn', async () => {
+  vi.mocked(explainReaderTerm).mockResolvedValue({
+    term: 'coded',
+    lemma: 'code',
+    pos: 'adjective',
+    gloss: '编码的',
+    sentence: '编码孔径在色散前调制光谱场景。',
+  })
+  const scroller = createRef<HTMLDivElement>()
+  const { container, rerender } = render(
+    <div className="pdf-viewer" style={{ width: 600, height: 800 }}>
+      <div ref={scroller}>
+        <div className="pdf-selectable-text">
+          <span>The coded aperture modulates the spectral scene.</span>
+        </div>
+      </div>
+      <PdfWordLookup scroller={scroller} currentPage={1} />
+    </div>,
+  )
+  const host = container.querySelector('.pdf-viewer') as HTMLElement
+  vi.spyOn(host, 'getBoundingClientRect').mockReturnValue({
+    left: 0,
+    top: 0,
+    right: 600,
+    bottom: 800,
+    width: 600,
+    height: 800,
+    x: 0,
+    y: 0,
+    toJSON: () => ({}),
+  })
+
+  const textNode = container.querySelector('.pdf-selectable-text span')?.firstChild
+  const range = document.createRange()
+  range.setStart(textNode!, 4)
+  range.setEnd(textNode!, 9)
+  Object.defineProperty(range, 'getBoundingClientRect', {
+    configurable: true,
+    value: () => ({
+      left: 120,
+      top: 210,
+      right: 170,
+      bottom: 226,
+      width: 50,
+      height: 16,
+      x: 120,
+      y: 210,
+      toJSON: () => ({}),
+    }),
+  })
+  const selection = window.getSelection()
+  selection?.removeAllRanges()
+  selection?.addRange(range)
+  act(() => document.dispatchEvent(new Event('selectionchange')))
+
+  const card = await screen.findByRole('status', { name: '本地查词' })
+  expect(card).toHaveClass('is-anchored', 'is-below')
+  expect(card.style.top).toBe('234px')
+
+  // Pin card by invoking contextual sentence explanation
+  fireEvent.click(await screen.findByRole('button', { name: '用翻译模型解释本句' }))
+  await screen.findByText('编码孔径在色散前调制光谱场景。')
+
+  // Changing page dismisses even a pinned lookup card
+  rerender(
+    <div className="pdf-viewer" style={{ width: 600, height: 800 }}>
+      <div ref={scroller}>
+        <div className="pdf-selectable-text">
+          <span>The coded aperture modulates the spectral scene.</span>
+        </div>
+      </div>
+      <PdfWordLookup scroller={scroller} currentPage={2} />
+    </div>,
+  )
+  expect(screen.queryByRole('status', { name: '本地查词' })).not.toBeInTheDocument()
 })

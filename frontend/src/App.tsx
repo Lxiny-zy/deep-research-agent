@@ -1,9 +1,10 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
-import CelestialCanvas from './components/CelestialCanvas'
+import { ConfirmProvider } from './components/ConfirmDialog'
 import LoginGate from './components/LoginGate'
 import { OpticalMark } from './components/OpticalMark'
+import { ToastProvider } from './components/ToastProvider'
 
 const WelcomePage = lazy(() => import('./components/WelcomePage'))
 const OnboardingTour = lazy(() => import('./components/OnboardingTour'))
@@ -20,8 +21,7 @@ import {
   listRuns,
 } from './api/client'
 import { recentEntry } from './lib/recentEntry'
-import { useTheme } from './lib/theme'
-import { usePageBackdrop } from './lib/pageBackdrop'
+import { THEME_OPTIONS, useTheme } from './lib/theme'
 import { useRouteFocus } from './hooks/useRouteFocus'
 import { prefetchPagesWhenIdle, prefetchPath, type PageModuleKey } from './lib/routeModules'
 
@@ -63,18 +63,18 @@ const WORKSPACE_NAV: NavItem[] = [
 ]
 
 const ADVANCED_NAV: NavItem[] = [
-  { to: '/agents', label: '角色广场', page: 'agents', icon: 'users', roles: ['admin'] },
+  { to: '/agents', label: '角色与模型', page: 'agents', icon: 'users', roles: ['admin'] },
   { to: '/settings', label: '设置', page: 'tools', icon: 'settings', roles: ['admin'] },
 ]
 
 const PAGE_TITLE: [RegExp, string][] = [
   [/^\/$/, '科研工作台'],
-  [/^\/runs\/[^/]+\/read/, '论文精读'],
+  [/^\/runs\/[^/]+\/read/, '文献精读'],
   [/^\/runs\//, '任务详情'],
   [/^\/history/, '任务记录'],
   [/^\/qa/, '学术问答'],
   [/^\/library/, '资料库'],
-  [/^\/agents/, '角色广场'],
+  [/^\/agents/, '角色与模型'],
   [/^\/settings/, '设置'],
 ]
 
@@ -95,21 +95,49 @@ const RECENT_STATUS: Record<string, string> = {
   cancelled: '已取消',
 }
 
+const THEME_LABEL = {
+  light: '宣石',
+  sepia: '暖羊皮',
+  dark: '黑曜',
+} as const
+
 function recentDate(value: string) {
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return ''
   return `${date.getMonth() + 1}/${date.getDate()}`
 }
 
+function buttonOrigin(target: HTMLElement) {
+  const rect = target.getBoundingClientRect()
+  return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
+}
+
 function RecentRunsPopover({ enabled }: { enabled: boolean }) {
   const location = useLocation()
   const detailsRef = useRef<HTMLDetailsElement>(null)
   const [opened, setOpened] = useState(false)
+  const [idleReady, setIdleReady] = useState(false)
+
+  // 进入工作台后在空闲时静默预取近期任务，以实时展示后台活跃任务数，同时不阻塞首屏挂载
+  useEffect(() => {
+    if (!enabled || idleReady) return
+    const timer = window.setTimeout(() => {
+      setIdleReady(true)
+    }, 320)
+    return () => window.clearTimeout(timer)
+  }, [enabled, idleReady])
+
   const recent = useQuery({
     queryKey: ['runs', { limit: 6, sidebar: true }],
     queryFn: ({ signal }) => listRuns({ limit: 6 }, signal),
-    enabled: enabled && opened,
+    enabled: enabled && (opened || idleReady),
     staleTime: 15_000,
+    refetchInterval: (query) => {
+      const list = Array.isArray(query.state.data) ? query.state.data : []
+      return list.some((item) => item.status === 'running' || item.status === 'pending')
+        ? 10_000
+        : false
+    },
   })
   const items = Array.isArray(recent.data) ? recent.data : []
   const runningCount = items.filter((item) => item.status === 'running').length
@@ -133,6 +161,7 @@ function RecentRunsPopover({ enabled }: { enabled: boolean }) {
       if (event.key === 'Escape' && detailsRef.current?.open) {
         detailsRef.current.open = false
         setOpened(false)
+        detailsRef.current.querySelector<HTMLElement>('summary')?.focus()
       }
     }
     document.addEventListener('pointerdown', onPointerDown)
@@ -149,11 +178,16 @@ function RecentRunsPopover({ enabled }: { enabled: boolean }) {
       ref={detailsRef}
       onToggle={(event) => setOpened(event.currentTarget.open)}
     >
-      <summary className="dock-pill-btn dock-recent-trigger" title="最近研究记录">
-        <AppIcon name="clock" size={15} strokeWidth={1.7} aria-hidden="true" />
+      <summary className="dock-pill-btn dock-recent-trigger" title="最近研究任务">
+        <AppIcon name="clock" size={14} strokeWidth={1.7} aria-hidden="true" />
         <span>最近</span>
         {runningCount > 0 && (
-          <i className="dock-live-dot" aria-label={`${runningCount} 项进行中`} />
+          <>
+            <i className="dock-live-dot" aria-hidden="true" />
+            <span className="dock-running-count" aria-label={`${runningCount} 项进行中`}>
+              {runningCount}
+            </span>
+          </>
         )}
       </summary>
       <div className="dock-recent-menu">
@@ -207,11 +241,13 @@ export default function App() {
   const [authAttempt, setAuthAttempt] = useState(0)
   const [mobileOpen, setMobileOpen] = useState(false)
   const [introDone, setIntroDone] = useState(hasSeenIntro)
+  const [introLeaving, setIntroLeaving] = useState(false)
   const [showTour, setShowTour] = useState(() => hasSeenIntro() && !hasSeenTour())
   const mainColumnRef = useRef<HTMLDivElement>(null)
   const mainRef = useRef<HTMLElement>(null)
+  const mobileMenuBtnRef = useRef<HTMLButtonElement>(null)
+  const outletContext = useMemo(() => ({ role }), [role])
   const theme = useTheme()
-  usePageBackdrop()
   const location = useLocation()
   const navigate = useNavigate()
 
@@ -222,6 +258,7 @@ export default function App() {
   const enterWorkspace = () => (authStatus === 'verified' ? navigate('/') : setShowLogin(true))
   const finishIntro = () => {
     markIntroSeen()
+    setIntroLeaving(false)
     setIntroDone(true)
     if (location.pathname === '/welcome') navigate('/')
     if (!hasSeenTour()) setShowTour(true)
@@ -273,8 +310,46 @@ export default function App() {
 
   useEffect(() => {
     if (!mobileOpen) return
+    const prevOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    const drawer = document.querySelector<HTMLElement>('.dock-drawer')
+    const firstLink = drawer?.querySelector<HTMLElement>('a[href], button:not(:disabled)')
+    firstLink?.focus()
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setMobileOpen(false)
+      if (event.key === 'Escape') {
+        setMobileOpen(false)
+        mobileMenuBtnRef.current?.focus()
+        return
+      }
+      if (event.key === 'Tab') {
+        const dock = document.querySelector<HTMLElement>('.celestial-dock')
+        if (!dock) return
+        const focusables = Array.from(
+          dock.querySelectorAll<HTMLElement>(
+            'a[href], button:not(:disabled), [tabindex="0"]',
+          ),
+        ).filter(
+          (node) =>
+            getComputedStyle(node).display !== 'none' &&
+            getComputedStyle(node).visibility !== 'hidden',
+        )
+        if (focusables.length === 0) return
+        const first = focusables[0]
+        const last = focusables[focusables.length - 1]
+        if (
+          event.shiftKey &&
+          (document.activeElement === first || !dock.contains(document.activeElement))
+        ) {
+          event.preventDefault()
+          last.focus()
+        } else if (
+          !event.shiftKey &&
+          (document.activeElement === last || !dock.contains(document.activeElement))
+        ) {
+          event.preventDefault()
+          first.focus()
+        }
+      }
     }
     document.addEventListener('keydown', onKey)
     // 抽屉只在窄屏可见；拉宽窗口后按钮与遮罩隐藏，必须同时解除主区 inert
@@ -284,6 +359,7 @@ export default function App() {
     }
     narrow?.addEventListener?.('change', onViewport)
     return () => {
+      document.body.style.overflow = prevOverflow
       document.removeEventListener('keydown', onKey)
       narrow?.removeEventListener?.('change', onViewport)
     }
@@ -359,7 +435,6 @@ export default function App() {
   if (authStatus === 'checking') {
     return (
       <main className="boot-screen">
-        <CelestialCanvas ambient />
         <div className="boot-card">
           <div className="boot-mark" aria-hidden="true">
             <OpticalMark size={36} active />
@@ -367,11 +442,11 @@ export default function App() {
           <div className="boot-copy">
             <span className="boot-eyebrow">循证研究工作台</span>
             <span className="boot-kicker">Science Research</span>
-            <p>正在连接循证研究服务…</p>
+            <p>正在连接研究工作台服务…</p>
           </div>
           <div className="boot-status">
             <AppIcon name="loader" size={15} className="spin" aria-label="正在连接" />
-            <span aria-hidden="true">正在校准连接</span>
+            <span aria-hidden="true">正在建立连接</span>
           </div>
         </div>
       </main>
@@ -381,7 +456,6 @@ export default function App() {
   if (authStatus === 'error') {
     return (
       <main className="boot-screen boot-screen-error" role="alert">
-        <CelestialCanvas ambient />
         <div className="boot-card">
           <div className="boot-mark" aria-hidden="true">
             <AppIcon name="circle-x" size={26} />
@@ -389,7 +463,7 @@ export default function App() {
           <div className="boot-copy">
             <span className="boot-eyebrow">服务连接提示</span>
             <span className="boot-kicker">无法连接服务端</span>
-            <p>{authError || '请确认后端已启动'}</p>
+            <p>{authError || '请确认后端服务已启动后再试'}</p>
           </div>
           <button type="button" className="btn btn-primary" onClick={retryAuth}>
             <AppIcon name="refresh" size={15} aria-hidden="true" />
@@ -428,7 +502,8 @@ export default function App() {
   const titleEntry = PAGE_TITLE.find(([pattern]) => pattern.test(location.pathname))
   const pageTitle = titleEntry?.[1] ?? 'Science Research'
   const pageMeta = PAGE_META[pageKey(location.pathname)]
-  const showIntro = !introDone || location.pathname === '/welcome'
+  // 直达 /runs/*、/qa/*、/history 等深链时零遮挡直进正文；仅根路径首次造访或显式访问 /welcome 展示扉页
+  const showIntro = location.pathname === '/welcome' || (location.pathname === '/' && !introDone)
   const roleCn = ROLE_LABEL[role]
   const identity = getApiKeyStorage() === 'none' ? '本地研究者' : roleCn
   const visible = (items: NavItem[]) => items.filter((item) => item.roles.includes(role))
@@ -438,6 +513,7 @@ export default function App() {
     (role !== 'admin' && ['/settings', '/agents'].includes(location.pathname)) ||
     (role === 'reader' && (location.pathname === '/' || location.pathname.startsWith('/qa')))
   const wide = location.pathname.startsWith('/runs/') || location.pathname.startsWith('/qa')
+  const isRunRoute = location.pathname.startsWith('/runs/')
   const shellClass = ['app-shell', mobileOpen ? 'is-mobile-open' : ''].filter(Boolean).join(' ')
 
   const renderNavLink = (item: NavItem) => (
@@ -458,163 +534,252 @@ export default function App() {
     </NavLink>
   )
 
+  const introStage = showIntro ? (introLeaving ? 'revealing' : 'covered') : undefined
+
   return (
-    <div className={shellClass}>
-      <CelestialCanvas ambient={location.pathname !== '/'} paused={showIntro} />
+    <ToastProvider>
+      <ConfirmProvider>
+        <div className={shellClass} data-intro-stage={introStage}>
+          <a className="skip-link" href="#workspace-main">
+            跳到页面内容
+          </a>
 
-      <a className="skip-link" href="#workspace-main">
-        跳到页面内容
-      </a>
-
-      <header className="celestial-dock sidebar" aria-label="主导航栏">
-        <NavLink to="/" className="sidebar-brand" aria-label="Science Research 首页">
-          <span className="sidebar-logo" aria-hidden="true">
-            <OpticalMark size={24} variant="emblem" />
-          </span>
-          <span className="dock-brand-name">Science Research</span>
-        </NavLink>
-
-        <span className="dock-mobile-title" aria-hidden="true">
-          <small>§ {pageMeta.section}</small>
-          <span>{pageTitle}</span>
-        </span>
-
-        <div className="dock-drawer">
-          <nav className="sidebar-nav" aria-label="主导航">
-            {workspaceLinks.map(renderNavLink)}
-            {advancedLinks.length > 0 && <span className="dock-nav-sep" aria-hidden="true" />}
-            {advancedLinks.map(renderNavLink)}
-          </nav>
-
-          <div className="dock-drawer-foot">
-            <button
-              type="button"
-              className="sidebar-link"
-              onClick={() => {
-                setMobileOpen(false)
-                setShowTour(true)
-              }}
+          <header className="editorial-masthead celestial-dock sidebar" aria-label="主导航栏">
+            <NavLink
+              to={role === 'reader' ? '/history' : '/'}
+              className="sidebar-brand"
+              aria-label={role === 'reader' ? 'Science Research 任务记录' : 'Science Research 首页'}
             >
-              <AppIcon name="help" size={15} strokeWidth={1.7} aria-hidden="true" />
-              <span className="sidebar-link-label">
-                <span className="sidebar-link-text">使用引导</span>
+              <span className="sidebar-logo" aria-hidden="true">
+                <OpticalMark size={22} variant="emblem" />
               </span>
-            </button>
-          </div>
-        </div>
+              <span className="dock-brand-name">Science Research</span>
+            </NavLink>
 
-        <span className="dock-cluster-sep" aria-hidden="true" />
-
-        <div className="dock-utilities">
-          <RecentRunsPopover enabled={authStatus === 'verified'} />
-
-          <button
-            type="button"
-            className="btn btn-ghost icon-button dock-icon-btn dock-desktop-only"
-            onClick={() => navigate('/history', { state: { focusSearch: true } })}
-            onPointerEnter={() => prefetchPath('/history')}
-            aria-label="搜索任务记录"
-            title="搜索任务记录"
-          >
-            <AppIcon name="search" size={15} strokeWidth={1.7} aria-hidden="true" />
-          </button>
-
-          <button
-            type="button"
-            className="btn btn-ghost icon-button dock-icon-btn theme-toggle"
-            onClick={(event) => {
-              const rect = event.currentTarget.getBoundingClientRect()
-              theme.toggle({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 })
-            }}
-            aria-label={theme.dark ? '切换到浅色主题' : '切换到深色主题'}
-            title={theme.dark ? '浅色主题' : '深色主题'}
-          >
-            <AppIcon
-              name={theme.dark ? 'sun' : 'moon'}
-              size={15}
-              strokeWidth={1.7}
+            <span
+              className={`dock-running-head${isRunRoute ? ' is-always-visible' : ''}`}
               aria-hidden="true"
-            />
-          </button>
-
-          <button
-            type="button"
-            className="btn btn-ghost icon-button dock-icon-btn dock-desktop-only"
-            onClick={() => setShowTour(true)}
-            aria-label="使用引导"
-            title="使用引导"
-          >
-            <AppIcon name="help" size={15} strokeWidth={1.7} aria-hidden="true" />
-          </button>
-
-          <button
-            type="button"
-            className="identity-chip"
-            onClick={() => setShowLogin(true)}
-            title={`API 密钥：${keyStatus}`}
-            aria-label={`当前身份：${identity}，管理 API 密钥`}
-          >
-            <span className="identity-avatar" aria-hidden="true">
-              <AppIcon name="user" size={14} strokeWidth={1.8} />
+            >
+              <small>§ {pageMeta.section}</small>
+              <span>{pageMeta.stage}</span>
             </span>
-            <span className="identity-text">
-              <strong>{identity}</strong>
+
+            <span className="dock-mobile-title" aria-hidden="true">
+              <small>§ {pageMeta.section}</small>
+              <span>{pageTitle}</span>
             </span>
-          </button>
 
-          <button
-            type="button"
-            className="btn btn-ghost icon-button dock-icon-btn mobile-menu-button"
-            aria-label={mobileOpen ? '关闭导航' : '打开导航'}
-            aria-expanded={mobileOpen}
-            onClick={() => setMobileOpen((open) => !open)}
-          >
-            <AppIcon name={mobileOpen ? 'x' : 'menu'} size={17} aria-hidden="true" />
-          </button>
-        </div>
-      </header>
+            <div className="dock-drawer">
+              <nav className="sidebar-nav" aria-label="主导航">
+                {workspaceLinks.map(renderNavLink)}
+                {advancedLinks.length > 0 && <span className="dock-nav-sep" aria-hidden="true" />}
+                {advancedLinks.map(renderNavLink)}
+              </nav>
 
-      <div className="sidebar-scrim" onClick={() => setMobileOpen(false)} aria-hidden="true" />
+              <div className="dock-drawer-foot">
+                <div className="dock-drawer-themes" role="group" aria-label="界面色温">
+                  {THEME_OPTIONS.map((option) => (
+                    <button
+                      key={option.value}
+                      type="button"
+                      className={`masthead-theme-btn${theme.theme === option.value ? ' is-active' : ''}`}
+                      aria-pressed={theme.theme === option.value}
+                      onClick={(event) => {
+                        theme.select(option.value, buttonOrigin(event.currentTarget))
+                      }}
+                    >
+                      <i
+                        className="masthead-theme-swatch"
+                        data-swatch={option.value}
+                        aria-hidden="true"
+                      />
+                      <span>{option.label}</span>
+                    </button>
+                  ))}
+                </div>
 
-      <div className="main-column" ref={mainColumnRef}>
-        <main className="main-content" id="workspace-main" tabIndex={-1} ref={mainRef}>
-          <p className="sr-only" aria-live="polite" aria-atomic="true">
-            {routeAnnouncement}
-          </p>
-          <div className={`content-area${wide ? ' is-wide' : ''}`}>
-            {forbidden ? (
-              <section className="panel permission-state" role="status">
-                <span className="permission-state-badge" aria-hidden="true">
-                  <AppIcon name="lock" size={20} strokeWidth={1.7} />
+                <button
+                  type="button"
+                  className="sidebar-link"
+                  onClick={() => {
+                    setMobileOpen(false)
+                    navigate('/welcome')
+                  }}
+                >
+                  <AppIcon name="orbit" size={15} strokeWidth={1.7} aria-hidden="true" />
+                  <span className="sidebar-link-label">
+                    <span className="sidebar-link-text">欢迎扉页</span>
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  className="sidebar-link"
+                  onClick={() => {
+                    setMobileOpen(false)
+                    setShowTour(true)
+                  }}
+                >
+                  <AppIcon name="help" size={15} strokeWidth={1.7} aria-hidden="true" />
+                  <span className="sidebar-link-label">
+                    <span className="sidebar-link-text">使用引导</span>
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            <span className="dock-cluster-sep" aria-hidden="true" />
+
+            <div className="dock-utilities">
+              <RecentRunsPopover enabled={authStatus === 'verified'} />
+
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm icon-button dock-icon-btn dock-desktop-only"
+                onClick={() => navigate('/history', { state: { focusSearch: true } })}
+                onPointerEnter={() => prefetchPath('/history')}
+                aria-label="搜索任务记录"
+                title="搜索任务记录"
+              >
+                <AppIcon name="search" size={15} strokeWidth={1.7} aria-hidden="true" />
+              </button>
+
+              <div className="masthead-theme-switch" role="group" aria-label="界面色温">
+                {THEME_OPTIONS.map((option) => (
+                  <button
+                    key={option.value}
+                    type="button"
+                    className={`masthead-theme-btn${theme.theme === option.value ? ' is-active' : ''}`}
+                    aria-pressed={theme.theme === option.value}
+                    aria-label={option.hint}
+                    title={option.hint}
+                    onClick={(event) => {
+                      theme.select(option.value, buttonOrigin(event.currentTarget))
+                    }}
+                  >
+                    <i
+                      className="masthead-theme-swatch"
+                      data-swatch={option.value}
+                      aria-hidden="true"
+                    />
+                    <span>{option.label}</span>
+                  </button>
+                ))}
+              </div>
+
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm icon-button dock-icon-btn theme-toggle masthead-theme-cycle"
+                onClick={(event) => {
+                  theme.cycle(buttonOrigin(event.currentTarget))
+                }}
+                aria-label={`切换界面色温（当前：${THEME_LABEL[theme.theme]}）`}
+                title={`当前色温：${THEME_LABEL[theme.theme]}`}
+              >
+                <AppIcon
+                  name={theme.dark ? 'sun' : 'moon'}
+                  size={15}
+                  strokeWidth={1.7}
+                  aria-hidden="true"
+                />
+              </button>
+
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm icon-button dock-icon-btn dock-desktop-only"
+                onClick={() => navigate('/welcome')}
+                aria-label="欢迎扉页"
+                title="欢迎扉页"
+              >
+                <AppIcon name="orbit" size={15} strokeWidth={1.7} aria-hidden="true" />
+              </button>
+
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm icon-button dock-icon-btn dock-desktop-only"
+                onClick={() => setShowTour(true)}
+                aria-label="使用引导"
+                title="使用引导"
+              >
+                <AppIcon name="help" size={15} strokeWidth={1.7} aria-hidden="true" />
+              </button>
+
+              <button
+                type="button"
+                className="identity-chip"
+                onClick={() => setShowLogin(true)}
+                title={`访问密钥：${keyStatus}`}
+                aria-label={`当前身份：${identity}，管理访问密钥`}
+              >
+                <span className="identity-avatar" aria-hidden="true">
+                  <AppIcon name="user" size={13} strokeWidth={1.8} />
                 </span>
-                <span className="atelier-kicker" aria-hidden="true">
-                  § 权限提示
+                <span className="identity-text">
+                  <strong>{identity}</strong>
                 </span>
-                <h1>当前身份没有此操作权限</h1>
-                <p className="hint">
-                  可以查看你有权访问的任务记录，或使用管理员分配的密钥切换身份。
-                </p>
-                <NavLink className="btn btn-secondary" to="/history">
-                  查看任务记录
-                </NavLink>
-              </section>
-            ) : (
-              <Outlet context={{ role }} />
-            )}
+              </button>
+
+              <button
+                ref={mobileMenuBtnRef}
+                type="button"
+                className="btn btn-ghost btn-sm icon-button dock-icon-btn mobile-menu-button"
+                aria-label={mobileOpen ? '关闭导航' : '打开导航'}
+                aria-expanded={mobileOpen}
+                onClick={() => setMobileOpen((open) => !open)}
+              >
+                <AppIcon name={mobileOpen ? 'x' : 'menu'} size={16} aria-hidden="true" />
+              </button>
+            </div>
+          </header>
+
+          <div className="sidebar-scrim" onClick={() => setMobileOpen(false)} aria-hidden="true" />
+
+          <div className="main-column" ref={mainColumnRef}>
+            <main className="main-content" id="workspace-main" tabIndex={-1} ref={mainRef}>
+              <p className="sr-only" aria-live="polite" aria-atomic="true">
+                {routeAnnouncement}
+              </p>
+              <div className={`content-area${wide ? ' is-wide' : ''}`}>
+                {forbidden ? (
+                  <section className="panel permission-state" role="status">
+                    <span className="permission-state-badge" aria-hidden="true">
+                      <AppIcon name="lock" size={20} strokeWidth={1.7} />
+                    </span>
+                    <span className="atelier-kicker" aria-hidden="true">
+                      § 权限提示
+                    </span>
+                    <h1>当前身份没有此操作权限</h1>
+                    <p className="hint">
+                      可以查看你有权访问的任务记录，或使用管理员分配的密钥切换身份。
+                    </p>
+                    <NavLink className="btn btn-secondary" to="/history">
+                      查看任务记录
+                    </NavLink>
+                  </section>
+                ) : (
+                  <Outlet context={outletContext} />
+                )}
+              </div>
+            </main>
           </div>
-        </main>
-      </div>
 
-      {showIntro ? (
-        <Suspense fallback={null}>
-          <WelcomePage onEnter={finishIntro} onToggleTheme={theme.toggle} dark={theme.dark} />
-        </Suspense>
-      ) : (
-        tour
-      )}
-      {showLogin && (
-        <LoginGate onClose={() => setShowLogin(false)} onAuthenticated={onAuthenticated} />
-      )}
-    </div>
+          {showIntro ? (
+            <Suspense fallback={null}>
+              <WelcomePage
+                onEnter={finishIntro}
+                onLeavingChange={setIntroLeaving}
+                onToggleTheme={theme.toggle}
+                dark={theme.dark}
+              />
+            </Suspense>
+          ) : (
+            tour
+          )}
+          {showLogin && (
+            <LoginGate onClose={() => setShowLogin(false)} onAuthenticated={onAuthenticated} />
+          )}
+        </div>
+      </ConfirmProvider>
+    </ToastProvider>
   )
 }

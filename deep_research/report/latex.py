@@ -53,17 +53,18 @@ def _escape(value: str) -> str:
 
 
 def _url(value: str) -> str:
-    # ``url`` deliberately receives the raw URL so slashes and query strings
-    # remain readable.  Braces are the only characters that could terminate
-    # the argument unexpectedly in ordinary source URLs.
-    return (
-        value.replace("\\", r"\textbackslash{}")
-        .replace("\r", "")
-        .replace("\n", "")
-        .replace("{", r"\{")
-        .replace("}", r"\}")
-        .replace("#", r"\#")
-    )
+    # Inside ``\url{...}``, backslashes are verbatim; percent-encode characters
+    # that could prematurely terminate the brace group or break TeX tokenization.
+    cleaned = value.replace("\r", "").replace("\n", "")
+    replacements = {
+        "%": "%25",
+        "\\": "%5C",
+        "{": "%7B",
+        "}": "%7D",
+        "#": "%23",
+        " ": "%20",
+    }
+    return "".join(replacements.get(ch, ch) for ch in cleaned)
 
 
 def _display_title(document: ReportDocument) -> str:
@@ -77,7 +78,7 @@ def _inline(value: str) -> str:
     # 多行正文走 ``_prose`` 逐行调用，这里折叠换行不影响段落结构。
     if any(marker in value for marker in ("$", r"\(", r"\[")):
         from ..workbench.delivery.markdown import _inlines, _parser
-        from ..workbench.delivery.math import native_tex
+        from ..workbench.delivery.math import MathRenderError, native_tex
 
         tokens = _parser().parseInline(value)
         items = _inlines(tokens[0]) if tokens else []
@@ -85,7 +86,10 @@ def _inline(value: str) -> str:
             parts = []
             for item in items:
                 if item.math:
-                    parts.append(r"\(" + native_tex(item.text) + r"\)")
+                    try:
+                        parts.append(r"\(" + native_tex(item.text) + r"\)")
+                    except MathRenderError:
+                        parts.append(_escape(item.text))
                 else:
                     text = _escape(item.text)
                     if item.code:
@@ -96,16 +100,26 @@ def _inline(value: str) -> str:
                         text = r"\emph{" + text + "}"
                     parts.append(text)
             return "".join(parts)
-    escaped = _escape(re.sub(r"\s*[\r\n]+\s*", " ", value))
-    # The replacements operate on escaped text and only emit fixed LaTeX
-    # commands.  This intentionally supports a small, predictable subset.
-    escaped = re.sub(r"`([^`]+)`", lambda m: rf"\texttt{{{m.group(1)}}}", escaped)
+    collapsed = re.sub(r"\s*[\r\n]+\s*", " ", value)
+    # Tokenize inline code spans before applying emphasis regexes so overlapping
+    # ``**a `b** c` `` never produces unbalanced LaTeX braces.
+    code_tokens: list[str] = []
+
+    def stash_code(match: re.Match[str]) -> str:
+        idx = len(code_tokens)
+        code_tokens.append(rf"\texttt{{{_escape(match.group(1))}}}")
+        return f"\x00CODE{idx}\x00"
+
+    tokenized = re.sub(r"`([^`]+)`", stash_code, collapsed)
+    escaped = _escape(tokenized)
     escaped = re.sub(r"\*\*(?=\S)(.+?)(?<=\S)\*\*", lambda m: rf"\textbf{{{m.group(1)}}}", escaped)
     escaped = re.sub(
         r"(?<!\w)\*(?=\S)([^*]+?)(?<=\S)\*(?!\w)",
         lambda m: rf"\emph{{{m.group(1)}}}",
         escaped,
     )
+    for idx, rendered_code in enumerate(code_tokens):
+        escaped = escaped.replace(f"\x00CODE{idx}\x00", rendered_code)
     # Citation markers stay human-readable and deterministic.  The reference
     # list below uses the same numeric order, so no model-generated cite key is
     # ever accepted by the template.
@@ -115,7 +129,7 @@ def _inline(value: str) -> str:
 def _prose(markdown: str) -> str:
     """Project the portable Markdown subset to safe LaTeX paragraphs."""
 
-    from ..workbench.delivery.math import native_tex
+    from ..workbench.delivery.math import MathRenderError, native_tex
     from ..workbench.delivery.math_markdown import math_blocks
 
     equations = math_blocks(markdown)
@@ -148,7 +162,10 @@ def _prose(markdown: str) -> str:
         if line_index in equations:
             close_list()
             skip_until, formula = equations[line_index]
-            out.append(r"\[" + native_tex(formula) + r"\]")
+            try:
+                out.append(r"\[" + native_tex(formula) + r"\]")
+            except MathRenderError:
+                out.append(_escape(formula))
             continue
         line = raw.strip()
         if line.startswith("```") or line.startswith("~~~"):
@@ -223,8 +240,10 @@ def _table(table: TableBlock) -> str:
     lines.append(" & ".join(_cell(header) for header in headers) + r" \\")
     lines.append(r"\midrule\endhead")
     for row in table.rows:
-        # 行标签来自检索到的实体名，与其他单元格一样必须转义
+        # 行标签来自检索到的实体名，必须转义；行首 `[` 须保护避免被 \\[...] 当作行距参数
         label = _cell(row.label) + (f" [{row.citation}]" if row.citation else "")
+        if label.startswith("["):
+            label = "{[}" + label[1:]
         values = [label]
         for column in table.columns:
             cell = row.cell(column.key)

@@ -2,7 +2,7 @@ import { test, expect, answer, assertNoPageOverflow } from './fixtures'
 
 for (const width of [1440, 390]) {
   for (const route of ['/qa/controlled-conversation', '/runs/controlled-run/read']) {
-    test(`controlled answer avatars survive refresh ${route} ${width}`, async ({
+    test(`controlled paired turn folios survive refresh without chatbot avatars ${route} ${width}`, async ({
       page,
       api,
     }, testInfo) => {
@@ -11,23 +11,15 @@ for (const width of [1440, 390]) {
       await page.goto(route)
       const message = page.getByRole('article', { name: '第 1 轮问答' })
       await expect(message).toContainText('CASSI 是编码孔径快照光谱成像')
-      const avatars = message.locator('.qa-avatar')
-      await expect(avatars).toHaveCount(1)
-      for (const avatar of await avatars.all()) {
-        await expect(avatar).toBeVisible()
-        const size = await avatar.boundingBox()
-        expect(size?.width).toBeGreaterThan(16)
-        expect(size?.height).toBeGreaterThan(16)
-        const ring = avatar.locator('.brand-ring')
-        await expect(ring).toBeVisible()
-        expect(
-          await ring.evaluate((element) => getComputedStyle(element).backgroundImage),
-        ).not.toBe('none')
-      }
+      await expect(message.locator('.qa-avatar')).toHaveCount(0)
+      await expect(message.locator('.qa-turn-badge.is-q')).toContainText('Q·01')
+      await expect(message.locator('.qa-turn-badge.is-a')).toContainText('A·01')
       await assertNoPageOverflow(page)
       await page.reload()
       await expect(message).toContainText('CASSI 是什么')
-      await expect(avatars).toHaveCount(1)
+      await expect(message.locator('.qa-avatar')).toHaveCount(0)
+      await expect(message.locator('.qa-turn-badge.is-q')).toContainText('Q·01')
+      await expect(message.locator('.qa-turn-badge.is-a')).toContainText('A·01')
       await page.screenshot({ path: testInfo.outputPath('conversation.png'), fullPage: true })
     })
   }

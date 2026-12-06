@@ -1,40 +1,17 @@
 ---
 name: image-gen
-description: Use for any figure whose content is drawn rather than computed — architecture/framework diagram, method schematic, taxonomy, mechanism or concept illustration, cover art — in a paper, a survey, a research report or any other written deliverable. One prompt, one call, one image. Do NOT use for charts computed from data (that is matplotlib, see experiment-suite) or for figures needing exact vector typography (that is TikZ/LaTeX).
+description: Conceptual diagram specification, visual information hierarchy, and schematic layout planning methodology for scientific illustrations.
 ---
 
-# Image generation (one prompt, one image)
+# Scientific Diagram & Visual Specification Methodology
 
-Unattended by design. You write one good prompt, you get one image, you check
-it, you ship it. There is no candidate matrix, no audit stage, no revision
-loop — those cost several images' worth of tokens per figure and need a human
-in the loop to pay off.
+## Purpose & Runtime Boundary
+This card guides the structural specification of conceptual diagrams, architecture schematics, and methodological flowcharts when preparing visual descriptions or structured diagram specifications within runtime deliverables. Quantitative data plots must always be driven by verified numerical ledgers rather than freehand illustration descriptions.
 
-## Is this the right route?
-
-**The question is always the same: is this figure's content *computed* or
-*drawn*?** Computed → code. Drawn → this skill.
-
-| The ask | Route |
-|---|---|
-| bar/line/scatter/heatmap/timeline **computed from data** | matplotlib — `.claude/skills/experiment-suite` figure playbook |
-| **architecture / framework / method diagram**, taxonomy tree, mechanism schematic, conceptual illustration | **this skill** |
-| figure needing **exact vector typography** — journal final art, formulas typeset inside the figure — or a fallback when this route is down | TikZ/LaTeX standalone |
-
-If the deliverable is "a picture of how this thing works" and nobody is
-sitting there to choose between drafts, this skill is the route.
-
-**This applies to every written deliverable, not just papers**: a literature
-survey's taxonomy and mechanism figures, a research report's landscape map, an
-article's explanatory schematic. The only paper-specific entry point is
-`.claude/skills/paper-writer/scripts/figure-studio/generate_paper_framework_once.py`, which derives the
-prompt from a finished manuscript PDF; when you already know what the figure
-must show, come straight here. There is no per-deliverable cap on how many
-figures use this route — the limit is **one call per figure**.
-
-## Route configuration
-
-Set by the deployment, not by you. All three come from the runtime environment:
-
-- `OPENAI_BASE_URL` — the LLM gateway. **No default**; unset fails loudly.
-- `OPENAI_API_KEY` — a gateway *virtual* key, scoped to the image model.
+## Visual Design Principles
+1. **Single Clear Message per Figure**:
+   - Each schematic should communicate one primary structural relationship (e.g., dataflow pipeline, multi-scale module topology, taxonomy tree, or physical forward model).
+2. **Faithful Notation & Module Naming**:
+   - Match tensor dimensions, symbol notation, and module names verbatim to the accompanying manuscript text and verified sources; never invent unverified architectural blocks.
+3. **Readable Hierarchy & Restraint**:
+   - Limit visual density to 3–6 primary stages or groups, use directional arrows consistently (left-to-right or top-to-bottom), and pair every figure specification with a self-contained caption stating scope and notation.

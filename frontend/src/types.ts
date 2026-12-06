@@ -614,6 +614,8 @@ export interface ModelProfile {
   is_default: boolean
   api_key_set: boolean
   api_key_hint: string
+  api_key_count?: number
+  api_key_hints?: string[]
 }
 
 export interface ModelProfileInput {
@@ -622,6 +624,7 @@ export interface ModelProfileInput {
   name?: string
   base_url?: string | null
   api_key?: string
+  api_keys?: string[]
   model?: string
   temperature?: number
   parameter_mode?: 'temperature' | 'reasoning'
@@ -1083,6 +1086,23 @@ export interface ReaderPassages {
   passages: { locator: string; section_title: string; content: string }[]
   truncated: boolean
 }
+
+export interface ReaderTermRequest {
+  term: string
+  context: string
+}
+
+export interface ReaderTermExplanation {
+  term: string
+  lemma: string
+  pos: string
+  gloss: string
+  sentence: string
+}
+
+export type ReaderPageTranslateRequest = Wire<'ReaderPageTranslateRequest'>
+export type ReaderTranslatedBlock = Wire<'ReaderTranslatedBlock'>
+export type ReaderPageTranslation = Wire<'ReaderPageTranslation'>
 
 export interface RunReader {
   run_id: string

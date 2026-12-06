@@ -608,14 +608,20 @@ async def download_deliverable(
     extension = filename.rsplit(".", 1)[-1] if "." in filename else ""
     if title and extension:
         disposition += f"; filename*=UTF-8''{quote(f'{title}.{extension}', safe='')}"
+    from .delivery.mindmap import MINDMAP_SCRIPT_CSP_HASH
+
+    csp = "default-src 'none'; img-src data:; style-src 'unsafe-inline'"
+    if name.endswith("-mindmap.html"):
+        csp += f"; script-src {MINDMAP_SCRIPT_CSP_HASH}"
+        if not download:
+            csp += "; sandbox allow-scripts"
     headers = {
         "Content-Disposition": disposition,
         "Cache-Control": "private, no-store",
         "X-Content-SHA256": record["sha256"],
         "X-Content-Version": bundle.content_version,
-        # 自包含 HTML 在浏览器里内联预览时也不允许执行脚本或加载外部资源
-        "Content-Security-Policy": "default-src 'none'; img-src data:; style-src 'unsafe-inline'"
-        + ("; script-src 'unsafe-inline'" if name.endswith("-mindmap.html") else ""),
+        # 自包含 HTML 在浏览器里内联预览时不允许加载外部资源；导图仅允许匹配哈希的内联脚本
+        "Content-Security-Policy": csp,
         "X-Content-Type-Options": "nosniff",
     }
     return Response(content=file.data, media_type=record["mime_type"], headers=headers)
@@ -669,7 +675,19 @@ async def get_workspace(run_id: str, request: Request) -> dict[str, Any]:
     detail = await request.app.state.repo.get_run(run_id)
     if detail is None:
         raise HTTPException(404, "run not found")
-    return await run_blocking(build_workspace, detail, request.app.state.settings.artifact_root)
+    try:
+        return await run_blocking(build_workspace, detail, request.app.state.settings.artifact_root)
+    except (ArtifactError, ValueError) as exc:
+        raise HTTPException(409, f"工作区产物校验失败：{exc}") from exc
+
+
+def _inline_disposition(raw_name: str) -> str:
+    clean = re.sub(r'[\\/:*?"<>|\r\n\x00-\x1f]+', "_", raw_name).strip(" ._") or "artifact"
+    ascii_name = re.sub(r"[^A-Za-z0-9._-]+", "_", clean).strip(" ._") or "artifact"
+    disposition = f'inline; filename="{ascii_name[:120]}"'
+    if clean != ascii_name:
+        disposition += f"; filename*=UTF-8''{quote(clean[:120], safe='')}"
+    return disposition
 
 
 @router.get("/runs/{run_id}/workspace/file")
@@ -695,7 +713,7 @@ async def get_workspace_file(run_id: str, path: str, request: Request) -> Respon
         "X-Truncated": "1" if truncated else "0",
         "Content-Security-Policy": "default-src 'none'; img-src data:; style-src 'unsafe-inline'",
         "X-Content-Type-Options": "nosniff",
-        "Content-Disposition": f'inline; filename="{path.rsplit("/", 1)[-1]}"',
+        "Content-Disposition": _inline_disposition(path.rsplit("/", 1)[-1]),
     }
     # HTML 产物按纯文本返回：工作区是审阅视图，不在浏览器里执行模型产出的页面
     media = "text/plain; charset=utf-8" if mime in {"text/html", "application/xhtml+xml"} else mime
@@ -823,7 +841,7 @@ async def upload_attachment(req: AttachmentUpload, request: Request) -> dict[str
     import binascii
 
     try:
-        raw = base64.b64decode(req.data_base64, validate=True)
+        raw = await run_blocking(base64.b64decode, req.data_base64, None, True)
     except (binascii.Error, ValueError) as exc:
         raise HTTPException(422, "文件内容不是有效的 Base64") from exc
     return await _store_attachment(raw, req.filename, req.mime_type, request)
@@ -845,8 +863,11 @@ async def upload_attachment_file(
     request: Request, filename: str = Query(min_length=1, max_length=300)
 ) -> dict[str, Any]:
     """Read a binary file incrementally, with a limit before parsing or storage."""
+    cleaned_filename = clean_user_text(filename)
+    if not cleaned_filename:
+        raise HTTPException(422, "文件名不能为空")
     declared = request.headers.get("content-length", "")
-    if declared.isdigit() and int(declared) > DOCUMENT_MAX_BYTES:
+    if declared.isascii() and declared.isdigit() and int(declared) > DOCUMENT_MAX_BYTES:
         raise HTTPException(413, f"文件超过 {DOCUMENT_LIMIT_LABEL} 限制")
     content = bytearray()
     async for chunk in request.stream():
@@ -856,7 +877,7 @@ async def upload_attachment_file(
     raw = bytes(content)
     del content
     mime_type = request.headers.get("content-type", "").split(";", 1)[0].strip()[:120]
-    return await _store_attachment(raw, filename, mime_type, request)
+    return await _store_attachment(raw, cleaned_filename, mime_type, request)
 
 
 async def _store_attachment(
@@ -939,7 +960,7 @@ async def parse_dataset_upload(req: DatasetUpload) -> dict[str, Any]:
     from .datasets import parse_table_file
 
     try:
-        raw = base64.b64decode(req.data_base64, validate=True)
+        raw = await run_blocking(base64.b64decode, req.data_base64, None, True)
     except (binascii.Error, ValueError) as exc:
         raise HTTPException(422, "文件内容不是有效的 Base64") from exc
     try:

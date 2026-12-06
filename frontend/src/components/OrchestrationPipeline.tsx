@@ -1,3 +1,4 @@
+import { memo } from 'react'
 import { deriveResearchProgress, mergeWorkflowSteps } from '../lib/runProgress'
 import type { ResearchEvent, RunStatus, StepRunStatus, WorkflowRun } from '../types'
 import { AppIcon } from './AppIcon'
@@ -28,7 +29,7 @@ const RUN_STATUS_LABEL = {
   cancelled: '已取消',
 }
 
-export default function OrchestrationPipeline({ execution, events = [], runStatus }: Props) {
+function OrchestrationPipeline({ execution, events = [], runStatus }: Props) {
   const steps = mergeWorkflowSteps(execution, events, runStatus)
   const progress = deriveResearchProgress({ execution, events, runStatus })
   if (!steps.length && progress.total === 0) return null
@@ -99,3 +100,5 @@ export default function OrchestrationPipeline({ execution, events = [], runStatu
     </div>
   )
 }
+
+export default memo(OrchestrationPipeline)

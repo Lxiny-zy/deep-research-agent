@@ -9,6 +9,8 @@ HTML 里唯一的脚本是「点击分支折叠/展开」，不访问网络、�
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import io
 import re
 import unicodedata
@@ -360,6 +362,10 @@ document.addEventListener('click',function(event){
 overview();
 """
 
+MINDMAP_SCRIPT_CSP_HASH = (
+    f"'sha256-{base64.b64encode(hashlib.sha256(_SCRIPT.encode('utf-8')).digest()).decode('ascii')}'"
+)
+
 
 def render_mindmap_html(mindmap: dict[str, Any], *, title: str) -> str:
     import json
@@ -665,4 +671,4 @@ def render_mindmap_png(mindmap: dict[str, Any]) -> bytes:
     return buffer.getvalue()
 
 
-__all__ = ["render_mindmap_html", "render_mindmap_png", "render_svg"]
+__all__ = ["MINDMAP_SCRIPT_CSP_HASH", "render_mindmap_html", "render_mindmap_png", "render_svg"]

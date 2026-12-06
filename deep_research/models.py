@@ -172,36 +172,58 @@ class Quantity(BaseModel):
         return self.value is None and not self.metric.strip()
 
 
+HSI_CONDITION_FIELDS: frozenset[str] = frozenset(
+    {
+        "bands",
+        "spectral_range",
+        "scenes",
+        "acquisition",
+        "calibration",
+        "prototype_validation",
+        "coding_mode",
+        "dispersive_element",
+    }
+)
+
+
 class ExperimentConditions(BaseModel):
     """数值成立的实验条件。
 
-    这不是可选的元数据，而是数值可比性的前提：同一个 PSNR 数字在 28 波段与 31
-    波段、256×256 裁剪与全图、不同 mask 与训练集下并不可比。抄了数字不抄条件，
-    对照表越整齐越误导。
-
-    字段按本项目面向的高光谱计算成像领域挑选，但都是通用形状（数据集 / 划分 /
-    规模 / 协议 / 训练数据 / 硬件），换领域不需要改结构。
+    这不是可选的元数据，而是数值可比性的前提：抄了数字不抄条件，对照表越整齐越误导。
+    通用实验条件适用于所有学科；高光谱/光学专属字段仅在光学课题原文明确给出时填写。
     """
 
     model_config = ConfigDict(extra="ignore")
 
-    dataset: str = Field("", description="KAIST / CAVE / ICVL / 真实采集…")
-    split: str = Field("", description="测试划分，如 10 scenes / test set")
-    bands: int | None = Field(None, ge=1, le=4096, description="光谱波段数")
-    spectral_range: str = Field("", description="光谱范围，如 400–700 nm；原文未写则留空")
-    scenes: str = Field("", description="场景数量或编号，如 10 scenes / S1–S10")
+    dataset: str = Field("", description="评测数据集或队列，如 ImageNet / MMLU / KAIST")
+    split: str = Field("", description="数据划分，如 test split / 5-fold / 10 scenes")
+    bands: int | None = Field(None, ge=1, le=4096, description="光谱波段数（仅光学/光谱课题填写）")
+    spectral_range: str = Field("", description="光谱范围（仅光学/光谱课题原文明确给出时填写）")
+    scenes: str = Field("", description="场景数量或编号（仅光学/视觉场景评测明确给出时填写）")
     acquisition: str = Field(
         "", description="采集方式，如 simulated / real capture；原文未写则留空"
     )
-    spatial_size: str = Field("", description="空间尺寸，如 256×256")
-    calibration: str = Field("", description="标定信息；原文未报告时留空")
-    prototype_validation: str = Field("", description="原型/真实系统验证信息；原文未报告时留空")
-    coding_mode: str = Field("", description="编码方式，如 CASSI / coded mask")
-    dispersive_element: str = Field("", description="色散元件，如 prism / grating")
-    protocol: str = Field("", description="其他关键口径：mask 类型、位移步长…")
+    spatial_size: str = Field("", description="输入或空间尺寸，如 224×224 / 256×256")
+    calibration: str = Field("", description="标定信息（仅光学/传感课题原文明确报告时填写）")
+    prototype_validation: str = Field(
+        "", description="原型/真实系统验证信息（仅原文明确报告时填写）"
+    )
+    coding_mode: str = Field("", description="光学编码方式（仅光学课题填写，非光学留空）")
+    dispersive_element: str = Field("", description="色散元件（仅光学课题填写，非光学留空）")
+    protocol: str = Field("", description="评测协议或关键实验口径，如 5-shot / scaffold split")
     train_data: str = ""
     hardware: str = ""
     notes: str = Field("", max_length=300)
+
+    def without_hsi_fields(self) -> ExperimentConditions | None:
+        """Drop optical-only fields when running a non-optics domain task."""
+        cleaned = self.model_copy(
+            update={
+                field: (None if field == "bands" else "")
+                for field in HSI_CONDITION_FIELDS
+            }
+        )
+        return None if cleaned.is_empty() else cleaned
 
     def is_empty(self) -> bool:
         return not (
@@ -374,7 +396,9 @@ class FindingContent(BaseModel):
     # 该论断所描述的对象——对照表里的"行"。方法名 / 方案名 / 数据集名。
     # 不能用"论文"当行：一篇论文常同时报自己和多个 baseline 的数字，
     # 按论文聚合会把它们压成一格。
-    entity: str = Field("", max_length=120, description="论断描述的对象，如 MST-L / SD-CASSI")
+    entity: str = Field(
+        "", max_length=120, description="论断描述的对象，如 ResNet-50 / GraphNet / MST-L"
+    )
     # 结构化数值与其成立条件。定性论断留空即可——留空不影响准入（见
     # EvidenceVerification.quantity_status 的三态说明）。
     quantity: Quantity | None = None

@@ -1,6 +1,6 @@
 # 后续改进计划
 
-更新：2026-12-01。本文件是唯一的当前计划与任务状态入口，后续直接更新，不再新建带日期的阶段计划。
+更新：2026-12-06。本文件是唯一的当前计划与任务状态入口，后续直接更新，不再新建带日期的阶段计划。
 N0–N11 此前已完成下述范围的工程实现与部署，真实内容和使用效果由用户在线上人工验收。本地后续修复单独记录如下。
 
 文档整理（2026-11-17）：三份旧前端方案与独立的 `PRODUCT_IMPROVEMENTS.md` 已移入
@@ -14,6 +14,124 @@ N0–N11 此前已完成下述范围的工程实现与部署，真实内容和�
 重构交接（2026-11-17）：按用户要求形成 [重构交接与开发规范](REFACTORING_HANDOFF.md)，明确接手基线、分批范围、开发约束和验证回退要求。当前仅完成交接文档；后续 Agent 接手实施时仍在本文件登记具体批次，不将交接建议记成已经完成的代码重构。
 
 ## 当前状态
+
+### Gemini 大版本改动审查修复（2026-12-06 建立，待开工）
+
+**目标**：修复下一节「全栈深度优化与 Atelier Monolith V2」改动中审查确认的问题。七路并行审查共确认 116 条（P0 5、P1 24、P2 52、P3 35）。下一节所称的「联合门禁验收完成」不成立：修复前全量 pytest 有 10 个失败，其中 9 个是回归。
+
+- **审查来源与批次方案**：[审查修复总执行计划](review/gemini-overhaul-2026-12-06/00-EXECUTION-PLAN.md)。批次卡、允许改动的文件清单、完成判据与 7 份分领域审查报告保留在该目录。按根 `AGENTS.md` 与 `REFACTORING_HANDOFF.md` 的约束，后续实际任务状态只在本文件维护，不新增平行进度表；审查原文中的其他进度维护约定不覆盖项目规范。
+- **进度**：A 止血 0/15，B 补齐 0/20，C 打磨 0/7，D 收尾 0/4。
+- **待用户决策**：D-01 至 D-14，其中 D-06（外壳布局：左侧边栏、顶栏还是方向 A）阻塞 C4，D-13（LaTeX 公式降级策略）阻塞 B20。
+- **接力须知**：撤销改动只能用 `scope_check.py restore`，禁止 `git checkout -- / restore / stash / reset`，否则会抹掉未提交的 Gemini 改动（见计划铁律 11）。
+
+**2026-12-06 本地快照记录（修复前，不是验收或发布）**：用户明确要求“现在本地 commit 一次快照方便后续回滚”，并更正审查入口为本节链接目录。本次按该授权准备独立本地分支 `review/gemini-baseline`，父提交为 `10242e4d7b61299ee34a3001dbea3b1531a2512f`，提交标题为 `chore: snapshot Gemini overhaul before review fixes`；具体提交身份以 Git 中该分支的快照提交为准。
+
+- 保存现有 301 个变更路径（253 个修改、10 个删除、38 个未跟踪文件），包括迁移 0046、模型 Key 池、前端新增模块、测试及审查材料；保留 `docs/FRONTEND_UPGRADE_PLAN.md` 原位仅用于完整快照，不代表已经决定 D-11 的归档方案。
+- 本轮只补充本段状态/快照说明与 `docs/validation/optimization-alignment.jsonl` 目标核对，不修改业务代码、测试、提示词或七份审查报告，不开始 A–D 修复批次，不推送、不部署、不连接服务器。
+- 取证前文件清单与 SHA-256 保存在本地忽略目录 `artifacts/local-snapshots/20261206-163942/pre_snapshot_manifest.json`。快照前后核对文件哈希和删除状态；Git 快照不包含 `.env`、数据库、被忽略的运行数据和构建产物，也不能替代它们的备份。
+- 本轮不重跑全量测试；`10 failed / 4837 passed / 2 skipped` 是审查报告记载的基线，不作为本轮实测或已修复结果。D-01 的本地提交已获授权；其余产品、文案、归档和部署决策不因本次快照自动通过。
+
+### 全栈深度优化与 Atelier Monolith V2 统一设计系统重塑（2026-12-06，本地全部实施与联合门禁验收完成，未提交、未部署）
+
+**目标与假设**：针对功能链路实现、全链路提示词架构、前端文案与视觉主题、全流程用户交互四路深度诊断与交叉核验确认的系统性根因，按「后端底座止血与契约打通 → 提示词四层解耦与同源核验 → Atelier Monolith V2 自有设计系统与交互重塑」三波七批正交推进（同波次文件边界零重叠），系统性消除瞬时失败误落盘、SSE 首轮序号错位、跨学科提示词外溢、写作—核验—修订三角指令互搏以及前端跨页视觉/交互割裂。
+
+- **必守铁律与兼容边界**：
+  - 严守五类硬安全门（引用越界、无依据数值、来源版本冲突、文件损坏、权限边界）；严禁以单任务累计 token 额度或固定模型请求总次数强制停止任务；严禁用原始证据摘录替代正文写作来掩盖核验失败；残缺整页译文严格维持 `502` 拒绝渲染。
+  - 核验规则、专名锚点白名单与范围限定措辞升级时同步递增 `SUPPORT_POLICY_VERSION`（`8 → 9`）；涉及后端 DTO 变更一律经 `npm run api:generate` 同步 `frontend/src/api/schema.d.ts`（禁止手改）；样式收敛直接在既有 `@layer base, surfaces, primitives, shell, views, print;` 原位净替换，禁止新增 `override` 补丁层；完整保留既有未提交改动与历史 checkpoint / 精读问答快照读取兼容。
+- **分波实施范围（Wave 1 – Wave 3）**：
+  - **Wave 1（P0 后端底座止血与双栏选段契约，2 批已并行完成并联合验收通过）**：
+    - `Batch 1A`（编排恢复、SSE 与配置同步）：`ResearchProgress` 接入 `checkpointable` 门禁防止瞬时网络/核验失败固化；`execution.py` 全量 `prime_sequence` 消除新建任务 SSE `seq=0` 撞号与 `Last-Event-ID` 偏移；`WritingProgress` 增量落盘核验单元并暴露 `LLM`/`ModelKeyPool` `.base_url` 指纹；`research_continuation` 补拷 `attachment_originals`；`preflight.py` 修复内置检索源无 Key 假绿灯并输出 `model_ready`、补齐 `brave_api_key` 及独立 `Worker` / 多实例 `ConfigStore` 动态同步；`build_contract` 接入指代消解后 `effective_query`。
+    - `Batch 1B`（双栏精读选段契约与页译鲁棒性）：`qa_reader_focus` 升级对齐方案 B `page_layout_blocks`（对无 `layout_sha256` 的历史问答保留 `page_blocks` 兼容）；`translation_page` 将行数上限移至表格聚合后、修正 `cropbox` 原点偏移并合并孤立连接词；`reader_translation` 支持按容量分批 + 漏块单次有界补译（不齐备仍返 `502`）、锁定低思考档位 `reasoning_effort="low"`、`add_done_callback` 安全回收 `_PAGE_INFLIGHT` 及完整模型缓存签名。
+  - **Wave 2（P0/P1 全链路提示词四层解耦与认知提质，2 批已并行完成并联合验收通过）**：
+    - `Batch 2A`（技能卡片、HSI 领域解耦与检索提取增效）：补全 `framework/skills/skill_*.md` 为纯认知方法论卡片并修复 `deep-read` 别名与代码块围栏；叶子核验器统一收口 `leaf_system_prompt` 并对齐 `role_prompt_parts` 默认预览；剥离通用意图 L3 中的 HSI 枚举并收紧 `Planner._is_hsi_context`；长对比表按 `Caption + Header + 行组` 切片保护末行主方法；复合句必答项防碎切；补齐 `generation_policy` 6 类 Schema 思考预算与 `Reflector` 检索词提炼。
+    - `Batch 2B`（写作—核验—修订同源契约与 QA 纠偏，`SUPPORT_POLICY_VERSION` `8 → 9`）：清退 `contract.py`「未核实」与 `scholarly.py`「素材未覆盖」异源指令，统一自然学术范围限定表达；`support_alignment` 增设通用技术缩写白名单并支持同段跨源对比归纳句；修剪 `scholarly._PAIRED_FRAMES` 误杀的正常关联词；用短令牌 `F1..Fn` 替代手抄 64 位 SHA-256 并隐藏非 HSI 空条件字段；修复 `qa.py` `ProseReviewer` 策略漏传、`qa_direct` 检索词指令剥离/越界 `[n]` 校验/`429` 透传及 `library/search.py` 当前问题词项优先。
+  - **Wave 3（Atelier Monolith V2 统一设计系统、抗视觉疲劳与全场景交互重塑，5 路正交切片已全部落地并联合门禁验收通过）**：
+    - `Batch 3A`（纸墨三色温令牌、唯一控件原语、全局刊头与人话状态底座）：锁定 `tokens.css` 克制建筑倒角、**「宣石亮色 / 暖羊皮散光护眼 / 黑曜暗室」三档色温体系**（全面满足 WCAG AA 并消除深色海拔倒挂）、`primitives.css` 全站唯一按钮与控件构造体系（曜石/象牙快门主钮、实纸键帽分段器、瑞士刻线页签、方角印章、标准无竖线 Booktabs 三线表、`1.05em` KaTeX 归一，清退 35 类私造按钮、内页 `CelestialCanvas` 与 23 处 Z2 毛玻璃）、全宽 `Editorial Masthead` 顶栏（`WelcomePage` 改 `localStorage` 仅首次 `/` 展示）、`client.ts` 人话恢复提示与 `workflow_state`/`narrative` 精准状态投影。
+    - `Batch 3B`（核心研读三景：课题立项手稿舱 + 三栏专著勘误席 + 抗疲劳双栏精读台）：落地带光学对位角标的立项手稿舱（冷启动连接引导、超长粘贴自动分流、PDF 行内直读）；落地 `RunPage` 单行审定刻度条 + 三栏专著手稿席（左栏自动 `h2/h3` 章节 TOC、右栏原位引文对勘零版心横跳、顶栏统一导出 `.docx/.pptx` 与母任务溯源）；落地齐边双栏精读台（`1px` 可拖拽中缝、**双栏 PDF 原页同步暖羊皮柔光消眩光 + 当前对勘段聚光防串行**、选词就近锚定释义笺、结构化选段引用晶片、独立阅读器一键转精读问答）。
+    - `Batch 3C`（研讨与治学控制台：问答双层联体折页 V2 + 三线总目 + 角色分配矩阵 V2）：落地 `QaPage` **「上暖石膏提问冠（`Q·01` 无衬线黑体）× 下纯白衬线答卷（`A·01` 宋体推导）」双层联体问答折页与历史轮次单行结论收合**（示例点击仅填草稿，循证核验自动联动联网，流式不锁会话切换）；落地 `HistoryPage` Booktabs 三线总目（可点标签筛选 + 追问/续跑快捷列）；落地 `LibraryPage / SettingsPage / AgentSquarePage` 两栏规格控制台与 **一屏式角色模型分配矩阵 V2（职能组快捷批量套用 + 富能力指标与实时交互防呆选择浮层 + 50 字微样本真实试跑探针 + 多 Key 池单 Key 熔断/冷却控制 + 吸底未保存变更栏）**。
+- **联合验证实测记录**（本地回归 + 真实 Chromium 2× DPR 构建核验，未提交 Git、未触发在线付费模型、未部署）：
+  - **后端静态与类型检查**：`python -m ruff check deep_research` 及全部新增/修改测试文件 **0 错误**；`python -m mypy deep_research` **299 个源文件 0 问题**；`python scripts/check_dependency_locks.py` 通过。
+  - **后端单测（非 PG，分批独立运行）**：Wave 1 联合套（`test_wave1a_orchestration_and_config.py`、`test_wave1b_reader_layout_and_translation.py` 及 API/SSE/恢复/配置/精读套）**130 passed**；Wave 2 联合套（`test_wave2a_prompts_and_extraction.py`、`test_wave2b_writing_triangle_and_qa.py`、`test_guardrails.py`、`test_workbench.py` 等）**253 passed**，技能/规划/思考预算套 **135 passed**；Wave 3 状态投影与叙述套（`test_wave3_workflow_state_and_narrative.py` 等）**14 passed**。
+  - **前端全套门禁与真实浏览器验收**：`npm run api:generate && npm run api:check` 通过；`npm run lint` **0 错误 0 警告**；`npx tsc --noEmit` & `npm run test:browser:check` **0 错误**；Vitest 全量 **97 文件 / 788 passed**；`npm run build && npm run check:bundle` 通过（`initialGzipBytes` 126,103 B、`initialCssGzipBytes` 16,128 B、`cssGzipBytes` 69,762 B）；Playwright 受控浏览器套件 **39 passed**，并基于 `frontend/dist` 完成 `1440×900 @ 2× DPR` 五大核心场景截图核验（`RunPage` 点 `[1]` 引文版心横跳实测 `0px`，内页视图 `backdrop-filter` 清零）。
+- **批前可回退基线**：当前工作区 `HEAD`（`10242e4d7b61299ee34a3001dbea3b1531a2512f`）、`git status --porcelain=v1 -uall` 全量状态及 170 个已修改/未跟踪源码文件原样备份与 SHA-256 校验清单已固化于本地忽略目录 `artifacts/deep-optimization-20261206/baseline/`（`manifest.json` + `files/`），支持按批次精确对比与文件级无损回退，严禁使用 `git reset/clean/stash/checkout`。
+
+### 欢迎页 GPU 建筑掀幕过渡、交互星盘与工作台去鼠标光晕升级（2026-12-04，已部署至 Aliyun `snapshot-2365f5c7f7c2`，本地未提交）
+
+**背景与范围**：针对用户反馈「欢迎界面进入过渡卡顿、缺乏交互感」及「工作台鼠标跟随光晕视觉突兀」，按用户选定的两项方案实施通用前端动效与交互升级：彻底废弃主线程 `mask-image: radial-gradient(@property --hole)` 软件重绘挖洞，改为 100% GPU 合成层建筑扉页上掀揭幕 + 底层工作台同步景深落位；全面移除 `.backdrop-lamp` / `pageBackdrop.ts` 鼠标光斑，升级工作台实纸创作舱与场景栏微交互。零新增第三方依赖，不改后端契约、安全门与包体预算。
+
+- **欢迎页纯 GPU 掀幕与多维交互**：
+  - [`WelcomePage.tsx`](../frontend/src/components/WelcomePage.tsx) & [`welcome.css`](../frontend/src/styles/views/welcome.css)：移除 `@property --hole` 与全屏 `mask-image` 挖洞，改用纯 GPU `transform: translate3d(0, -104%, 0)` 建筑扉页上掀（`580ms cubic-bezier(0.76, 0, 0.24, 1)`，底缘 1px 黄铜/普鲁士蓝装订线 + 内部反向滞留景深视差），经 `onLeavingChange` 与 [`App.tsx`](../frontend/src/App.tsx) / [`shell.css`](../frontend/src/styles/shell.css) 同步驱动底层 `.main-column` 与 `.celestial-dock` 在 `560ms` 内完成景深落位（过渡结束前完全归位并释放 `data-intro-stage`，零回弹且不干扰 `position: sticky`）。
+  - 交互升级：支持滚轮下滚两格 / 触控板微滑（实时 `--pull-y` 微掀预览与底栏进度细线，进入瞬间保持 `--pull-y` 零回跳无缝接续掀幕）、移动端上滑与 `Enter` 键进入；主按钮「进入工作台」新增克制磁吸跟随（`±4.5px / ±3px`）；左侧三栏方法论（`01 全域寻源` / `02 逐字对勘` / `03 同源成稿`）升级为可悬停预览、点击锁定的交互按钮，同步更新 `FIG. I` 实时图注并向右侧星盘发射核验脉冲。
+  - [`IntroPlate.tsx`](../frontend/src/components/IntroPlate.tsx) & [`introRender.ts`](../frontend/src/lib/introRender.ts)：移除人工 `24ms`（40fps）帧率截断，改为原生 60/120fps 与刷新率无关指数阻尼平滑；支持直接拖拽旋转三维球面星盘（含角动量惯性衰减与俯仰回正）及短按触发核验脉冲；三栏方法论实时切换星盘光学构型（外轨扫描扩张 / 朱砂实证连线与四角准星锁定 / 核心聚敛焦环）；掀幕期间立即让出 rAF 将合成带宽 100% 交给 GPU。
+- **工作台彻底去鼠标光晕与控件微交互升级**：
+  - 删除 `frontend/src/lib/pageBackdrop.ts`，清理 [`App.tsx`](../frontend/src/App.tsx)、[`surfaces.css`](../frontend/src/styles/surfaces.css)、[`shell.css`](../frontend/src/styles/shell.css)、[`print.css`](../frontend/src/styles/print.css)、[`tokens.css`](../frontend/src/styles/tokens.css) 及 [`styles/README.md`](../frontend/src/styles/README.md) 中全部 `.backdrop-lamp` / `--z0-lamp` 逻辑与样式，全站零鼠标光斑。
+  - [`TaskTemplatePicker.tsx`](../frontend/src/components/TaskTemplatePicker.tsx) & [`composer.css`](../frontend/src/styles/views/composer.css)：移除 `.home-hero-eyebrow` 与 `.task-grid` 非悬浮层冗余 `backdrop-filter: blur(16px)`；新增基于 `useLayoutEffect` + `ResizeObserver` + `document.fonts.ready` 的 GPU 滑动指示胶囊 `.task-grid-indicator`；为实纸 `.composer-monolith` 增加 `:focus-within` 顶部 2px 精密黄铜—普鲁士蓝焦距游标展开线，替换模糊外发光。
+- **验证与部署记录**（本地自动化 + Chromium 2× DPR 核验 + Aliyun 线上发布与资源探测，未提交 Git、未触发在线付费模型）：
+  - `npm run api:check` 通过；`npm run lint` 0 错误；`npx tsc --noEmit` 0 错误；`npm run test:browser:check` 0 错误。
+  - `npm run test`（Vitest 全量，含更新的 `WelcomePage.test.tsx` 9 项用例）：**96 文件 / 763 passed**。
+  - `npm run build && npm run check:bundle` 通过：`initialGzipBytes` 125,646 B（较删前更轻）、`initialCssGzipBytes` 15,717 B、`cssGzipBytes` 67,379 B。
+  - 无头 Chromium 2× DPR 实测：确认欢迎页与工作台 DOM 中 `.backdrop-lamp = 0`、`.task-grid-indicator = 1`；掀幕轨迹按 `0 → -20.4 → -150.6 → -324.5 → -752.2 → -923.6px` 满程平滑推进；滚轮手势实测首格微掀 `-20.7px`、次格保持 `-38.0px` 无回弹平滑进入并卸载欢迎层；完成浅色交互星盘、中段 GPU 掀幕、浅/深色无光晕工作台四组高分屏截图复核。
+  - Aliyun 线上发布（`deep-research-agent:snapshot-2365f5c7f7c2` / `sha256:46805d1c18c1...`，详见 [`docs/RELEASE.md`](RELEASE.md)）：仅重建 API 容器，DB 保持 `0046`（97 任务 / 17 问答 / 0 活动）、`database-before.sql.gz` 约 363 MiB 校验通过并留存 `rollback-2365f5c7f7c2`；`deep-research-agent-api-1` `healthy` / `Restarts=0`；公网 `/readyz` `200`、4 条匿名鉴权门均为 `401`、12/12 公网核心资源与本地 `frontend/dist` 逐字节 SHA-256 一致；上线后资源探测主机 CPU 空闲 97%、内存可用 621 MiB（Swap 294 MiB）、根盘使用 57%（剩 17 GiB）。
+
+### 文献精读：视觉保真双栏整页对照翻译阅读器（方案 B，2026-12-04，已部署至 Aliyun，本地未提交）
+
+**背景与范围**：针对用户对「文献精读对照原文翻译阅读界面」的明确需求及方案选型（用户选定 **方案 B：重做视觉保真的双栏整页对照翻译，公式/图表裁图嵌入 + 坐标框双向联动高亮**），在完整保留历史 12-02 临时退役记录与 `page_blocks()` 旧契约的前提下，从版面结构与渲染架构层面根治原纯文本页译破坏公式、丢图表、缺坐标映射以及右侧阅读器大片空白的问题。五类硬安全门、`SUPPORT_POLICY_VERSION`、无单任务累计 token 额度停止原则及显式触发计费边界保持不变。
+
+- **后端空间版面提取与整页翻译 API**：
+  - [`translation_page.py`](../deep_research/workbench/translation_page.py)：保留 `page_blocks()` 供页范围问答完全兼容，新增 `page_layout_blocks()` 提取归一化 `[0, 1]` 空间坐标块（`heading` / `prose` / `formula` / `figure` / `table` / `caption` / `reference` 及 `full` / `left` / `right` 栏位）：自动识别栅格插图与矢量曲线图并吸收图内坐标轴/图例短标签（不再泄露为残缺散句）、识别三线表横线带（含顶部/中部/加粗末行与多列跨栏聚合）、识别独立公式并自动合并同行右对齐编号 `(1)`、支持首行缩进分段与英文字母跨行连字符还原。
+  - [`reader_translation.py`](../deep_research/workbench/reader_translation.py) & [`reader_api.py`](../deep_research/workbench/reader_api.py) & [`api.py`](../deep_research/api.py)：新增 `POST /api/runs/{run_id}/reader/{document_id}/translation` 与 `POST /api/reader/uploads/{document_id}/translation`；严格校验 `source_sha256`（409 冲突）、租户归属（404）与只读 `reader` 角色拦截（403）；仅向 `reader_translation` 专用角色（回退 `paper_reader`）发送 `heading`/`prose`/`caption`，公式/图表/表格/参考文献绝不送模型改写；使用 `complete_no_replay`、按主体+哈希+版面摘要+模型指纹隔离的 128 页 LRU 内存缓存、在途请求 `asyncio.shield` 去重、独立 15 次/分限流器及 429 `Retry-After` 透传；残缺输出严格返回 502 拒绝渲染。
+  - 通过 `npm run api:generate` 同步更新 `frontend/src/api/schema.d.ts` 与 `types.ts`（`Wire<...>` 零手写重复定义）。
+- **前端视觉保真双栏工作室与双向联动**：
+  - [`PdfRegionCrop.tsx`](../frontend/src/components/PdfRegionCrop.tsx)：零额外后端图片传输，直接复用 `PdfViewer` 已加载的 `PDFDocumentProxy` 在浏览器内按 2× HiDPI 矢量裁切公式/图表/表格原貌，内置 `IntersectionObserver` 懒渲染与点击放大灯箱检视。
+  - [`ReaderTranslationPane.tsx`](../frontend/src/components/ReaderTranslationPane.tsx) & [`reader-bilingual.css`](../frontend/src/styles/views/reader-bilingual.css)：彻底消除右栏空洞，提供优雅的待译引导卡、纯译文/双语模式切换、默认关闭的防抖「自动跟页」开关（遇 429/503 自动暂停）、按页前端缓存、悬浮零占位段落工具（定位 / 复制 / 就这段提问）与原页矢量公式/图表标本板。
+  - [`PdfViewer.tsx`](../frontend/src/components/PdfViewer.tsx)：新增百分比坐标同步框 `.pdf-sync-box`（悬停墨蓝预览 + 点击朱砂脉冲平滑居中滚动）与左 PDF 区域点击/悬停反选右侧译段（不干扰拖拽划词查词）；修复点击固定高亮与悬停叠加优先级。
+  - [`ReaderPage.tsx`](../frontend/src/pages/ReaderPage.tsx) & [`UploadedPdfReader.tsx`](../frontend/src/components/UploadedPdfReader.tsx) & [`PdfWordLookup.tsx`](../frontend/src/components/PdfWordLookup.tsx)：精读任务页与独立上传 PDF 阅读器双双升级为双栏视觉保真对照台，新增桌面「宽幅原文」折叠、移动端 `原版 PDF / 对照译文` 顶部分段切换、译段一键带入页范围问答，以及划词弹窗在本地词表命中时也支持显式点击「按语境译本句」（仍零自动调用）。
+- **验证记录**（本地回归 + 真实 Chromium 像素核验，未部署、未调用真实付费模型）：
+  - 后端：`python -m ruff check deep_research tests` 0 错误；`python -m mypy deep_research` 299 文件 0 问题；`pytest -q -m "not pg"` 读者/上传/权限/审计套（6 文件，含新增空间版面与整页翻译全链路测试）**115 passed**（表格聚合优化后相关 4 文件复跑 **68 passed**）。
+  - 前端：`npm run api:check` 通过、`npm run lint` 0 错误、`npx tsc --noEmit` 0 错误、`npm run test:browser:check` 0 错误；Vitest 全量（含新增 `ReaderTranslationPane.test.tsx`）**96 文件 / 761 passed**；`npm run build && npm run check:bundle` 通过（`initialGzipBytes` 125,881 B，`initialCssGzipBytes` 15,614 B，`cssGzipBytes` 66,677 B，首屏 CSS 零增长）。
+  - 真实浏览器 Playwright：`npm run test:browser -- tests/browser/controlled-reader-focus.spec.ts` **5 passed**（16.2s），并通过 2× DPR 无头 Chromium 实拍验收桌面浅色空态、浅色公式保真+红框联动、深色双语+图表保真、390×844 移动端译文视图四组截图。
+
+### 四路深度审查与六批次系统修复升级（2026-12-04，已随快照 `a1e1fe156418` 部署至 Aliyun，本地未提交）
+
+**范围与原则**：通过四路并行只读子代理（后端系统、前端架构、用户交互、安全与边界）深度审查当前代码基线（完整保留既有未提交改动，未清理或覆盖），按 6 个批次执行通用系统修复升级。五类硬安全门（引用越界、无依据数值、来源版本冲突、文件损坏、权限边界）、`SUPPORT_POLICY_VERSION` 和无单任务累计 token 额度停止原则均保持不变；零新增第三方 UI 库，保持 `@layer` CSS 级联与包体预算。
+
+- **Batch 1 · 后端安全、鉴权与输入边界**：收紧 `/api/datasets/merge` 研究员写权限与 `/api/models*`、`/api/search-keys*`、`/api/search-profiles*`、`/api/agents*`、`/api/search-resources/impact` 管理员读权限；跨租户资料库查询统一 404；屏蔽已存 `profile_id` 凭据发往不同 `base_url` 主机；`Idempotency-Key` 全角色按主体哈希隔离并保留向后兼容查询；`GET /api/config` 异常降级路径同样脱敏并带版本/权限；修复 `runtime_config_version` 并发倒灌；补齐 OOXML ZIP 炸弹校验与行列/字符上限、UTF-16 孤立代理与 NUL 清洗、`LIKE` 通配符转义、内联思维导图 CSP SHA-256 哈希与 `sandbox`、RFC 5987 下载头、UTF-8 多字节安全预览截断、`offset`/`after_seq`/`Last-Event-ID` 上界、`spa_fallback` NUL 拦截及非阻塞 Base64 解码卸载。
+- **Batch 2 · 多 Key 池、限流退避、目录、恢复、SSE 与导出**：重构 `ModelKeyPool` 为按需惰性构造 + 共享传输能力与上下文校准，按 `for_role()`/`tracer` 隔离不污染缓存实例，区分 `limited`/`invalid`/`payment_required` 状态（仅存在限流 Key 时抛 `ProviderBusyError`，消除 401/403 误触 48 小时等待或 429），有可用备 Key 时经 `current_fail_fast_on_limit` 快速切换；`Retry-After` 夹紧 `[1, 86400]` 秒并支持 HTTP-date；`provider_limits` 租约心跳与释放用 `CancelScope(shield=True)` + 5s 超时保护；手动恢复重置 `claim_attempts = 0` 并修复带时区时间转换；`SecretCipher.is_encrypted()` 避免重复改写已加密行；`/api/reader/lookup` 增设 30s 交互超时与 `Retry-After` 透传；`catalog_api` 探测增设超时、隔离健康作用域与 DNS 解析校验；`sse.py` 区分 `hub_cursor` 与持久 tail 游标并保护断开清理；修复 QA 历史旧格式兼容、单条恢复隔离与时间戳写入；修复资料库唯一冲突映射、渲染服务 waiter 追踪取消、LaTeX/XLSX/SVG XML 合法字符与公式异常边界、arXiv 流式有界读取与 Expat DOCTYPE/ENTITY 防护。
+- **Batch 3 · 前端安全、非 HTTPS 局域网兜底、流式与公式**：统一 `safeHref()`（拦截非 `http(s)`、`.invalid` 与内嵌凭据）至 Evidence/Report/Reader/RunTaskSummary/QaPage；新增 `lib/crypto.ts` 纯 TS SHA-256 与 UUID 兜底，消除局域网 HTTP 下 `crypto.subtle` 崩溃；统一 `runIncludesHsiTables()`；`extractRenderError()` 正确提取后端对象错误；`askQuestionStream` 加固中止竞态、16 MB 缓冲上限、EOF 解码冲刷与损坏 JSON 捕获；`MathText` 强制 `trust: false, maxExpand: 500`；修复 `scientificMath` 连续反斜杠奇偶判定与货币 `$` 误配公式；修复 `useResearchStream` 4xx 停试与定时器清理、`useRenderOperation` 信号传递、`useQaStreamSession.resetSession` 中止在途请求、`useNarrative` 双重拉取。
+- **Batch 4 · 焦点栈、反馈原语、移动端抽屉与打印层叠**：`useFocusTrap` 引入模块级 `trapStack` 确保多层弹窗仅顶层响应 `Escape`/`focusin`；`ConfirmDialog` 增加同步 ref、自增 key 与拖拽防误关；`ToastProvider` 持久 `aria-live` 视口并支持悬停/聚焦暂停计时；`InfoTip` 增加 `Escape`/点击收起状态与粗指针触控区；`App` 移动端导航抽屉锁滚动并困住焦点、`reader` 品牌跳 `/history`；移除 `#root` 的 `isolation: isolate`；补充全局 `@layer print` 壳层隐藏；修复移动 PDF 专注模式布局裁剪与文件输入兄弟聚焦环。
+- **Batch 5 · 核心工作流交互修复**：修复 `PdfWordLookup` 鼠标按下清选区导致按钮被卸载的 P0 问题并增设请求中止与 `reader` 角色门控；修复 `RunPage` Worker 模式二次失败后恢复轮询卡死并补齐 `reader` 门控、取消报错 toast、卸载中止与流式禁用打印；修复 `ReaderPage` 自动展开错误/挂起问答抽屉与加载重试；修复 `ReportActions`/`DeliverablesPanel` 重连按钮条件与预览弹窗检查；`TagEditor` 防 IME 失焦误提交；`StatsBar` 同步时钟防负耗时；`useThreadScroll` 避免平滑滚底误关自动跟随；`QaPage` 流式禁用切会话、窄屏引文抽屉遮罩/`Escape`/焦点恢复及「循证核验」禁用原因与状态重置；`useAttachments`/`AttachmentDropzone`/`DatasetPicker`/`NewResearchPage` 补齐失败附件就地重试、忙碌态禁用删除、论文正文栏受控状态、PDF 返回焦点恢复、超长粘贴截断告警与模板 URL 参数同步。
+- **Batch 6 · 多 Key 池编辑与管理页交互**：`ModelProfileEditor` 将 WebKit 专用 `-webkit-text-security` 文本框升级为跨浏览器 `<input type="password">` 多行凭据池（支持多行粘贴自动拆分、显隐切换、实时有效/去重计数与显式清空全部 Key），补齐空模型禁用、筛选保留已选项与无障碍提示；`HistoryPage` 补齐只读角色隐藏批量/删除列（含桌面/移动端只读网格）、筛选与分页 URL 同步、划词选字不误跳行与表头 `rowgroup`；`LibraryPage` 补齐表单回车提交、导入锁输入、已选 PDF 移除/清空、切换清错与就地错误提示；`SettingsPage`/`QualitySettings` 消除退格回跳 `0`、为加载失败增加重试、禁止静默取消最后一个默认检索档案并修复 `IntersectionObserver` 高频重建；`AgentSquarePage`/`SearchProfilesManager`/`SearchKeyCard`/`AgentCardEditor` 补齐表单提交、打开编辑器聚焦滚动、状态重置与拖拽防误关；清理核心视图裸数字 `z-index` 与粗指针触控热区。
+- **欢迎扉页重做（Atelier Monolith）**：按用户要求全面重构 `WelcomePage.tsx`、`IntroPlate.tsx`、`introRender.ts` 与 `views/welcome.css`，移除重叠绝对定位胶囊、红色下划线、三色光锥与穿字贝塞尔杂线；升级为建筑级三段 CSS Grid 构图、极简单色装裱框、高对比黑曜石/象牙奢雅主快门（动态读取实际按钮中心触发虹膜揭幕）与带光学镜片菲涅尔球壳、弹簧阻尼三维球面视差及测地弧核验脉冲的真三维天球对勘星盘。已通过本地无头 Chromium 2x DPR 实拍审查 1440×900（浅色/深色）、1280×720（浅色）与 390×844（深色）四组视口，零重叠且包体更轻（`cssGzipBytes` 64,155 B、`initialGzipBytes` 125,804 B）。
+
+**验证记录**（本地回归，未部署、未调用真实付费模型）：
+- 后端静态检查：`python -m ruff check deep_research tests` 0 错误；`python -m mypy deep_research` 299 个源文件 0 问题。
+- 后端测试（按独立运行分列，不重复累加）：
+  - 新增专项回归 `tests/test_deep_audit_backend_fixes.py`（12 项）及关联 API/SSE/流式套（`test_api.py`、`test_sse_disconnect.py`、`test_streaming.py`）：首轮在 `test_api.py::test_remote_stream_does_not_replay_same_type_terminal_from_old_attempt` 暴露远程 tail 游标与覆盖写 `save_events` 冲突（445/446）；分离 `hub_cursor` 与持久游标后重跑相关 4 文件 **129 passed**。
+  - 首轮大集合非 PG 回归（29 文件，含权限、边界、多 Key 池、查词、目录仓储、限流、QA 恢复、Worker、arXiv、资料库、数据表、渲染、LaTeX/XLSX 等）：上述 1 项修复前 445/446，修复后对应 4 文件 129/129 通过。
+  - 第二波集成/目录/附件/交付/问答回归（11 文件，排除下方 1 项环境 DNS 用例）：**80 passed**；其中 `tests/test_binary_uploads.py` 在与 `test_catalog_task_paths.py` 同进程连跑时暴露既有全局 `api.app.state.catalog` 清理隔离问题（3 项报错 `no such table: runtime_config_revision`），单独运行 `tests/test_binary_uploads.py` **4 passed**。
+  - 工作台后端套 `tests/test_workbench.py`：**76 passed**（1 条既有 `ziamath` 弃用警告）。
+  - **环境观察（非本批回归）**：既有未提交用例 `tests/test_catalog_api.py::test_model_profile_accepts_multiple_keys_without_returning_secrets` 在本机 Fake-IP/TUN DNS 下因 `api.infercom.ai` 解析为保留网段返回 422；未放宽生产 SSRF 校验。
+- 前端全量验证：
+  - `npm run lint`（ESLint）0 错误 0 警告；`npx tsc --noEmit` 0 错误；`npm run test:browser:check` 0 错误；`npm run api:check`（OpenAPI 类型同步）通过。
+  - `npm run test`（Vitest 全量，含新增 `src/lib/deepAuditFixes.test.tsx` 7 项）：**95 个测试文件、758 passed (758)**。
+  - `npm run build` 生产构建通过；`npm run check:bundle` 包体预算全通过（Initial JS 395,372 B / gzip 125,816 B；Initial CSS gzip 15,614 B；Total CSS gzip 64,502 B）。
+- **边界与未做项**：未运行全仓 ~4,800 项 pytest、PostgreSQL 专项、受控 Chromium E2E、真实模型评测及生产部署；所有改动保留在本地工作区待审阅与按需提交。
+
+### 翻译专用模型与多 Key 渠道（2026-12-01，已部署；整页 PDF 翻译于 12-02 本地退役）
+
+**目标**：为 PDF 划词语境解释提供独立角色配置，并让一个模型档案能安全保存同渠道的多个 API Key；遇到单 key 余额不足或限流时，在没有输出内容前切换到同档案的可用 key。最初实现还包含页译；用户于 12-02 决定去除整页 PDF 翻译，因为译文没有解决与公式、图表和页面排版的对应问题。该功能已在本地移除，未部署。此前 3 个模型的小样本只验证了译文中的若干数字/公式/引用标记，不代表普遍翻译质量；`MiniMax-M3.1-Flash` 的推荐结论不作为当前已验证的在线可用结论。
+
+**计划范围**：模型档案的加密凭据池与脱敏编辑；`reader_translation` 专用角色；翻译渠道的 401/403/402/429 key 切换只在调用未产出内容前发生，已开始输出的请求不重放；本地词表未命中时，仅用户明确点击后才把选词和 PDF 同行上下文发给该角色，返回词性、语境释义和句译。增加的 Alembic 0046 仅含模型档案凭据 JSON 列；不改研究提示词、交付门、报告内容或模型 token 预算。
+
+**实现**：模型档案支持最多 100 个有序 key，服务端逐个 Fernet 加密存储、API 仅返回条数和尾号；保留旧单 key 请求语义。专用 `reader_translation` 角色用于划词上下文解释，未绑定时兼容回退 `paper_reader`。`/api/reader/lookup` 仅在用户点击“用翻译模型解释本句”后接收选词及最多 1,600 字符上下文，返回词性、语境释义与整句译文。整页翻译前端、两条按页翻译 API 和进程内页译缓存已在 12-02 本地退役；PDF 页文本提取保留给页范围问答及来源绑定。旧问答中的 `selected_translation` 等冻结字段保持读取兼容。401/403/402/429 在未产出内容时切换凭据；402 冷却 24 小时、429 遵循服务端 Retry-After；已有生成输出时不跨 Key 重放。
+
+**验证与发布**：非 PG 后端全量 **4,795 passed、2 skipped、84 deselected**（1,230.15 秒）；相关迁移/catalog/reader 定向 **112 passed**；前端 **94 文件、767 passed**；受控阅读器 Chromium **9 passed**；OpenAPI、tsc、ESLint、生产构建/包体、mypy（299 个源文件）及改动文件 Ruff 均通过。全量回归保留 1 条 `ziamath` 弃用警告。Aliyun 运行快照 `48241bdabf2c…` 已上线，DB 从 0045 升到 0046；服务 healthy、重启 0 次，公网 `/readyz` 200，首页及 7 个核心 JS/CSS/词表资源与本地构建逐字节一致。切换前研究/问答活动数为 0。首次 activation 被路径白名单拒绝，未改动生产；只加入经核对的项目根 Compose 文件精确路径后重建候选，完整事实和回执见 [发布记录](RELEASE.md)。未调用线上翻译模型；Infercom 模型档案、三个 key 和 `论文翻译` 角色绑定**尚未写入生产配置**，用户需在管理 UI 配置后体验。
+
+### 整页 PDF 翻译退役（2026-12-02，本地实施，未部署）
+
+**决定与范围**：按用户要求移除 PDF 单页/全文模型翻译功能及其前端入口、后端生成接口与页译缓存。保留原 PDF 阅读、即时本地词表、用户明确点击的 `/api/reader/lookup` 语境解释、PDF 页范围问答、独立翻译角色和模型档案多 Key 支持。历史问答中已有的段落/译文绑定字段及服务端快照读取保持兼容；不删除 PDF 页文本解析能力，因为它仍服务页范围问答来源绑定。仅本地改动，不部署。
+
+**验收**：网页端不再出现“翻译本页/翻译全文”入口，OpenAPI 已不暴露两条按页翻译路由；原 PDF 读取、划词本地查词与上下文解释、当前页问答及旧问答数据兼容测试通过。非 PG 后端定向 **91 passed**；前端定向 **4 个测试文件、72 passed**；受控 Chromium **5 passed**（上传 PDF 桌面/手机入口、无页译控件、PDF 画布/右栏布局稳定、当前页提问绑定）；浏览器类型检查、OpenAPI 类型生成检查、前端构建、bundle guard、改动前端 ESLint、相关后端 Ruff 与 3 个后端文件 mypy 均通过。只对相关测试集合验证，没有跑全仓回归。**未部署**；线上仍是已部署旧快照，需后续授权发布才生效。本批没有真实模型调用、账号配置修改或用户数据清理。
 
 ### 全面审查修复（2026-12-01，本地完成，未提交、未部署）
 
@@ -46,7 +164,7 @@ N0–N11 此前已完成下述范围的工程实现与部署，真实内容和�
   - 显示附件 `notice` 和资料库 `parse_notice`（超长 PDF 截断说明）。任务页在 SSE 正常时不再每 4 秒轮询完整详情。
 - **阅读器前端**
   - 查词支持词形还原（复数、过去式、进行时、比较级，另有 ECDICT `exchange` 生成的 260 条不规则变形）、带标点和跨行连字符的选区，补约 150 条高光谱计算成像术语和约 30 个大写缩写。未收录时明确提示，不调用在线翻译。
-  - 新增「翻译全文」：从当前页往后再从第 1 页翻回，一次一个请求，复用按页缓存；可暂停、继续、停止；429 按 15、30、60、60 秒退避，不可译页标为跳过并给出原因。
+  - 新增「翻译全文」：从当前页往后再从第 1 页翻回，一次一个请求，复用按页缓存；可暂停、继续、停止；429 按 15、30、60、60 秒退避，不可译页标为跳过并给出原因。**后续决定**：整页翻译能力于 2026-12-02 按用户要求从本地 UI/API 退役，原因是译文未实现与公式、图表和页面区域的结构对应；尚未部署，线上状态仍是上一份已发布版本。
 
 **这轮没做**：Azure 整句快译（需要用户用自己的账号开通免费资源）；等名额期间占着运行名额（设计取舍，暂不动）；删除从未启用的 `TaskCallBudget` 死代码。
 

@@ -16,9 +16,19 @@ from .repository import LibraryRepository
 
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9_.+-]*|[\u3400-\u9fff]+", re.IGNORECASE)
 _MAX_QUERY_TERMS = 64
+_MAX_HISTORY_TERMS = 16
+_HISTORY_TERM_WEIGHT = 0.25
 _MAX_RESULTS = 20
 _BM25_K1 = 1.5
 _BM25_B = 0.75
+_META_NOISE_RE = re.compile(
+    r"【[^】]{1,80}】|"
+    r"结合历史用户问题补全省略的主题[^。\n]*[。]?|"
+    r"若本轮明确更换主题或条件[^。\n]*[。]?|"
+    r"历史问题仅为上下文[^。\n]*[。]?|"
+    r"摘要不是原文证据[^。\n]*[。]?"
+)
+_CURRENT_MARKER_RE = re.compile(r"(?:【本轮问题】|本轮问题[：:])\s*")
 
 
 def _lexemes(value: str) -> Iterator[str]:
@@ -35,8 +45,62 @@ def _lexemes(value: str) -> Iterator[str]:
             yield token.rstrip(".")
 
 
+def _split_current_and_history(value: str) -> tuple[str, str]:
+    """Separate the latest user question from prepended history/context when present."""
+    matches = list(_CURRENT_MARKER_RE.finditer(value))
+    if matches:
+        last = matches[-1]
+        history_part = _META_NOISE_RE.sub(" ", value[: last.start()])
+        current_part = _META_NOISE_RE.sub(" ", value[last.end() :])
+        return current_part.strip(), history_part.strip()
+    cleaned = _META_NOISE_RE.sub(" ", value).strip()
+    return cleaned, ""
+
+
+def _weighted_terms(value: str) -> tuple[list[str], set[str]]:
+    """Return (ordered_terms, primary_current_question_terms)."""
+    current_part, history_part = _split_current_and_history(value)
+    if history_part:
+        primary = list(dict.fromkeys(_lexemes(current_part)))[:_MAX_QUERY_TERMS]
+        primary_set = set(primary)
+        if len(primary) >= _MAX_QUERY_TERMS:
+            return primary, primary_set
+        seen = set(primary)
+        # Prefer recent history lines from the end of history_part before older filler,
+        # bounded so long multi-turn history never drowns out focal question terms.
+        history_cap = min(_MAX_HISTORY_TERMS, _MAX_QUERY_TERMS - len(primary))
+        history_lines = [
+            line.strip() for line in reversed(history_part.splitlines()) if line.strip()
+        ]
+        extras: list[str] = []
+        for line in history_lines:
+            for token in _lexemes(line):
+                if token not in seen:
+                    seen.add(token)
+                    extras.append(token)
+                    if len(extras) >= history_cap:
+                        return primary + extras, primary_set
+        return primary + extras, primary_set
+
+    all_terms = list(dict.fromkeys(_lexemes(current_part)))
+    if len(all_terms) <= _MAX_QUERY_TERMS:
+        return all_terms, set(all_terms)
+    # Multi-sentence plain queries without explicit markers: keep both leading and
+    # trailing question terms so appended follow-up questions are never truncated away.
+    head_quota = (_MAX_QUERY_TERMS * 5) // 8
+    tail_quota = _MAX_QUERY_TERMS - head_quota
+    head = all_terms[:head_quota]
+    head_set = set(head)
+    tail = [
+        token for token in reversed(all_terms[head_quota:]) if token not in head_set
+    ][:tail_quota]
+    tail.reverse()
+    combined = head + tail
+    return combined, set(combined)
+
+
 def _terms(value: str) -> list[str]:
-    return list(dict.fromkeys(_lexemes(value)))[:_MAX_QUERY_TERMS]
+    return _weighted_terms(value)[0]
 
 
 def _normalized(value: str) -> str:
@@ -44,8 +108,10 @@ def _normalized(value: str) -> str:
 
 
 def _phrase_fragments(query: str) -> list[str]:
+    current_part, _ = _split_current_and_history(query)
+    target = current_part or query
     fragments: list[str] = []
-    normalized = _normalized(query).rstrip(".")
+    normalized = _normalized(target).rstrip(".")
     if 2 <= len(normalized) <= 160:
         fragments.append(normalized)
     latin = [term for term in _lexemes(normalized) if term.isascii()]
@@ -138,10 +204,11 @@ def _bm25_term(tf: int, length: int, average_length: float) -> float:
 
 
 def _rank_chunks(query: str, chunks: list[SearchChunk]) -> list[_RankedChunk]:
-    terms = _terms(query)
+    terms, primary_terms = _weighted_terms(query)
     if not terms or not chunks:
         return []
     query_terms = set(terms)
+    coverage_basis = primary_terms or query_terms
     fragments = _phrase_fragments(query)
     all_documents = [
         _document(chunk, index, query_terms, fragments) for index, chunk in enumerate(chunks)
@@ -162,17 +229,19 @@ def _rank_chunks(query: str, chunks: list[SearchChunk]) -> list[_RankedChunk]:
     for document in documents:
         bm25 = 0.0
         for term in terms:
+            weight = 1.0 if term in coverage_basis else _HISTORY_TERM_WEIGHT
             frequency = document_frequency[term]
             inverse_frequency = math.log(1.0 + (count - frequency + 0.5) / (frequency + 0.5))
-            bm25 += inverse_frequency * (
+            bm25 += weight * inverse_frequency * (
                 _bm25_term(document.content_terms[term], document.content_length, average_content)
                 + 3.0 * _bm25_term(document.title_terms[term], document.title_length, average_title)
                 + 1.8
                 * _bm25_term(document.section_terms[term], document.section_length, average_section)
             )
+        focal_coverage = len(document.matched_terms & coverage_basis) / max(len(coverage_basis), 1)
         structural = (
             document.phrase_score
-            + document.coverage * 2.0
+            + focal_coverage * 2.0
             + len(document.title_terms) * 0.8
             + len(document.section_terms) * 0.4
         )
@@ -219,6 +288,8 @@ def _chunk_url(origin_url: str, source_id: str, ordinal: int) -> str:
     if not origin_url:
         return f"https://workspace.invalid/sources/{source_id}?chunk={ordinal + 1}"
     parsed = urlsplit(origin_url)
+    if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
+        return f"https://workspace.invalid/sources/{source_id}?chunk={ordinal + 1}"
     suffix = f"dr_source={quote(source_id)}&dr_chunk={ordinal + 1}"
     query = f"{parsed.query}&{suffix}" if parsed.query else suffix
     return urlunsplit((parsed.scheme, parsed.netloc, parsed.path, query, ""))

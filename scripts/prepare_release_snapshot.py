@@ -62,6 +62,8 @@ def main() -> None:
     dockerfile = (
         f"FROM {args.base_image}\n"
         "COPY --chown=10001:10001 deep_research /app/deep_research\n"
+        "COPY --chown=10001:10001 alembic /app/alembic\n"
+        "COPY --chown=10001:10001 alembic.ini /app/alembic.ini\n"
         "COPY --chown=10001:10001 frontend/dist /app/frontend/dist\n"
         "COPY --chown=10001:10001 framework/skills /app/framework/skills\n"
         "COPY --chown=10001:10001 framework/06_global_rules.md /app/framework/06_global_rules.md\n"

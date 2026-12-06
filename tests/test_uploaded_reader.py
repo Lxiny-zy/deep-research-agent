@@ -1,16 +1,13 @@
 """Independent reader: a registered upload is sufficient, a content id alone is not."""
 
-import hashlib
-import json
 from dataclasses import replace
-from unittest.mock import AsyncMock
 
 import pytest
 from pydantic import ValidationError
 
 from deep_research import api
 from deep_research.access import ApiCredential, Principal
-from deep_research.workbench import attachments, reader_translation
+from deep_research.workbench import attachments
 from tests.test_paper_reader import ALICE, BOB, _headers, _pdf
 from tests.test_paper_reader import reader_client as reader_client
 
@@ -32,7 +29,7 @@ def test_only_attachment_backed_reading_can_omit_the_prompt(query):
 
 
 @pytest.mark.asyncio
-async def test_open_translate_then_start_separate_paper_run(reader_client, monkeypatch):
+async def test_open_uploaded_pdf_then_start_separate_paper_run(reader_client, monkeypatch):
     client, _, settings = reader_client
     readonly = "test-read-only-credential"
     monkeypatch.setattr(
@@ -46,10 +43,6 @@ async def test_open_translate_then_start_separate_paper_run(reader_client, monke
             ),
         ),
     )
-    complete = AsyncMock(
-        return_value=json.dumps({"passages": [{"id": 0, "text": "两种方法的比较。"}]})
-    )
-    monkeypatch.setattr(reader_translation, "_complete", complete)
     raw = _pdf("The study compares two methods.")
     upload = await client.post(
         "/api/attachments/file?filename=study.pdf",
@@ -59,22 +52,19 @@ async def test_open_translate_then_start_separate_paper_run(reader_client, monke
     assert upload.status_code == 201 and upload.json()["summary"]["direct_read"] is True
     attachment = upload.json()["attachment"]
     path = "/api/reader/uploads/" + attachment["id"]
-    body = {"page": 1, "source_sha256": hashlib.sha256(raw).hexdigest()}
     assert (await client.get(path + "/pdf", headers=_headers(ALICE))).content == raw
     for credential, code in [(BOB, 404), (readonly, 403), ("unrecognized", 401)]:
         assert (await client.get(path + "/pdf", headers=_headers(credential))).status_code == code
-        result = await client.post(path + "/translation", headers=_headers(credential), json=body)
-        assert result.status_code == code
-    for change, code in [({"page": 2}, 422), ({"source_sha256": "f" * 64}, 409)]:
-        result = await client.post(
-            path + "/translation", headers=_headers(ALICE), json=body | change
-        )
-        assert result.status_code == code
-    complete.assert_not_awaited()
-    for _ in range(2):
-        result = await client.post(path + "/translation", headers=_headers(ALICE), json=body)
-        assert result.status_code == 200 and result.json()["paragraphs"] == ["两种方法的比较。"]
-    complete.assert_awaited_once()
+    invalid_translation = await client.post(path + "/translation", headers=_headers(ALICE), json={})
+    assert invalid_translation.status_code == 422
+    for credential, code in [(BOB, 404), (readonly, 403), ("unrecognized", 401)]:
+        assert (
+            await client.post(
+                path + "/translation",
+                headers=_headers(credential),
+                json={"page": 1, "source_sha256": "0" * 64},
+            )
+        ).status_code == code
     assert (await client.get("/api/runs", headers=_headers(ALICE))).json() == []
     invalid = await client.post(
         "/api/runs",

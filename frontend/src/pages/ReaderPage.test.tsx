@@ -25,6 +25,7 @@ const mocks = vi.hoisted(() => ({
   askQuestion: vi.fn(),
   getQaRequest: vi.fn(),
   cancelQaRequest: vi.fn(),
+  translateReaderPage: vi.fn(),
 }))
 vi.mock('../api/client', async () => ({ ...(await vi.importActual('../api/client')), ...mocks }))
 vi.mock('../components/PdfViewer', async () => {
@@ -32,10 +33,10 @@ vi.mock('../components/PdfViewer', async () => {
   return { default: function MockPdf(props: {
     documentId: string
     highlight?: { quote: string; preferredPage?: number | null; token: number } | null
-    onTranslationLocation?: (loc: { page: number; total: number; sourceSha256: string }) => void
+    onPageLocation?: (loc: { page: number; total: number; sourceSha256: string }) => void
   }) {
-    const { onTranslationLocation, documentId } = props
-    useEffect(() => { onTranslationLocation?.({ page: 2, total: 4, sourceSha256: 'b'.repeat(64) }) }, [onTranslationLocation, documentId])
+    const { onPageLocation, documentId } = props
+    useEffect(() => { onPageLocation?.({ page: 2, total: 4, sourceSha256: 'b'.repeat(64) }) }, [onPageLocation, documentId])
     return <div
       data-testid="pdf"
       data-doc={props.documentId}
@@ -372,8 +373,8 @@ describe('ReaderPage', () => {
     finish(final)
     expect(await screen.findByText('已核验的精读结论')).toBeInTheDocument()
     const savedTurn = screen.getByText('已核验的精读结论').closest('.qa-turn')
-    expect(savedTurn?.querySelectorAll('.qa-avatar')).toHaveLength(1)
-    expect(savedTurn?.querySelector('.brand-ring')).not.toHaveClass('is-active')
+    expect(savedTurn).toHaveClass('qa-folio')
+    expect(savedTurn?.querySelectorAll('.qa-avatar')).toHaveLength(0)
     await waitFor(() => expect(screen.queryByTestId('qa-streaming-answer')).not.toBeInTheDocument())
     expect(savedTurn?.querySelector('.model-reasoning-panel')).toBeNull()
     expect(screen.queryByText('接口返回的思考片段')).not.toBeInTheDocument()
@@ -614,6 +615,80 @@ describe('ReaderPage', () => {
         expect.objectContaining({ includeHsiTables: false }),
       ),
     )
+  })
+  it('attaches a removable structured block chip without overwriting user draft and sends Wave 1B layout context', async () => {
+    const layoutDigest = 'd'.repeat(64)
+    mocks.translateReaderPage.mockResolvedValueOnce({
+      page: 2,
+      total_pages: 4,
+      source_sha256: 'b'.repeat(64),
+      layout_digest: layoutDigest,
+      cached: false,
+      blocks: [
+        {
+          index: 3,
+          kind: 'prose',
+          column: 'left',
+          box: [0.08, 0.2, 0.48, 0.36],
+          text: 'Scaled dot-product attention divides by sqrt(d_k).',
+          translated: '缩放点积注意力将内积除以根号 d_k。',
+          verbatim: false,
+        },
+      ],
+    })
+
+    renderPage()
+    await screen.findByTestId('pdf')
+
+    // User types a draft BEFORE clicking '提问' on a translated block
+    const input = screen.getByLabelText('向这篇论文提问')
+    fireEvent.change(input, { target: { value: '我已写好的未发草稿问题' } })
+
+    fireEvent.click(screen.getByRole('button', { name: /翻译第 2 页/ }))
+    expect(await screen.findByText('缩放点积注意力将内积除以根号 d_k。')).toBeInTheDocument()
+
+    // Click block '提问' tool button (inside bilingual block, not the form submit button)
+    const blockCard = screen.getByRole('button', { name: /定位第 2 页正文块 4/ })
+    fireEvent.click(within(blockCard).getByRole('button', { name: '提问' }))
+
+    // Draft MUST NOT be overwritten, and structured chip appears above input
+    expect(input).toHaveValue('我已写好的未发草稿问题')
+    expect(screen.getByText('引用：第 2 页 · 段落 #4')).toBeInTheDocument()
+
+    // Removing chip keeps draft intact; clicking block '提问' again restores chip and submits full context
+    fireEvent.click(screen.getByRole('button', { name: '移除选段引用' }))
+    expect(screen.queryByText('引用：第 2 页 · 段落 #4')).not.toBeInTheDocument()
+    expect(input).toHaveValue('我已写好的未发草稿问题')
+
+    fireEvent.click(within(blockCard).getByRole('button', { name: '提问' }))
+    expect(screen.getByText('引用：第 2 页 · 段落 #4')).toBeInTheDocument()
+
+    fireEvent.click(within(input.closest('form')!).getByRole('button', { name: '提问' }))
+    await waitFor(() =>
+      expect(mocks.askQuestion).toHaveBeenCalledWith(
+        'c1',
+        '我已写好的未发草稿问题',
+        expect.any(AbortSignal),
+        {
+          sources: [],
+          answerMode: 'direct',
+          projectId: undefined,
+          requestId: expect.any(String),
+          readerContext: {
+            document_id: `att-${ATT}`,
+            source_sha256: 'b'.repeat(64),
+            page: 2,
+            paragraph_index: 3,
+            layout_sha256: layoutDigest,
+            selected_translation: '缩放点积注意力将内积除以根号 d_k。',
+          },
+        },
+        expect.any(Function),
+        expect.any(Function),
+      ),
+    )
+    // Chip clears after submit
+    expect(screen.queryByText('引用：第 2 页 · 段落 #4')).not.toBeInTheDocument()
   })
 })
 
