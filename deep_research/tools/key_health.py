@@ -21,13 +21,17 @@ def failure_kind(exc: Exception) -> str | None:
     status = getattr(exc, "status_code", None)
     if status in {401, 403}:
         return "invalid"
-    if status in {402, 429}:
+    if status == 402:
+        return "payment_required"
+    if status == 429:
         return "limited"
     if isinstance(exc, httpx.HTTPStatusError):
         status = exc.response.status_code
         if status in {401, 403}:
             return "invalid"
-        if status in {402, 429}:
+        if status == 402:
+            return "payment_required"
+        if status == 429:
             return "limited"
         return None
     # SDKs such as Tavily may not expose an HTTPStatusError. Do not treat
@@ -41,6 +45,8 @@ def failure_kind(exc: Exception) -> str | None:
 
 
 def retry_delay(exc: Exception, kind: str) -> float:
+    if kind == "payment_required":
+        return 86400.0
     fallback = 300.0 if kind == "invalid" else 30.0
     retry_after = getattr(exc, "retry_after", None)
     if isinstance(retry_after, (int, float)):

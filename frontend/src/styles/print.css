@@ -54,7 +54,6 @@
   color: #111418;
   font-family: var(--print-serif);
   font-size: 10.5pt;
-  font-synthesis-weight: none;
   line-height: 1.78;
   text-orientation: mixed;
   writing-mode: horizontal-tb;
@@ -83,7 +82,7 @@
 }
 
 .print-root .katex .rule {
-  background-color: #111418 !important;
+  background: #111418 !important;
   border-color: #111418 !important;
 }
 
@@ -138,7 +137,6 @@
   color: #0d1017 !important;
   font-family: var(--print-serif);
   font-size: 18.5pt;
-  font-synthesis-weight: none;
   font-weight: 600;
   letter-spacing: 0.01em;
   line-height: 1.32;
@@ -163,14 +161,11 @@
 
 .print-root .print-disclaimer {
   background: #f8f9fb !important;
-  border-bottom: 0.6pt solid #cbd1db !important;
-  border-left: 0 !important;
+  border-block: 0.6pt solid #cbd1db !important;
+  border-inline: 0 !important;
   border-radius: 0 !important;
-  border-right: 0 !important;
-  border-top: 0.6pt solid #cbd1db !important;
   box-shadow: none !important;
   color: #2c3340 !important;
-  font-family: var(--print-serif);
   font-size: 8.8pt;
   line-height: 1.62;
   margin: 0 6mm 14pt;
@@ -200,12 +195,10 @@
   break-inside: avoid;
   color: #111418 !important;
   font-family: var(--print-serif);
-  font-synthesis-weight: none;
 }
 
 .print-root .print-body {
   color: #111418;
-  font-family: var(--print-serif);
   font-size: 10.5pt;
   line-height: 1.78;
   max-width: none;
@@ -320,11 +313,9 @@
 
 .print-root .print-body pre {
   background: #f6f7f9 !important;
-  border-bottom: 0.6pt solid #cbd1db !important;
-  border-left: 0 !important;
+  border-block: 0.6pt solid #cbd1db !important;
+  border-inline: 0 !important;
   border-radius: 0 !important;
-  border-right: 0 !important;
-  border-top: 0.6pt solid #cbd1db !important;
   box-shadow: none !important;
   color: #111418 !important;
   font-family: var(--print-mono);
@@ -357,11 +348,7 @@
 
 /* ---- 学术上标引文角标（彻底剥除屏幕胶囊按钮边框、底色与定位偏移） ---- */
 
-.print-root .cite-ref,
-.print-root button.cite-ref,
-.print-root .cite-ref.inert,
-.print-root .cite-ref:hover,
-.print-root .cite-ref.active {
+.print-root :is(.cite-ref, button.cite-ref, .cite-ref.inert, .cite-ref:hover, .cite-ref.active, .structured-document-citations) {
   background: transparent !important;
   border: 0 !important;
   border-radius: 0 !important;
@@ -371,7 +358,6 @@
   display: inline !important;
   font-family: 'Source Serif 4 Variable', Georgia, serif !important;
   font-size: 0.76em !important;
-  font-synthesis-weight: none;
   font-variant-numeric: tabular-nums;
   font-weight: 500 !important;
   height: auto !important;
@@ -390,27 +376,6 @@
 .print-root .cite-ref::after {
   content: none !important;
   display: none !important;
-}
-
-.print-root .structured-document-citations {
-  background: transparent !important;
-  border: 0 !important;
-  box-shadow: none !important;
-  color: #111418 !important;
-  cursor: text !important;
-  display: inline !important;
-  font-family: 'Source Serif 4 Variable', Georgia, serif !important;
-  font-size: 0.76em !important;
-  font-variant-numeric: tabular-nums;
-  font-weight: 500 !important;
-  height: auto !important;
-  line-height: 1 !important;
-  margin: 0 !important;
-  min-width: 0 !important;
-  padding: 0 1px !important;
-  position: static !important;
-  top: auto !important;
-  vertical-align: super !important;
 }
 
 .print-root .structured-document-citations .cite-ref,
@@ -453,7 +418,6 @@
 .print-root .structured-document-table > p.muted,
 .print-root .structured-document-chart > p.muted {
   color: #4a5260 !important;
-  font-family: var(--print-serif);
   font-size: 8.8pt;
   line-height: 1.55;
   margin: 0 0 4pt;
@@ -465,7 +429,6 @@
 
 .print-root .print-table-cont {
   color: #4a5260 !important;
-  font-family: var(--print-serif);
   font-size: 8.5pt;
   font-style: italic;
   margin: 6pt 0 2pt;
@@ -481,9 +444,7 @@
   padding: 0 !important;
 }
 
-.print-root table,
-.print-root .markdown-content table,
-.print-root .structured-document-preview .structured-document-table-scroll table {
+.print-root table {
   background: transparent !important;
   border: 0 !important;
   border-collapse: collapse !important;
@@ -514,17 +475,13 @@
   break-inside: avoid;
 }
 
-.print-root thead th,
-.print-root .structured-document-table-scroll thead th {
+.print-root thead th {
   background: transparent !important;
+  border: 0 !important;
   border-bottom: 0.65pt solid #111418 !important;
-  border-left: 0 !important;
-  border-right: 0 !important;
-  border-top: 0 !important;
   color: #111418 !important;
   font-family: inherit;
   font-size: 8.6pt;
-  font-synthesis-weight: none;
   font-weight: 600;
   hyphens: none;
   letter-spacing: 0.01em;
@@ -537,15 +494,12 @@
   word-break: normal !important;
 }
 
-.print-root thead tr:first-child th,
-.print-root .structured-document-table-scroll thead tr:first-child th {
+.print-root thead tr:first-child th {
   border-top: 1.35pt solid #111418 !important;
 }
 
 .print-root tbody td,
-.print-root tbody th,
-.print-root .structured-document-table-scroll tbody td,
-.print-root .structured-document-table-scroll tbody th {
+.print-root tbody th {
   background: transparent !important;
   border: 0 !important;
   color: #111418 !important;
@@ -572,21 +526,16 @@
   white-space: nowrap !important;
 }
 
-.print-root tbody th,
-.print-root .structured-document-table-scroll tbody th {
+.print-root tbody th {
   font-weight: 600;
 }
 
 .print-root tbody tr:last-child td,
-.print-root tbody tr:last-child th,
-.print-root .structured-document-table-scroll tbody tr:last-child td,
-.print-root .structured-document-table-scroll tbody tr:last-child th {
+.print-root tbody tr:last-child th {
   border-bottom: 1.35pt solid #111418 !important;
 }
 
-.print-root th.numeric,
-.print-root td.numeric,
-.print-root .structured-document-table-scroll .numeric {
+.print-root :is(th.numeric, td.numeric, .structured-document-table-scroll .numeric) {
   font-variant-numeric: tabular-nums;
   text-align: right !important;
 }
@@ -654,7 +603,6 @@
   break-inside: avoid;
   color: #111418 !important;
   display: grid;
-  font-family: var(--print-serif);
   font-size: 9.2pt;
   gap: 4pt;
   grid-template-columns: 24pt minmax(0, 1fr);
@@ -674,7 +622,6 @@
   overflow-wrap: anywhere;
   text-align: justify;
   text-justify: inter-ideograph;
-  word-break: break-word;
 }
 
 /* ---- 学术尾注证据附录（.print-appendix） ---- */
@@ -691,14 +638,11 @@
 
 .print-root .print-appendix-group > h3 {
   color: #111418 !important;
-  font-family: var(--print-serif);
   font-size: 9.8pt;
-  font-synthesis-weight: none;
   font-weight: 600;
   line-height: 1.48;
   margin: 10pt 0 6pt;
   overflow-wrap: anywhere;
-  word-break: break-word;
 }
 
 .print-root .print-evidence-card {
@@ -713,7 +657,6 @@
 
 .print-root .print-claim-text {
   color: #111418 !important;
-  font-family: var(--print-serif);
   font-size: 9.5pt;
   line-height: 1.58;
   margin: 0 0 4pt;
@@ -726,7 +669,6 @@
   border-radius: 0 !important;
   box-shadow: none !important;
   color: #1f2530 !important;
-  font-family: var(--print-serif);
   font-size: 9.1pt;
   line-height: 1.6;
   margin: 4pt 0 5pt;
@@ -744,7 +686,6 @@
 .print-root .print-structured-facts {
   border-left: 1pt solid rgba(17, 20, 24, 0.22);
   color: #2c3340 !important;
-  font-family: var(--print-serif);
   font-size: 8.8pt;
   line-height: 1.5;
   margin: 4pt 0;
@@ -778,7 +719,6 @@
 
 .print-root .print-reason {
   color: #2c3340 !important;
-  font-family: var(--print-serif);
   font-size: 8.8pt;
   line-height: 1.52;
   margin: 2pt 0;
@@ -849,11 +789,6 @@
     print-color-adjust: exact !important;
   }
 
-  .print-root {
-    -webkit-print-color-adjust: exact !important;
-    print-color-adjust: exact !important;
-  }
-
   /* 隐藏全部交互外壳、导航坞、遥测栏、轻提示与按需抽屉，仅保留纸质报告主体 */
   body::before,
   body > header,
@@ -864,17 +799,10 @@
   .welcome-tour-backdrop,
   .route-progress,
   .skip-link,
-  .celestial-canvas,
-  .celestial-dock,
-  .floating-dock-shell,
-  .floating-dock,
-  .global-header,
-  .app-nav,
-  .app-header,
+  .editorial-masthead,
   .app-shell > aside,
   .sidebar,
   .sidebar-scrim,
-  .topbar,
   .run-head,
   .run-section-nav,
   .run-next,
@@ -884,14 +812,16 @@
   .run-report-card > .alert,
   .run-telemetry-bay,
   .run-dossier,
-  .run-activity-column,
+  .run-diagnostics,
+  .reading-map,
+  .acceptance-panel,
+  .run-deliverables,
   .run-left-pane,
   .run-right-pane,
   .run-report-toolbar,
   .report-panel > .panel-head,
   .report-panel-tools,
   .report-actions,
-  .report-expand-toggle,
   .report-view,
   .evidence-drawer,
   .structured-document-preview:not(.structured-document-print),
@@ -901,13 +831,20 @@
   .research-spectrum,
   .intent-panel,
   .orchestration-runtime,
-  .orchestration-pipeline,
   .timeline,
-  .event-timeline,
   .dag,
-  .dag-view,
   .cursor {
     display: none !important;
+  }
+
+  .print-root {
+    height: auto !important;
+    max-height: none !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+    position: static !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
   }
 
   /* 仅解开外层布局与滚动容器，严禁使用 .print-root * 通配符破坏内部 KaTeX 几何定位 */
@@ -917,13 +854,7 @@
   .content-area,
   .stack,
   .run-page,
-  .run-columns,
-  .run-workbench-grid,
   .run-report-column,
-  .run-report-card,
-  .panel,
-  .report-panel,
-  .print-root,
   .print-body {
     height: auto !important;
     max-height: none !important;
@@ -935,6 +866,11 @@
   .run-columns,
   .run-workbench-grid {
     display: block !important;
+    height: auto !important;
+    max-height: none !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+    position: static !important;
   }
 
   .panel,
@@ -944,8 +880,13 @@
     border: 0 !important;
     border-radius: 0 !important;
     box-shadow: none !important;
+    height: auto !important;
     margin: 0 !important;
+    max-height: none !important;
+    min-height: 0 !important;
+    overflow: visible !important;
     padding: 0 !important;
+    position: static !important;
   }
 
   .qa-turn,
@@ -986,7 +927,6 @@
   table,
   figure,
   .dr-chart,
-  .evidence-entry,
   .print-evidence-card {
     break-inside: avoid;
   }

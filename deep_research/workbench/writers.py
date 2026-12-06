@@ -44,6 +44,7 @@ from .paper_abstract import abstract_section_support, checked_abstracts, prepare
 from .prose_review import PROSE_REVIEW_KEY, ProseReviewer
 from .quality import (
     QualityPolicy,
+    coerce_policy,
     completion_blocking,
     completion_feedback,
     staged_withdrawal,
@@ -159,22 +160,36 @@ def _open_evidence_for(template: TaskTemplate, contract: TaskContract | None) ->
     return template.key in {"autoResearch", "litReview"}
 
 
-def _accept_analysis_for(contract: TaskContract | None) -> bool:
-    # 没有任务契约（角色提示词预览）时按默认 QualityPolicy() 校准，与新建任务默认运行行为一致；
-    # 已有冻结契约时严格按契约记录判定，不改变历史任务续写口径。
+def _accept_analysis_for(
+    contract: TaskContract | None, settings_quality: Any = None
+) -> bool:
+    # 写作者、核验者、局部修订者的分析句口径必须来自同一次判定：
+    # 已有冻结契约时严格按契约记录判定；无契约但处于真实运行时按 settings.quality 判定；
+    # 仅在无契约、无运行配置的角色提示词预览时按默认 QualityPolicy() 校准。
     if contract is not None:
         return accepts_report_analysis(contract)
+    if settings_quality is not None:
+        return coerce_policy(settings_quality).accept_analysis
     return QualityPolicy().accept_analysis
 
 
-def evidence_rules(template: TaskTemplate, contract: TaskContract | None) -> str:
+def evidence_rules(
+    template: TaskTemplate,
+    contract: TaskContract | None,
+    *,
+    accept_analysis: bool | None = None,
+) -> str:
     """不走 v2 组装的写作提示（legacy 变体、幻灯片）追加的缺失类表述与归纳句写法。
 
     与 v2 硬性规则、局部修订者和核验退回的改法同源，三处对同一句话的要求一致。
     """
+    resolved_analysis = (
+        _accept_analysis_for(contract) if accept_analysis is None else accept_analysis
+    )
     return (
-        "缺失类表述：" + absence_rule(_open_evidence_for(template, contract))
-        + synthesis_rules(_accept_analysis_for(contract))
+        "缺失类表述："
+        + absence_rule(_open_evidence_for(template, contract))
+        + synthesis_rules(resolved_analysis)
     )
 
 
@@ -418,6 +433,7 @@ class TemplateWriter:
     output_keys: tuple[str, ...] = ()
     system: str = ""
     _step_settings: Any | None = None
+    _step_accept_analysis: bool | None = None
     default_card_prompt = "围绕用户的研究问题组织清晰、有原文依据的科研交付内容。"
 
     def brief(self, template: TaskTemplate, contract: TaskContract | None) -> str:
@@ -427,9 +443,24 @@ class TemplateWriter:
         """该写作者特有的任务要求（v2 提示放进「任务」一节）。"""
         return self.system
 
-    def system_prompt(self, template: TaskTemplate, contract: TaskContract | None) -> str:
+    def system_prompt(
+        self,
+        template: TaskTemplate,
+        contract: TaskContract | None,
+        *,
+        accept_analysis: bool | None = None,
+    ) -> str:
         from .writing_prompt import compose_writer_prompt, prompt_variant
 
+        # 写作者、核验者、局部修订者的分析句口径必须来自同一次判定：
+        # 真实运行由 step 注入 _step_accept_analysis（或调用方显式传入），仅预览回落默认策略。
+        resolved_analysis = (
+            accept_analysis
+            if accept_analysis is not None
+            else self._step_accept_analysis
+            if self._step_accept_analysis is not None
+            else _accept_analysis_for(contract)
+        )
         if prompt_variant() == "v2":
             from .scholarly import writing_rules
             from .tables import TABLE_INSTRUCTIONS as table_rules
@@ -441,12 +472,11 @@ class TemplateWriter:
                 style_rules=writing_rules(template.key),
                 table_instructions=table_rules,
                 open_evidence=_open_evidence_for(template, contract),
-                # 与核验者同一判定：策略不接受报告自己的分析时不邀请写分析句
-                accept_analysis=_accept_analysis_for(contract),
+                accept_analysis=resolved_analysis,
             )
         parts = [
             _BASE_SYSTEM,
-            evidence_rules(template, contract),
+            evidence_rules(template, contract, accept_analysis=resolved_analysis),
             _skeleton(template),
             self.brief(template, contract),
             self.system,
@@ -544,7 +574,13 @@ class TemplateWriter:
     ) -> str:
         from ..llm import InputCapacityError, ModelOutputTruncated, lower_reasoning_effort
 
-        system = ctx.content_prompt(self.system_prompt(template, contract))
+        previous_accept_analysis = self._step_accept_analysis
+        if self._step_accept_analysis is None:
+            self._step_accept_analysis = _accept_analysis_for(contract, ctx.settings.quality)
+        try:
+            system = ctx.content_prompt(self.system_prompt(template, contract))
+        finally:
+            self._step_accept_analysis = previous_accept_analysis
         coverage = _coverage_note(bb.results)
 
         def compose(text: str) -> str:
@@ -665,6 +701,12 @@ class TemplateWriter:
         # 交付前修复接着同一份正文继续：上一轮在局部修订上停滞时，这一轮换成整篇重写。
         # 「停滞」与交付前修复共用一份定义（``revision.STALLED_STOPS``）。
         stalled_before = prior_revision.get("stop_reason") in STALLED_STOPS
+        # 写作者、核验者、局部修订者的分析句口径必须来自同一次判定
+        accept_analysis = (
+            self._step_accept_analysis
+            if self._step_accept_analysis is not None
+            else _accept_analysis_for(contract, ctx.settings.quality)
+        )
         if reviewer is None and url_to_idx:
             reviewer = ProseReviewer.research(
                 ctx.llm_for("evidence_verifier"),
@@ -677,6 +719,7 @@ class TemplateWriter:
                 abstracts=checked_abstracts(bb.scratch) if template.key == "paperRead" else None,
                 scratch=bb.scratch,
                 sources=ctx.evidence_sources,
+                accept_analysis=accept_analysis,
             )
 
         def report_progress(message: str) -> None:
@@ -1277,60 +1320,70 @@ class TemplateWriter:
         policy = writer_policy(
             contract.quality if contract is not None else ctx.settings.quality, bb.scratch
         )
-        progress = for_writer(
-            bb,
-            ctx,
-            self.name,
-            self.system_prompt(template, contract),
-            inputs={"material": material, "citations": url_to_idx},
-        )
-        if await restore_finished(progress, bb, policy.max_revisions):
-            return bb
-        min_citations = (
-            contract.min_citations
-            if contract is not None and (contract.min_citations or provided_review(contract))
-            else policy.min_citations_for(template.key, template.min_citations)
-        )
-        revision_log: RevisionLog | None = None
-        reviewer = (
-            ProseReviewer.research(
-                ctx.llm_for("evidence_verifier"),
-                bb.results,
-                url_to_idx,
-                ctx.settings.llm_max_input_chars,
-                query=bb.query,
-                uncited_sections=abstract_sections(template.key, policy),
-                corroboration=corroboration,
-                abstracts=checked_abstracts(bb.scratch) if template.key == "paperRead" else None,
-                scratch=bb.scratch,
-                sources=ctx.evidence_sources,
+        # 写作者、核验者、局部修订者的分析句口径必须来自同一次判定
+        accept_analysis = _accept_analysis_for(contract, ctx.settings.quality)
+        previous_accept_analysis = self._step_accept_analysis
+        self._step_accept_analysis = accept_analysis
+        try:
+            progress = for_writer(
+                bb,
+                ctx,
+                self.name,
+                self.system_prompt(template, contract),
+                inputs={"material": material, "citations": url_to_idx},
             )
-            if url_to_idx or template.key == "paperRead"
-            else None
-        )
-        if not url_to_idx and template.min_citations:
-            body = (
-                f"# {template.title}\n\n没有通过证据门禁的可用素材，无法生成事实性内容。"
-                "请检查论文链接是否可访问，或补充更具体的输入后重试。"
+            if await restore_finished(progress, bb, policy.max_revisions):
+                return bb
+            min_citations = (
+                contract.min_citations
+                if contract is not None and (contract.min_citations or provided_review(contract))
+                else policy.min_citations_for(template.key, template.min_citations)
             )
-        else:
-            try:
-                body, revision_log = await self._write_checked(
-                    bb,
-                    ctx,
-                    template,
-                    contract,
-                    material,
+            revision_log: RevisionLog | None = None
+            reviewer = (
+                ProseReviewer.research(
+                    ctx.llm_for("evidence_verifier"),
+                    bb.results,
                     url_to_idx,
-                    policy=policy,
-                    min_citations=min_citations,
-                    require_corroboration=corroboration,
-                    reviewer=reviewer,
-                    progress=progress,
+                    ctx.settings.llm_max_input_chars,
+                    query=bb.query,
+                    uncited_sections=abstract_sections(template.key, policy),
+                    corroboration=corroboration,
+                    abstracts=(
+                        checked_abstracts(bb.scratch) if template.key == "paperRead" else None
+                    ),
+                    scratch=bb.scratch,
+                    sources=ctx.evidence_sources,
+                    accept_analysis=accept_analysis,
                 )
-            except TokenBudgetExceeded:
-                ctx.tracer.emit("SYNTHESIZER", "info", "预算不足，使用已核验素材摘要交付")
-                body = "预算不足，以下仅提供已核验素材摘要。"
+                if url_to_idx or template.key == "paperRead"
+                else None
+            )
+            if not url_to_idx and template.min_citations:
+                body = (
+                    f"# {template.title}\n\n没有通过证据门禁的可用素材，无法生成事实性内容。"
+                    "请检查论文链接是否可访问，或补充更具体的输入后重试。"
+                )
+            else:
+                try:
+                    body, revision_log = await self._write_checked(
+                        bb,
+                        ctx,
+                        template,
+                        contract,
+                        material,
+                        url_to_idx,
+                        policy=policy,
+                        min_citations=min_citations,
+                        require_corroboration=corroboration,
+                        reviewer=reviewer,
+                        progress=progress,
+                    )
+                except TokenBudgetExceeded:
+                    ctx.tracer.emit("SYNTHESIZER", "info", "预算不足，使用已核验素材摘要交付")
+                    body = "预算不足，以下仅提供已核验素材摘要。"
+        finally:
+            self._step_accept_analysis = previous_accept_analysis
         citations = [url for url, _ in sorted(url_to_idx.items(), key=lambda item: item[1])]
         if template.key not in {"slides", "mindmap"}:
             body = await self._salvage_tables(
@@ -1782,8 +1835,8 @@ _PAPER_TRIAGE = (
     "消融能否支撑各模块的作用、计算代价；实验或测量类看实验设计与对照、样本量与重复次数、"
     "误差与不确定度、标定与可重复性；理论类看假设是否明确、关键推导步骤与适用边界；"
     "数据集或基准类看采集与标注流程、划分与泄漏风险、评测协议；综述类看检索与纳入范围、"
-    "分类框架与比较口径。类型只用于确定重点，不单独成节；素材未覆盖的检查项写成待核查，"
-    "不写成论文缺陷。"
+    "分类框架与比较口径。类型只用于确定重点，不单独成节；素材未覆盖的检查项写成不含缺失判断的核查建议"
+    "（如「建议核对……」），不写成论文缺陷。"
 )
 
 
@@ -1855,13 +1908,19 @@ class PeerReviewer(TemplateWriter):
             + _card_rules(self.system)
         )
 
-    def system_prompt(self, template: TaskTemplate, contract: TaskContract | None) -> str:
+    def system_prompt(
+        self,
+        template: TaskTemplate,
+        contract: TaskContract | None,
+        *,
+        accept_analysis: bool | None = None,
+    ) -> str:
         from .peer_review_items import PEER_REVIEW_RULES
         from .writing_prompt import prompt_variant
 
         if prompt_variant() == "v2":
-            return super().system_prompt(template, contract)
-        return super().system_prompt(template, contract) + (
+            return super().system_prompt(template, contract, accept_analysis=accept_analysis)
+        return super().system_prompt(template, contract, accept_analysis=accept_analysis) + (
             "\n总体评分单独写成‘评分：N/10’一行，不在这一行混入论文事实或评分理由；"
             "评分是审稿人的主观结论，不能代替有出处的事实评价。"
             + PEER_REVIEW_RULES
@@ -1910,12 +1969,18 @@ class PaperReader(TemplateWriter):
             "其他章节只使用已核验素材。" + _PAPER_TRIAGE + _card_rules(self.system)
         )
 
-    def system_prompt(self, template: TaskTemplate, contract: TaskContract | None) -> str:
+    def system_prompt(
+        self,
+        template: TaskTemplate,
+        contract: TaskContract | None,
+        *,
+        accept_analysis: bool | None = None,
+    ) -> str:
         from .writing_prompt import prompt_variant
 
         if prompt_variant() == "v2":
-            return super().system_prompt(template, contract)
-        return super().system_prompt(template, contract) + (
+            return super().system_prompt(template, contract, accept_analysis=accept_analysis)
+        return super().system_prompt(template, contract, accept_analysis=accept_analysis) + (
             "\n正文第一行给出简短、准确的报告标题（# 一级标题），概括研究对象，不复述任务指令；"
             "用户明确要求标题时遵从其要求。"
             "\n摘要翻译章节的依据是单独提供的【摘要翻译专用资料】，须全文忠实翻译；"
@@ -1974,10 +2039,23 @@ class SlideWriter(TemplateWriter):
     output_keys = ("_slide_deck", "_slide_image_sources")
     check_citations = True
 
-    def system_prompt(self, template: TaskTemplate, contract: TaskContract | None) -> str:
+    def system_prompt(
+        self,
+        template: TaskTemplate,
+        contract: TaskContract | None,
+        *,
+        accept_analysis: bool | None = None,
+    ) -> str:
+        resolved_analysis = (
+            accept_analysis
+            if accept_analysis is not None
+            else self._step_accept_analysis
+            if self._step_accept_analysis is not None
+            else _accept_analysis_for(contract)
+        )
         return (
             _EVIDENCE_SYSTEM
-            + evidence_rules(template, contract)
+            + evidence_rules(template, contract, accept_analysis=resolved_analysis)
             + "\n\n输出一份演示文稿的结构化 JSON。页面顺序："
             + "、".join(section.title for section in template.sections if section.key != "title")
             + "。title/subtitle 用于自动封面，不要在 slides 中重复生成标题页"
@@ -2007,7 +2085,13 @@ class SlideWriter(TemplateWriter):
         material: str,
         revision: str | None = None,
     ) -> str:
-        system = ctx.content_prompt(self.system_prompt(template, contract))
+        previous_accept_analysis = self._step_accept_analysis
+        if self._step_accept_analysis is None:
+            self._step_accept_analysis = _accept_analysis_for(contract, ctx.settings.quality)
+        try:
+            system = ctx.content_prompt(self.system_prompt(template, contract))
+        finally:
+            self._step_accept_analysis = previous_accept_analysis
         from .slide_images import freeze_selected_images, source_image_catalog
         from .support import finding_short_id_map
         from .tables import admitted_findings, resolve_finding_ids
@@ -2148,7 +2232,14 @@ class MindmapWriter(TemplateWriter):
     template_key = "mindmap"
     output_keys = ("_mindmap",)
 
-    def system_prompt(self, template: TaskTemplate, contract: TaskContract | None) -> str:
+    def system_prompt(
+        self,
+        template: TaskTemplate,
+        contract: TaskContract | None,
+        *,
+        accept_analysis: bool | None = None,
+    ) -> str:
+        _ = accept_analysis
         return (
             "你是知识结构整理者。依据用户范围和已核验素材，把主题组织成思维导图 JSON。"
             "分支数量和深度由内容决定，不凑固定节点数，不重复或加入无关主题。"
@@ -2185,7 +2276,13 @@ class MindmapWriter(TemplateWriter):
         material: str,
         revision: str | None = None,
     ) -> str:
-        system = ctx.content_prompt(self.system_prompt(template, contract))
+        previous_accept_analysis = self._step_accept_analysis
+        if self._step_accept_analysis is None:
+            self._step_accept_analysis = _accept_analysis_for(contract, ctx.settings.quality)
+        try:
+            system = ctx.content_prompt(self.system_prompt(template, contract))
+        finally:
+            self._step_accept_analysis = previous_accept_analysis
         user = self.user_prompt(bb, template, contract, material) + (revision or "")
         mindmap = await ctx.llm_for(self.name).parse(system, user, Mindmap, temperature=0.3)
         from .territory import normalize

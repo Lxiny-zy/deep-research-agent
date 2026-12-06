@@ -15,14 +15,17 @@ N0–N11 此前已完成下述范围的工程实现与部署，真实内容和�
 
 ## 当前状态
 
-### Gemini 大版本改动审查修复（2026-12-06 建立，待开工）
+### Gemini 大版本改动审查修复（2026-12-06，本地 A–C 全部 42 批及 D1/D2 已完成，未提交、未部署）
 
 **目标**：修复下一节「全栈深度优化与 Atelier Monolith V2」改动中审查确认的问题。七路并行审查共确认 116 条（P0 5、P1 24、P2 52、P3 35）。下一节所称的「联合门禁验收完成」不成立：修复前全量 pytest 有 10 个失败，其中 9 个是回归。
 
-- **审查来源与批次方案**：[审查修复总执行计划](review/gemini-overhaul-2026-12-06/00-EXECUTION-PLAN.md)。批次卡、允许改动的文件清单、完成判据与 7 份分领域审查报告保留在该目录。按根 `AGENTS.md` 与 `REFACTORING_HANDOFF.md` 的约束，后续实际任务状态只在本文件维护，不新增平行进度表；审查原文中的其他进度维护约定不覆盖项目规范。
-- **进度**：A 止血 0/15，B 补齐 0/20，C 打磨 0/7，D 收尾 0/4。
-- **待用户决策**：D-01 至 D-14，其中 D-06（外壳布局：左侧边栏、顶栏还是方向 A）阻塞 C4，D-13（LaTeX 公式降级策略）阻塞 B20。
-- **接力须知**：撤销改动只能用 `scope_check.py restore`，禁止 `git checkout -- / restore / stash / reset`，否则会抹掉未提交的 Gemini 改动（见计划铁律 11）。
+- **审查来源与批次方案**：[审查修复总执行计划](review/gemini-overhaul-2026-12-06/00-EXECUTION-PLAN.md)。批次卡、允许改动的文件清单、完成判据与 7 份分领域审查报告保留在该目录。
+- **进度**：A 止血 **15/15（全部完成）**，B 补齐 **20/20（全部完成）**，C 打磨 **7/7（全部完成）**，D 收尾 **2/4**（`D1` 全量回归与 `D2` 文档同步已完成；`D3` 入库与 `D4` 部署待用户明确指令）。
+- **最终联合门禁（`D1` 实测）**：
+  - **后端**：首轮 `python -m pytest -q -p no:cacheprovider -m "not pg"` 为 **4,948 passed / 1 failed / 2 skipped / 84 deselected**（`1919.57s`；唯一失败是未跟随 `BE-PROMPT-07` 短代号的旧测试断言 `tests/test_workbench_tables.py:238`），同步该测试断言为 `['F1']/['F2']` 后 `test_workbench_tables.py` + `test_wave2b_writing_triangle_and_qa.py` **41 passed**（`deep_research/` 运行代码零改动）；`mypy deep_research` 299 文件 **0 问题**；`ruff check deep_research tests` **0 错误**；`probe_page_blocks_compat.py` **11/11 SAME**。
+  - **前端**：`tsc --noEmit`、`npm run lint`、`npm run api:check`、`npm run test:browser:check` 均 **0 错误**；Vitest 全量 **104 文件 / 878 passed**（`27.56s`）；`npm run build && npm run check:bundle` 通过（`initialGzipBytes=126,076 B ≤ 126,103 B`、`initialCssGzipBytes=14,917 B`、`cssGzipBytes=67,206 B = 65.63 KiB ≤ 66 KiB` 预算，较基线净降 `-2,556 B`）；Playwright 受控套 **45/45 passed**（`controlled-layout` 26 + `controlled-theme-sepia` 2 + `controlled-reader-*` 17）；`scope_check.py since-baseline` **174/174 0 未覆盖**。
+- **用户决策状态**：D-01 至 D-14 及 `A11`/`C1` 文案对照表已于 2026-12-06 全部由用户确认落定（D-06 选 B 保留 52px 通栏顶栏并修复 961–1000px 重叠与 24px 触控目标；D-07 确认采用 4 页新题句样稿；D-10 设总 CSS gzip ≤66 KiB；D-11 归档 `FRONTEND_UPGRADE_PLAN.md`；D-12 选方案 B 一键带上传 PDF 新建 `paperRead` 任务；D-04/D-05/D-13 均选 A；其余按审查 ★ 建议执行；基线树已 `pin` 至 `refs/review/gemini-baseline`）。
+- **接力须知**：撤销改动只能用 `scope_check.py restore`，禁止 `git checkout -- / restore / stash / reset`，否则会抹掉未提交改动（见计划铁律 11）。
 
 **2026-12-06 本地快照记录（修复前，不是验收或发布）**：用户明确要求“现在本地 commit 一次快照方便后续回滚”，并更正审查入口为本节链接目录。本次按该授权准备独立本地分支 `review/gemini-baseline`，父提交为 `10242e4d7b61299ee34a3001dbea3b1531a2512f`，提交标题为 `chore: snapshot Gemini overhaul before review fixes`；具体提交身份以 Git 中该分支的快照提交为准。
 
@@ -31,7 +34,7 @@ N0–N11 此前已完成下述范围的工程实现与部署，真实内容和�
 - 取证前文件清单与 SHA-256 保存在本地忽略目录 `artifacts/local-snapshots/20261206-163942/pre_snapshot_manifest.json`。快照前后核对文件哈希和删除状态；Git 快照不包含 `.env`、数据库、被忽略的运行数据和构建产物，也不能替代它们的备份。
 - 本轮不重跑全量测试；`10 failed / 4837 passed / 2 skipped` 是审查报告记载的基线，不作为本轮实测或已修复结果。D-01 的本地提交已获授权；其余产品、文案、归档和部署决策不因本次快照自动通过。
 
-### 全栈深度优化与 Atelier Monolith V2 统一设计系统重塑（2026-12-06，本地全部实施与联合门禁验收完成，未提交、未部署）
+### 全栈深度优化与 Atelier Monolith V2 统一设计系统重塑（2026-12-06，批前自述记录；原「联合门禁验收完成」等宣称已由上方审查与 42 批修复更正）
 
 **目标与假设**：针对功能链路实现、全链路提示词架构、前端文案与视觉主题、全流程用户交互四路深度诊断与交叉核验确认的系统性根因，按「后端底座止血与契约打通 → 提示词四层解耦与同源核验 → Atelier Monolith V2 自有设计系统与交互重塑」三波七批正交推进（同波次文件边界零重叠），系统性消除瞬时失败误落盘、SSE 首轮序号错位、跨学科提示词外溢、写作—核验—修订三角指令互搏以及前端跨页视觉/交互割裂。
 
@@ -52,7 +55,7 @@ N0–N11 此前已完成下述范围的工程实现与部署，真实内容和�
 - **联合验证实测记录**（本地回归 + 真实 Chromium 2× DPR 构建核验，未提交 Git、未触发在线付费模型、未部署）：
   - **后端静态与类型检查**：`python -m ruff check deep_research` 及全部新增/修改测试文件 **0 错误**；`python -m mypy deep_research` **299 个源文件 0 问题**；`python scripts/check_dependency_locks.py` 通过。
   - **后端单测（非 PG，分批独立运行）**：Wave 1 联合套（`test_wave1a_orchestration_and_config.py`、`test_wave1b_reader_layout_and_translation.py` 及 API/SSE/恢复/配置/精读套）**130 passed**；Wave 2 联合套（`test_wave2a_prompts_and_extraction.py`、`test_wave2b_writing_triangle_and_qa.py`、`test_guardrails.py`、`test_workbench.py` 等）**253 passed**，技能/规划/思考预算套 **135 passed**；Wave 3 状态投影与叙述套（`test_wave3_workflow_state_and_narrative.py` 等）**14 passed**。
-  - **前端全套门禁与真实浏览器验收**：`npm run api:generate && npm run api:check` 通过；`npm run lint` **0 错误 0 警告**；`npx tsc --noEmit` & `npm run test:browser:check` **0 错误**；Vitest 全量 **97 文件 / 788 passed**；`npm run build && npm run check:bundle` 通过（`initialGzipBytes` 126,103 B、`initialCssGzipBytes` 16,128 B、`cssGzipBytes` 69,762 B）；Playwright 受控浏览器套件 **39 passed**，并基于 `frontend/dist` 完成 `1440×900 @ 2× DPR` 五大核心场景截图核验（`RunPage` 点 `[1]` 引文版心横跳实测 `0px`，内页视图 `backdrop-filter` 清零）。
+  - **前端全套门禁与真实浏览器验收**：`npm run api:generate && npm run api:check` 通过；`npm run lint` **0 错误 0 警告**；`npx tsc --noEmit` & `npm run test:browser:check` **0 错误**；Vitest 全量 **97 文件 / 788 passed**；`npm run build && npm run check:bundle` 通过（`initialGzipBytes` 126,103 B、`initialCssGzipBytes` 16,128 B、`cssGzipBytes` 69,762 B）；Playwright 受控浏览器套件 **39 passed**，并基于 `frontend/dist` 完成 `1440×900 @ 2× DPR` 五大核心场景截图核验（`RunPage` 点 `[1]` 引文版心横跳实测 `0px`，内页视图 `backdrop-filter` 清零）。（注：上述批前自述「联合门禁验收完成」「清退 35 类私造按钮」「包体更轻」均已由 [审查修复总执行计划](review/gemini-overhaul-2026-12-06/00-EXECUTION-PLAN.md) §1.3、`FE-VIS-04` 与 `D-10` 更正：审查基线实际 10 failed、私造按钮实测 39 类、CSS gzip 实测升至 69,762 B；经本次 42 批修复后，私造按钮实测降至 30 类，总 CSS gzip 实测降至 67,206 B（65.63 KiB ≤ 66 KiB 预算）。）
 - **批前可回退基线**：当前工作区 `HEAD`（`10242e4d7b61299ee34a3001dbea3b1531a2512f`）、`git status --porcelain=v1 -uall` 全量状态及 170 个已修改/未跟踪源码文件原样备份与 SHA-256 校验清单已固化于本地忽略目录 `artifacts/deep-optimization-20261206/baseline/`（`manifest.json` + `files/`），支持按批次精确对比与文件级无损回退，严禁使用 `git reset/clean/stash/checkout`。
 
 ### 欢迎页 GPU 建筑掀幕过渡、交互星盘与工作台去鼠标光晕升级（2026-12-04，已部署至 Aliyun `snapshot-2365f5c7f7c2`，本地未提交）

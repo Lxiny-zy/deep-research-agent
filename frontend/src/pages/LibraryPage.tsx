@@ -75,26 +75,6 @@ function bytesToBase64(bytes: Uint8Array): string {
   return btoa(binary)
 }
 
-function raceWithAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
-  if (signal.aborted) {
-    return Promise.reject(new DOMException('导入已停止', 'AbortError'))
-  }
-  return new Promise<T>((resolve, reject) => {
-    const onAbort = () => reject(new DOMException('导入已停止', 'AbortError'))
-    signal.addEventListener('abort', onAbort, { once: true })
-    promise.then(
-      (val) => {
-        signal.removeEventListener('abort', onAbort)
-        resolve(val)
-      },
-      (err) => {
-        signal.removeEventListener('abort', onAbort)
-        reject(err)
-      },
-    )
-  })
-}
-
 export default function LibraryPage() {
   const confirm = useConfirm()
   const toast = useToast()
@@ -116,11 +96,12 @@ export default function LibraryPage() {
   const [files, setFiles] = useState<File[]>([])
   const [pdfDragging, setPdfDragging] = useState(false)
   const [importing, setImporting] = useState(false)
+  const [stoppingImport, setStoppingImport] = useState(false)
   const [importProgress, setImportProgress] = useState('')
   const [importError, setImportError] = useState('')
   const [chunkQuery, setChunkQuery] = useState('')
   const [error, setError] = useState('')
-  const importAbortRef = useRef<AbortController | null>(null)
+  const stopRequestedRef = useRef(false)
 
   useEffect(() => {
     if (!projectId && projects.data?.length) setProjectId(projects.data[0].id)
@@ -238,66 +219,59 @@ export default function LibraryPage() {
   }
 
   function stopImport() {
-    importAbortRef.current?.abort()
+    if (!importing) return
+    stopRequestedRef.current = true
+    setStoppingImport(true)
   }
 
   async function importCurrentSource() {
     if (!projectId || !corpusId || importing) return
-    const controller = new AbortController()
-    importAbortRef.current = controller
+    stopRequestedRef.current = false
+    setStoppingImport(false)
     setImportError('')
     setImporting(true)
     setImportProgress('')
     try {
       if (importNeedsFile) {
         const failed: File[] = []
-        const stopped: File[] = []
+        const notStarted: File[] = []
         const errors: string[] = []
         let succeeded = 0
         for (const [index, file] of files.entries()) {
-          if (controller.signal.aborted) {
-            stopped.push(...files.slice(index))
+          if (stopRequestedRef.current) {
+            notStarted.push(...files.slice(index))
             break
           }
           setImportProgress(`正在导入 ${index + 1}/${files.length}：${file.name}`)
           try {
             if (file.size > DOCUMENT_MAX_BYTES)
               throw new Error(`文件超过 ${DOCUMENT_LIMIT_LABEL} 限制`)
-            const bytes = await raceWithAbort(file.arrayBuffer(), controller.signal)
-            const created = await raceWithAbort(
-              importSource.mutateAsync({
-                corpus_id: corpusId,
-                kind: 'pdf',
-                title:
-                  files.length === 1 && sourceTitle.trim()
-                    ? sourceTitle.trim()
-                    : file.name.replace(/\.pdf$/i, ''),
-                data_base64: bytesToBase64(new Uint8Array(bytes)),
-                mime_type: file.type || 'application/pdf',
-              }),
-              controller.signal,
-            )
+            const bytes = await file.arrayBuffer()
+            const created = await importSource.mutateAsync({
+              corpus_id: corpusId,
+              kind: 'pdf',
+              title:
+                files.length === 1 && sourceTitle.trim()
+                  ? sourceTitle.trim()
+                  : file.name.replace(/\.pdf$/i, ''),
+              data_base64: bytesToBase64(new Uint8Array(bytes)),
+              mime_type: file.type || 'application/pdf',
+            })
             setSelectedSourceId(created.id)
             setChunkQuery('')
             succeeded += 1
           } catch (cause) {
-            if (
-              controller.signal.aborted ||
-              (cause instanceof DOMException && cause.name === 'AbortError')
-            ) {
-              stopped.push(...files.slice(index))
-              break
-            }
             failed.push(file)
             errors.push(`${file.name}：${cause instanceof Error ? cause.message : '导入失败'}`)
           }
         }
-        const remaining = [...failed, ...stopped]
+        const remaining = [...failed, ...notStarted]
         setFiles(remaining)
         setImportError(errors.join('；'))
-        if (controller.signal.aborted) {
+        if (notStarted.length > 0) {
+          const failedPart = failed.length ? `，失败 ${failed.length} 个` : ''
           setImportProgress(
-            `已停止导入：已完成 ${succeeded} 个文件，剩余 ${remaining.length} 个未导入文件已保留。`,
+            `已停止：已完成 ${succeeded} 个${failedPart}，剩余 ${notStarted.length} 个未开始的文件已保留。`,
           )
         } else {
           setImportProgress(
@@ -314,25 +288,17 @@ export default function LibraryPage() {
       }
       if (importNeedsUrl) body.origin_url = origin.trim()
       if (importNeedsText) body.text = sourceText
-      const created = await raceWithAbort(importSource.mutateAsync(body), controller.signal)
+      const created = await importSource.mutateAsync(body)
       setSelectedSourceId(created.id)
       setChunkQuery('')
       setSourceTitle('')
       setOrigin('')
       setSourceText('')
     } catch (cause) {
-      if (
-        controller.signal.aborted ||
-        (cause instanceof DOMException && cause.name === 'AbortError')
-      ) {
-        setImportProgress('已停止当前文献资料导入。')
-      } else {
-        setImportError(cause instanceof Error ? cause.message : '文献资料导入失败')
-      }
+      setImportError(cause instanceof Error ? cause.message : '文献资料导入失败')
     } finally {
-      if (importAbortRef.current === controller) {
-        importAbortRef.current = null
-      }
+      stopRequestedRef.current = false
+      setStoppingImport(false)
       setImporting(false)
     }
   }
@@ -397,7 +363,7 @@ export default function LibraryPage() {
   return (
     <div className="stack page-stack library-page">
       <PageHeader page="library" title="资料库">
-        按研究课题归集论文、网页、DOI 与实验笔记；标记为纳入的文献片段将与开放检索结果同权参与逐字核验。
+        上传论文、网页、DOI 或实验笔记，勾选纳入的片段可直接参与逐字核验。
       </PageHeader>
 
       {error && (
@@ -418,11 +384,11 @@ export default function LibraryPage() {
               <OpticalMark size={32} variant="emblem" />
             </span>
             <span className="atelier-kicker" aria-hidden="true">
-              § 04 · 研究项目与文献管理
+              研究项目与文献管理
             </span>
             <h2>创建首个研究项目</h2>
             <p className="hint">
-              按「研究项目 → 文献分组 → 文献资料」三级结构归集论文与网页；纳入的片段将与开放检索结果同权参与逐字核验。
+              按「研究项目 / 文献分组 / 文献资料」三级结构归集论文与网页；纳入的片段将与开放检索结果同权参与逐字核验。
             </p>
             <ol className="library-steps">
               <li>
@@ -786,14 +752,20 @@ export default function LibraryPage() {
                         {importProgress}
                       </span>
                     )}
-                    {importing && (
+                    {importing && importNeedsFile && files.length > 1 && (
                       <button
                         type="button"
                         className="btn btn-secondary btn-sm"
+                        disabled={stoppingImport}
                         onClick={stopImport}
                       >
-                        <AppIcon name="stop" size={14} aria-hidden="true" />
-                        停止导入
+                        <AppIcon
+                          name={stoppingImport ? 'loader' : 'stop'}
+                          size={14}
+                          className={stoppingImport ? 'spin' : ''}
+                          aria-hidden="true"
+                        />
+                        {stoppingImport ? '当前文件完成后停止…' : '停止后续导入'}
                       </button>
                     )}
                     <button

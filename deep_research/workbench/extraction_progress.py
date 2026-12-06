@@ -167,18 +167,56 @@ def for_batch(
     )
 
 
-def checkpointable(result: ResearchResult) -> bool:
-    """Content verdicts are reusable; incomplete transport/checks must be attempted again."""
+_DETERMINISTIC_KINDS = frozenset(
+    {
+        "InputCapacityError",
+        "AuthenticationError",
+        "PermissionDeniedError",
+        "BadRequestError",
+        "NotFoundError",
+        "UnprocessableEntityError",
+        "ValueError",
+        "ModelStreamInterrupted",
+    }
+)
+
+
+def _call_failure_kinds(issue: str) -> list[str]:
+    head, sep, kinds = issue.partition(":")
+    if not sep:
+        return []
+    if head.endswith("call_failed") or head == "semantic_verifier_failed":
+        return [k.strip() for k in kinds.split(",") if k.strip()]
+    return []
+
+
+def transient_call_failure(issue: str) -> bool:
+    """Return True when a recorded call/verifier failure marker represents a transient error."""
+    kinds = _call_failure_kinds(issue)
+    return bool(kinds) and not all(k in _DETERMINISTIC_KINDS for k in kinds)
+
+
+def has_transient_failure(result: ResearchResult) -> bool:
+    """Return True when a result's extraction audit recorded any transient call/verifier failure."""
     audit = result.extraction_audit
-    if audit is None or any("call_failed:" in issue for issue in audit.issues):
+    if audit is None:
         return False
-    return not any(
-        attempt.reason.startswith("repair_call_failed:")
+    if any(transient_call_failure(issue) for issue in audit.issues):
+        return True
+    return any(
+        transient_call_failure(attempt.reason)
         or any(
-            problem.startswith("semantic_verifier_failed:")
+            transient_call_failure(problem)
             for check in attempt.checks
             for problem in check.problems
         )
         for candidate in audit.candidates
         for attempt in candidate.attempts
     )
+
+
+def checkpointable(result: ResearchResult) -> bool:
+    """Content verdicts and deterministic failures are reusable; transient failures retry."""
+    if result.extraction_audit is None:
+        return False
+    return not has_transient_failure(result)

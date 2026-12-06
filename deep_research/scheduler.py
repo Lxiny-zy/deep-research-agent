@@ -20,6 +20,9 @@ from .research_progress import ResearchProgressError
 # 研究单个子问题：给定问题与（可选）前驱发现作上下文，返回结果或 None
 ResearchOne = Callable[[str, "list[Finding] | None"], Awaitable["ResearchResult | None"]]
 
+# 子问题步骤内瞬时失败重试退避（秒）；模块级常量便于测试覆盖。
+TRANSIENT_RETRY_BACKOFF = 5.0
+
 
 def planned_search_queries(sub_questions: list[SubQuestion], question: str) -> list[str]:
     return list(
@@ -36,6 +39,9 @@ async def research_dag(
     sub_questions: list[SubQuestion],
     research_one: ResearchOne,
     tracer: Tracer,
+    *,
+    defer_transient: bool = True,
+    transient_retry_backoff: float | None = None,
 ) -> list[ResearchResult]:
     """依赖就绪即检索，不等待同一拓扑层中的无关慢分支。
 
@@ -66,6 +72,13 @@ async def research_dag(
         )
 
     collected: dict[int, ResearchResult] = {}
+    backoff = (
+        TRANSIENT_RETRY_BACKOFF if transient_retry_backoff is None else transient_retry_backoff
+    )
+    # 名额繁忙 / 阶段让出 / 预算停止（以及托管且有恢复预算时的持续瞬时异常）：
+    # 不再启动新子问题，但在途子问题照常跑完——
+    # 它们的生成已经计费，结果由 research_one 落盘后，续跑直接复用。
+    deferred: Exception | None = None
 
     async def _run_idx(i: int) -> tuple[int, ResearchResult | None]:
         # 汇集前驱已得到的发现，作为本子问题的背景上下文
@@ -74,15 +87,71 @@ async def research_dag(
             prev = collected.get(p)
             if prev:
                 ctx.extend(prev.findings)
-        res = await research_one(sub_questions[i].question, ctx or None)
-        return i, res
+        question = sub_questions[i].question
+        from .execution_policy import (
+            TaskYield,
+            automatic_retry_blocked,
+            resource_busy,
+            transient_failure,
+        )
+        from .token_budget import TokenBudgetExceeded
+        from .workbench.extraction_progress import has_transient_failure
+
+        # 异常路径与审计瞬时失败路径共用同一次步骤内有界重试，避免对同一子问题重复重试。
+        for attempt in range(2):
+            try:
+                res = await research_one(question, ctx or None)
+            except Exception as exc:
+                if (
+                    attempt == 0
+                    and deferred is None
+                    and not isinstance(
+                        exc,
+                        (LeaseLostError, ResearchProgressError, TaskYield, TokenBudgetExceeded),
+                    )
+                    and resource_busy(exc) is None
+                    and not automatic_retry_blocked(exc)
+                    and transient_failure(exc)
+                ):
+                    tracer.emit(
+                        "RESEARCHER",
+                        "info",
+                        f"子问题遇到瞬时异常（{type(exc).__name__}），步骤内等待后重试一次："
+                        f"{question}",
+                        data={
+                            "category": "subquestion_transient_retry",
+                            "error": type(exc).__name__,
+                        },
+                    )
+                    if backoff > 0:
+                        await asyncio.sleep(backoff)
+                    if deferred is not None:
+                        raise
+                    continue
+                raise
+            if (
+                attempt == 0
+                and deferred is None
+                and isinstance(res, ResearchResult)
+                and has_transient_failure(res)
+            ):
+                tracer.emit(
+                    "RESEARCHER",
+                    "info",
+                    f"子问题出现瞬时调用失败，步骤内等待后重试一次：{question}",
+                    data={"category": "subquestion_transient_retry"},
+                )
+                if backoff > 0:
+                    await asyncio.sleep(backoff)
+                if deferred is not None:
+                    return i, res
+                continue
+            return i, res
+        raise AssertionError("unreachable")  # pragma: no cover
 
     pending = set(dag)
     finished: set[int] = set()
     running: dict[asyncio.Task[tuple[int, ResearchResult | None]], int] = {}
-    # 名额繁忙 / 阶段让出 / 预算停止：不再启动新子问题，但在途子问题照常跑完——
-    # 它们的生成已经计费，结果由 research_one 落盘后，续跑直接复用。
-    deferred: Exception | None = None
     try:
         while pending or running:
             if deferred is None:
@@ -116,7 +185,7 @@ async def research_dag(
                     if (
                         isinstance(exc, (TaskYield, TokenBudgetExceeded))
                         or resource_busy(exc) is not None
-                        or transient_failure(exc)
+                        or (defer_transient and transient_failure(exc))
                     ):
                         if deferred is None:
                             deferred = exc
@@ -129,6 +198,8 @@ async def research_dag(
                                     data={"category": "research_deferred", "running": len(running)},
                                 )
                         continue
+                    # 瞬时异常让出仅在托管且仍有恢复预算（defer_transient=True）时发生；
+                    # 其余情况（非托管运行、恢复预算将尽、确定性异常或输出中途断开）
                     # 不能静默丢弃：丢掉的子问题既不计失败、也不在交付物里注明缺口，
                     # 读者会把「没跑完」误读为「来源里没有」。记成抽取调用失败，进入
                     # F32 的分级（少数失败标注后交付、过半失败才拦截）。只记异常类名，

@@ -7,19 +7,19 @@ import { useDialogFocus } from '../hooks/useDialogFocus'
 const steps: { icon: AppIconName; code: string; title: string; text: string }[] = [
   {
     icon: 'flask',
-    code: '§ 01 · 立题与选型',
+    code: '§ 01 · 立题',
     title: '选定科研任务与命题',
     text: '覆盖课题调研、文献综述、论文精读与同行评审，可按需搭配项目资料库与检索策略；完成后可基于定稿继续生成汇报演示稿与思维导图。',
   },
   {
     icon: 'shield',
-    code: '§ 02 · 原文对勘',
+    code: '§ 03 · 求证',
     title: '原文逐字核验与补证',
     text: '每条论断均与来源原文逐字比对并检验语义支持度；证据缺口自动触发补充检索，交付前再经引用、数值与学术文体门禁复核。',
   },
   {
     icon: 'download',
-    code: '§ 03 · 同源成稿',
+    code: '§ 05 · 归档',
     title: '同源生成多格式交付',
     text: '定稿同源导出 Markdown、Word、PDF（含结构化对比表导出，并可基于报告继续生成演示稿与思维导图），完整留存于任务记录中供随时回查与追问。',
   },

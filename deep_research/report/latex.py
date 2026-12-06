@@ -34,6 +34,33 @@ class LatexRenderError(LatexExportError):
     """Raised when the controlled compiler cannot produce a PDF."""
 
 
+class LatexSource(str):
+    """Rendered LaTeX source carrying non-blocking math fallback advisories."""
+
+    math_fallbacks: list[str]
+
+    def __new__(
+        cls,
+        content: str,
+        *,
+        math_fallbacks: list[str] | None = None,
+    ) -> LatexSource:
+        obj = super().__new__(cls, content)
+        obj.math_fallbacks = list(math_fallbacks or ())
+        return obj
+
+    def __reduce__(self) -> tuple[type[str], tuple[str]]:
+        return (str, (str(self),))
+
+
+def _format_math_fallback(formula: str, exc: Exception) -> str:
+    snippet = re.sub(r"\s+", " ", formula).strip()
+    if len(snippet) > 120:
+        snippet = snippet[:117] + "..."
+    reason = str(exc).strip() or type(exc).__name__
+    return f"公式 `{snippet}` 无法排版（{reason}），已按原文字符显示"
+
+
 _SPECIAL = {
     "\\": r"\textbackslash{}",
     "&": r"\&",
@@ -53,16 +80,16 @@ def _escape(value: str) -> str:
 
 
 def _url(value: str) -> str:
-    # Inside ``\url{...}``, backslashes are verbatim; percent-encode characters
-    # that could prematurely terminate the brace group or break TeX tokenization.
+    # 顶层 \url{...} 按原文读取；% 和 # 用 TeX 转义（hyperref 会还原成原字符），
+    # 不能做 URL 百分号编码，否则 %2F 会变成 %252F、#frag 会变成路径。
     cleaned = value.replace("\r", "").replace("\n", "")
     replacements = {
-        "%": "%25",
-        "\\": "%5C",
+        "\\": "%5C",  # URL 中的反斜杠语义等同 %5C，且会破坏 TeX
         "{": "%7B",
         "}": "%7D",
-        "#": "%23",
         " ": "%20",
+        "%": r"\%",
+        "#": r"\#",
     }
     return "".join(replacements.get(ch, ch) for ch in cleaned)
 
@@ -71,7 +98,7 @@ def _display_title(document: ReportDocument) -> str:
     return document.title.strip() or document.query.strip() or "Deep Research Report"
 
 
-def _inline(value: str) -> str:
+def _inline(value: str, *, math_fallbacks: list[str] | None = None) -> str:
     """Escape Markdown-ish inline text while preserving basic emphasis/code."""
 
     # 行内参数（\title、表格单元格、标题）里的空行会结束段落，LaTeX 直接报错；
@@ -88,7 +115,9 @@ def _inline(value: str) -> str:
                 if item.math:
                     try:
                         parts.append(r"\(" + native_tex(item.text) + r"\)")
-                    except MathRenderError:
+                    except MathRenderError as exc:
+                        if math_fallbacks is not None:
+                            math_fallbacks.append(_format_math_fallback(item.text, exc))
                         parts.append(_escape(item.text))
                 else:
                     text = _escape(item.text)
@@ -126,7 +155,7 @@ def _inline(value: str) -> str:
     return escaped
 
 
-def _prose(markdown: str) -> str:
+def _prose(markdown: str, *, math_fallbacks: list[str] | None = None) -> str:
     """Project the portable Markdown subset to safe LaTeX paragraphs."""
 
     from ..workbench.delivery.math import MathRenderError, native_tex
@@ -164,7 +193,9 @@ def _prose(markdown: str) -> str:
             skip_until, formula = equations[line_index]
             try:
                 out.append(r"\[" + native_tex(formula) + r"\]")
-            except MathRenderError:
+            except MathRenderError as exc:
+                if math_fallbacks is not None:
+                    math_fallbacks.append(_format_math_fallback(formula, exc))
                 out.append(_escape(formula))
             continue
         line = raw.strip()
@@ -183,7 +214,7 @@ def _prose(markdown: str) -> str:
             close_list()
             level = min(len(heading.group(1)), 3)
             command = ("section", "subsection", "subsubsection")[level - 1]
-            out.append(rf"\{command}{{{_inline(heading.group(2))}}}")
+            out.append(rf"\{command}{{{_inline(heading.group(2), math_fallbacks=math_fallbacks)}}}")
             continue
         bullet = re.match(r"^[-*+]\s+(.+)$", line)
         numbered = re.match(r"^\d+[.)]\s+(.+)$", line)
@@ -195,7 +226,7 @@ def _prose(markdown: str) -> str:
                 list_kind = wanted
             item_match = bullet or numbered
             assert item_match is not None
-            out.append(rf"\item {_inline(item_match.group(1))}")
+            out.append(rf"\item {_inline(item_match.group(1), math_fallbacks=math_fallbacks)}")
             continue
         if not line:
             close_list()
@@ -205,43 +236,52 @@ def _prose(markdown: str) -> str:
         quote = re.match(r"^>\s?(.*)$", line)
         if quote:
             close_list()
-            out.extend([r"\begin{quote}", _inline(quote.group(1)), r"\end{quote}"])
+            out.extend(
+                [
+                    r"\begin{quote}",
+                    _inline(quote.group(1), math_fallbacks=math_fallbacks),
+                    r"\end{quote}",
+                ]
+            )
             continue
         if re.match(r"^([-*_])(?:\s*\1){2,}$", line):
             close_list()
             out.append(r"\medskip\hrule\medskip")
             continue
         close_list()
-        out.append(_inline(line))
+        out.append(_inline(line, math_fallbacks=math_fallbacks))
     close_code()
     close_list()
     return "\n\n".join(part for part in out if part != "")
 
 
-def _cell(value: str) -> str:
-    return _inline(value.strip() or "未报告")
+def _cell(value: str, *, math_fallbacks: list[str] | None = None) -> str:
+    return _inline(value.strip() or "未报告", math_fallbacks=math_fallbacks)
 
 
-def _table(table: TableBlock) -> str:
+def _table(table: TableBlock, *, math_fallbacks: list[str] | None = None) -> str:
     if not table.columns:
         return ""
     columns = "l" + "".join("r" if column.numeric else "l" for column in table.columns)
     lines = [rf"\begin{{longtable}}{{@{{}}{columns}@{{}}}}"]
     if table.title:
-        lines.append(rf"\caption{{{_inline(table.title)}}}\\")
+        lines.append(rf"\caption{{{_inline(table.title, math_fallbacks=math_fallbacks)}}}\\")
     lines.append(r"\toprule")
     headers = ["对象"] + [
         column.label + (f" ({column.unit})" if column.unit else "") for column in table.columns
     ]
-    lines.append(" & ".join(_cell(header) for header in headers) + r" \\")
+    header_line = " & ".join(_cell(header, math_fallbacks=math_fallbacks) for header in headers)
+    lines.append(header_line + r" \\")
     lines.append(r"\midrule")
     lines.append(r"\endfirsthead")
     lines.append(r"\toprule")
-    lines.append(" & ".join(_cell(header) for header in headers) + r" \\")
+    lines.append(header_line + r" \\")
     lines.append(r"\midrule\endhead")
     for row in table.rows:
         # 行标签来自检索到的实体名，必须转义；行首 `[` 须保护避免被 \\[...] 当作行距参数
-        label = _cell(row.label) + (f" [{row.citation}]" if row.citation else "")
+        label = _cell(row.label, math_fallbacks=math_fallbacks) + (
+            f" [{row.citation}]" if row.citation else ""
+        )
         if label.startswith("["):
             label = "{[}" + label[1:]
         values = [label]
@@ -252,16 +292,20 @@ def _table(table: TableBlock) -> str:
                 if cell.citations and not cell.cited_inline
                 else ""
             )
-            values.append(_cell(cell.value) + citation_suffix)
+            values.append(_cell(cell.value, math_fallbacks=math_fallbacks) + citation_suffix)
         lines.append(" & ".join(values) + r" \\")
     lines.append(r"\bottomrule")
     lines.append(r"\end{longtable}")
     if table.caption:
-        lines.append(rf"\noindent\emph{{{_inline(table.caption)}}}")
+        lines.append(rf"\noindent\emph{{{_inline(table.caption, math_fallbacks=math_fallbacks)}}}")
     if table.notes:
         lines.append(r"\begin{small}")
         for index, note in enumerate(table.notes, 1):
-            lines.append(rf"\noindent\textsuperscript{{{index}}} {_inline(note)}\\")
+            lines.append(
+                rf"\noindent\textsuperscript{{{index}}} "
+                + _inline(note, math_fallbacks=math_fallbacks)
+                + r"\\"
+            )
         lines.append(r"\end{small}")
     return "\n".join(lines)
 
@@ -276,24 +320,34 @@ def _chart_label(chart: ChartBlock, index: int) -> str:
     return f"fig:{index}-{slug}"
 
 
-def _render_block(block: object, chart_assets: dict[str, tuple[str, str]] | None = None) -> str:
+def _render_block(
+    block: object,
+    chart_assets: dict[str, tuple[str, str]] | None = None,
+    *,
+    math_fallbacks: list[str] | None = None,
+) -> str:
     if isinstance(block, ProseBlock):
-        return _prose(block.markdown)
+        return _prose(block.markdown, math_fallbacks=math_fallbacks)
     if isinstance(block, TableBlock):
-        return _table(block)
+        return _table(block, math_fallbacks=math_fallbacks)
     if isinstance(block, ChartBlock):
         asset = chart_assets.get(block.id) if chart_assets else None
         if asset is None:
-            text = rf"\subsection{{{_inline(block.title or block.id)}}}"
-            text += "\n" + rf"\noindent 图表数据见源表 ``{_inline(block.source_table)}''。"
+            title_tex = _inline(block.title or block.id, math_fallbacks=math_fallbacks)
+            source_tex = _inline(block.source_table, math_fallbacks=math_fallbacks)
+            text = (
+                rf"\subsection{{{title_tex}}}"
+                + "\n"
+                + rf"\noindent 图表数据见源表 ``{source_tex}''。"
+            )
             if block.caption:
-                text += " " + _inline(block.caption)
+                text += " " + _inline(block.caption, math_fallbacks=math_fallbacks)
             return text
         asset_name, label = asset
         caption = block.caption or f"数据取自源表 {block.source_table}，完整数值与引用见表格。"
         missing = (
             r"\fbox{\parbox{0.86\linewidth}{图形资产缺失；请查看源表 ``"
-            + _inline(block.source_table)
+            + _inline(block.source_table, math_fallbacks=math_fallbacks)
             + r"''。}}"
         )
         return "\n".join(
@@ -302,7 +356,7 @@ def _render_block(block: object, chart_assets: dict[str, tuple[str, str]] | None
                 r"\centering",
                 rf"\IfFileExists{{{asset_name}}}"
                 rf"{{\includegraphics[width=\linewidth]{{{asset_name}}}}}{{{missing}}}",
-                rf"\caption{{{_inline(caption)}}}",
+                rf"\caption{{{_inline(caption, math_fallbacks=math_fallbacks)}}}",
                 rf"\label{{{label}}}",
                 r"\end{figure}",
             ]
@@ -314,12 +368,60 @@ def _section_command(section: PaperSection) -> str:
     return ("section", "subsection", "subsubsection")[min(section.level, 3) - 1]
 
 
+def latex_math_fallbacks(markdown: str) -> list[str]:
+    """Collect non-blocking LaTeX math fallback warnings for a Markdown body."""
+    if not markdown.strip():
+        return []
+    fallbacks: list[str] = []
+    _prose(markdown, math_fallbacks=fallbacks)
+    return fallbacks
+
+
+def document_latex_math_fallbacks(
+    document: ReportDocument,
+    *,
+    profile: ExportProfile = "academic",
+) -> list[str]:
+    """Collect non-blocking LaTeX math fallback warnings across a ReportDocument."""
+    from .presentation import presentation_document
+
+    presented = presentation_document(document)
+    fallbacks: list[str] = []
+    _inline(_display_title(presented), math_fallbacks=fallbacks)
+    if presented.authors:
+        _inline(", ".join(presented.authors), math_fallbacks=fallbacks)
+    if presented.institution:
+        _inline(presented.institution, math_fallbacks=fallbacks)
+    if presented.abstract:
+        _prose(presented.abstract, math_fallbacks=fallbacks)
+    if presented.keywords:
+        _inline("；".join(presented.keywords), math_fallbacks=fallbacks)
+    if presented.disclaimer:
+        _inline(presented.disclaimer, math_fallbacks=fallbacks)
+    if presented.sections:
+        for section in presented.sections:
+            _inline(section.title, math_fallbacks=fallbacks)
+            for block in section.blocks:
+                _render_block(block, math_fallbacks=fallbacks)
+    else:
+        for block in presented.blocks:
+            _render_block(block, math_fallbacks=fallbacks)
+    if profile in {"academic", "appendix"} and presented.evidence:
+        for record in presented.evidence:
+            if record.statement:
+                _inline(record.statement, math_fallbacks=fallbacks)
+            if record.quote:
+                _inline(record.quote, math_fallbacks=fallbacks)
+    return fallbacks
+
+
 def render_latex(
     document: ReportDocument,
     *,
     profile: ExportProfile = "academic",
     template: LatexTemplateName = "ctexart",
-) -> str:
+    math_fallbacks: list[str] | None = None,
+) -> LatexSource:
     """Render a deterministic XeLaTeX source from the whitelisted template registry."""
     from .presentation import presentation_document
     from .versioning import document_version
@@ -329,6 +431,7 @@ def render_latex(
 
     if profile not in {"academic", "technical", "executive", "appendix"}:
         raise ValueError(f"unknown LaTeX export profile: {profile}")
+    recorded_fallbacks: list[str] = []
     spec = get_latex_template(template)
     title = _display_title(document)
     chart_assets = {
@@ -357,38 +460,55 @@ def render_latex(
         lines.extend([r"\pagestyle{fancy}", r"\fancyhf{}", r"\fancyfoot[C]{\thepage}"])
     lines.extend(
         [
-            rf"\title{{{_inline(title)}}}",
+            rf"\title{{{_inline(title, math_fallbacks=recorded_fallbacks)}}}",
             rf"\date{{{_inline('生成于 Deep Research Agent')}}}",
         ]
     )
     if document.authors:
-        lines.append(rf"\author{{{_inline(', '.join(document.authors))}}}")
+        lines.append(
+            rf"\author{{{_inline(', '.join(document.authors), math_fallbacks=recorded_fallbacks)}}}"
+        )
     else:
         lines.append(r"\author{}")
     lines.extend([r"\begin{document}", r"\maketitle"])
     lines.append(rf"\noindent{{\scriptsize Document version: \texttt{{{_escape(version)}}}}}\par")
     if document.institution:
-        lines.append(rf"\begin{{center}}\small {_inline(document.institution)}\end{{center}}")
+        institution_tex = _inline(document.institution, math_fallbacks=recorded_fallbacks)
+        lines.append(rf"\begin{{center}}\small {institution_tex}\end{{center}}")
     if document.abstract:
-        lines.extend([r"\begin{abstract}", _prose(document.abstract), r"\end{abstract}"])
+        lines.extend(
+            [
+                r"\begin{abstract}",
+                _prose(document.abstract, math_fallbacks=recorded_fallbacks),
+                r"\end{abstract}",
+            ]
+        )
     if document.keywords:
-        lines.append(rf"\noindent\textbf{{关键词：}}{_inline('；'.join(document.keywords))}")
+        keywords_tex = _inline("；".join(document.keywords), math_fallbacks=recorded_fallbacks)
+        lines.append(rf"\noindent\textbf{{关键词：}}{keywords_tex}")
     if document.disclaimer:
-        lines.extend([r"\begin{quote}\small", _inline(document.disclaimer), r"\end{quote}"])
+        lines.extend(
+            [
+                r"\begin{quote}\small",
+                _inline(document.disclaimer, math_fallbacks=recorded_fallbacks),
+                r"\end{quote}",
+            ]
+        )
     if document.final_validation and document.final_validation.support_status == "fail":
         lines.extend(
             [r"\begin{quote}", _inline("待核验草稿：正文结论依据尚未通过核验。"), r"\end{quote}"]
         )
     if document.sections:
         for section in document.sections:
-            lines.append(rf"\{_section_command(section)}{{{_inline(section.title)}}}")
+            section_title = _inline(section.title, math_fallbacks=recorded_fallbacks)
+            lines.append(rf"\{_section_command(section)}{{{section_title}}}")
             for block in section.blocks:
-                rendered = _render_block(block, chart_assets)
+                rendered = _render_block(block, chart_assets, math_fallbacks=recorded_fallbacks)
                 if rendered:
                     lines.append(rendered)
     else:
         for block in document.blocks:
-            rendered = _render_block(block, chart_assets)
+            rendered = _render_block(block, chart_assets, math_fallbacks=recorded_fallbacks)
             if rendered:
                 lines.append(rendered)
     if document.references:
@@ -410,9 +530,11 @@ def render_latex(
         for record in document.evidence:
             lines.append(rf"\subsection{{{_escape(evidence_label(document, record.citation))}}}")
             if record.statement:
-                lines.append(rf"\textbf{{论断：}}{_inline(record.statement)}\\")
+                statement_tex = _inline(record.statement, math_fallbacks=recorded_fallbacks)
+                lines.append(rf"\textbf{{论断：}}{statement_tex}\\")
             if record.quote:
-                lines.append(rf"\begin{{quote}}{_inline(record.quote)}\end{{quote}}")
+                quote_tex = _inline(record.quote, math_fallbacks=recorded_fallbacks)
+                lines.append(rf"\begin{{quote}}{quote_tex}\end{{quote}}")
             status = "；".join(
                 value
                 for value in (
@@ -423,11 +545,15 @@ def render_latex(
                 )
                 if value
             )
-            lines.append(rf"\small 验证状态：{_inline(status)}\\")
+            lines.append(
+                rf"\small 验证状态：{_inline(status, math_fallbacks=recorded_fallbacks)}\\"
+            )
             if record.source_url:
                 lines.append(rf"\small 来源：\url{{{_url(record.source_url)}}}")
     lines.append(r"\end{document}")
-    return "\n\n".join(lines) + "\n"
+    if math_fallbacks is not None:
+        math_fallbacks.extend(recorded_fallbacks)
+    return LatexSource("\n\n".join(lines) + "\n", math_fallbacks=recorded_fallbacks)
 
 
 def _bib_value(value: str, *, url: bool = False) -> str:
@@ -569,6 +695,9 @@ __all__ = [
     "LatexExportError",
     "LatexExportUnavailable",
     "LatexRenderError",
+    "LatexSource",
+    "document_latex_math_fallbacks",
+    "latex_math_fallbacks",
     "render_latex",
     "render_latex_pdf",
     "render_bibtex",

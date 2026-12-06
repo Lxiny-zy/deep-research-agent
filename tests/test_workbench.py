@@ -1899,3 +1899,53 @@ def test_revision_feedback_points_at_paragraph_text_not_line_numbers() -> None:
     assert "问题：公式未能与所引原文对上：公式写法不同" in prompt
     assert "改法：按所引原文的写法给出公式" in prompt
     assert "- 缺少章节：结论" in prompt  # 没有段落摘录的问题原样保留
+
+
+@pytest.mark.asyncio
+async def test_mindmap_inline_preview_csp_allows_current_and_legacy_script_hashes(
+    api_repo, monkeypatch
+) -> None:
+    from types import SimpleNamespace
+
+    from deep_research.workbench import api as workbench_api
+    from deep_research.workbench.delivery.mindmap import (
+        MINDMAP_SCRIPT_CSP_HASH,
+        render_mindmap_html,
+    )
+    from deep_research.workbench.publish import DeliveryFile
+
+    api, _ = api_repo
+    html_bytes = render_mindmap_html(
+        {"root": "Transformer 知识图谱", "branches": [{"label": "注意力机制", "children": []}]},
+        title="Transformer 知识图谱",
+    ).encode("utf-8")
+    deliverable = DeliveryFile(
+        name="run-mindmap.html",
+        format="html",
+        title="Transformer 知识图谱",
+        role="mindmap",
+        data=html_bytes,
+    )
+    fake_bundle = SimpleNamespace(files=[deliverable], content_version="0" * 64)
+
+    async def _fake_bundle(*args, **kwargs):  # type: ignore[no-untyped-def]
+        return fake_bundle
+
+    monkeypatch.setattr(workbench_api, "_bundle", _fake_bundle)
+    async with _client(api.app) as client:
+        preview = await client.get("/api/runs/run-1/deliverables/run-mindmap.html?download=0")
+    assert preview.status_code == 200
+    csp = preview.headers["content-security-policy"]
+    script_src = next(
+        part.strip() for part in csp.split(";") if part.strip().startswith("script-src ")
+    )
+    assert "'unsafe-inline'" not in script_src
+    assert MINDMAP_SCRIPT_CSP_HASH in script_src
+    for legacy_hash in (
+        "'sha256-6QE8+GSh/KqqeRBUyaRsPrImY1N4FGXG+hbYAxS+GWs='",
+        "'sha256-CuT+g3gqBvetDZdgLYdz9nt9uwarbvgsLHqnt9vAMe0='",
+        "'sha256-efHAYzHek0qn1PtNydHcHveEQGmeGmQiEUgBGd/GKFo='",
+    ):
+        assert legacy_hash in script_src
+    assert "sandbox allow-scripts" in csp
+

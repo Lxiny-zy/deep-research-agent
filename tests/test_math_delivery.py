@@ -127,11 +127,83 @@ def test_legacy_pdf_and_tex_exports_preserve_math_and_do_not_execute_code():
     assert "<svg" in html and "<mfrac>" in html
     assert r"\(x_i^2\)" in tex and r"\[\frac{a}{b}\]" in tex
     assert r"\usepackage{amsmath,amssymb}" in tex
+    assert tex.math_fallbacks == []
     document.blocks = [ProseBlock(markdown="```tex\n\\end{verbatim}\\input{secret}\n```")]
-    with pytest.raises(MathRenderError):
-        render_latex(document)
+    fallbacks: list[str] = []
+    tex = render_latex(document, math_fallbacks=fallbacks)
+    assert r"\input{secret}" not in tex and r"\textbackslash{}input" in tex
+    assert tex.math_fallbacks and fallbacks == tex.math_fallbacks
+    assert any(r"\input{secret}" in item for item in tex.math_fallbacks)
+    document.blocks = [
+        ProseBlock(markdown=r"行内危险原语 $\input{secret}$ 与 $\write18{id}$ 不得执行。")
+    ]
+    inline_tex = render_latex(document)
+    assert r"\input{secret}" not in inline_tex and r"\textbackslash{}input" in inline_tex
+    assert r"\write18{id}" not in inline_tex and r"\textbackslash{}write18" in inline_tex
+    assert len(inline_tex.math_fallbacks) == 2
     document.blocks = [ProseBlock(markdown="```python\n\\end{verbatim}\\input{secret}\n```")]
-    assert r"\input{secret}" not in render_latex(document)
+    code_tex = render_latex(document)
+    assert r"\input{secret}" not in code_tex
+    assert code_tex.math_fallbacks == []
+
+
+@pytest.mark.asyncio
+async def test_render_service_reports_latex_math_fallbacks_as_non_blocking_advisory(
+    tmp_path, cooperative_render
+):
+    from deep_research.config import Settings
+    from deep_research.models import Report
+    from deep_research.persistence.memory_repository import InMemoryRepository
+    from deep_research.render_service import RenderService, attach_latex_math_fallback_advisories
+    from deep_research.report.document import ProseBlock, ReportDocument
+    from deep_research.workbench.gates import GateResult
+    from deep_research.workbench.publish import DeliveryBundle
+
+    unsafe_markdown = (
+        "结论见下式。\n\n"
+        "```tex\n\\end{verbatim}\\input{secret}\n```\n\n"
+        r"行内 $\write18{id}$ 测试。"
+    )
+    repo = InMemoryRepository()
+    run_id = await repo.create_run("公式降级告警测试")
+    await repo.save_report(
+        run_id, Report(query="公式降级告警测试", markdown=unsafe_markdown, citations=[])
+    )
+    detail = await repo.get_run(run_id)
+    assert detail is not None
+
+    bundle = DeliveryBundle(
+        template="research",
+        title="公式降级告警测试",
+        files=[],
+        gates=[GateResult(name="markdown", status="pass", issues=[])],
+        status="pass",
+        generated_at="2026-12-06T00:00:00Z",
+    )
+    reported = attach_latex_math_fallback_advisories(bundle, detail)
+    assert len(reported) == 2
+    assert bundle.status == "pass"
+    md_gate = bundle.gates[0]
+    assert md_gate.status == "pass"
+    assert "（建议）2 处公式无法排版，已按原文字符显示" in md_gate.issues
+    assert len(md_gate.metrics["latex_math_fallbacks"]) == 2
+    # Idempotent when re-evaluated on a cached bundle load.
+    attach_latex_math_fallback_advisories(bundle, detail)
+    assert md_gate.issues.count("（建议）2 处公式无法排版，已按原文字符显示") == 1
+
+    settings = Settings(artifact_root=str(tmp_path), execution_mode="inline")
+    service = RenderService(repo, settings)
+    document = ReportDocument(
+        query="公式降级告警测试",
+        blocks=[ProseBlock(markdown=unsafe_markdown)],
+    )
+    try:
+        exported = await service.export(detail, document, "tex")
+        assert r"\input{secret}" not in exported and r"\textbackslash{}input" in exported
+        assert r"\write18{id}" not in exported and r"\textbackslash{}write18" in exported
+        assert len(exported.math_fallbacks) == 2
+    finally:
+        await service.close()
 
 
 def test_finalization_preserves_math_indices_and_checks_their_numbers():

@@ -83,6 +83,7 @@ class RunContext:
         artifact_slug: str | None = None,
         global_rules: str | None = None,
         evidence_sources: list[Source] | None = None,
+        managed_recovery: bool = False,
     ) -> None:
         self.llm = llm
         self.search_tool = search_tool
@@ -102,6 +103,7 @@ class RunContext:
         # Vela rules for real runs.
         self.global_rules = global_rules
         self.evidence_sources = evidence_sources or []
+        self.managed_recovery = managed_recovery
 
     def llm_for(self, agent_name: str) -> LLM:
         """取某角色应使用的 LLM：有专属档案则用之，否则回退默认。"""

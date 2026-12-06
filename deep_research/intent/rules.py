@@ -226,7 +226,8 @@ _HSI_RULE_CODES: frozenset[str] = frozenset(
 _HSI_DOMAIN_QUALIFIER = re.compile(
     r"(?:高光谱|多光谱|光谱成像|光谱重建|快照式|压缩光谱|编码孔径|色散|衍射光学|"
     r"计算光学|光学重建|光学成像|光学编码)"
-    r"|(?<![a-z0-9])(?:hyperspectral|multispectral|hsi|cassi|doe)(?![a-z0-9])"
+    r"|(?<![a-z0-9])(?:hyperspectral|multispectral|hsi|cassi|doe|"
+    r"kaist|cave|icvl|harvard|arad)(?![a-z0-9])"
     r"|(?<![a-z0-9])(?:"
     r"spectral\s+(?:imaging|reconstruction)"
     r"|optical\s+(?:imaging|reconstruction|coding)"

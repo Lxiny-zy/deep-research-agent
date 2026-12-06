@@ -12,6 +12,7 @@ import SearchKeyCard from '../components/SearchKeyCard'
 import SearchProfilesManager from '../components/SearchProfilesManager'
 import { useToast } from '../components/ToastProvider'
 import { useSearchProfiles, useSearchResourceImpact } from '../hooks/useSearchProfiles'
+import { useUnsavedChangesGuard } from '../hooks/useUnsavedChangesGuard'
 import { SEARCH_PROVIDERS, searchSelectionNames } from '../lib/searchProfiles'
 import Skeleton from '../components/Skeleton'
 import EmptyState from '../components/EmptyState'
@@ -135,9 +136,13 @@ export default function AgentSquarePage() {
   const [toggleKeyError, setToggleKeyError] = useState('')
 
   // V2 矩阵待保存变更集（roleName -> profileId | null）与连通性探针状态
+  const savingBatchRef = useRef(false)
   const [draftBindings, setDraftBindings] = useState<Map<string, string | null>>(() => new Map())
   const [batchProfileId, setBatchProfileId] = useState('')
   const [savingBatch, setSavingBatch] = useState(false)
+  const [batchFailed, setBatchFailed] = useState<
+    Array<{ roleName: string; label: string; reason: string }>
+  >([])
   const [probeState, setProbeState] = useState<
     Record<string, { pending?: boolean; result?: TestResult; error?: string }>
   >({})
@@ -174,6 +179,14 @@ export default function AgentSquarePage() {
     return entries
   }, [draftBindings, builtinRoles, overridesMap])
 
+  const activeBatchFailed = useMemo(
+    () =>
+      batchFailed.filter((item) =>
+        dirtyEntries.some((entry) => entry.role.name === item.roleName),
+      ),
+    [batchFailed, dirtyEntries],
+  )
+
   const handleSelectRoleModel = useCallback((role: RoleInfo, profileId: string | null) => {
     setDraftBindings((prev) => {
       const next = new Map(prev)
@@ -195,66 +208,112 @@ export default function AgentSquarePage() {
     })
   }
 
-  const commitMatrixChanges = useCallback(() => {
-    if (!dirtyEntries.length || savingBatch) return
-    setSavingBatch(true)
-    let remaining = dirtyEntries.length
-    let failed = 0
-    for (const { role, nextProfileId } of dirtyEntries) {
-      const existing = overridesMap.get(role.name)
-      const doneOne = (ok: boolean) => {
-        if (!ok) failed += 1
-        remaining -= 1
-        if (remaining <= 0) {
-          setSavingBatch(false)
-          if (failed === 0) {
-            setDraftBindings(new Map())
-            toast.show({
-              tone: 'success',
-              title: `已保存 ${dirtyEntries.length} 项角色模型分配`,
-            })
-          }
+  const commitMatrixChanges = useCallback(async () => {
+    if (!dirtyEntries.length || savingBatchRef.current) return
+    savingBatchRef.current = true
+    try {
+      const mutedPromptEntries = dirtyEntries.filter(({ role, nextProfileId }) => {
+        if (!nextProfileId) return false
+        const existing = overridesMap.get(role.name)
+        return Boolean(existing && !existing.enabled && existing.system_prompt.trim())
+      })
+
+      let entriesToSave = dirtyEntries
+      if (mutedPromptEntries.length > 0) {
+        const roleNames = mutedPromptEntries.map((e) => roleDisplayLabel(e.role)).join('、')
+        const hasOtherEntries = dirtyEntries.length > mutedPromptEntries.length
+        const accepted = await confirm({
+          title: '将同时启用已停用的自定义指令',
+          message: hasOtherEntries
+            ? `以下角色含有已停用的自定义指令：${roleNames}。确认将一并启用并保存全部变更；取消将跳过这些角色、仅保存其余变更。`
+            : `以下角色含有已停用的自定义指令：${roleNames}。绑定模型将同时启用这些角色卡及其自定义指令。`,
+          confirmLabel: '启用并保存',
+        })
+        if (!accepted) {
+          const skippedNames = new Set(mutedPromptEntries.map((e) => e.role.name))
+          entriesToSave = dirtyEntries.filter((e) => !skippedNames.has(e.role.name))
         }
       }
-      if (existing) {
-        agentM.update.mutate(
-          {
-            id: existing.id,
-            body: {
-              enabled: true,
-              model_profile_id: nextProfileId,
-            },
-          },
-          {
-            onSuccess: () => doneOne(true),
-            onError: () => doneOne(false),
-          },
-        )
+
+      if (!entriesToSave.length) return
+
+      setSavingBatch(true)
+      setBatchFailed([])
+      const results = await Promise.allSettled(
+        entriesToSave.map(({ role, nextProfileId }) => {
+          const existing = overridesMap.get(role.name)
+          return existing
+            ? agentM.update.mutateAsync({
+                id: existing.id,
+                body: {
+                  enabled: true,
+                  model_profile_id: nextProfileId,
+                },
+              })
+            : agentM.create.mutateAsync({
+                name: role.name,
+                display_name: roleDisplayLabel(role),
+                behavior: BUILTIN_BEHAVIORS[role.name],
+                model_profile_id: nextProfileId,
+                prompt_mode: 'append',
+                system_prompt: '',
+              })
+        }),
+      )
+
+      const failedItems: Array<{ roleName: string; label: string; reason: string }> = []
+      results.forEach((result, index) => {
+        if (result.status === 'rejected') {
+          const entry = entriesToSave[index]
+          failedItems.push({
+            roleName: entry.role.name,
+            label: roleDisplayLabel(entry.role),
+            reason: errMsg(result.reason),
+          })
+        }
+      })
+
+      setDraftBindings((prev) => {
+        const next = new Map(prev)
+        entriesToSave.forEach(({ role }, index) => {
+          if (results[index].status === 'fulfilled') {
+            next.delete(role.name)
+          }
+        })
+        return next
+      })
+
+      setBatchFailed(failedItems)
+      if (failedItems.length === 0) {
+        toast.show({
+          tone: 'success',
+          title: `已保存 ${entriesToSave.length} 项角色模型分配`,
+        })
       } else {
-        agentM.create.mutate(
-          {
-            name: role.name,
-            display_name: roleDisplayLabel(role),
-            behavior: BUILTIN_BEHAVIORS[role.name],
-            model_profile_id: nextProfileId,
-            prompt_mode: 'append',
-            system_prompt: '',
-          },
-          {
-            onSuccess: () => doneOne(true),
-            onError: () => doneOne(false),
-          },
-        )
+        toast.show({
+          tone: 'error',
+          title: `${failedItems.length} 项未保存`,
+          detail: `${failedItems.map((item) => item.label).join('、')}，可再次保存重试`,
+        })
       }
+    } finally {
+      savingBatchRef.current = false
+      setSavingBatch(false)
     }
-  }, [dirtyEntries, savingBatch, overridesMap, agentM, toast])
+  }, [dirtyEntries, overridesMap, confirm, agentM, toast])
+
+  useUnsavedChangesGuard(
+    dirtyEntries.length > 0,
+    '角色模型分配尚有未保存的更改，离开当前页面将会丢失，是否放弃更改并离开？',
+    { title: '有未保存的角色模型分配', ignoreSearch: true },
+  )
 
   useEffect(() => {
     if (tab !== 'agents' || dirtyEntries.length === 0) return
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
         event.preventDefault()
-        commitMatrixChanges()
+        void commitMatrixChanges()
       }
     }
     window.addEventListener('keydown', onKeyDown)
@@ -354,13 +413,13 @@ export default function AgentSquarePage() {
   return (
     <div className="stack page-stack catalog-page">
       <PageHeader page="agents" title="角色与模型">
-        在一屏式矩阵内为各编排阶段分配模型档案、核查上下文与多 Key 轮询状态，并按顺序配置检索凭据与服务档案。
+        为不同研究阶段指定模型档案、维护专属角色指令，并配置检索密钥与服务档案。
       </PageHeader>
 
       <div className="studio-console-layout">
         <aside className="studio-console-sidebar" aria-label="角色与模型控制台导航">
           <div className="studio-console-kicker" aria-hidden="true">
-            CONSOLE · 角色与模型
+            角色与模型
           </div>
           <div className="tabs agent-tabs studio-console-tabs" role="tablist" aria-label="角色广场分类">
             {TABS.map((t) => (
@@ -408,23 +467,38 @@ export default function AgentSquarePage() {
             ))}
           </div>
 
-          <div className="studio-guard-card" aria-hidden="true">
-            <div className="studio-guard-title">● 高可用池化防线</div>
+          <section className="studio-guard-card" aria-label="当前配置">
+            <div className="studio-guard-title" style={{ color: 'var(--text-2)' }}>
+              当前配置
+            </div>
             <dl className="studio-guard-list">
               <div>
                 <dt>模型档案</dt>
                 <dd>{profiles.length} 组</dd>
               </div>
               <div>
-                <dt>模型密钥池</dt>
-                <dd>{totalKeyCount} 枚就绪</dd>
-              </div>
-              <div>
-                <dt>实时翻译低思考锁</dt>
-                <dd className="is-ok">已自动启用</dd>
+                <dt>可用密钥</dt>
+                <dd style={totalKeyCount === 0 ? { color: 'var(--warning-text)' } : undefined}>
+                  {totalKeyCount} 个
+                  {totalKeyCount === 0 && (
+                    <>
+                      {' · '}
+                      <a
+                        href="#models"
+                        className="inline-link"
+                        onClick={(event) => {
+                          event.preventDefault()
+                          setTab('models')
+                        }}
+                      >
+                        去添加
+                      </a>
+                    </>
+                  )}
+                </dd>
               </div>
             </dl>
-          </div>
+          </section>
         </aside>
 
         <div className="studio-console-main">
@@ -440,11 +514,11 @@ export default function AgentSquarePage() {
               <div className="panel-header">
                 <div>
                   <span className="atelier-kicker" aria-hidden="true">
-                    § 01 · 编排阶段角色分配
+                    01 · 编排阶段角色分配
                   </span>
                   <h2 className="panel-title">编排阶段角色与模型分配矩阵</h2>
                   <p className="hint">
-                    支持按职能组一键套用、核查窗口与多 Key 能力指标，并对绑定档案直接执行微样本延迟探测。
+                    可按职能组批量套用模型，并对已绑定的模型发一条短样本测试延迟。
                   </p>
                 </div>
                 {dirtyEntries.length > 0 && (
@@ -453,7 +527,10 @@ export default function AgentSquarePage() {
                       type="button"
                       className="btn btn-secondary btn-sm"
                       disabled={savingBatch}
-                      onClick={() => setDraftBindings(new Map())}
+                      onClick={() => {
+                        setDraftBindings(new Map())
+                        setBatchFailed([])
+                      }}
                     >
                       撤销变更 ({dirtyEntries.length})
                     </button>
@@ -461,7 +538,7 @@ export default function AgentSquarePage() {
                       type="button"
                       className="btn btn-primary btn-sm"
                       disabled={savingBatch}
-                      onClick={commitMatrixChanges}
+                      onClick={() => void commitMatrixChanges()}
                     >
                       <AppIcon name="check" size={14} aria-hidden="true" />
                       {savingBatch
@@ -504,10 +581,28 @@ export default function AgentSquarePage() {
                     </div>
                     {dirtyEntries.length > 0 && (
                       <span className="matrix-dirty-pill" role="status">
-                        ● {dirtyEntries.length} 项角色绑定待保存
+                        <AppIcon name="circle-dot-dashed" size={12} aria-hidden="true" />{' '}
+                        {dirtyEntries.length} 项角色绑定待保存
                       </span>
                     )}
                   </div>
+                )}
+
+                {activeBatchFailed.length > 0 && (
+                  <p className="error-text" role="alert">
+                    <AppIcon name="circle-x" size={14} aria-hidden="true" />
+                    <span>
+                      {activeBatchFailed.length} 项角色绑定未保存：
+                      {activeBatchFailed
+                        .map((item) =>
+                          item.reason && item.reason !== '操作失败'
+                            ? `${item.label}（${item.reason}）`
+                            : item.label,
+                        )
+                        .join('、')}
+                      ，未保存项已保留，可再次保存重试。
+                    </span>
+                  </p>
                 )}
 
                 {roles.isLoading && <Skeleton rows={2} />}
@@ -542,11 +637,11 @@ export default function AgentSquarePage() {
                 />
 
                 {profiles.length > 0 && (
-                  <div className="matrix-keypool-bench" aria-label="模型多 Key 池与微样本探测">
+                  <div className="matrix-keypool-bench" aria-label="模型多 Key 池与连通测试">
                     <div className="matrix-keypool-head">
-                      <strong>多 Key 轮询池与微样本连通实测</strong>
+                      <strong>多 Key 轮询池与连通测试</strong>
                       <span className="hint">
-                        点击档案右侧按钮发起真实连通性微样本探测，核验端点延迟与凭据可用性。
+                        点击档案右侧按钮发一条短样本测试连接，核验端点延迟与凭据可用性。
                       </span>
                     </div>
                     <div className="matrix-keypool-grid">
@@ -595,7 +690,7 @@ export default function AgentSquarePage() {
                                 className={state?.pending ? 'spin' : ''}
                                 aria-hidden="true"
                               />
-                              {state?.pending ? '实测中…' : '微样本实测'}
+                              {state?.pending ? '测试中…' : '测试连接'}
                             </button>
                           </div>
                         )
@@ -618,11 +713,13 @@ export default function AgentSquarePage() {
                     {errMsg(agents.error)}
                   </p>
                 )}
-                {(agentM.remove.isError || agentM.update.isError) && !agentSession && (
-                  <p className="error-text" role="alert">
-                    {errMsg(agentM.remove.error ?? agentM.update.error)}
-                  </p>
-                )}
+                {(agentM.remove.isError ||
+                  (agentM.update.isError && activeBatchFailed.length === 0)) &&
+                  !agentSession && (
+                    <p className="error-text" role="alert">
+                      {errMsg(agentM.remove.error ?? agentM.update.error)}
+                    </p>
+                  )}
                 {!agents.isLoading && !agents.isError && agents.data?.length === 0 && (
                   <EmptyState
                     icon="user-cog"
@@ -750,7 +847,7 @@ export default function AgentSquarePage() {
               <div className="panel-header">
                 <div>
                   <span className="atelier-kicker" aria-hidden="true">
-                    § 02 · 模型连接档案
+                    02 · 模型连接档案
                   </span>
                   <h2 className="panel-title">模型档案与多 Key 轮询池</h2>
                   <p className="hint">
@@ -830,7 +927,7 @@ export default function AgentSquarePage() {
               <div className="panel-header">
                 <div>
                   <span className="atelier-kicker" aria-hidden="true">
-                    § 03 · 检索凭据与服务档案
+                    03 · 检索凭据与服务档案
                   </span>
                   <h2 className="panel-title">检索资源配置</h2>
                   <p className="hint">

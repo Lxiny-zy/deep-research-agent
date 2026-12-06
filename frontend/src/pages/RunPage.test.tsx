@@ -61,13 +61,37 @@ vi.mock('../components/ReportActions', () => ({
     </button>
   ),
 }))
-vi.mock('../components/StatsBar', () => ({ default: () => null }))
+vi.mock('../components/StatsBar', () => ({
+  default: () => <div className="stats-bar" data-testid="stats-bar" />,
+}))
 vi.mock('../components/StatusBadge', () => ({
   default: ({ status }: { status: string }) => <div data-testid="status">{status}</div>,
 }))
 vi.mock('../components/TagEditor', () => ({ default: () => null }))
 vi.mock('../components/AcceptancePanel', () => ({ default: () => null }))
 vi.mock('../components/ReadingMapPanel', () => ({ default: () => null }))
+function renderMockMarkdownHeadings(markdown: string) {
+  const lines = markdown.split(/\r?\n/)
+  const nodes: React.ReactNode[] = []
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]
+    const next = lines[i + 1]
+    if (line.trim() && next && /^\s*-{3,}\s*$/.test(next)) {
+      nodes.push(<h2 key={i}>{line.trim()}</h2>)
+      i += 1
+      continue
+    }
+    const atx = /^(#{2,3})\s+(.+?)\s*$/.exec(line)
+    if (atx) {
+      if (atx[1].length === 2) nodes.push(<h2 key={i}>{atx[2]}</h2>)
+      else nodes.push(<h3 key={i}>{atx[2]}</h3>)
+      continue
+    }
+    if (line) nodes.push(<p key={i}>{line}</p>)
+  }
+  return nodes
+}
+
 vi.mock('../components/ReportView', () => ({
   default: ({
     markdown,
@@ -88,7 +112,7 @@ vi.mock('../components/ReportView', () => ({
       data-citations={citations.join('|')}
       data-testid="report-markdown"
     >
-      {markdown}
+      <div className="markdown-content">{renderMockMarkdownHeadings(markdown)}</div>
       {document && <StructuredDocumentPreview document={document} />}
     </div>
   ),
@@ -1335,10 +1359,11 @@ describe('RunPage request failures and detail polling', () => {
 describe('RunPage 终态首屏专著直达、章节目录与任务谱系回链', () => {
   afterEach(() => vi.clearAllMocks())
 
-  it('终态默认折叠遥测抽屉让正文首屏直达，支持一键展开调度谱系、自动提取 h2/h3 目录并展示母任务回链', () => {
+  it('终态默认折叠遥测抽屉让正文首屏直达，同时保留任务摘要与领域档案，支持按需挂载运行遥测、DOM 提取 h2/h3 目录并展示母任务回链', () => {
     useResearchStreamMock.mockReturnValue(makeStream('done'))
     mockTemplate({
-      ...makeTemplateInfo('autoResearch'),
+      ...makeTemplateInfo('litReview'),
+      domain_profile: 'hsi',
       revision_source: { parent_run_id: 'parent-run-42', source_version: 'v1' },
     } as unknown as RunTemplateInfo)
     const detail = makeDetail(
@@ -1358,19 +1383,120 @@ describe('RunPage 终态首屏专著直达、章节目录与任务谱系回链',
     const lineage = screen.getByRole('link', { name: /源自母任务 #parent-r/ })
     expect(lineage).toHaveAttribute('href', '/runs/parent-run-42')
 
-    // 终态默认折叠遥测抽屉，点击后展开
-    const drawer = container.querySelector('.run-telemetry-drawer') as HTMLElement
-    expect(drawer).not.toBeNull()
-    expect(drawer.hidden).toBe(true)
+    // 终态默认可见任务摘要与高光谱领域档案，且遥测抽屉收起时不挂载重组件
+    expect(screen.getByText(/高光谱计算成像/)).toBeVisible()
+    expect(container.querySelector('.run-telemetry-drawer')).toBeNull()
+    expect(container.querySelector('.stats-bar')).toBeNull()
 
-    const toggleBtn = screen.getByRole('button', { name: /展开调度谱系/ })
+    const toggleBtn = screen.getByRole('button', { name: '运行遥测' })
     fireEvent.click(toggleBtn)
-    expect(drawer.hidden).toBe(false)
+    expect(container.querySelector('.run-telemetry-drawer')).not.toBeNull()
+    expect(container.querySelector('.stats-bar')).not.toBeNull()
 
-    // 左侧自动提取 h2 / h3 章节目录树并默认激活「专著章节」
+    // 左侧基于 DOM 提取 h2 / h3 章节目录树并默认激活「专著章节」
     const tocNav = screen.getByRole('navigation', { name: '专著章节目录' })
     expect(within(tocNav).getByRole('button', { name: /第一章 研究背景/ })).toBeInTheDocument()
     expect(within(tocNav).getByRole('button', { name: /1\.1 核心定义/ })).toBeInTheDocument()
     expect(within(tocNav).getByRole('button', { name: /第二章 方法对比/ })).toBeInTheDocument()
+  })
+
+  it('TOC 从 DOM 构建并精准跳转到 Setext 与参考文献之后的章节，无正文标题时不渲染目录', () => {
+    const scrollToSpy = vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+    useResearchStreamMock.mockReturnValue(makeStream('done'))
+    const detail = makeDetail(
+      'done',
+      '引言总览\n---\n\n内容。\n\n## 参考文献\n\n[1] ref\n\n## 第三章 结论\n\n收尾。',
+    )
+    useRunDetailMock.mockReturnValue({
+      data: detail,
+      isError: false,
+      error: null,
+      refetch: vi.fn(),
+    } as unknown as ReturnType<typeof useRunDetail>)
+
+    const { container, unmount } = renderRunPage()
+    const tocNav = screen.getByRole('navigation', { name: '专著章节目录' })
+    const buttons = within(tocNav).getAllByRole('button')
+    expect(buttons.map((btn) => btn.textContent)).toEqual(['01引言总览', '02第三章 结论'])
+
+    const h2s = Array.from(container.querySelectorAll<HTMLElement>('.markdown-content h2'))
+    expect(h2s).toHaveLength(3)
+    h2s[0].getBoundingClientRect = () => ({ top: 200 } as DOMRect)
+    h2s[1].getBoundingClientRect = () => ({ top: 500 } as DOMRect)
+    h2s[2].getBoundingClientRect = () => ({ top: 900 } as DOMRect)
+
+    fireEvent.click(within(tocNav).getByRole('button', { name: /第三章 结论/ }))
+    expect(scrollToSpy).toHaveBeenCalledWith(expect.objectContaining({ top: 900 - 84 }))
+    unmount()
+
+    // 无正文标题时即使存在 document.sections 也不渲染 TOC
+    useRunDetailMock.mockReturnValue({
+      data: makeDetail('done', '只有一段纯正文，没有标题。'),
+      isError: false,
+      error: null,
+      refetch: vi.fn(),
+    } as unknown as ReturnType<typeof useRunDetail>)
+    useRunDocumentMock.mockReturnValue({
+      data: {
+        schema_version: 1,
+        query: 'q',
+        blocks: [],
+        references: [],
+        evidence: [],
+        sections: [{ id: 's1', level: 2, title: '不应回退的章节', blocks: [] }],
+        overview: {
+          records: 0,
+          verbatim_matched: 0,
+          semantically_supported: 0,
+          corroborated: 0,
+          conflicted: 0,
+          blocked_sources: null,
+        },
+        disclaimer: '',
+      },
+      isError: false,
+      error: null,
+    } as unknown as ReturnType<typeof useRunDocument>)
+
+    renderRunPage()
+    expect(screen.queryByRole('navigation', { name: '专著章节目录' })).not.toBeInTheDocument()
+    scrollToSpy.mockRestore()
+  })
+
+  it('审定刻度条不把未核验的 stats.sources 混作核验发现数', () => {
+    useResearchStreamMock.mockReturnValue({
+      ...makeStream('done'),
+      stats: { elapsed: 12, total_tokens: 120, sources: 20 },
+      findings: 3,
+    })
+    useRunDetailMock.mockReturnValue({
+      data: makeDetail('done', '无引用的正文。'),
+      isError: false,
+      error: null,
+      refetch: vi.fn(),
+    } as unknown as ReturnType<typeof useRunDetail>)
+
+    renderRunPage()
+    const ruler = screen.getByRole('region', { name: '审定与运行摘要' })
+    expect(ruler).toHaveTextContent('3 条核验发现')
+    expect(ruler).not.toHaveTextContent('20')
+  })
+
+  it('offers a manual reconnect button when live stream is disconnected and increments restartToken on click', () => {
+    useResearchStreamMock.mockReturnValue(makeStream('disconnected'))
+    useRunDetailMock.mockReturnValue({
+      data: makeDetail('running'),
+      isError: false,
+      error: null,
+      refetch: vi.fn(),
+    } as unknown as ReturnType<typeof useRunDetail>)
+
+    renderRunPage()
+    const initialToken = useResearchStreamMock.mock.calls.at(-1)?.[1]
+    expect(initialToken).toBe(0)
+
+    const reconnectBtn = screen.getByRole('button', { name: '重新连接' })
+    fireEvent.click(reconnectBtn)
+    expect(useResearchStreamMock.mock.calls.at(-1)?.[1]).toBe(1)
   })
 })

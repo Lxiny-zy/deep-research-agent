@@ -354,6 +354,30 @@ export function useResearchStream(
             return
           }
           if (error instanceof ApiError) {
+            if (error.status === 401) {
+              setState((prev) =>
+                prev.status === 'streaming' ? { ...prev, status: 'disconnected' } : prev,
+              )
+              await new Promise<void>((resolve) => {
+                const done = () => {
+                  window.removeEventListener('dr:credentials-changed', done)
+                  controller.signal.removeEventListener('abort', done)
+                  resolve()
+                }
+                if (controller.signal.aborted) {
+                  resolve()
+                  return
+                }
+                window.addEventListener('dr:credentials-changed', done, { once: true })
+                controller.signal.addEventListener('abort', done, { once: true })
+              })
+              if (disposed || terminal) return
+              retry = 0
+              setState((prev) =>
+                prev.status === 'disconnected' ? { ...prev, status: 'streaming' } : prev,
+              )
+              continue
+            }
             if (
               error.status >= 400 &&
               error.status < 500 &&

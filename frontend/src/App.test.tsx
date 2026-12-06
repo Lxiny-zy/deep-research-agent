@@ -59,10 +59,7 @@ describe('App authentication bootstrap & Atelier Monolith V2 shell', () => {
     expect(fetchMock.mock.calls[0][0]).toBe('/api/config')
     expect(new Headers(fetchMock.mock.calls[0][1]?.headers).has('Authorization')).toBe(false)
     expect(screen.queryByTestId('login-gate')).not.toBeInTheDocument()
-    expect(
-      container.querySelector('header.editorial-masthead.celestial-dock.sidebar'),
-    ).toBeInTheDocument()
-    expect(container.querySelector('canvas.celestial-canvas')).not.toBeInTheDocument()
+    expect(container.querySelector('header.editorial-masthead')).toBeInTheDocument()
   })
 
   it('clears a stored key and opens login only for a 401 response', async () => {
@@ -182,6 +179,12 @@ describe('App authentication bootstrap & Atelier Monolith V2 shell', () => {
     expect(await screen.findByTestId('run-view')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'open login' })).not.toBeInTheDocument()
     expect(deep.container.querySelector('.app-shell')).not.toHaveAttribute('data-intro-stage')
+    // 首访深链用户在同一会话中切回「工作台」，不应弹出欢迎扉页打断工作流
+    fireEvent.click(screen.getAllByRole('link', { name: /工作台/ })[0])
+    expect(await screen.findByTestId('console')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'open login' })).not.toBeInTheDocument()
+    expect(deep.container.querySelector('.app-shell')).not.toHaveAttribute('data-intro-stage')
+    expect(localStorage.getItem('sr_intro_seen')).toBeNull()
     deep.unmount()
 
     const root = renderApp('/')
@@ -195,7 +198,7 @@ describe('App authentication bootstrap & Atelier Monolith V2 shell', () => {
     expect(await screen.findByRole('button', { name: 'open login' })).toBeInTheDocument()
   })
 
-  it('switches across light, sepia, and dark temperatures and syncs external dataset.theme changes', async () => {
+  it('switches across light, sepia, and dark temperatures via shared ThemeSwitch and syncs desktop/drawer state', async () => {
     localStorage.setItem('sr_intro_seen', '1')
     localStorage.setItem('dr_welcome_tour_seen', '1')
     vi.spyOn(globalThis, 'fetch').mockImplementation(
@@ -206,25 +209,33 @@ describe('App authentication bootstrap & Atelier Monolith V2 shell', () => {
     expect(await screen.findByTestId('console')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /角色与模型/ })).toBeInTheDocument()
 
-    const sepiaBtn = screen.getByRole('button', { name: '切换到暖羊皮护眼主题' })
-    fireEvent.click(sepiaBtn)
+    const sepiaButtons = screen.getAllByRole('button', { name: '切换到暖色纸面主题（暖羊皮）' })
+    fireEvent.click(sepiaButtons[0])
     expect(document.documentElement.dataset.theme).toBe('sepia')
     expect(localStorage.getItem('sr_theme')).toBe('sepia')
-    expect(sepiaBtn).toHaveAttribute('aria-pressed', 'true')
+    for (const btn of sepiaButtons) {
+      expect(btn).toHaveAttribute('aria-pressed', 'true')
+      expect(btn).toHaveTextContent('暖色')
+    }
 
-    const darkBtn = screen.getByRole('button', { name: '切换到黑曜暗室主题' })
-    fireEvent.click(darkBtn)
+    const darkButtons = screen.getAllByRole('button', { name: '切换到暗色主题（黑曜）' })
+    fireEvent.click(darkButtons[0])
     expect(document.documentElement.dataset.theme).toBe('dark')
     expect(localStorage.getItem('sr_theme')).toBe('dark')
-    expect(darkBtn).toHaveAttribute('aria-pressed', 'true')
+    for (const btn of darkButtons) {
+      expect(btn).toHaveAttribute('aria-pressed', 'true')
+      expect(btn).toHaveTextContent('暗色')
+    }
 
-    document.documentElement.dataset.theme = 'light'
+    const lightButtons = screen.getAllByRole('button', { name: '切换到亮色主题（宣石纸面）' })
+    fireEvent.click(lightButtons[lightButtons.length - 1])
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: '切换到宣石亮色主题' })).toHaveAttribute(
-        'aria-pressed',
-        'true',
-      )
+      for (const btn of lightButtons) {
+        expect(btn).toHaveAttribute('aria-pressed', 'true')
+        expect(btn).toHaveTextContent('亮色')
+      }
     })
+    expect(document.documentElement.dataset.theme).toBe('light')
     expect(localStorage.getItem('sr_theme')).toBe('light')
   })
 })

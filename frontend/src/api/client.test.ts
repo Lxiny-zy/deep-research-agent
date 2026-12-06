@@ -8,12 +8,14 @@ import {
   isApiKeyRemembered,
   resumeRun,
   setApiKey,
+  setViewerRole,
   streamRun,
   testModelConfig,
   uploadAttachment,
   reviseRunContent,
   askQuestion,
   getDeliverables,
+  translateReaderPage,
 } from './client'
 
 describe('answer revision request identity', () => {
@@ -199,6 +201,7 @@ describe('API key persistence', () => {
 
 describe('request error formatting', () => {
   afterEach(() => {
+    setViewerRole(null)
     vi.restoreAllMocks()
   })
 
@@ -329,6 +332,85 @@ describe('request error formatting', () => {
     const probe = await testModelConfig({ model: 'gpt-4o' })
     expect(probe.ok).toBe(false)
     expect(probe.detail).toContain('检查接口地址')
+  })
+
+  it('extracts retryAfterSeconds and code from QA SSE error events and streamRun detail payloads', async () => {
+    const ssePayload = {
+      status: 429,
+      retry_after: 37,
+      detail: {
+        code: 'provider_busy',
+        message: '供应商凭据正在限流或冷却，请在 37 秒后重试',
+        retry_after: 37,
+      },
+    }
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(`event: error\ndata: ${JSON.stringify(ssePayload)}\n\n`, {
+        status: 200,
+        headers: { 'Content-Type': 'text/event-stream' },
+      }),
+    )
+    const sseErr = await askQuestion('conv-1', '问题').catch((e: unknown) => e)
+    expect(sseErr).toBeInstanceOf(ApiError)
+    expect((sseErr as ApiError).status).toBe(429)
+    expect((sseErr as ApiError).retryAfterSeconds).toBe(37)
+    expect((sseErr as ApiError).code).toBe('provider_busy')
+    expect((sseErr as ApiError).qaTerminal).toBe(true)
+
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(JSON.stringify({ detail: { code: 'x', retry_after: 5 } }), {
+        status: 429,
+      }),
+    )
+    const streamErr = await streamRun('run-1', () => {}).catch((e: unknown) => e)
+    expect(streamErr).toBeInstanceOf(ApiError)
+    expect((streamErr as ApiError).retryAfterSeconds).toBe(5)
+    expect((streamErr as ApiError).code).toBe('x')
+  })
+
+  it('omits admin-only model settings guidance for non-admin roles', async () => {
+    setViewerRole('researcher')
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(null, { status: 429, statusText: 'Too Many Requests' }),
+    )
+    const err429 = await resumeRun('run-1').catch((e: unknown) => e)
+    expect(err429).toBeInstanceOf(ApiError)
+    expect((err429 as ApiError).message).not.toContain('角色与模型')
+    expect((err429 as ApiError).message).toContain('联系管理员')
+
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(null, { status: 502, statusText: 'Bad Gateway' }),
+    )
+    const err502 = await resumeRun('run-1').catch((e: unknown) => e)
+    expect(err502).toBeInstanceOf(ApiError)
+    expect((err502 as ApiError).message).not.toContain('角色与模型')
+    expect((err502 as ApiError).message).toContain('联系管理员')
+  })
+
+  it('replaces non-JSON HTTP 500 plain-text statusText with a Chinese message', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response('Internal Server Error', {
+        status: 500,
+        statusText: 'Internal Server Error',
+      }),
+    )
+    const err = await resumeRun('run-1').catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(ApiError)
+    expect((err as ApiError).status).toBe(500)
+    expect((err as ApiError).message).not.toContain('Internal Server Error')
+    expect((err as ApiError).message).toContain('服务端内部错误')
+  })
+
+  it('dispatches dr:credentials-changed when setApiKey stores a key', () => {
+    const onChanged = vi.fn()
+    window.addEventListener('dr:credentials-changed', onChanged)
+    try {
+      setApiKey('fresh-key', false)
+      expect(onChanged).toHaveBeenCalledTimes(1)
+    } finally {
+      window.removeEventListener('dr:credentials-changed', onChanged)
+      clearApiKey()
+    }
   })
 })
 
@@ -532,5 +614,48 @@ describe('resumeRun', () => {
       '/api/runs/run%2Fid/resume',
       expect.objectContaining({ method: 'POST' }),
     )
+  })
+})
+
+describe('translateReaderPage', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+  })
+
+  it('waits past the backend 180s page budget and times out at 200s', async () => {
+    vi.useFakeTimers()
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(
+      (_url, init) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            reject(new DOMException('Aborted', 'AbortError'))
+          })
+        }),
+    )
+
+    const pending = translateReaderPage('run-1', 'doc-1', {
+      page: 1,
+      source_sha256: 'a'.repeat(64),
+      force: false,
+    })
+    const settled = vi.fn()
+    pending.then(settled, settled)
+
+    // Must NOT time out at the legacy 105s or 180s mark
+    await vi.advanceTimersByTimeAsync(180_000)
+    expect(settled).not.toHaveBeenCalled()
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/runs/run-1/reader/doc-1/translation',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ page: 1, source_sha256: 'a'.repeat(64), force: false }),
+      }),
+    )
+
+    // Times out at 200s
+    const rejection = expect(pending).rejects.toThrow('请求响应超时')
+    await vi.advanceTimersByTimeAsync(20_000)
+    await rejection
   })
 })

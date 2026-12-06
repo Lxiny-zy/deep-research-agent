@@ -1,5 +1,5 @@
 import '../styles/views/run-stage.css'
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { Link, useNavigate, useOutletContext, useParams } from 'react-router-dom'
 import { ApiError, getDeliverables, reviseRunContent } from '../api/client'
@@ -47,68 +47,14 @@ import { deriveResearchProgress } from '../lib/runProgress'
 import { isTerminalRunStatus } from '../lib/runStatus'
 import { deriveThoughtLines } from '../lib/thoughtLines'
 import { finalProseReview } from '../lib/workbench'
+import type { ActiveCitationInfo } from '../components/ReportView'
 import type { ReportDocument, ResearchEvent, RunDetail, RunStatus } from '../types'
 
 interface ReportTocHeading {
-  index: number
+  id: string
   level: 2 | 3
   text: string
   sectionNum: string
-}
-
-function cleanHeadingText(raw: string): string {
-  return raw
-    .replace(/\[\[(\d+(?:,\s*\d+)*)\]\]\([^)]*\)/g, '')
-    .replace(/\[(\d+(?:,\s*\d+)*)\]/g, '')
-    .replace(/[*_`~]/g, '')
-    .replace(/\s+#+\s*$/, '')
-    .trim()
-}
-
-function extractReportHeadings(markdown: string, document?: ReportDocument): ReportTocHeading[] {
-  const headings: ReportTocHeading[] = []
-  let inFence = false
-  let h2Count = 0
-  let h3Count = 0
-  for (const line of markdown.split(/\r?\n/)) {
-    if (/^\s*```/.test(line)) {
-      inFence = !inFence
-      continue
-    }
-    if (inFence) continue
-    const match = /^(#{2,3})\s+(.+?)\s*$/.exec(line)
-    if (!match) continue
-    const level = match[1].length as 2 | 3
-    const text = cleanHeadingText(match[2])
-    if (!text || /^参考(文献|来源)$/.test(text)) continue
-    if (level === 2) {
-      h2Count += 1
-      h3Count = 0
-    } else {
-      h3Count += 1
-    }
-    const sectionNum =
-      level === 2
-        ? String(h2Count).padStart(2, '0')
-        : `${Math.max(1, h2Count)}.${h3Count}`
-    headings.push({ index: headings.length, level, text, sectionNum })
-  }
-  if (headings.length === 0 && document?.sections?.length) {
-    let secIdx = 0
-    for (const section of document.sections) {
-      if (section.level !== 2 && section.level !== 3) continue
-      const text = cleanHeadingText(section.title)
-      if (!text) continue
-      secIdx += 1
-      headings.push({
-        index: headings.length,
-        level: section.level,
-        text,
-        sectionNum: String(secIdx).padStart(2, '0'),
-      })
-    }
-  }
-  return headings
 }
 
 function formatVerdictElapsed(seconds: number): string {
@@ -234,9 +180,10 @@ function RunWorkspace({ id }: { id?: string }) {
   const [diagnosticsOpened, setDiagnosticsOpened] = useState(false)
   const [telemetryOpenOverride, setTelemetryOpenOverride] = useState<boolean | null>(null)
   const [leftTabChoice, setLeftTabChoice] = useState<'toc' | 'steps' | null>(null)
-  const [activeTocIndex, setActiveTocIndex] = useState(0)
+  const [tocHeadings, setTocHeadings] = useState<ReportTocHeading[]>([])
+  const [activeTocId, setActiveTocId] = useState<string>('')
   const [evidenceRailHost, setEvidenceRailHost] = useState<HTMLDivElement | null>(null)
-  const [activeCitation, setActiveCitation] = useState<number | null>(null)
+  const [activeCitation, setActiveCitation] = useState<ActiveCitationInfo | null>(null)
   const [rightTabChoice, setRightTabChoice] = useState<'evidence' | 'artifacts' | null>(null)
   const [isNarrowRail, setIsNarrowRail] = useState(() =>
     typeof window !== 'undefined' && window.innerWidth > 0 ? window.innerWidth < 1180 : false,
@@ -262,7 +209,7 @@ function RunWorkspace({ id }: { id?: string }) {
     }
   }, [])
 
-  const handleActiveCitationChange = useCallback((next: number | null) => {
+  const handleActiveCitationChange = useCallback((next: ActiveCitationInfo | null) => {
     setActiveCitation(next)
     setRightTabChoice(next != null ? 'evidence' : null)
   }, [])
@@ -647,49 +594,109 @@ function RunWorkspace({ id }: { id?: string }) {
     return null
   }, [runTemplate.data])
 
-  const tocHeadings = useMemo(
-    () => (streaming ? [] : extractReportHeadings(markdown, structuredDocument.data)),
-    [markdown, streaming, structuredDocument.data],
-  )
-
-  useEffect(() => {
-    if (tocHeadings.length === 0) return
-    let frame = 0
-    const updateActiveHeading = () => {
-      frame = 0
-      const card = workbenchRef.current?.querySelector('.run-report-card')
-      if (!card) return
+  useLayoutEffect(() => {
+    if (streaming || printPreview) {
+      setTocHeadings([])
+      setActiveTocId('')
+      return
+    }
+    const card = workbenchRef.current?.querySelector('.run-report-card')
+    if (!card) {
+      setTocHeadings([])
+      return
+    }
+    const scanHeadings = () => {
       const nodes = card.querySelectorAll<HTMLElement>(
         '.markdown-content h2, .markdown-content h3, .structured-document-preview h2, .structured-document-preview h3',
       )
-      if (!nodes.length) return
-      let current = 0
-      for (let i = 0; i < Math.min(nodes.length, tocHeadings.length); i += 1) {
-        if (nodes[i].getBoundingClientRect().top <= 136) {
-          current = i
+      const next: ReportTocHeading[] = []
+      let h2Count = 0
+      let h3Count = 0
+      for (const node of nodes) {
+        if (node.closest('.report-references')) continue
+        const text = (node.textContent ?? '').replace(/\[(\d+(?:,\s*\d+)*)\]/g, '').trim()
+        if (!text || /^参考(文献|来源)$/.test(text) || text === '结构化报告') continue
+        const level: 2 | 3 = node.tagName === 'H3' ? 3 : 2
+        if (level === 2) {
+          h2Count += 1
+          h3Count = 0
+        } else {
+          h3Count += 1
         }
+        const sectionNum =
+          level === 2
+            ? String(h2Count).padStart(2, '0')
+            : `${Math.max(1, h2Count)}.${h3Count}`
+        const headingId = `report-sec-${next.length}`
+        if (node.id !== headingId) node.id = headingId
+        next.push({ id: headingId, level, text, sectionNum })
       }
-      setActiveTocIndex(current)
+      setTocHeadings((prev) => {
+        if (
+          prev.length === next.length &&
+          prev.every(
+            (item, i) =>
+              item.id === next[i].id &&
+              item.level === next[i].level &&
+              item.text === next[i].text &&
+              item.sectionNum === next[i].sectionNum,
+          )
+        ) {
+          return prev
+        }
+        return next
+      })
     }
-    const onScroll = () => {
-      if (!frame) frame = requestAnimationFrame(updateActiveHeading)
+    scanHeadings()
+    if (typeof MutationObserver !== 'function') return
+    const observer = new MutationObserver(scanHeadings)
+    observer.observe(card, { childList: true, subtree: true })
+    return () => observer.disconnect()
+  }, [markdown, streaming, structuredDocument.data, printPreview])
+
+  useEffect(() => {
+    if (tocHeadings.length === 0) {
+      setActiveTocId('')
+      return
     }
-    window.addEventListener('scroll', onScroll, { passive: true })
-    return () => {
-      window.removeEventListener('scroll', onScroll)
-      if (frame) cancelAnimationFrame(frame)
+    setActiveTocId((prev) =>
+      tocHeadings.some((item) => item.id === prev) ? prev : tocHeadings[0].id,
+    )
+    if (typeof IntersectionObserver !== 'function') return
+    const visible = new Set<string>()
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) visible.add(entry.target.id)
+          else visible.delete(entry.target.id)
+        }
+        const firstVisible = tocHeadings.find((item) => visible.has(item.id))
+        if (firstVisible) {
+          setActiveTocId(firstVisible.id)
+          return
+        }
+        let fallbackId = tocHeadings[0].id
+        for (const item of tocHeadings) {
+          const el = document.getElementById(item.id)
+          if (el && el.getBoundingClientRect().top <= 136) {
+            fallbackId = item.id
+          }
+        }
+        setActiveTocId(fallbackId)
+      },
+      { rootMargin: '-84px 0px -65% 0px', threshold: 0 },
+    )
+    for (const item of tocHeadings) {
+      const el = document.getElementById(item.id)
+      if (el) observer.observe(el)
     }
+    return () => observer.disconnect()
   }, [tocHeadings])
 
-  const jumpToTocHeading = useCallback((headingIndex: number) => {
-    const card = workbenchRef.current?.querySelector('.run-report-card')
-    if (!card) return
-    const nodes = card.querySelectorAll<HTMLElement>(
-      '.markdown-content h2, .markdown-content h3, .structured-document-preview h2, .structured-document-preview h3',
-    )
-    const target = nodes[headingIndex]
+  const jumpToTocHeading = useCallback((headingId: string) => {
+    const target = document.getElementById(headingId)
     if (!target) return
-    setActiveTocIndex(headingIndex)
+    setActiveTocId(headingId)
     const top = window.scrollY + target.getBoundingClientRect().top - 84
     const reduced =
       typeof window.matchMedia === 'function' &&
@@ -710,7 +717,10 @@ function RunWorkspace({ id }: { id?: string }) {
     () => (liveActive ? deriveLiveSubStatus(stream.events, activeWorkflowState) : null),
     [activeWorkflowState, liveActive, stream.events],
   )
-  const verifiedSourceCount = citations.length || stream.stats?.sources || evidenceFindings.length || stream.findings
+  const verifiedCountMetric =
+    citations.length > 0
+      ? { count: citations.length, label: '篇核验文献' }
+      : { count: evidenceFindings.length || stream.findings, label: '条核验发现' }
   const displayElapsed = dbFinished
     ? (stream.stats?.elapsed ?? detail.data?.elapsed ?? stream.elapsed)
     : stream.elapsed || (detail.data?.elapsed ?? 0)
@@ -806,6 +816,13 @@ function RunWorkspace({ id }: { id?: string }) {
             <span className="run-head-note" role="status">
               <AppIcon name="refresh" size={13} aria-hidden="true" />
               实时连接已断开，正在轮询获取进度…
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => setStreamRestartToken((v) => v + 1)}
+              >
+                重新连接
+              </button>
             </span>
           )}
           {resume.isError && !resuming && (
@@ -904,7 +921,7 @@ function RunWorkspace({ id }: { id?: string }) {
             )}
             <span className="run-verdict-sep" aria-hidden="true" />
             <span className="run-verdict-cell">
-              <b>{verifiedSourceCount}</b> {citations.length > 0 ? '篇核验文献' : '条核验记录'}
+              <b>{verifiedCountMetric.count}</b> {verifiedCountMetric.label}
             </span>
             {quality && (
               <>
@@ -938,7 +955,7 @@ function RunWorkspace({ id }: { id?: string }) {
             aria-expanded={telemetryOpen}
             onClick={() => setTelemetryOpenOverride(!telemetryOpen)}
           >
-            <span>{telemetryOpen ? '收起调度谱系' : '展开调度谱系'}</span>
+            <span>{telemetryOpen ? '收起运行遥测' : '运行遥测'}</span>
             <AppIcon
               name={telemetryOpen ? 'chevron-down' : 'chevron-right'}
               size={14}
@@ -972,7 +989,14 @@ function RunWorkspace({ id }: { id?: string }) {
       />
 
       {!printPreview && (
-        <div className="run-telemetry-drawer" hidden={!telemetryOpen}>
+        <div className="run-dossier">
+          <RunTaskSummary info={runTemplate.data} />
+          <WorkflowStatePanel state={activeWorkflowState} />
+        </div>
+      )}
+
+      {!printPreview && telemetryOpen && (
+        <div className="run-telemetry-drawer">
           <div className="run-telemetry-bay">
             <StatsBar
               stats={stream.stats}
@@ -1001,12 +1025,12 @@ function RunWorkspace({ id }: { id?: string }) {
             />
           </div>
 
-          <div className="run-dossier">
-            <RunTaskSummary info={runTemplate.data} />
-            <WorkflowStatePanel state={activeWorkflowState} />
-            {liveActive && <RoleBindingSummary key={`roles-${id}`} events={stream.events} />}
-            {liveActive && <ModelReasoningPanel events={stream.events} live />}
-          </div>
+          {liveActive && (
+            <div className="run-dossier">
+              <RoleBindingSummary key={`roles-${id}`} events={stream.events} />
+              <ModelReasoningPanel events={stream.events} live />
+            </div>
+          )}
         </div>
       )}
 
@@ -1042,13 +1066,13 @@ function RunWorkspace({ id }: { id?: string }) {
               <ol className="run-toc-list">
                 {tocHeadings.map((heading) => (
                   <li
-                    key={heading.index}
-                    className={`run-toc-entry is-h${heading.level}${activeTocIndex === heading.index ? ' is-active' : ''}`}
+                    key={heading.id}
+                    className={`run-toc-entry is-h${heading.level}${activeTocId === heading.id ? ' is-active' : ''}`}
                   >
                     <button
                       type="button"
                       className="run-toc-link"
-                      onClick={() => jumpToTocHeading(heading.index)}
+                      onClick={() => jumpToTocHeading(heading.id)}
                     >
                       <span className="run-toc-num" aria-hidden="true">
                         {heading.sectionNum}
@@ -1339,7 +1363,7 @@ function RunWorkspace({ id }: { id?: string }) {
                   aria-selected={effectiveRightTab === 'evidence'}
                   onClick={() => setRightTabChoice('evidence')}
                 >
-                  原位引文对勘 [{activeCitation}]
+                  原位引文对勘 [{activeCitation.display}]
                 </button>
                 <button
                   type="button"

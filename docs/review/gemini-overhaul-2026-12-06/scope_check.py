@@ -48,6 +48,7 @@ BASELINE_REF = "refs/review/gemini-baseline"
 # Paths every batch may touch (progress bookkeeping).
 ALWAYS_ALLOWED = (
     "docs/IMPROVEMENT_PLAN.md",
+    "docs/validation/optimization-alignment.jsonl",
     "docs/review/gemini-overhaul-2026-12-06/**",
 )
 # Never part of a snapshot (the review folder itself changes while you work).

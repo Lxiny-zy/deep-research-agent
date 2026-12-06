@@ -439,17 +439,36 @@ class PlanExecutor:
                 report_text = markdown.content if markdown is not None else result.summary
                 citations = citation_urls or sorted(set(_URL_RE.findall(report_text)))
                 report = Report(query=bb.query, markdown=report_text, citations=citations)
+                fell_back = False
+                trimmed = False
+                check_issues: list[str] = []
                 if bb.results or citations:
                     from ..workbench.scholarly import uncited_sections_for
 
-                    report, check = await run_blocking(
+                    corroboration = effective_require_corroboration(bb, ctx.settings)
+                    uncited = uncited_sections_for(bb.scratch)
+                    candidate_report, check = await run_blocking(
                         finalize_report,
                         report,
                         bb.results,
-                        require_corroboration=effective_require_corroboration(bb, ctx.settings),
+                        require_corroboration=corroboration,
+                        preserve_valid=True,
                         # 与编排器同一口径：契约规定不带引用的章节（摘要）不按「必须引用」判
-                        uncited_sections=uncited_sections_for(bb.scratch),
+                        uncited_sections=uncited,
                     )
+                    if check.issues and not check.partial:
+                        candidate_report, check = await run_blocking(
+                            finalize_report,
+                            report,
+                            bb.results,
+                            require_corroboration=corroboration,
+                            preserve_valid=False,
+                            uncited_sections=uncited,
+                        )
+                    report = candidate_report
+                    trimmed = check.partial
+                    fell_back = bool(check.issues) and not trimmed
+                    check_issues = list(check.issues)
                     if check.issues:
                         result.status = "partial"
                         result.gaps.append("Report validation: " + ", ".join(check.issues))
@@ -459,8 +478,9 @@ class PlanExecutor:
                         "最终产物引用与数值检查完成",
                         data={
                             "report_validation": {
-                                "issues": list(check.issues),
-                                "fallback": bool(check.issues),
+                                "issues": check_issues,
+                                "fallback": fell_back,
+                                **({"trimmed": True} if trimmed else {}),
                             }
                         },
                     )
@@ -478,6 +498,13 @@ class PlanExecutor:
                     report.markdown += "\n\n## 未完成事项\n\n" + "\n".join(
                         f"- {gap}" for gap in report_gaps
                     )
+                if bb.results or citations:
+                    bb.scratch["_synthesis_validation"] = {
+                        "fallback": fell_back,
+                        "trimmed": trimmed,
+                        "issues": check_issues,
+                        **({"uncited_sections": ["未完成事项"]} if report_gaps else {}),
+                    }
                 if markdown is not None:
                     markdown.content = report.markdown
             # Report validation can rewrite Markdown. Recheck the final bytes

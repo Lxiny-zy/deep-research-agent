@@ -196,8 +196,9 @@ def test_digest_groups_by_question_so_late_questions_are_not_truncated() -> None
     digest = _digest(results, limit=40)
 
     for i in range(4):
-        assert f"■ 子问题{i}（合格发现 20 条）" in digest
+        assert f"■ 子问题{i}（合格发现 20 条" in digest
     assert "另有" in digest
+    assert "来自 1 篇来源" in digest
 
 
 def test_fruitless_lists_attempted_questions_without_eligible_findings() -> None:

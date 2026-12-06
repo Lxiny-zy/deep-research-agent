@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist'
+import type { PDFDocumentProxy } from 'pdfjs-dist'
+import { getPageBitmap } from '../lib/pdfPageBitmap'
 import { AppIcon } from './AppIcon'
 
 export interface PdfRegionCropProps {
@@ -13,7 +14,7 @@ export interface PdfRegionCropProps {
   onInspect?: () => void
 }
 
-const MAX_BITMAP_PIXELS = 2_600_000
+const CROP_RESIZE_DEBOUNCE_MS = 150
 
 export default function PdfRegionCrop({
   doc,
@@ -36,13 +37,37 @@ export default function PdfRegionCrop({
   useEffect(() => {
     const element = hostRef.current
     if (!element) return
+    let resizeTimer: number | undefined
     const measure = () => {
+      if (element.closest('[data-resizing]')) return
       const next = Math.max(0, Math.floor(element.clientWidth))
       setContainerWidth((prev) => (prev === 0 || Math.abs(prev - next) > 4 ? next : prev))
     }
+    const scheduleMeasure = () => {
+      window.clearTimeout(resizeTimer)
+      resizeTimer = window.setTimeout(measure, CROP_RESIZE_DEBOUNCE_MS)
+    }
     measure()
-    const resizeObserver = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure)
+    const resizeObserver =
+      typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(scheduleMeasure)
     resizeObserver?.observe(element)
+
+    const layoutHost = element.closest('.reader-layout')
+    const mutationObserver =
+      layoutHost && typeof MutationObserver !== 'undefined'
+        ? new MutationObserver(() => {
+            if (!layoutHost.hasAttribute('data-resizing')) {
+              scheduleMeasure()
+            }
+          })
+        : null
+    if (layoutHost && mutationObserver) {
+      mutationObserver.observe(layoutHost, {
+        attributes: true,
+        attributeFilter: ['data-resizing'],
+      })
+    }
+
     let intersectionObserver: IntersectionObserver | null = null
     if (typeof IntersectionObserver !== 'undefined') {
       intersectionObserver = new IntersectionObserver(
@@ -52,7 +77,9 @@ export default function PdfRegionCrop({
       intersectionObserver.observe(element)
     }
     return () => {
+      window.clearTimeout(resizeTimer)
       resizeObserver?.disconnect()
+      mutationObserver?.disconnect()
       intersectionObserver?.disconnect()
     }
   }, [])
@@ -67,60 +94,39 @@ export default function PdfRegionCrop({
       return
     }
     let cancelled = false
-    let task: { cancel: () => void; promise: Promise<void> } | null = null
     setFailed(false)
 
-    void doc
-      .getPage(page)
-      .then(async (pdfPage: PDFPageProxy) => {
+    // Uniform page-level raster scale shared across all formulas, figures, and tables on the same page.
+    const dpr = Math.min(Math.max(window.devicePixelRatio || 1, 1.5), 2)
+    const sharedPageScale = Math.min(4, (zoom > 1 ? 2.4 : 1.5) * dpr)
+
+    void getPageBitmap(doc, page, sharedPageScale)
+      .then((entry) => {
         if (cancelled) return
-        const base = pdfPage.getViewport({ scale: 1 })
-        const rawW = Math.max(12, (x1 - x0) * base.width)
+        const sx = Math.max(0, Math.floor(x0 * entry.width))
+        const sy = Math.max(0, Math.floor(y0 * entry.height))
+        const sw = Math.max(1, Math.min(entry.width - sx, Math.ceil((x1 - x0) * entry.width)))
+        const sh = Math.max(1, Math.min(entry.height - sy, Math.ceil((y1 - y0) * entry.height)))
+
+        const rawW = Math.max(12, (x1 - x0) * entry.baseWidth)
+        const rawH = Math.max(10, (y1 - y0) * entry.baseHeight)
         const maxW = containerWidth > 40 ? containerWidth : zoom > 1 ? 820 : 460
         // Formulas from two-column papers benefit from slight magnification for legibility;
         // figures and tables fit comfortably to the column width without blurring rasters.
         const maxNativeScale = (kind === 'formula' ? 1.45 : 1.18) * zoom
         const cssScale = Math.min(maxW / rawW, maxNativeScale)
-        const viewport = pdfPage.getViewport({ scale: cssScale })
-        const cropX = x0 * viewport.width
-        const cropY = y0 * viewport.height
-        const cropW = Math.max(12, (x1 - x0) * viewport.width)
-        const cropH = Math.max(10, (y1 - y0) * viewport.height)
+        const cropW = Math.max(12, Math.round(rawW * cssScale))
+        const cropH = Math.max(10, Math.round(rawH * cssScale))
 
-        const dpr = Math.min(
-          Math.max(window.devicePixelRatio || 1, 1.5),
-          2.5,
-          Math.sqrt(MAX_BITMAP_PIXELS / Math.max(1, cropW * cropH)),
-        )
-        const bitmap = document.createElement('canvas')
-        bitmap.width = Math.max(1, Math.round(cropW * dpr))
-        bitmap.height = Math.max(1, Math.round(cropH * dpr))
-        const ctx = bitmap.getContext('2d')
-        if (!ctx) throw new Error('无法创建裁图画布')
-        ctx.fillStyle = '#ffffff'
-        ctx.fillRect(0, 0, bitmap.width, bitmap.height)
-
-        const rendering = pdfPage.render({
-          canvas: bitmap,
-          canvasContext: ctx,
-          viewport,
-          transform: [dpr, 0, 0, dpr, -cropX * dpr, -cropY * dpr],
-        })
-        task = rendering
-        try {
-          await rendering.promise
-          if (cancelled) return
-          target.width = bitmap.width
-          target.height = bitmap.height
-          const display = target.getContext('2d')
-          if (!display) throw new Error('无法绘制裁图画布')
-          display.drawImage(bitmap, 0, 0)
-          setDisplaySize({ width: Math.round(cropW), height: Math.round(cropH) })
-          setRendered(true)
-        } finally {
-          bitmap.width = 0
-          bitmap.height = 0
-        }
+        target.width = sw
+        target.height = sh
+        const display = target.getContext('2d')
+        if (!display) throw new Error('无法绘制裁图画布')
+        display.fillStyle = '#ffffff'
+        display.fillRect(0, 0, sw, sh)
+        display.drawImage(entry.canvas, sx, sy, sw, sh, 0, 0, sw, sh)
+        setDisplaySize({ width: cropW, height: cropH })
+        setRendered(true)
       })
       .catch(() => {
         if (!cancelled) setFailed(true)
@@ -128,7 +134,6 @@ export default function PdfRegionCrop({
 
     return () => {
       cancelled = true
-      task?.cancel()
     }
   }, [doc, page, x0, y0, x1, y1, kind, zoom, visible, containerWidth])
 
@@ -158,7 +163,7 @@ export default function PdfRegionCrop({
           {onInspect && rendered && (
             <button
               type="button"
-              className="pdf-crop-zoom-btn"
+              className="btn btn-ghost btn-xs icon-button pdf-crop-zoom"
               onClick={(event) => {
                 event.stopPropagation()
                 onInspect()

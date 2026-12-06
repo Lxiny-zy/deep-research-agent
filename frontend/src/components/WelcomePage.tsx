@@ -3,7 +3,9 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { AppIcon } from './AppIcon'
 import { OpticalMark } from './OpticalMark'
 import IntroPlate from './IntroPlate'
+import ThemeSwitch from './ThemeSwitch'
 import { issueLabel } from '../lib/pageMeta'
+import type { Theme } from '../lib/theme'
 
 /** GPU 合成层掀幕过渡时长（与 welcome.css intro-curtain-lift 580ms 对齐并留 20ms 缓冲） */
 const LEAVE_MS = 600
@@ -28,8 +30,8 @@ const METHOD_PILLARS = [
   {
     index: '03',
     title: '同源成稿',
-    detail: '多格式专著与图表交付',
-    hint: '核心聚敛中 · 同源凝练学术专著与多格式产物',
+    detail: '汇总成带出处的研究报告与图表',
+    hint: '核心聚敛中 · 汇总成带出处的研究报告与图表',
   },
 ] as const
 
@@ -44,6 +46,8 @@ const METHOD_PILLARS = [
 export default function WelcomePage({
   onEnter,
   onTour,
+  theme,
+  onSelectTheme,
   onToggleTheme,
   onLeavingChange,
   dark = false,
@@ -52,6 +56,8 @@ export default function WelcomePage({
 }: {
   onEnter: () => void
   onTour?: () => void
+  theme?: Theme
+  onSelectTheme?: (next: Theme, origin?: { x: number; y: number }) => void
   onToggleTheme?: (origin: { x: number; y: number }) => void
   /** 通知外层 App 同步启动底层工作台景深推进衔接 */
   onLeavingChange?: (leaving: boolean) => void
@@ -66,7 +72,6 @@ export default function WelcomePage({
   const [hoverPillar, setHoverPillar] = useState<0 | 1 | 2 | null>(null)
   const [lockedPillar, setLockedPillar] = useState<0 | 1 | 2 | null>(null)
   const [pulseSignal, setPulseSignal] = useState(0)
-  const [count, setCount] = useState<{ verified: number; total: number } | null>(null)
   const activePillar = hoverPillar ?? lockedPillar
 
   const rootRef = useRef<HTMLDivElement>(null)
@@ -216,13 +221,10 @@ export default function WelcomePage({
     btn.style.setProperty('--mag-y', '0px')
   }
 
-  const ratio = count && count.total > 0 ? Math.round((count.verified / count.total) * 100) : 0
   const figureHint =
     activePillar !== null
       ? METHOD_PILLARS[activePillar].hint
-      : count && count.total > count.verified
-        ? '拖拽旋转星盘 · 点按空心星点可触发核验'
-        : '按住可拖拽旋转三维引文星盘'
+      : '拖拽旋转星盘 · 点按空心星点可触发示意脉冲'
 
   return (
     <div
@@ -253,13 +255,6 @@ export default function WelcomePage({
         dark={dark}
         pillar={activePillar}
         pulseSignal={pulseSignal}
-        onCount={(verified, total) =>
-          setCount((previous) =>
-            previous?.verified === verified && previous.total === total
-              ? previous
-              : { verified, total },
-          )
-        }
       />
 
       <div className="intro-shell">
@@ -274,34 +269,23 @@ export default function WelcomePage({
           </div>
 
           <div className="intro-top-actions">
-            {count && (
-              <span className="intro-telemetry" aria-hidden="true">
-                <i className="intro-telemetry-dot" />
-                <span>引文对勘</span>
-                <em>
-                  {count.verified} / {count.total}
-                </em>
-              </span>
-            )}
-            {onToggleTheme && (
-              <button
-                type="button"
-                className="intro-icon-button theme-toggle"
+            <span className="intro-telemetry" aria-hidden="true">
+              <i className="intro-telemetry-dot" />
+              <span>示意：引文逐条核对</span>
+            </span>
+            {(onSelectTheme || onToggleTheme) && (
+              <ThemeSwitch
+                theme={theme ?? (dark ? 'dark' : undefined)}
                 disabled={leaving}
-                aria-label={dark ? '切换到浅色主题' : '切换到深色主题'}
-                title={dark ? '浅色主题' : '深色主题'}
-                onClick={(event) => {
-                  const rect = event.currentTarget.getBoundingClientRect()
-                  onToggleTheme({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 })
-                }}
-              >
-                <AppIcon
-                  name={dark ? 'sun' : 'moon'}
-                  size={15}
-                  strokeWidth={1.7}
-                  aria-hidden="true"
-                />
-              </button>
+                onSelect={
+                  onSelectTheme ??
+                  (onToggleTheme
+                    ? (_next, origin) => {
+                        onToggleTheme(origin ?? { x: 0, y: 0 })
+                      }
+                    : undefined)
+                }
+              />
             )}
           </div>
         </header>
@@ -310,7 +294,7 @@ export default function WelcomePage({
           <main className="intro-copy">
             <p className="intro-eyebrow">
               <i aria-hidden="true" />
-              <span>ARCHIVAL EVIDENCE ENGINE</span>
+              <span>循证研究工作台</span>
             </p>
 
             <h1 className="intro-verse">
@@ -319,7 +303,7 @@ export default function WelcomePage({
             </h1>
 
             <p className="intro-lede">
-              拆解研究命题、并发检索学术与私域文献、逐字对勘原文快照并反思补证；经确定性质量门复核后，同源凝练为可验证的学术专著。
+              拆解研究命题、并发检索学术与私域文献、逐字对勘原文快照并反思补证；经核验复核后，汇总成带出处的研究报告与图表。
             </p>
 
             <div className="intro-cta-bar">
@@ -395,23 +379,20 @@ export default function WelcomePage({
             </div>
           </main>
 
-          {count && (
-            <aside className="intro-figure" aria-hidden="true">
-              <div className="intro-figure-row">
-                <span className="intro-figure-label">FIG. I · 实时引文对勘星盘</span>
-                <span className="intro-figure-ratio">{ratio}%</span>
-              </div>
-              <div className="intro-figure-sub">
-                <span className="intro-figure-legend">
-                  <i className="is-solid" />
-                  已核验 {count.verified}
-                  <i className="is-hollow" />
-                  待核 {count.total - count.verified}
-                </span>
-                <span className="intro-figure-hint">{figureHint}</span>
-              </div>
-            </aside>
-          )}
+          <aside className="intro-figure" aria-hidden="true">
+            <div className="intro-figure-row">
+              <span className="intro-figure-label">FIG. I · 示意图</span>
+            </div>
+            <div className="intro-figure-sub">
+              <span className="intro-figure-legend">
+                <i className="is-solid" />
+                已核验节点
+                <i className="is-hollow" />
+                待核节点
+              </span>
+              <span className="intro-figure-hint">{figureHint}</span>
+            </div>
+          </aside>
         </div>
 
         <footer className="intro-foot">

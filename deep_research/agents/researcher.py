@@ -278,7 +278,23 @@ class Researcher:
                 attempted[question] = len(result.findings)
             return result
 
-        bb.results += await research_dag(pending, _one, ctx.tracer)
+        raw_recovery = bb.scratch.get("_recovery")
+        recovery = raw_recovery if isinstance(raw_recovery, dict) else {}
+        budget_left = (
+            int(recovery.get("no_progress", 0)) + 1 < ctx.settings.max_no_progress_attempts
+            and int(recovery.get("count", 0)) + 1 < ctx.settings.max_run_recoveries
+        )
+        defer = bool(getattr(ctx, "managed_recovery", False)) and budget_left
+
+        results = await research_dag(pending, _one, ctx.tracer, defer_transient=defer)
+        from ..workbench.extraction_progress import has_transient_failure
+
+        for result in results:
+            if result.sub_question not in attempted:
+                attempted[result.sub_question] = (
+                    0 if has_transient_failure(result) else len(result.findings)
+                )
+        bb.results += results
         await verify_claim_consistency(
             bb.results,
             self.consistency_verifier,

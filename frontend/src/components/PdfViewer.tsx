@@ -7,6 +7,7 @@ import '../styles/views/dialogue.css'
 import { fetchReaderPdf } from '../api/client'
 import { findQuote, normalizeForMatch } from '../lib/pdfMatch'
 import { quoteRects, type PdfRect as Rect } from '../lib/pdfHighlight'
+import { clearPageBitmaps } from '../lib/pdfPageBitmap'
 import {
   usePdfPageLocation,
   type PdfPageLocation,
@@ -113,6 +114,7 @@ const PdfPage = memo(function PdfPage({
 }) {
   const holder = useRef<HTMLDivElement | null>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
+  const renderedPageRef = useRef<PDFPageProxy | null>(null)
   const hoveredBlockRef = useRef<number | null>(null)
   const [visible, setVisible] = useState(typeof IntersectionObserver === 'undefined')
   const [actualSize, setActualSize] = useState<PageSize | null>(null)
@@ -142,9 +144,11 @@ const PdfPage = memo(function PdfPage({
     const target = canvas.current
     if (!target) return
     if (!visible) {
-      // 远离视口的页释放位图，长论文也不会占满内存
+      // 远离视口的页释放位图与 PDF.js 页级缓存，长论文也不会占满内存
       target.width = 0
       target.height = 0
+      renderedPageRef.current?.cleanup?.()
+      renderedPageRef.current = null
       return
     }
     let cancelled = false
@@ -159,6 +163,7 @@ const PdfPage = memo(function PdfPage({
       .getPage(number)
       .then(async (page: PDFPageProxy) => {
         if (cancelled) return
+        renderedPageRef.current = page
         const original = page.getViewport({ scale: 1 })
         setActualSize({ width: original.width, height: original.height })
         const viewport = page.getViewport({ scale })
@@ -304,6 +309,7 @@ export default function PdfViewer({
   runId,
   documentId,
   highlight,
+  goToPage,
   onPageLocation,
   onPageLocationError,
   onDocumentLoaded,
@@ -317,6 +323,7 @@ export default function PdfViewer({
   runId: string | null
   documentId: string
   highlight?: PdfHighlight | null
+  goToPage?: { page: number; token: number } | null
   onPageLocation?: (value: PdfPageLocation | null) => void
   onPageLocationError?: (message: string | null) => void
   onDocumentLoaded?: (doc: PDFDocumentProxy | null) => void
@@ -329,6 +336,8 @@ export default function PdfViewer({
 }) {
   const scroller = useRef<HTMLDivElement>(null)
   const pageRefs = useRef<(HTMLDivElement | null)[]>([])
+  const pendingGoToRef = useRef<{ page: number; token: number } | null>(null)
+  const handledGoToTokenRef = useRef<number | null>(null)
   const texts = useRef(new Map<number, TextContent>())
   const [loaded, setLoaded] = useState<{
     runId: string | null
@@ -384,6 +393,8 @@ export default function PdfViewer({
     setLocateStatus('')
     setPhase('download')
     setDownload({ loaded: 0, total: null })
+    pendingGoToRef.current = null
+    handledGoToTokenRef.current = null
     texts.current = new Map()
     fetchReaderPdf(runId, documentId, controller.signal, (loaded, total) => {
       if (!controller.signal.aborted) setDownload({ loaded, total })
@@ -427,15 +438,47 @@ export default function PdfViewer({
     return () => {
       controller.abort()
       clearTimeout(parseTimer)
+      void task?.promise.then((pdf) => clearPageBitmaps(pdf)).catch(() => {})
       void task?.destroy().catch(() => {})
     }
   }, [runId, documentId, attempt])
 
+  const flushPendingGoTo = useCallback((deferred: boolean): boolean => {
+    const pending = pendingGoToRef.current
+    if (!pending) return false
+    const container = scroller.current
+    if (!container) return false
+    const containerRect = container.getBoundingClientRect()
+    const visibleWidth = Math.max(container.clientWidth, containerRect.width || 0)
+    const visibleHeight = Math.max(container.clientHeight, containerRect.height || 0)
+    if (visibleWidth <= 0 || visibleHeight <= 0) return false
+    const total = pageRefs.current.length
+    if (total <= 0) return false
+    const pageIndex = Math.max(0, Math.min(total - 1, pending.page - 1))
+    const pageEl = pageRefs.current[pageIndex]
+    if (!pageEl) return false
+    const pageRect = pageEl.getBoundingClientRect()
+    const pageTop = pageRect.top - containerRect.top + container.scrollTop
+    const targetTop = Math.max(0, pageTop - 12)
+    pendingGoToRef.current = null
+    handledGoToTokenRef.current = pending.token
+    container.scrollTo?.({
+      top: targetTop,
+      behavior:
+        deferred || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+          ? 'instant'
+          : 'smooth',
+    })
+    return true
+  }, [])
+
   useEffect(() => {
     const element = scroller.current
     if (!element) return
-    // A hidden report/PDF tab must not reset fit zoom and rerender every page.
+    let timer: number | undefined
+    // A hidden report/PDF tab or active split-pane drag must not reset fit zoom and rerender every page.
     const measure = () => {
+      if (element.closest('[data-resizing]')) return
       if (element.clientWidth > 0) {
         const style = getComputedStyle(element)
         const padding = (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0)
@@ -444,12 +487,40 @@ export default function PdfViewer({
       }
       if (element.clientHeight > 0) setHeight(element.clientHeight)
     }
+    const schedule = () => {
+      window.clearTimeout(timer)
+      timer = window.setTimeout(measure, 120)
+    }
+    const handleResize = () => {
+      flushPendingGoTo(true)
+      schedule()
+    }
     measure()
-    if (typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(measure)
-    observer.observe(element)
-    return () => observer.disconnect()
-  }, [])
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(handleResize)
+    observer?.observe(element)
+
+    const layoutHost = element.closest('.reader-layout')
+    const mutationObserver =
+      layoutHost && typeof MutationObserver !== 'undefined'
+        ? new MutationObserver(() => {
+            if (!layoutHost.hasAttribute('data-resizing')) {
+              schedule()
+            }
+          })
+        : null
+    if (layoutHost && mutationObserver) {
+      mutationObserver.observe(layoutHost, {
+        attributes: true,
+        attributeFilter: ['data-resizing'],
+      })
+    }
+
+    return () => {
+      observer?.disconnect()
+      mutationObserver?.disconnect()
+      window.clearTimeout(timer)
+    }
+  }, [flushPendingGoTo])
 
   const fitScale = sizes[0] && width ? Math.min(width / sizes[0].width, 2.5) : 1
   const scale = zoom === 'fit' ? fitScale : zoom
@@ -658,6 +729,14 @@ export default function PdfViewer({
     centeredMarks.current = marks
   }, [marks, scale, height])
 
+  useLayoutEffect(() => {
+    if (!goToPage) return
+    if (handledGoToTokenRef.current !== goToPage.token) {
+      pendingGoToRef.current = goToPage
+    }
+    flushPendingGoTo(false)
+  }, [goToPage, sizes.length, width, height, flushPendingGoTo])
+
   const pinnedRegionToken = useRef<number | undefined>(undefined)
   useLayoutEffect(() => {
     if (!activeRegion || activeRegion.mode !== 'pin') return
@@ -744,7 +823,12 @@ export default function PdfViewer({
         </div>
       </div>
       {doc && enableWordLookup && (
-        <PdfWordLookup scroller={scroller} allowModelExplain={allowModelExplain} currentPage={currentPage} />
+        <PdfWordLookup
+          scroller={scroller}
+          allowModelExplain={allowModelExplain}
+          currentPage={currentPage}
+          scale={scale}
+        />
       )}
       <div
         ref={scroller}

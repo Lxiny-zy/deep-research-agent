@@ -162,7 +162,7 @@ export default function TaskTemplatePicker({
       </div>
       {overflowing && (
         <p className="task-scroll-hint" id={hintId}>
-          左右滑动查看更多任务 <span aria-hidden="true">↔</span>
+          左右滑动查看更多任务 <AppIcon name="arrow-left-right" size={12} aria-hidden="true" />
         </p>
       )}
       {active && (

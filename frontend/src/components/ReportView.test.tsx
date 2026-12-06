@@ -817,4 +817,93 @@ describe('ReportView 原位右脊对勘与宽表交互', () => {
       host.remove()
     }
   })
+
+  it('reports mapped display citation number to onActiveCitationChange and reports null when citation has no URL', async () => {
+    const urls = [
+      'https://paper.test/a#1',
+      'https://paper.test/a#2',
+      'https://paper.test/a#3',
+      'https://paper.test/a#4',
+      'https://paper.test/b#1',
+    ]
+    const catalog: ReportBibliography = {
+      source_body: '结果 [5]。',
+      body: '结果 [[2]](#cite-5)。',
+      documents: [
+        {
+          index: 1,
+          identity: 'doc-a',
+          title: 'Paper A',
+          reference: 'Paper A',
+          url: 'https://paper.test/a',
+          locations: [1, 2, 3, 4],
+        },
+        {
+          index: 2,
+          identity: 'doc-b',
+          title: 'Paper B',
+          reference: 'Paper B',
+          url: 'https://paper.test/b',
+          locations: [5],
+        },
+      ],
+      locations: [
+        { index: 1, document: 1, url: urls[0], label: 'p1', content_hashes: [] },
+        { index: 2, document: 1, url: urls[1], label: 'p2', content_hashes: [] },
+        { index: 3, document: 1, url: urls[2], label: 'p3', content_hashes: [] },
+        { index: 4, document: 1, url: urls[3], label: 'p4', content_hashes: [] },
+        { index: 5, document: 2, url: urls[4], label: 'p1', content_hashes: [] },
+      ],
+    }
+    const onActiveCitationChange = vi.fn()
+    const { rerender } = render(
+      <ReportView
+        markdown="结果 [5]。"
+        streaming={false}
+        citations={urls}
+        findings={[
+          makeFinding({
+            statement: 'B claim',
+            source_url: urls[4],
+            evidence_quote: 'B quote',
+            claim_id: 'c-b',
+          }),
+        ]}
+        bibliography={catalog}
+        onActiveCitationChange={onActiveCitationChange}
+      />,
+    )
+
+    await userEvent.click(screen.getByRole('button', { name: '查看引用 2 的证据' }))
+    expect(onActiveCitationChange).toHaveBeenLastCalledWith({ location: 5, display: 2 })
+
+    // 引用缺少 URL 时，不得向父级上报非空引用（避免右栏切到空白面板）
+    onActiveCitationChange.mockClear()
+    const noUrlCatalog: ReportBibliography = {
+      source_body: '空链接 [1]。',
+      body: '空链接 [[1]](#cite-1)。',
+      documents: [
+        {
+          index: 1,
+          identity: 'doc-empty',
+          title: 'No URL Paper',
+          reference: 'No URL Paper',
+          url: '',
+          locations: [1],
+        },
+      ],
+      locations: [{ index: 1, document: 1, url: '', label: '', content_hashes: [] }],
+    }
+    rerender(
+      <ReportView
+        markdown="空链接 [1]。"
+        streaming={false}
+        citations={['']}
+        findings={[]}
+        bibliography={noUrlCatalog}
+        onActiveCitationChange={onActiveCitationChange}
+      />,
+    )
+    expect(onActiveCitationChange).toHaveBeenLastCalledWith(null)
+  })
 })

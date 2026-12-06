@@ -10,7 +10,7 @@ from itertools import groupby
 from typing import Any, Literal
 
 from ..tools.oa_pdf_fulltext import OaPdfParseError, _fitz_module, _page_text
-from ..tools.pdf_headings import PdfLine, _table_label, body_font_size, heading_allowed
+from ..tools.pdf_headings import PdfLine, _cell, _table_label, body_font_size, heading_allowed
 from ..upload_limits import DOCUMENT_MAX_BYTES
 
 # Never shorten a page and call the result a complete translation.
@@ -261,6 +261,45 @@ def _page_viewport(target: Any) -> tuple[float, float, float, float]:
     return (0.0, 0.0, 0.0, 0.0)
 
 
+def _analysis_frame(target: Any) -> tuple[float, float, float, float]:
+    """Return unrotated ``(origin_x, origin_y, width, height)`` matching ``get_text`` space."""
+    cropbox = getattr(target, "cropbox", None)
+    rect = getattr(target, "rect", None)
+    rotation = int(getattr(target, "rotation", 0) or 0) % 360
+    if cropbox is not None:
+        cw = float(getattr(cropbox, "width", 0.0) or 0.0)
+        ch = float(getattr(cropbox, "height", 0.0) or 0.0)
+        if cw > 0.0 and ch > 0.0:
+            exp_w, exp_h = (ch, cw) if rotation in {90, 270} else (cw, ch)
+            if rect is not None:
+                rw = float(getattr(rect, "width", 0.0) or 0.0)
+                rh = float(getattr(rect, "height", 0.0) or 0.0)
+                if abs(rw - exp_w) < 0.5 and abs(rh - exp_h) < 0.5:
+                    return (
+                        float(getattr(rect, "x0", 0.0) or 0.0),
+                        float(getattr(rect, "y0", 0.0) or 0.0),
+                        cw,
+                        ch,
+                    )
+            return (
+                float(getattr(cropbox, "x0", 0.0) or 0.0),
+                float(getattr(cropbox, "y0", 0.0) or 0.0),
+                cw,
+                ch,
+            )
+    if rect is not None:
+        rw = float(getattr(rect, "width", 0.0) or 0.0)
+        rh = float(getattr(rect, "height", 0.0) or 0.0)
+        uw, uh = (rh, rw) if rotation in {90, 270} else (rw, rh)
+        return (
+            float(getattr(rect, "x0", 0.0) or 0.0),
+            float(getattr(rect, "y0", 0.0) or 0.0),
+            uw,
+            uh,
+        )
+    return (0.0, 0.0, 0.0, 0.0)
+
+
 def _shift_lines(lines: list[PdfLine], origin_x: float, origin_y: float) -> list[PdfLine]:
     if abs(origin_x) < 1e-6 and abs(origin_y) < 1e-6:
         return lines
@@ -295,7 +334,7 @@ def page_blocks(data: bytes, page: int, *, unanchored_selection: bool = False) -
             target = document[page - 1]
             layout: list[PdfLine] = []
             text = _page_text(target, fitz, MAX_PAGE_CHARS, layout=layout)
-            if len(layout) > max(MAX_PAGE_LINES * 8, _MAX_RAW_PAGE_LINES):
+            if len(layout) > _MAX_RAW_PAGE_LINES:
                 raise OaPdfParseError("PDF page exceeds text limit")
             if not _WORD.search(text) and not _MATH.search(text):
                 raise TranslationError(
@@ -347,6 +386,13 @@ LayoutColumn = Literal["full", "left", "right"]
 
 @dataclass(frozen=True)
 class LayoutBlock:
+    """A spatial block on a PDF page.
+
+    ``box`` is normalized to ``[0, 1]`` in the displayed (post-crop, post-rotation)
+    page viewport, whereas ``column`` preserves reading-flow column semantics
+    (``"full"``, ``"left"``, ``"right"``) from the unrotated analysis frame.
+    """
+
     index: int
     kind: LayoutKind
     column: LayoutColumn
@@ -379,6 +425,23 @@ _CAPTION_START = re.compile(
     r"(?:[S]?\d+(?:[.\-]\d+)?|[IVXLC]+)\s*(?:[:：.—–-]|\s|$)",
     re.I,
 )
+_CAPTION_PROSE = re.compile(
+    r"^(?i:fig(?:ure)?\.?|table|tab\.?|algorithm|alg\.?|scheme|listing|图|表|算法)\s*"
+    r"(?:[S]?\d+(?:[.\-]\d+)?[a-z]?|[IVXLC]+)\s+"
+    r"(?:(?:shows?|illustrates?|presents?|compares?|lists?|reports?|summari[sz]es?|"
+    r"demonstrates?|depicts?|gives?|provides?|indicates?|displays?|contains?|plots?|"
+    r"reveals?|highlights?|describes?|details?|outlines?|captures?|visuali[sz]es?|"
+    r"evaluates?|confirms?|verifies?|validates?|exhibits?|includes?|tabulates?|"
+    r"contrasts?|analy[sz]es?|explains?|suggests?|has|have|had|can|could|will|would|"
+    r"may|might|also|further|and|or|in|of|on|from|with|for|is|are|was|were)\b|"
+    r"(?:展示|显示|给出|比较|对比|列出|总结|表明|说明|描绘|呈现|包含|汇总|记录))"
+)
+
+
+def _is_caption(text: str) -> bool:
+    return bool(_CAPTION_START.match(text)) and not _CAPTION_PROSE.match(text)
+
+
 _EQUATION_TAG = re.compile(r"^(?:\(\d+[a-z]?\)|\[\d+[a-z]?\])$", re.I)
 _TRAILING_EQ_TAG = re.compile(r"(?:\s+\(\d+[a-z]?\)|\(\d+[a-z]?\))$", re.I)
 _MATH_EXT = re.compile(
@@ -459,6 +522,35 @@ def _column_for(box: tuple[float, float, float, float], width: float) -> LayoutC
     if box[0] < mid - 12 and box[2] > mid + 12:
         return "full"
     return "left" if (box[0] + box[2]) / 2 < mid else "right"
+
+
+def _two_column_band(line: PdfLine, lines: list[PdfLine], width: float) -> bool:
+    """Return whether ``line`` sits in a vertical band with parallel left and right columns."""
+    mid = width / 2
+    near = [o for o in lines if abs(o.baseline - line.baseline) <= max(line.size, o.size, 8.0)]
+    left = [o for o in near if o.box[2] <= mid]
+    right = [o for o in near if o.box[0] >= mid]
+    return bool(left and right)
+
+
+def _same_flow(
+    prev_box: tuple[float, float, float, float],
+    line: PdfLine,
+    width: float,
+    lines: list[PdfLine],
+    *,
+    prev_line: PdfLine | None = None,
+) -> bool:
+    a, b = _column_for(prev_box, width), _column_for(line.box, width)
+    if a == b:
+        return True
+    if "full" not in {a, b}:
+        return False
+    if _two_column_band(line, lines, width):
+        return False
+    if prev_line is not None and _two_column_band(prev_line, lines, width):
+        return False
+    return True
 
 
 def _cluster_boxes(
@@ -592,9 +684,7 @@ def _extract_visual_regions(
                 if box[0] - 2 <= cx <= box[2] + 2 and box[1] - 2 <= cy <= box[3] + 2:
                     if idx in table_indices:
                         inside_table += 1
-                    elif len(line.text.strip()) >= 52 and not _CAPTION_START.match(
-                        line.text.strip()
-                    ):
+                    elif len(line.text.strip()) >= 52 and not _is_caption(line.text.strip()):
                         inside_prose += 1
             if inside_table >= 2 or inside_prose >= 2:
                 continue
@@ -605,7 +695,7 @@ def _extract_visual_regions(
 
 
 def _is_formula_line(text: str, line: PdfLine, body_size: float) -> bool:
-    if _CAPTION_START.match(text) or _CANONICAL_HEADING.match(text):
+    if _is_caption(text) or _CANONICAL_HEADING.match(text):
         return False
     words = re.findall(r"[A-Za-z]{3,}", text)
     cjk_words = re.findall(r"[\u3400-\u9fff]{2,}", text)
@@ -630,7 +720,7 @@ def _is_formula_line(text: str, line: PdfLine, body_size: float) -> bool:
 
 
 def _is_heading_line(text: str, line: PdfLine, rows: list[PdfLine], body_size: float) -> bool:
-    if len(text) > 180 or _CAPTION_START.match(text) or _reference_entry(text):
+    if len(text) > 180 or _is_caption(text) or _reference_entry(text):
         return False
     if _CANONICAL_HEADING.match(text) and heading_allowed(line, rows, body_size, custom=False):
         return True
@@ -653,36 +743,89 @@ def _is_heading_line(text: str, line: PdfLine, rows: list[PdfLine], body_size: f
     return False
 
 
-def _detect_table_indices(rows: list[PdfLine]) -> set[int]:
+def _cell_like(line: PdfLine, body_size: float, *, has_row_peer: bool = False) -> bool:
+    text = line.text.strip()
+    if (
+        not _cell(line)
+        or _is_caption(text)
+        or _CAPTION_PROSE.match(text)
+        or _REF_HEADING.fullmatch(text)
+        or _NUMBERED_HEADING.match(text)
+        or _CANONICAL_HEADING.match(text)
+    ):
+        return False
+    if body_size > 0 and line.size >= body_size + 1.0:
+        return False
+    if line.bold and body_size > 0 and line.size >= body_size and not has_row_peer:
+        return False
+    if line.column_gaps:
+        return True
+    words = re.findall(r"[A-Za-z]{3,}", text)
+    if len(words) <= 3:
+        return True
+    return bool(re.search(r"\d", text)) and len(words) <= 4
+
+
+def _detect_table_indices(rows: list[PdfLine], body_size: float = 0.0) -> set[int]:
     raw_table: set[int] = set()
     for idx, line in enumerate(rows):
         text = line.text.strip()
-        if not text or _CAPTION_START.match(text) or _REF_HEADING.fullmatch(text):
+        if not text or _is_caption(text) or _REF_HEADING.fullmatch(text):
             continue
         if _table_label(line, rows):
             raw_table.add(idx)
 
-    # Pull short aligned rows directly adjacent above/below or sandwiched inside detected tables
-    # (catches bottom rows where _table_label sees fewer than 2 rows below them).
+    # Pull short aligned cell-like rows directly adjacent above/below or sandwiched inside
+    # detected seed tables (catches bottom rows where _table_label sees fewer than 2 rows below),
+    # bounded by actual table row pitch so adjacent headings and prose are never swallowed.
     if len(raw_table) >= 2:
+        seeds = set(raw_table)
+        seed_ys: list[float] = []
+        for b_y in sorted(rows[i].baseline for i in seeds):
+            if not seed_ys or b_y - seed_ys[-1] > 2.0:
+                seed_ys.append(b_y)
+        diffs = sorted(
+            b - a for a, b in zip(seed_ys, seed_ys[1:], strict=False) if 2.0 < b - a <= 40.0
+        )
+        global_pitch = diffs[len(diffs) // 2] if diffs else 0.0
+
         changed = True
         while changed:
             changed = False
             for idx, line in enumerate(rows):
                 if idx in raw_table:
                     continue
-                text = line.text.strip()
-                if (
-                    not text
-                    or len(text) > 65
-                    or _CAPTION_START.match(text)
-                    or _REF_HEADING.fullmatch(text)
-                    or text.endswith(("。", ";"))
-                    or (text.endswith(".") and len(re.findall(r"[A-Za-z]{3,}", text)) >= 5)
-                ):
+                local_ys: list[float] = []
+                for s_idx in sorted(seeds, key=lambda i: rows[i].baseline):
+                    s_line = rows[s_idx]
+                    if abs(s_line.baseline - line.baseline) <= 120.0 and (
+                        abs(line.box[0] - s_line.box[0]) <= 60.0
+                        or min(line.box[2], s_line.box[2]) > max(line.box[0], s_line.box[0]) - 60.0
+                    ):
+                        if not local_ys or s_line.baseline - local_ys[-1] > 2.0:
+                            local_ys.append(s_line.baseline)
+                local_diffs = sorted(
+                    b - a
+                    for a, b in zip(local_ys, local_ys[1:], strict=False)
+                    if 2.0 < b - a <= 40.0
+                )
+                pitch = (
+                    local_diffs[len(local_diffs) // 2]
+                    if local_diffs
+                    else (global_pitch if global_pitch > 0 else line.size * 1.4)
+                )
+                max_v = max(pitch * 1.6, line.size * 1.8)
+                has_peer = any(
+                    t != idx
+                    and abs(rows[t].baseline - line.baseline) <= max(1.0, line.size * 0.15)
+                    and abs(min(rows[t].box[2], line.box[2]) - max(rows[t].box[0], line.box[0]))
+                    <= 240.0
+                    for t in raw_table
+                )
+                if not _cell_like(line, body_size, has_row_peer=has_peer):
                     continue
                 if any(
-                    abs(line.baseline - rows[t].baseline) <= max(24.0, line.size * 2.6)
+                    abs(line.baseline - rows[t].baseline) <= max_v
                     and (
                         abs(line.box[0] - rows[t].box[0]) <= 20.0
                         or min(line.box[2], rows[t].box[2])
@@ -734,7 +877,7 @@ def _detect_ruled_table_bands(
             if idx in absorbed_indices:
                 continue
             ltext = line.text.strip()
-            if not ltext or _CAPTION_START.match(ltext):
+            if not ltext or _is_caption(ltext):
                 continue
             cx = (line.box[0] + line.box[2]) / 2
             cy = (line.box[1] + line.box[3]) / 2
@@ -846,7 +989,7 @@ def _order_draft_blocks(
 
 
 def _merge_orphan_formula_connectors(
-    drafts: list[_DraftBlock], width: float
+    drafts: list[_DraftBlock], width: float, lines: list[PdfLine]
 ) -> list[_DraftBlock]:
     """Fold isolated post-formula lowercase connectors ('where', 'with', 'and') into next prose."""
     if len(drafts) < 2:
@@ -877,7 +1020,14 @@ def _merge_orphan_formula_connectors(
             if (
                 nxt.kind == "prose"
                 and not nxt.verbatim
-                and _column_for(cur.raw_box, width) == _column_for(nxt.raw_box, width)
+                and bool(nxt.lines)
+                and _same_flow(
+                    cur.raw_box,
+                    nxt.lines[0],
+                    width,
+                    lines,
+                    prev_line=cur.lines[0] if cur.lines else None,
+                )
                 and -4.0 <= v_dist <= max(42.0, max_sz * 3.5)
             ):
                 drafts[idx + 1] = _DraftBlock(
@@ -912,13 +1062,16 @@ def page_layout_blocks(data: bytes, page: int) -> PageLayout:
             target = document[page - 1]
             layout: list[PdfLine] = []
             text = _page_text(target, fitz, MAX_PAGE_CHARS, layout=layout)
-            if len(layout) > max(MAX_PAGE_LINES * 8, _MAX_RAW_PAGE_LINES):
+            if len(layout) > _MAX_RAW_PAGE_LINES:
                 raise OaPdfParseError("PDF page exceeds text limit")
             if "\ufffd" in text or re.search(r"[\x00-\x08\x0e-\x1f]", text):
                 raise TranslationError(
                     422, "translation_broken_text", "文字层含无法解码的字符，无法可靠翻译本页。"
                 )
-            origin_x, origin_y, width, height = _page_viewport(target)
+            origin_x, origin_y, width, height = _analysis_frame(target)
+            _, _, disp_w, disp_h = _page_viewport(target)
+            rotation = int(getattr(target, "rotation", 0) or 0) % 360
+            rot_m = getattr(target, "rotation_matrix", None) if rotation else None
             area = max(1.0, width * height)
             crop_rect = fitz.Rect(origin_x, origin_y, origin_x + width, origin_y + height)
             if len(text.strip()) < 120:
@@ -935,7 +1088,7 @@ def page_layout_blocks(data: bytes, page: int) -> PageLayout:
             rows = _prose_rows(shifted, width)
             body_size = body_font_size([rows])
             rows = _attach_equation_tags(rows, body_size)
-            table_indices = _detect_table_indices(rows)
+            table_indices = _detect_table_indices(rows, body_size)
             figure_boxes, horizontal_rules = _extract_visual_regions(
                 target,
                 fitz,
@@ -1087,7 +1240,7 @@ def page_layout_blocks(data: bytes, page: int) -> PageLayout:
                 if in_references or _reference_entry(ltext):
                     kind: LayoutKind = "reference"
                     verbatim = True
-                elif _CAPTION_START.match(ltext):
+                elif _is_caption(ltext):
                     kind = "caption"
                     verbatim = False
                 elif _is_formula_line(ltext, line, prose_body_size):
@@ -1113,13 +1266,17 @@ def page_layout_blocks(data: bytes, page: int) -> PageLayout:
                     prev_line = prev_block.lines[-1]
                     max_sz = max(line.size, prev_line.size, 8.0)
                     v_gap = line.baseline - prev_line.baseline
-                    same_col = _column_for(prev_block.raw_box, width) == _column_for(
-                        line.box, width
+                    same_col = _same_flow(
+                        prev_block.raw_box,
+                        line,
+                        width,
+                        remaining_lines,
+                        prev_line=prev_line,
                     )
 
                     if prev_block.kind == "caption" and kind in {"prose", "caption"}:
                         if (
-                            not _CAPTION_START.match(ltext)
+                            not _is_caption(ltext)
                             and same_col
                             and 0 < v_gap <= 1.7 * max_sz
                             and abs(line.size - prev_line.size) <= 0.7
@@ -1177,13 +1334,27 @@ def page_layout_blocks(data: bytes, page: int) -> PageLayout:
                 else:
                     text_drafts.append(_DraftBlock(kind, line.box, ltext, verbatim, [line]))
 
-            text_drafts = _merge_orphan_formula_connectors(text_drafts, width)
+            text_drafts = _merge_orphan_formula_connectors(text_drafts, width, remaining_lines)
             all_drafts = figure_drafts + table_drafts + text_drafts
             if not all_drafts:
                 raise TranslationError(
                     422,
                     "translation_no_text",
                     "这页没有足够的可识别文字或图表，当前不支持扫描页 OCR。",
+                )
+
+            def _display_norm(
+                raw: tuple[float, float, float, float], pad_x: float, pad_y: float
+            ) -> tuple[float, float, float, float]:
+                if rot_m is None:
+                    return _norm_box(raw, disp_w, disp_h, pad_x=pad_x, pad_y=pad_y)
+                r = (
+                    fitz.Rect(raw[0] - pad_x, raw[1] - pad_y, raw[2] + pad_x, raw[3] + pad_y)
+                    * rot_m
+                )
+                r.normalize()
+                return _norm_box(
+                    (float(r.x0), float(r.y0), float(r.x1), float(r.y1)), disp_w, disp_h
                 )
 
             ordered = _order_draft_blocks(all_drafts, width)
@@ -1200,7 +1371,7 @@ def page_layout_blocks(data: bytes, page: int) -> PageLayout:
                         index=index,
                         kind=draft.kind,
                         column=column,
-                        box=_norm_box(draft.raw_box, width, height, pad_x=pad_x, pad_y=pad_y),
+                        box=_display_norm(draft.raw_box, pad_x, pad_y),
                         text=draft.text,
                         verbatim=draft.verbatim,
                     )
@@ -1215,8 +1386,8 @@ def page_layout_blocks(data: bytes, page: int) -> PageLayout:
             return PageLayout(
                 page=page,
                 total_pages=total_pages,
-                width=round(width, 2),
-                height=round(height, 2),
+                width=round(disp_w, 2),
+                height=round(disp_h, 2),
                 layout_digest=digest,
                 blocks=blocks,
             )

@@ -2,10 +2,33 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from fastapi import Header, HTTPException, Request
 
 from ..access import Principal, authenticate
-from ..config_service import effective_settings
+from ..config import Settings
+from ..config_service import sync_effective_settings
+
+
+async def sync_app_settings(app: Any) -> Settings:
+    """Refresh in-memory Settings when another replica committed a newer ConfigStore version."""
+    current: Settings = app.state.settings
+    catalog = getattr(app.state, "catalog", None)
+    if catalog is None:
+        return current
+    synced = await sync_effective_settings(current, catalog)
+    latest_current: Settings = app.state.settings
+    if (
+        synced is not current
+        and synced.runtime_config_version > latest_current.runtime_config_version
+    ):
+        app.state.settings = synced
+        consumer = getattr(app.state, "inline_worker", None)
+        if consumer is not None:
+            consumer.settings = synced
+        return synced
+    return latest_current
 
 
 def principal_for(request: Request) -> Principal:
@@ -79,8 +102,5 @@ async def require_api_key(
     if run_id and not principal.can_manage:
         if await request.app.state.repo.get_run_owner(run_id) != principal.id:
             raise HTTPException(404, "run not found")
-    loaded = await effective_settings(settings, getattr(request.app.state, "catalog", None))
-    current = request.app.state.settings
-    if loaded.runtime_config_version >= current.runtime_config_version:
-        request.app.state.settings = loaded
+    await sync_app_settings(request.app)
     return principal

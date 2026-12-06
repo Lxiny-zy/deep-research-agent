@@ -608,11 +608,11 @@ async def download_deliverable(
     extension = filename.rsplit(".", 1)[-1] if "." in filename else ""
     if title and extension:
         disposition += f"; filename*=UTF-8''{quote(f'{title}.{extension}', safe='')}"
-    from .delivery.mindmap import MINDMAP_SCRIPT_CSP_HASH
+    from .delivery.mindmap import MINDMAP_SCRIPT_CSP_SOURCES
 
     csp = "default-src 'none'; img-src data:; style-src 'unsafe-inline'"
     if name.endswith("-mindmap.html"):
-        csp += f"; script-src {MINDMAP_SCRIPT_CSP_HASH}"
+        csp += f"; script-src {MINDMAP_SCRIPT_CSP_SOURCES}"
         if not download:
             csp += "; sandbox allow-scripts"
     headers = {

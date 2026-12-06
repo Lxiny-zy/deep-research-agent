@@ -53,6 +53,9 @@ REVISABLE_PROSE_CODES = frozenset(
     }
 )
 
+# 终稿核验中仅作兼容说明的建议级代码：既不进 blocking_issues（硬门），也不进 flagged（待核）。
+ADVISORY_PROSE_CODES = frozenset({"legacy_policy"})
+
 # 导图节点核对（mindmap_contract.checked_review_findings）中可修订的代码。
 REVISABLE_NODE_CODES = frozenset(
     {"structure", "node_unsupported", "node_evidence_scope", "node_unverified_fact", "node_record"}
@@ -96,6 +99,10 @@ _FINDING_GATES = {
     "evidence_quote_length": frozenset({QUOTE_EXCLUDED}),
 }
 
+_ADVISORY_FINDING_GATES = {
+    "prose_evidence": ADVISORY_PROSE_CODES,
+}
+
 
 def _finding_codes(gate: GateResult) -> dict[str, set[str]] | None:
     """消息 → 代码集合；记录缺失或任一条无法解析时返回 None（整门按硬门）。"""
@@ -137,8 +144,14 @@ def split_blocked(gate: GateResult, blocked: list[str]) -> tuple[list[str], list
         if codes is None or not _record_trusted(gate):
             return list(blocked), []
         allowed = _FINDING_GATES[gate.name]
-        hard = [m for m in blocked if not codes.get(m) or not codes[m] <= allowed]
-        return hard, [m for m in blocked if m not in hard]
+        advisory = _ADVISORY_FINDING_GATES.get(gate.name, frozenset())
+        non_advisory = [
+            m for m in blocked if not (codes.get(m) and codes[m] <= advisory)
+        ]
+        hard = [
+            m for m in non_advisory if not codes.get(m) or not codes[m] <= (allowed | advisory)
+        ]
+        return hard, [m for m in non_advisory if m not in hard]
     revisable_gate = (
         gate.name in REVISABLE_GATES
         or (gate.name == "figure_evidence" and gate.status == "warn")
@@ -177,6 +190,7 @@ def revisable_code(gate_name: str, code: Any) -> bool:
 
 
 __all__ = [
+    "ADVISORY_PROSE_CODES",
     "MATH_MARKUP",
     "MATH_RESIDUAL",
     "REVISABLE_GATES",

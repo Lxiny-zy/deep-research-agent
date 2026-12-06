@@ -1087,18 +1087,8 @@ export interface ReaderPassages {
   truncated: boolean
 }
 
-export interface ReaderTermRequest {
-  term: string
-  context: string
-}
-
-export interface ReaderTermExplanation {
-  term: string
-  lemma: string
-  pos: string
-  gloss: string
-  sentence: string
-}
+export type ReaderTermRequest = Wire<'ReaderTermRequest'>
+export type ReaderTermExplanation = Wire<'ReaderTermExplanation'>
 
 export type ReaderPageTranslateRequest = Wire<'ReaderPageTranslateRequest'>
 export type ReaderTranslatedBlock = Wire<'ReaderTranslatedBlock'>

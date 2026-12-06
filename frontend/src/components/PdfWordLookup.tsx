@@ -19,11 +19,30 @@ interface AnchorPlacement {
   placement: 'below' | 'above'
 }
 
-function computeAnchorPlacement(range: Range, scrollerEl: HTMLDivElement | null): AnchorPlacement | null {
-  if (!scrollerEl || typeof range.getBoundingClientRect !== 'function') return null
+interface RectLike {
+  left: number
+  top: number
+  right: number
+  bottom: number
+  width: number
+  height: number
+}
+
+interface NormalizedPageAnchor {
+  pageEl: HTMLElement
+  nx0: number
+  ny0: number
+  nx1: number
+  ny1: number
+}
+
+function computeAnchorPlacementFromRect(
+  selRect: RectLike,
+  scrollerEl: HTMLDivElement | null,
+): AnchorPlacement | null {
+  if (!scrollerEl) return null
   const host = scrollerEl.closest<HTMLElement>('.pdf-viewer') ?? scrollerEl
   const hostRect = host.getBoundingClientRect()
-  const selRect = range.getBoundingClientRect()
   if (
     hostRect.width <= 0 ||
     hostRect.height <= 0 ||
@@ -51,6 +70,71 @@ function computeAnchorPlacement(range: Range, scrollerEl: HTMLDivElement | null)
     Math.max(44, Math.min(hostRect.height - 72, selRect.bottom - hostRect.top + 8)),
   )
   return { left, top, width: cardWidth, placement: 'below' }
+}
+
+function computeAnchorPlacement(range: Range, scrollerEl: HTMLDivElement | null): AnchorPlacement | null {
+  if (!scrollerEl || typeof range.getBoundingClientRect !== 'function') return null
+  return computeAnchorPlacementFromRect(range.getBoundingClientRect(), scrollerEl)
+}
+
+function captureNormalizedPageAnchor(range: Range, layer: Element): NormalizedPageAnchor | null {
+  const pageEl = layer.closest<HTMLElement>('.pdf-page')
+  if (!pageEl || typeof range.getBoundingClientRect !== 'function') return null
+  const pageRect = pageEl.getBoundingClientRect()
+  const selRect = range.getBoundingClientRect()
+  if (
+    pageRect.width <= 0 ||
+    pageRect.height <= 0 ||
+    (selRect.width <= 0 && selRect.height <= 0)
+  ) {
+    return null
+  }
+  return {
+    pageEl,
+    nx0: (selRect.left - pageRect.left) / pageRect.width,
+    ny0: (selRect.top - pageRect.top) / pageRect.height,
+    nx1: (selRect.right - pageRect.left) / pageRect.width,
+    ny1: (selRect.bottom - pageRect.top) / pageRect.height,
+  }
+}
+
+function rectFromNormalizedPageAnchor(anchor: NormalizedPageAnchor): RectLike | null {
+  if (!anchor.pageEl.isConnected) return null
+  const pageRect = anchor.pageEl.getBoundingClientRect()
+  if (pageRect.width <= 0 || pageRect.height <= 0) return null
+  const left = pageRect.left + anchor.nx0 * pageRect.width
+  const top = pageRect.top + anchor.ny0 * pageRect.height
+  const right = pageRect.left + anchor.nx1 * pageRect.width
+  const bottom = pageRect.top + anchor.ny1 * pageRect.height
+  return {
+    left,
+    top,
+    right,
+    bottom,
+    width: Math.max(0, right - left),
+    height: Math.max(0, bottom - top),
+  }
+}
+
+function cloneMeasurableRange(range: Range): Range {
+  const cloned = range.cloneRange()
+  if (typeof cloned.getBoundingClientRect === 'function') {
+    const rect = cloned.getBoundingClientRect()
+    if (rect.width > 0 || rect.height > 0) return cloned
+  }
+  return range
+}
+
+function sameAnchor(a: AnchorPlacement | null, b: AnchorPlacement | null): boolean {
+  if (a === b) return true
+  if (!a || !b) return false
+  return (
+    a.left === b.left &&
+    a.top === b.top &&
+    a.bottom === b.bottom &&
+    a.width === b.width &&
+    a.placement === b.placement
+  )
 }
 
 function contextForSelection(selection: Selection, layer: Element): string {
@@ -96,10 +180,12 @@ export default function PdfWordLookup({
   scroller,
   allowModelExplain = true,
   currentPage = null,
+  scale,
 }: {
   scroller: RefObject<HTMLDivElement>
   allowModelExplain?: boolean
   currentPage?: number | null
+  scale?: number
 }) {
   const cardRef = useRef<HTMLElement>(null)
   const [selection, setSelection] = useState<SelectedText | null>(null)
@@ -108,6 +194,9 @@ export default function PdfWordLookup({
   pinnedRef.current = pinned
   const selectionRef = useRef<SelectedText | null>(null)
   selectionRef.current = selection
+  const savedRangeRef = useRef<Range | null>(null)
+  const normalizedAnchorRef = useRef<NormalizedPageAnchor | null>(null)
+  const reanchorRafRef = useRef<number | null>(null)
   const initialScrollTopRef = useRef(0)
   const explainAbortRef = useRef<AbortController | null>(null)
   const explainSeqRef = useRef(0)
@@ -128,13 +217,90 @@ export default function PdfWordLookup({
     explainAbortRef.current = null
   }, [])
 
+  const cancelPendingReanchor = useCallback(() => {
+    if (reanchorRafRef.current !== null) {
+      window.cancelAnimationFrame(reanchorRafRef.current)
+      reanchorRafRef.current = null
+    }
+  }, [])
+
   const dismissLookup = useCallback(() => {
+    cancelPendingReanchor()
     abortExplain()
+    savedRangeRef.current = null
+    normalizedAnchorRef.current = null
     setPinned(false)
     setSelection(null)
-  }, [abortExplain])
+  }, [abortExplain, cancelPendingReanchor])
 
-  useEffect(() => () => abortExplain(), [abortExplain])
+  const scheduleReanchor = useCallback(() => {
+    if (!selectionRef.current) return
+    if (reanchorRafRef.current !== null) return
+    reanchorRafRef.current = window.requestAnimationFrame(() => {
+      reanchorRafRef.current = null
+      const active = selectionRef.current
+      const scrollerEl = scroller.current
+      if (!active || !scrollerEl) return
+
+      let nextAnchor: AnchorPlacement | null = null
+      const domSel = window.getSelection()
+      if (domSel && !domSel.isCollapsed && domSel.rangeCount > 0) {
+        const anchorEl =
+          domSel.anchorNode instanceof Element
+            ? domSel.anchorNode
+            : domSel.anchorNode?.parentElement
+        const layer = anchorEl?.closest('.pdf-selectable-text')
+        if (layer && scrollerEl.contains(layer)) {
+          const liveRange = domSel.getRangeAt(0)
+          nextAnchor = computeAnchorPlacement(liveRange, scrollerEl)
+          if (nextAnchor) {
+            savedRangeRef.current = cloneMeasurableRange(liveRange)
+            const norm = captureNormalizedPageAnchor(liveRange, layer)
+            if (norm) normalizedAnchorRef.current = norm
+          }
+        }
+      }
+
+      if (!nextAnchor && savedRangeRef.current && !savedRangeRef.current.collapsed) {
+        const node = savedRangeRef.current.startContainer
+        const anchorEl = node instanceof Element ? node : node.parentElement
+        const layer = anchorEl?.closest('.pdf-selectable-text')
+        if (layer && node.isConnected && scrollerEl.contains(layer)) {
+          nextAnchor = computeAnchorPlacement(savedRangeRef.current, scrollerEl)
+        }
+      }
+
+      if (!nextAnchor && normalizedAnchorRef.current) {
+        const rect = rectFromNormalizedPageAnchor(normalizedAnchorRef.current)
+        if (rect) {
+          nextAnchor = computeAnchorPlacementFromRect(rect, scrollerEl)
+        }
+      }
+
+      if (!nextAnchor) return
+      setSelection((prev) => {
+        if (!prev || prev.id !== active.id || sameAnchor(prev.anchor, nextAnchor)) return prev
+        return { ...prev, anchor: nextAnchor }
+      })
+    })
+  }, [scroller])
+
+  useEffect(
+    () => () => {
+      cancelPendingReanchor()
+      abortExplain()
+    },
+    [abortExplain, cancelPendingReanchor],
+  )
+
+  // Re-anchor card when PDF zoom scale changes.
+  const prevScaleRef = useRef<number | undefined>(scale)
+  useEffect(() => {
+    if (prevScaleRef.current !== undefined && scale !== undefined && prevScaleRef.current !== scale) {
+      scheduleReanchor()
+    }
+    prevScaleRef.current = scale
+  }, [scale, scheduleReanchor])
 
   // Auto-dismiss when turning to a different PDF page.
   const prevPageRef = useRef<number | null>(currentPage)
@@ -178,6 +344,8 @@ export default function PdfWordLookup({
         return
       }
       const range = selected.getRangeAt(0)
+      savedRangeRef.current = cloneMeasurableRange(range)
+      normalizedAnchorRef.current = captureNormalizedPageAnchor(range, layer)
       const context = contextForSelection(selected, layer)
       const anchor = computeAnchorPlacement(range, scroller.current)
       const id = `${term}\0${context}`
@@ -212,20 +380,32 @@ export default function PdfWordLookup({
       if (!selectionRef.current || !scrollerEl) return
       if (Math.abs(scrollerEl.scrollTop - initialScrollTopRef.current) > 120) {
         dismissLookup()
+      } else {
+        scheduleReanchor()
       }
     }
+
+    const host = scrollerEl?.closest<HTMLElement>('.pdf-viewer') ?? scrollerEl
+    const resizeObserver =
+      host && typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver(() => {
+            if (selectionRef.current) scheduleReanchor()
+          })
+        : null
+    if (host && resizeObserver) resizeObserver.observe(host)
 
     document.addEventListener('selectionchange', changed)
     document.addEventListener('keydown', onKeyDown)
     document.addEventListener('pointerdown', onPointerDownOutside)
     scrollerEl?.addEventListener('scroll', onScroll, { passive: true })
     return () => {
+      resizeObserver?.disconnect()
       document.removeEventListener('selectionchange', changed)
       document.removeEventListener('keydown', onKeyDown)
       document.removeEventListener('pointerdown', onPointerDownOutside)
       scrollerEl?.removeEventListener('scroll', onScroll)
     }
-  }, [scroller, abortExplain, dismissLookup])
+  }, [scroller, abortExplain, dismissLookup, scheduleReanchor])
 
   const selectedWord = selection?.term
   useEffect(() => {

@@ -177,6 +177,7 @@ def create_initial_execution(
 ) -> WorkflowRun:
     """Create the durable, leased checkpoint used before a background task starts."""
     from .task_call_budget import TASK_CALL_SCOPE_KEY
+    from .workbench.writing_progress import WRITING_IDENTITY_VERSION, WRITING_IDENTITY_VERSION_KEY
 
     settings = resolved_settings(settings, workflow_name)
     runtime = OrchestrationRuntime()
@@ -185,6 +186,7 @@ def create_initial_execution(
         RUN_SETTINGS_CHECKPOINT_KEY: checkpoint_settings(settings),
         "_schema_version": SCHEMA_VERSION,
         "_artifact_run_scoped": True,
+        WRITING_IDENTITY_VERSION_KEY: WRITING_IDENTITY_VERSION,
         TASK_CALL_SCOPE_KEY: execution.id,
     }
     # Preserve the user's explicit choice across queue admission and worker
@@ -212,9 +214,10 @@ def create_initial_execution(
 class _LazyOwnedLLM(LLM):
     """Delay opening the default LLM client until a fallback call needs it."""
 
-    def __init__(self, factory: Callable[[], LLM]) -> None:
+    def __init__(self, factory: Callable[[], LLM], *, base_url: str | None = None) -> None:
         self._factory = factory
         self._value: LLM | None = None
+        self._base_url = base_url
 
     def _get(self) -> LLM:
         if self._value is None:
@@ -229,10 +232,19 @@ class _LazyOwnedLLM(LLM):
             bind = getattr(value, "for_role", None)
             return bind(role) if callable(bind) else value
 
-        return _LazyOwnedLLM(resolve)
+        return _LazyOwnedLLM(resolve, base_url=self._base_url)
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._get(), name)
+
+    @property
+    def base_url(self) -> str:
+        # Expose endpoint identity without instantiating the underlying client when known.
+        if self._value is not None:
+            return str(getattr(self._value, "base_url", ""))
+        if self._base_url is not None:
+            return self._base_url
+        return str(getattr(self._get(), "base_url", ""))
 
     @property
     def parameter_mode(self) -> str:
@@ -448,7 +460,14 @@ class DeepResearchAgent:
             settings.validate_llm()
         self._owns_llm = llm is None  # 自建的 client 由本实例负责关闭；注入的归调用方管
         tracer = self.tracer
-        self.llm = llm if llm is not None else _LazyOwnedLLM(lambda: LLM(settings, tracer))
+        self.llm = (
+            llm
+            if llm is not None
+            else _LazyOwnedLLM(
+                lambda: LLM(settings, tracer),
+                base_url=str(settings.llm_base_url or ""),
+            )
+        )
         self._owns_search_tool = search_tool is None
         from .catalog.search import MissingSearchTool
 
@@ -567,7 +586,12 @@ class DeepResearchAgent:
                 question, context, **({"search_queries": queries} if queries else {})
             )
 
-        return await research_dag(sub_questions, one, self.tracer)
+        return await research_dag(
+            sub_questions,
+            one,
+            self.tracer,
+            defer_transient=self.managed_recovery,
+        )
 
     async def run(self, query: str) -> Report:
         self._claim_run()
@@ -627,7 +651,11 @@ class DeepResearchAgent:
                 completion = await prepare_completion(detail, self.settings, repo=self.repo)
                 if (
                     completion is not None
-                    and has_promised_formats
+                    and (
+                        has_promised_formats
+                        or completion["status"] == "needs_review"
+                        or bool(completion.get("flagged"))
+                    )
                     and self._completion_repair_runner is not None
                 ):
                     old_report = report.model_dump(mode="json")
@@ -637,6 +665,14 @@ class DeepResearchAgent:
                         self.tracer.emit(
                             "ORCHESTRATOR", "report", "交付前修订后的报告", data=report.model_dump()
                         )
+                if (
+                    completion is not None
+                    and self._completion_detail is not None
+                    and self._completion_detail.orchestration is not None
+                ):
+                    self._completion_detail.orchestration.checkpoint.setdefault("scratch", {})[
+                        "_completion"
+                    ] = completion
             terminal = (
                 "needs_review" if completion and completion["status"] == "needs_review" else "done"
             )
@@ -914,6 +950,7 @@ class DeepResearchAgent:
             artifact_slug=artifact_slug,
             global_rules=load_global_rules(),
             evidence_sources=recovery_sources,
+            managed_recovery=self.managed_recovery,
         )
         budget = self.tracer.budget or TokenBudget()
 
@@ -1320,37 +1357,86 @@ class DeepResearchAgent:
             and previous_review.get("mechanically_finalized")
             and prose_reviewer.check(bb.report.markdown, previous_review)[0]
         )
+        synthesis = bb.scratch.get("_synthesis_validation")
+        if isinstance(synthesis, dict):
+            prior_fallback = bool(synthesis.get("fallback"))
+            prior_trimmed = bool(synthesis.get("trimmed"))
+            synthesis_uncited = tuple(
+                item
+                for item in synthesis.get("uncited_sections", [])
+                if isinstance(item, str) and item
+            )
+        else:
+            prior_fallback = any(
+                isinstance(event.data, dict)
+                and isinstance(event.data.get("report_validation"), dict)
+                and bool(event.data["report_validation"].get("fallback"))
+                for event in self.tracer.events
+            )
+            prior_trimmed = any(
+                isinstance(event.data, dict)
+                and isinstance(event.data.get("report_validation"), dict)
+                and bool(event.data["report_validation"].get("trimmed"))
+                for event in self.tracer.events
+            )
+            synthesis_uncited = ()
+
         diagnostic_fallback = False
-        partial_fallback = bool(previous_review and previous_review.get("partial"))
+        trimmed_prose = prior_trimmed and not prior_fallback
+        partial_fallback = bool(previous_review and previous_review.get("partial")) or trimmed_prose
         if not reviewed_mindmap and not reviewed_prose and (bb.results or bb.report.citations):
             from .workbench.paper_abstract import abstract_section_support
             from .workbench.scholarly import uncited_sections_for
 
-            bb.report, check = await run_blocking(
+            uncited = tuple(dict.fromkeys([*uncited_sections_for(bb.scratch), *synthesis_uncited]))
+            corroboration = effective_require_corroboration(bb, self.settings)
+            section_sup = abstract_section_support(bb.scratch)
+            candidate_report, check = await run_blocking(
                 finalize_report,
                 bb.report,
                 bb.results,
-                require_corroboration=effective_require_corroboration(bb, self.settings),
+                require_corroboration=corroboration,
+                preserve_valid=True,
                 # 与写作者同一口径：任务契约规定不带引用的章节（摘要）不按「必须引用」判
-                uncited_sections=uncited_sections_for(bb.scratch),
-                section_support=abstract_section_support(bb.scratch),
+                uncited_sections=uncited,
+                section_support=section_sup,
             )
-            diagnostic_fallback = bool(check.issues)
-            if diagnostic_fallback:
-                partial_fallback = False
+            if check.issues and not check.partial:
+                candidate_report, check = await run_blocking(
+                    finalize_report,
+                    bb.report,
+                    bb.results,
+                    require_corroboration=corroboration,
+                    preserve_valid=False,
+                    uncited_sections=uncited,
+                    section_support=section_sup,
+                )
+            bb.report = candidate_report
+            diagnostic_fallback = bool(check.issues) and not check.partial
+            replaced = diagnostic_fallback or prior_fallback
+            trimmed_prose = (prior_trimmed or check.partial) and not replaced
+            partial_fallback = False if replaced else (partial_fallback or trimmed_prose)
             prior_issues = [
-                issue
-                for event in self.tracer.events
-                if isinstance(event.data, dict)
-                and isinstance(event.data.get("report_validation"), dict)
-                for issue in event.data["report_validation"].get("issues", [])
-                if isinstance(issue, str)
+                *(
+                    [str(item) for item in synthesis.get("issues", []) if isinstance(item, str)]
+                    if isinstance(synthesis, dict)
+                    else []
+                ),
+                *(
+                    issue
+                    for event in self.tracer.events
+                    if isinstance(event.data, dict)
+                    and isinstance(event.data.get("report_validation"), dict)
+                    for issue in event.data["report_validation"].get("issues", [])
+                    if isinstance(issue, str)
+                ),
             ]
             issues = list(dict.fromkeys([*prior_issues, *check.issues]))
             validation = {
                 "scope": "citation_and_numbers",
                 "issues": issues,
-                "fallback": bool(issues),
+                "fallback": replaced,
+                **({"trimmed": True} if trimmed_prose else {}),
                 "semantic_verification": False,
             }
             bb.scratch["_report_validation"] = validation
@@ -1378,6 +1464,14 @@ class DeepResearchAgent:
                 sources=ctx.evidence_sources,
             )
             if prose_reviewer is not None:
+                from .workbench.contract import contract_from_scratch
+
+                if (
+                    contract_from_scratch(bb.scratch) is None
+                    and synthesis_uncited
+                    and not prose_reviewer.uncited_sections
+                ):
+                    prose_reviewer.uncited_sections = synthesis_uncited
                 fallback_replaced = diagnostic_fallback or bool(
                     bb.scratch.get("_report_validation", {}).get("fallback")
                 )
@@ -1411,6 +1505,13 @@ class DeepResearchAgent:
                 # 写作者终态复核中原文保留、待核标注的段落；只在正文未被再次改写时沿用。
                 prior = bb.scratch.get("_report_validation")
                 kept = prior.get("flagged") if reviewed_prose and isinstance(prior, dict) else None
+                was_trimmed = bool(
+                    not audit.get("body_replaced")
+                    and (
+                        trimmed_prose
+                        or (isinstance(prior, dict) and prior.get("trimmed"))
+                    )
+                )
                 validation = {
                     "scope": "citation_and_numbers"
                     if audit.get("model_review_skipped")
@@ -1420,6 +1521,7 @@ class DeepResearchAgent:
                     "semantic_verification": not bool(audit.get("model_review_skipped")),
                     "support_status": audit["status"],
                     **({"partial": True} if audit.get("partial") else {}),
+                    **({"trimmed": True} if was_trimmed else {}),
                     **({"flagged": kept} if kept else {}),
                 }
                 bb.scratch["_report_validation"] = validation
@@ -1610,11 +1712,201 @@ class DeepResearchAgent:
             working.orchestration.checkpoint = candidate.model_dump(mode="json")
             return working
 
+        async def repair_uncontracted_completion(
+            working: RunDetail, record: dict[str, Any]
+        ) -> tuple[RunDetail, dict[str, Any] | None]:
+            from .workbench.completion import assess_uncontracted_completion
+            from .workbench.completion_repair import REPAIR_KEY
+            from .workbench.paper_abstract import abstract_section_support
+            from .workbench.prose_edit import repair_paragraphs
+            from .workbench.prose_review import (
+                PROSE_REVIEW_KEY,
+                reviewer_for_report,
+                stored_review,
+            )
+            from .workbench.publish import delivery_fingerprint
+            from .workbench.quality import coerce_policy
+            from .workbench.scholarly import uncited_sections_for
+            from .workbench.writing_progress import WritingProgressError
+
+            if working.orchestration is None or working.report is None:
+                return working, record
+            scratch = working.orchestration.checkpoint.setdefault("scratch", {})
+            state = scratch.get(REPAIR_KEY)
+            if state is not None:
+                if not isinstance(state, dict) or state.get("version") != 1:
+                    raise WritingProgressError("自动修复记录无法识别")
+                if state.get("status") == "complete":
+                    return working, assess_uncontracted_completion(working)
+
+            validation = scratch.get("_report_validation")
+            audit = stored_review(scratch)
+            if (
+                (isinstance(validation, dict) and bool(validation.get("fallback")))
+                or not isinstance(audit, dict)
+                or bool(audit.get("model_review_skipped"))
+                or bool(audit.get("body_replaced"))
+                or not (audit.get("can_revise", True) or audit.get("incomplete_only"))
+            ):
+                return working, record
+            if record.get("status") != "needs_review" and not record.get("flagged"):
+                return working, record
+            policy = coerce_policy(self.settings.quality)
+            if policy.max_revisions <= 0:
+                return working, record
+
+            from copy import deepcopy
+
+            working_copy = deepcopy(working)
+            assert working_copy.orchestration is not None and working_copy.report is not None
+            work_scratch = working_copy.orchestration.checkpoint.setdefault("scratch", {})
+            if state is None:
+                state = {
+                    "version": 1,
+                    "status": "running",
+                    "input_version": delivery_fingerprint(working_copy),
+                    "content": {"attempts": 0, "status": "pending"},
+                    "formats": {},
+                }
+            content = state["content"]
+            if content.get("status") in {"pending", "running"}:
+                content.update(status="running", attempts=1, revisions_used=1)
+                work_scratch[REPAIR_KEY] = state
+                await save_repair(working_copy, False)
+                self.tracer.emit(
+                    "DELIVERY",
+                    "info",
+                    "正文仍有未通过或待核段落，自动尝试一轮定向修订…",
+                )
+                candidate = Blackboard.model_validate(working_copy.orchestration.checkpoint)
+                assert candidate.report is not None
+                corroboration = effective_require_corroboration(candidate, self.settings)
+                reviewer = reviewer_for_report(
+                    ctx.llm_for("evidence_verifier"),
+                    candidate.query,
+                    candidate.results,
+                    candidate.report.citations,
+                    candidate.scratch,
+                    self.settings.llm_max_input_chars,
+                    corroboration=corroboration,
+                    sources=ctx.evidence_sources,
+                )
+                improved = False
+                if reviewer is not None:
+                    reviewer.prime(candidate.report.markdown, audit)
+                    withdrawn_items: list[dict[str, str]] = []
+                    try:
+                        repaired_md = await repair_paragraphs(
+                            ctx.llm_for("synthesizer"),
+                            reviewer,
+                            candidate.report.markdown,
+                            audit,
+                            allow_withdrawal=policy.withdraw_unresolved,
+                            withdrawn=withdrawn_items,
+                        )
+                    except (LeaseLostError, WritingProgressError):
+                        raise
+                    except Exception as exc:
+                        if self.managed_recovery and transient_failure(exc):
+                            work_scratch[REPAIR_KEY] = state
+                            await save_repair(working_copy, False)
+                            raise
+                        content.update(status="failed", error=type(exc).__name__)
+                        repaired_md = None
+                    if repaired_md is not None:
+                        syn_val = candidate.scratch.get("_synthesis_validation")
+                        syn_uncited = (
+                            tuple(
+                                x
+                                for x in syn_val.get("uncited_sections", [])
+                                if isinstance(x, str) and x
+                            )
+                            if isinstance(syn_val, dict)
+                            else ()
+                        )
+                        uncited = tuple(
+                            dict.fromkeys([*uncited_sections_for(candidate.scratch), *syn_uncited])
+                        )
+                        repaired_report, check = await run_blocking(
+                            finalize_report,
+                            candidate.report.model_copy(update={"markdown": repaired_md}),
+                            candidate.results,
+                            require_corroboration=corroboration,
+                            preserve_valid=True,
+                            uncited_sections=uncited,
+                            section_support=abstract_section_support(candidate.scratch),
+                        )
+                        fell_back = bool(check.issues) and not check.partial
+                        if not fell_back:
+                            recheck_reviewer = reviewer_for_report(
+                                ctx.llm_for("evidence_verifier"),
+                                candidate.query,
+                                candidate.results,
+                                repaired_report.citations,
+                                candidate.scratch,
+                                self.settings.llm_max_input_chars,
+                                corroboration=corroboration,
+                                sources=ctx.evidence_sources,
+                            )
+                            if recheck_reviewer is not None:
+                                recheck_reviewer.reviewer.cache.update(reviewer.reviewer.cache)
+                                new_audit = await recheck_reviewer.review(repaired_report.markdown)
+                                new_audit["mechanically_finalized"] = True
+                                new_audit["body_replaced"] = False
+                                if audit.get("partial") or check.partial or withdrawn_items:
+                                    new_audit["partial"] = True
+                                if len(new_audit.get("issues", [])) < len(audit.get("issues", [])):
+                                    improved = True
+                                    candidate.report = repaired_report
+                                    candidate.scratch[PROSE_REVIEW_KEY] = new_audit
+                                    prior_val = candidate.scratch.get("_report_validation")
+                                    prior_trimmed_val = (
+                                        isinstance(prior_val, dict)
+                                        and bool(prior_val.get("trimmed"))
+                                    )
+                                    was_trimmed = bool(check.partial or prior_trimmed_val)
+                                    candidate.scratch["_report_validation"] = {
+                                        "scope": "model_assessed_final_prose_support",
+                                        "issues": new_audit["issues"],
+                                        "fallback": False,
+                                        "semantic_verification": True,
+                                        "support_status": new_audit["status"],
+                                        **({"partial": True} if new_audit.get("partial") else {}),
+                                        **({"trimmed": True} if was_trimmed else {}),
+                                    }
+                                    if withdrawn_items:
+                                        existing_w = candidate.scratch.get(
+                                            "_uncontracted_withdrawn"
+                                        )
+                                        merged_w = (
+                                            [*existing_w, *withdrawn_items]
+                                            if isinstance(existing_w, list)
+                                            else withdrawn_items
+                                        )
+                                        candidate.scratch["_uncontracted_withdrawn"] = merged_w
+                                    working_copy.report = candidate.report
+                                    working_copy.results = candidate.results
+                                    working_copy.orchestration.checkpoint = candidate.model_dump(
+                                        mode="json"
+                                    )
+                                    work_scratch = working_copy.orchestration.checkpoint.setdefault(
+                                        "scratch", {}
+                                    )
+                if content.get("status") != "failed":
+                    content.update(status="complete", improved=improved)
+                state["status"] = "complete"
+                work_scratch[REPAIR_KEY] = state
+                await save_repair(working_copy, improved)
+            return working_copy, assess_uncontracted_completion(working_copy)
+
         async def run_completion_repair(
             working: RunDetail, record: dict[str, Any]
-        ) -> tuple[RunDetail, dict[str, Any]]:
+        ) -> tuple[RunDetail, dict[str, Any] | None]:
+            from .workbench.completion import promised_formats
             from .workbench.completion_repair import repair_completion
 
+            if promised_formats(working) is None:
+                return await repair_uncontracted_completion(working, record)
             return await repair_completion(
                 working,
                 self.settings,

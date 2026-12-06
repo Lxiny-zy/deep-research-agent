@@ -73,6 +73,11 @@ async def test_bare_choice_asks_for_the_candidates(query: str) -> None:
         # 已经说清楚对比谁了
         "Rust 和 Go 的区别",
         "对比 Milvus 和 Qdrant 的性能",
+        # 完整科研比较问题（含比较对象与维度/范围限定，不该追问）
+        "比较 MST 的重建精度",
+        "比较深度展开网络在CASSI重建中的优劣",
+        "对比 DAUHST 的计算开销",
+        "比较一下近三年的掩模优化方法",
         # 完整的研究问题
         "为什么大模型会产生幻觉",
         "2026 年 AI Agent 框架有哪些",

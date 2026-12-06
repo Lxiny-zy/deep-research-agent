@@ -67,16 +67,20 @@ async def _translate_pdf_page(
     data: bytes, body: ReaderPageTranslateRequest, request: Request
 ) -> ReaderPageTranslation:
     state = request.app.state
+    admit_fn = getattr(state, "admit_reader_translate", None)
+
+    async def _admit() -> None:
+        if admit_fn is not None:
+            await admit_fn(request)
+
     try:
-        admit = getattr(state, "admit_reader_translate", None)
-        if admit is not None:
-            await admit(request)
         return await translate_reader_page(
             data,
             body,
             state.settings,
             getattr(state, "catalog", None),
             principal_id=principal_for(request).id,
+            admit=_admit if admit_fn is not None else None,
         )
     except TranslationError as exc:
         _raise_translation_http(exc)

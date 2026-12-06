@@ -1,5 +1,16 @@
 # 最新上线记录
 
+## 发布前检查与升级影响约束
+
+- **零活动窗口发布规则**：凡改动研究员 / 写作者 `SYSTEM` 提示词文本或 `SUPPORT_POLICY_VERSION`，切换镜像前必须确认活动研究与活动问答数均为 0（`active_runs=0`、`active_qa=0`），避免正在运行或待恢复任务重跑已付费进度。
+- **核验策略版本升级影响（`SUPPORT_POLICY_VERSION = 9` / `COMPATIBLE_SUPPORT_POLICIES = frozenset({8, 9})`）**：与 `deep_research/workbench/support.py` 定义一致，本次由 v8 升至 v9 对以下四类状态生效，切换前须先满足上述零活动研究/问答检查：
+  1. **在途写作任务**：写作进度身份（`writing_progress.py` `for_writer` 的 `inputs`）包含 `SUPPORT_POLICY_VERSION`；发布时正在写作的在途任务恢复后将从首稿重新开始。
+  2. **历史已完成核验记录与交付缓存**：交付指纹（`publish.py` `delivery_fingerprint`）随 `support_policy` 变化失效并在下次下载时重建交付包；但历史已完成任务的正文、表格、图、导图核验记录按兼容集合 `COMPATIBLE_SUPPORT_POLICIES = frozenset({8, 9})` 继续有效——在正文、证据与范围未变时不因规则放宽作废历史结论、不扣留 HTML/Word/PDF 正式格式，也不会重新核验已完成任务的正文（按旧版本匹配的记录仅附带非阻断建议级 `legacy_policy` 提示）。
+  3. **中断问答恢复**：问答请求身份（`qa_api.py` `request_identity`）包含 `SUPPORT_POLICY_VERSION`；发布前中断的问答任务因身份变化无法从检查点续答。
+  4. **增量单元结论过滤**：草稿生命周期内的增量单元核验结论按 `policy_version` 过滤，仅复用与当前策略版本（及核验器规则键）匹配的已保存结论。
+- **写作进度身份版本门控**：新任务在 `create_initial_execution` 冻结 `_writing_identity_version = 2`，将 `base_url` 纳入写作草稿身份；升级前未携带该字段的历史任务按 v1 口径（忽略 `base_url`）复用已保存草稿与核验记录。
+- **多实例配置同步**：所有经 `require_api_key` 鉴权的端点（含 `/api/qa/*`、`/api/reader/*`、`/api/runs*`、`/api/config`）在检测到共享 `ConfigStore` 版本推进时，统一刷新 `app.state.settings` 与 `inline_worker.settings`；未变化时跳过重复解密加载。
+
 最新发布：**2026-12-04（欢迎页纯 GPU 建筑掀幕过渡 + 交互星盘 + 工作台去鼠标光晕与控件微交互升级）**。入口：<https://search.lxinyer.com/>。
 
 - **上线内容**：

@@ -118,7 +118,15 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       const durationMs =
         normalized.durationMs ?? normalized.duration ?? (tone === 'error' ? 4800 : 3200)
       const id = nextId.current++
-      setItems((prev) => [...prev.slice(-3), { id, title, detail, tone, durationMs }])
+      setItems((prev) => {
+        const evicted = prev.slice(0, Math.max(0, prev.length - 3))
+        for (const old of evicted) {
+          const state = timers.current.get(old.id)
+          if (state?.timer !== undefined) window.clearTimeout(state.timer)
+          timers.current.delete(old.id)
+        }
+        return [...prev.slice(-3), { id, title, detail, tone, durationMs }]
+      })
       if (durationMs > 0) scheduleTimer(id, durationMs)
     },
     [scheduleTimer],
@@ -141,19 +149,12 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       {children}
       {typeof document !== 'undefined' &&
         createPortal(
-          <div
-            className="toast-viewport"
-            role="region"
-            aria-label="操作提示"
-            aria-live="polite"
-            aria-atomic="false"
-          >
+          <div className="toast-viewport" role="region" aria-label="操作提示">
             {items.map((item) => (
               <div
                 key={item.id}
                 className={`toast-item is-${item.tone}`}
                 role={item.tone === 'error' ? 'alert' : 'status'}
-                aria-live={item.tone === 'error' ? 'assertive' : 'polite'}
                 onMouseEnter={() => pauseTimer(item.id)}
                 onMouseLeave={() => resumeTimer(item.id)}
                 onFocus={() => pauseTimer(item.id)}

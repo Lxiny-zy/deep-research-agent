@@ -237,7 +237,7 @@ describe('NewResearchPage task templates', () => {
       expect(screen.getByRole('radio', { name: /深度研究/ })).toBeChecked()
       expect(screen.getByLabelText('上传附件')).toBeInTheDocument()
       expect(screen.queryByLabelText(/上传 CSV/)).not.toBeInTheDocument()
-      expect(document.documentElement.dataset.researchMode).toBe('autoResearch')
+      expect(document.documentElement.dataset.researchMode).toBeUndefined()
 
       mocks.assessIntent.mockResolvedValue({
         ready: true,
@@ -259,7 +259,7 @@ describe('NewResearchPage task templates', () => {
     },
   )
 
-  it('keeps a primary deep link and omits hardcoded HSI domain notes across templates', async () => {
+  it('keeps a primary deep link and shows the domain note only for topic tasks', async () => {
     render(
       <MemoryRouter initialEntries={['/?template=peerReview']}>
         <NewResearchPage />
@@ -269,7 +269,7 @@ describe('NewResearchPage task templates', () => {
     expect(screen.getByRole('radio', { name: /同行评审/ })).toBeChecked()
     expect(screen.queryByText(/会自动按该学科口径取证/)).not.toBeInTheDocument()
     fireEvent.click(screen.getByLabelText(/文献综述/))
-    expect(screen.queryByText(/会自动按该学科口径取证/)).not.toBeInTheDocument()
+    expect(screen.getByText(/会自动按该学科口径取证/)).toBeInTheDocument()
   })
 
   it('only offers a library project to templates that consume library search', async () => {

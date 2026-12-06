@@ -110,7 +110,7 @@ def absence_rule(open_evidence: bool) -> str:
         )
     return (
         "判断某篇论文缺少某项内容时，写「本次取得的全文文本中未见……」"
-        "或「本文正文与附录未披露……」并引用该论文；"
+        "或「该文正文与附录未披露……」并引用该论文；"
         "系统会回查该论文全文，原文已有的内容不能写成缺失，没有取得完整全文的文献不作缺失判断。"
         "落不到某篇已引用论文上的内容，写成不含缺失判断的核查建议，不写成论文缺陷。"
         + _SOURCE_STATEMENT_RULE
@@ -135,7 +135,7 @@ def absence_qualify_fix() -> str:
     与 ``absence_rule(False)`` 同一条写法；不再同时给出「删去该判断」，否则两条改法互相矛盾。
     """
     return (
-        "改法：把这一缺失判断改写为「本次取得的全文文本中未见……」或「本文正文与附录未披露……」，"
+        "改法：把这一缺失判断改写为「本次取得的全文文本中未见……」或「该文正文与附录未披露……」，"
         "保留对该论文的引用，所查内容照原句写，其余内容不变"
     )
 
@@ -184,6 +184,30 @@ def accepts_report_analysis(contract: object) -> bool:
     return isinstance(quality, dict) and bool(quality.get("accept_analysis"))
 
 
+# 评价指标与通用技术词表：写作规则（VERBATIM_RULE）与机械复核（support_alignment）同源引用。
+# 评价指标有句中数值严格核对兜底，从专名锚点中豁免；通用技术词仅作为次级专名——
+# 句中存在其他主专名或数值时不单独要求其逐字出现，作为唯一锚点时仍须在摘录中严格核对。
+_GENERIC_METRIC_LIST: tuple[str, ...] = (
+    "psnr", "ssim", "sam", "ergas", "snr", "ms-ssim", "rmse", "nrmse", "mae", "mse",
+    "uiqi", "qnr", "q2n", "lpips", "fid", "auc", "auroc", "roc", "bleu", "rouge", "ppl",
+)
+_GENERIC_TECH_LIST: tuple[str, ...] = (
+    "gpu", "rgb", "transformer", "cnn", "cnns", "rnn", "rnns", "lstm", "gru", "mlp", "mlps",
+    "gnn", "gnns", "gcn", "vae", "gan", "gans", "vit", "vits", "transformers", "attention",
+    "ssm", "ssms", "llm", "llms", "vlm", "vlms", "mllm", "mllms", "rag", "kv", "gpus", "cpu",
+    "cpus", "tpu", "tpus", "npu", "vram", "ram", "dram", "sram", "flops", "gflops", "tflops",
+    "macs", "fps", "qps", "rps", "api", "apis", "sdk", "cli", "gui", "http", "https", "json",
+    "yaml", "xml", "sql", "html", "css", "pdf", "csv", "url", "urls", "bgr", "ood", "iid",
+    "sota", "nlp", "cv", "ml", "dl", "rl", "ai", "sgd", "adam", "adamw", "relu", "gelu",
+    "silu", "softmax", "layernorm", "batchnorm", "rmsnorm", "lora", "qlora", "fp16", "bf16",
+    "fp32", "int8", "int4", "cuda", "pytorch", "tensorflow", "numpy", "scipy",
+)
+GENERIC_METRIC_TERMS: frozenset[str] = frozenset(_GENERIC_METRIC_LIST)
+GENERIC_TECH_TERMS: frozenset[str] = frozenset(_GENERIC_TECH_LIST)
+_VERBATIM_TERM_EXAMPLES = "、".join(
+    term.upper() for term in (*_GENERIC_METRIC_LIST[:3], _GENERIC_TECH_LIST[0])
+)
+
 # 句子与所引素材逐字对得上，是写作者、局部修订者共同的硬规则，也是核验后程序逐句机械复核的
 # 口径（``support_alignment.alignment_issue``）：按引用角标与句号切分句子，带数字或专名的句子
 # 须有所选摘录原样出现其中的专名或数字，句中数字须出现在所引摘录里（显式算式除外）。
@@ -195,7 +219,10 @@ VERBATIM_RULE = (
     "同一句对比两条素材的事实时，在各自分句后紧跟各自的 [n] 角标（如「方法 A 采用频域先验 [1]，"
     "而方法 B 引入跨阶段注意力 [2]」），不把不同素材的数字或专名混在同一个单源角标下；"
     "具名方法、数据集与器件保留原文专名写法（可在首次出现时以「中文译名（English Name）」括注原名，"
-    "后文沿用该译名），通用学科基础缩写可直接使用。"
+    "后文沿用该译名）。"
+    f"指标名与通用技术缩写（如 {_VERBATIM_TERM_EXAMPLES}）可以照素材的写法使用，"
+    "但只能指代所引素材原文已经述及的对象，不借缩写补入素材没有提到的器件、架构、硬件或实现细节；"
+    "素材未提及时不写。"
     "角标紧跟它所支持的分句：程序按角标与句号切分句子逐句比对，角标之后的分句若带数字或具名专名，"
     "要自带角标。"
     # 与 ``absence_rule(True)`` 一致：开放检索任务里交代证据范围的分句不带角标（带了角标就成了
@@ -369,6 +396,8 @@ def role_prompt_parts(behavior: str, custom: str = "", mode: str = "append") -> 
 
 
 __all__ = [
+    "GENERIC_METRIC_TERMS",
+    "GENERIC_TECH_TERMS",
     "REPORT_ANALYSIS_RULE",
     "STRICT_ANALYSIS_RULE",
     "SYNTHESIS_RULES",

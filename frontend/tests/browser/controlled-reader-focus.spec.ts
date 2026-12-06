@@ -1,122 +1,13 @@
 import { createHash } from 'node:crypto'
-import type { Page } from '@playwright/test'
 import { assertNoPageOverflow, expect, test } from './fixtures'
-import type { ControlledApi } from './fixtures'
-
-const readerPath = '/runs/controlled-run/read'
-const readerApi = '/api/runs/controlled-run/reader'
-const documentId = 'paper-0'
-
-function notebookPdf(): Buffer {
-  const text = (x: number, y: number, size: number, words: string, font = 'F1') =>
-    `BT /${font} ${size} Tf ${x} ${y} Td (${words}) Tj ET\n`
-  const page = (second: boolean) =>
-    `0.12 0.16 0.21 rg\n` +
-    text(40, 734, 10, 'FIELD METHODS    /    READING SAMPLE', 'F2') +
-    `0.40 0.50 0.56 RG 0.8 w 40 721 m 528 721 l S\n` +
-    text(40, 665, 28, second ? 'Revisiting a field site' : 'Writing a field record', 'F2') +
-    text(40, 635, 12, 'A notebook study  |  Synthetic two-page paper') +
-    text(40, 570, 15, second ? '2.1   A second visit' : '1.1   First visit', 'F2') +
-    text(302, 570, 15, second ? '2.2   Reading the table' : '1.2   A fixed format', 'F2') +
-    text(40, 542, 12, second ? 'The second entry preserves both' : 'Write the date and place first.') +
-    text(40, 522, 12, second ? 'the time and the location.' : 'Keep the notes on the same page.') +
-    text(302, 542, 12, second ? 'The table lists the two entries' : 'Use the same order throughout') +
-    text(302, 522, 12, second ? 'in order of date.' : 'the notebook.') +
-    `0.92 0.94 0.95 rg 40 397 488 26 re f 0.12 0.16 0.21 rg\n` +
-    text(51, 405, 12, 'Entry', 'F2') +
-    text(209, 405, 12, 'Visit', 'F2') +
-    text(378, 405, 12, 'Site', 'F2') +
-    text(51, 371, 12, 'A') +
-    text(209, 371, 12, 'First') +
-    text(378, 371, 12, 'North') +
-    text(51, 345, 12, 'B') +
-    text(209, 345, 12, 'Second') +
-    text(378, 345, 12, 'North') +
-    `40 330 m 528 330 l S\n` +
-    text(40, 300, 11, 'Table 1. A synthetic notebook index.') +
-    text(40, 40, 10, 'Field Notebook') +
-    text(518, 40, 11, second ? '2' : '1')
-  const stream = (body: string) =>
-    `<< /Length ${Buffer.byteLength(body)} >>\nstream\n${body}endstream`
-  const objects = [
-    '<< /Type /Catalog /Pages 2 0 R >>',
-    '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>',
-    ...[7, 8].map(
-      (n) =>
-        `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 568 770] /Resources << /Font << /F1 5 0 R /F2 6 0 R >> >> /Contents ${n} 0 R >>`,
-    ),
-    '<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>',
-    '<< /Type /Font /Subtype /Type1 /BaseFont /Times-Bold >>',
-    stream(page(false)),
-    stream(page(true)),
-  ]
-  let file = '%PDF-1.4\n'
-  const offsets = [0]
-  objects.forEach((obj, i) => {
-    offsets.push(Buffer.byteLength(file))
-    file += `${i + 1} 0 obj\n${obj}\nendobj\n`
-  })
-  const xref = Buffer.byteLength(file)
-  file += `xref\n0 ${offsets.length}\n0000000000 65535 f \n`
-  for (const offset of offsets.slice(1)) file += `${String(offset).padStart(10, '0')} 00000 n \n`
-  return Buffer.from(
-    file + `trailer\n<< /Size ${offsets.length} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`,
-  )
-}
-
-async function openFocusedReader(page: Page, api: ControlledApi, width: number) {
-  api.role = 'researcher'
-  api.messages = []
-  api.conversationTitle = '田野笔记精读'
-  const raw = notebookPdf()
-  const digest = createHash('sha256').update(raw).digest('hex')
-  await page.setViewportSize({ width, height: width < 800 ? 844 : 900 })
-  await page.route(`**${readerApi}`, (route) =>
-    route.fulfill({
-      json: {
-        run_id: 'controlled-run',
-        status: 'done',
-        has_report: false,
-        can_ask: true,
-        documents: [{ id: documentId, kind: 'paper', title: '田野笔记：两次观察的记录', pdf: true }],
-      },
-    }),
-  )
-  await page.route(`**${readerApi}/${documentId}/pdf`, (route) =>
-    route.fulfill({ contentType: 'application/pdf', body: raw }),
-  )
-  await page.goto(readerPath)
-  await expect(page.getByPlaceholder('问这篇论文…')).toBeEnabled()
-  await expect(page.locator('.pdf-toolbar-count')).toHaveText('共 2 页')
-  await expect
-    .poll(() => page.locator('.pdf-page canvas').first().evaluate((canvas: HTMLCanvasElement) => canvas.width))
-    .toBeGreaterThan(300)
-  return { digest, raw }
-}
-
-async function viewPage(page: Page, number: number) {
-  const scroller = page.locator('.pdf-scroller')
-  await scroller.evaluate((element, n) => {
-    const target = element.querySelectorAll('.pdf-page')[n - 1]
-    element.scrollTop += target.getBoundingClientRect().top - element.getBoundingClientRect().top
-  }, number)
-  await expect
-    .poll(() =>
-      scroller.evaluate((element) => {
-        const rect = element.getBoundingClientRect()
-        const target = Array.from(element.querySelectorAll('.pdf-page')).find((paper) => {
-          const box = paper.getBoundingClientRect()
-          return box.top <= rect.top + rect.height / 2 && box.bottom >= rect.top + rect.height / 2
-        })
-        return target?.getAttribute('aria-label')
-      }),
-    )
-    .toBe(`第 ${number} 页`)
-}
-
-function expectExplicitBilingualReady(page: Page) {
-  return expect(page.getByRole('button', { name: /翻译第 \d+ 页/ }).first()).toBeVisible()
-}
+import {
+  DOCUMENT_ID as documentId,
+  READER_API as readerApi,
+  expectExplicitBilingualReady,
+  notebookPdf,
+  openFocusedReader,
+  viewPage,
+} from './readerFixtures'
 
 for (const width of [1440, 390]) {
   test(`uploaded PDF opens as a bilingual reader without auto-calling translation at ${width}px`, async ({ page, api }) => {
@@ -176,6 +67,88 @@ for (const width of [1440, 390]) {
     expect(posts.filter((path) => path === `/api/reader/uploads/${id}/translation`)).toEqual([])
   })
 }
+
+test('uploaded PDF transfer button submits a paperRead run directly and navigates to /runs/{id}', async ({
+  page,
+  api,
+}) => {
+  api.role = 'researcher'
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const raw = notebookPdf()
+  const digest = createHash('sha256').update(raw).digest('hex')
+  const id = digest.slice(0, 24)
+  const runPosts: Array<Record<string, unknown>> = []
+
+  await page.route('**/api/attachments/file?*', (route) =>
+    route.fulfill({
+      status: 201,
+      json: {
+        attachment: { id, filename: 'field-study.pdf', kind: 'pdf', stored: true },
+        summary: {
+          id,
+          filename: 'field-study.pdf',
+          kind: 'pdf',
+          direct_read: true,
+          chunk_count: 2,
+          sections: [],
+        },
+      },
+    }),
+  )
+  await page.route(`**/api/reader/uploads/${id}/pdf`, (route) =>
+    route.fulfill({ contentType: 'application/pdf', body: raw }),
+  )
+  await page.route('**/api/runs', async (route) => {
+    if (route.request().method() !== 'POST') return route.fallback()
+    runPosts.push(route.request().postDataJSON() as Record<string, unknown>)
+    await route.fulfill({ status: 200, json: { run_id: 'deep-read-run-1' } })
+  })
+  await page.route('**/api/runs/deep-read-run-1', (route) =>
+    route.fulfill({
+      json: {
+        id: 'deep-read-run-1',
+        query: '精读 field-study.pdf',
+        status: 'pending',
+        results: [],
+        report: null,
+      },
+    }),
+  )
+  await page.route('**/api/runs/deep-read-run-1/template', (route) =>
+    route.fulfill({
+      json: {
+        template: { key: 'paperRead', title: '论文精读' },
+        contract: null,
+        extras: {},
+        analysis: null,
+        intake: null,
+        domain_profile: null,
+      },
+    }),
+  )
+  await page.route('**/api/runs/deep-read-run-1/events', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'text/event-stream',
+      body: 'event: status\ndata: {"status":"pending"}\n\n',
+    }),
+  )
+
+  await page.goto('/?template=paperRead')
+  await page
+    .getByLabel('上传附件')
+    .setInputFiles({ name: 'field-study.pdf', mimeType: 'application/pdf', buffer: raw })
+  await page.getByRole('button', { name: '双栏精读（免建任务）', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'PDF 阅读器', exact: true })).toBeVisible()
+
+  await page.getByRole('button', { name: '转入深度精读与问答' }).click()
+  await page.waitForURL('**/runs/deep-read-run-1')
+  expect(runPosts).toHaveLength(1)
+  expect(runPosts[0]).toMatchObject({
+    template: 'paperRead',
+    attachments: [{ id }],
+  })
+})
 
 test('PDF reading pairs visual-fidelity bilingual translation with a compact page-scoped QA dock', async ({ page, api }, info) => {
   const { digest } = await openFocusedReader(page, api, 1440)
@@ -248,7 +221,9 @@ test('PDF reading pairs visual-fidelity bilingual translation with a compact pag
     .poll(() => page.locator('.pdf-crop-canvas').first().evaluate((c: HTMLCanvasElement) => c.width))
     .toBeGreaterThan(100)
   expect(translateRequests).toEqual([{ page: 1, source_sha256: digest, force: false }])
-  await page.getByRole('button', { name: /定位第 1 页正文块 2/ }).click()
+  const proseBlock = page.getByRole('article', { name: /首先写明/ })
+  await proseBlock.hover()
+  await proseBlock.getByRole('button', { name: '定位' }).click()
   await expect(page.locator('.pdf-sync-box.is-pin')).toBeVisible()
   await assertNoPageOverflow(page)
   await page.screenshot({ path: info.outputPath('pdf-focus-dock.png'), animations: 'disabled' })

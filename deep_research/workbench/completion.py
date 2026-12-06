@@ -248,61 +248,252 @@ def assess_completion(detail: RunDetail, bundle: DeliveryBundle) -> dict[str, An
     }
 
 
+_HARD_VALIDATION_CODES = frozenset(
+    {
+        "no_eligible_evidence",
+        "invalid_citation",
+        "unrendered_table",
+        "unsupported_number",
+        "invalid_calculation",
+        "empty_report",
+    }
+)
+
+
+def _uncontracted_uncited_sections(scratch: dict[str, Any]) -> tuple[str, ...]:
+    from .prose_review import stored_review
+    from .scholarly import uncited_sections_for
+
+    sections = list(uncited_sections_for(scratch))
+    synthesis = scratch.get("_synthesis_validation")
+    if isinstance(synthesis, dict):
+        raw = synthesis.get("uncited_sections")
+        if isinstance(raw, list):
+            sections.extend(item for item in raw if isinstance(item, str) and item)
+    review = stored_review(scratch)
+    if isinstance(review, dict):
+        raw_rev = review.get("uncited_sections")
+        if isinstance(raw_rev, list):
+            sections.extend(item for item in raw_rev if isinstance(item, str) and item)
+    return tuple(dict.fromkeys(sections))
+
+
 def assess_uncontracted_completion(detail: RunDetail) -> dict[str, Any] | None:
     """Assess built-in/custom workflows without a frozen delivery contract.
 
     Healthy uncontracted runs keep ``None`` so legacy callers see unchanged
-    metadata, while fallback-replaced or failed-prose-review outputs settle as
-    ``needs_review`` instead of falsely reporting ``done``.
+    metadata.  Extractive fallback or hard-gate violations (out-of-range
+    citations, ungrounded numbers, stale/unbound review records) settle as
+    ``needs_review``; soft prose-support findings settle as ``done`` with
+    ``flagged`` items; isolated research gaps or trimmed paragraphs attach as
+    ``advisories``.
     """
-    scratch = detail.orchestration.checkpoint.get("scratch", {}) if detail.orchestration else {}
+    if detail.orchestration is None:
+        return None
+    scratch = detail.orchestration.checkpoint.get("scratch", {})
     if not isinstance(scratch, dict):
         return None
     validation = scratch.get("_report_validation")
     prose_review = scratch.get("prose_review")
-    fallback = isinstance(validation, dict) and bool(validation.get("fallback"))
-    prose_failed = isinstance(prose_review, dict) and prose_review.get("status") == "fail"
+    synthesis = scratch.get("_synthesis_validation")
     incomplete = scratch.get("_research_incomplete")
-    has_incomplete = isinstance(incomplete, list) and bool(incomplete)
-    if not (fallback or prose_failed or has_incomplete):
+
+    fallback = (isinstance(validation, dict) and bool(validation.get("fallback"))) or (
+        isinstance(prose_review, dict) and bool(prose_review.get("body_replaced"))
+    )
+    skipped_diagnostic = (
+        isinstance(prose_review, dict)
+        and bool(prose_review.get("model_review_skipped"))
+        and bool(prose_review.get("body_replaced", True))
+    )
+    trimmed = not fallback and (
+        (isinstance(validation, dict) and bool(validation.get("trimmed")))
+        or (
+            isinstance(synthesis, dict)
+            and bool(synthesis.get("trimmed"))
+            and not bool(synthesis.get("fallback"))
+        )
+    )
+    prose_failed = isinstance(prose_review, dict) and (
+        prose_review.get("status") == "fail" or bool(prose_review.get("model_review_skipped"))
+    )
+    advisories: list[str] = []
+    if isinstance(incomplete, list):
+        advisories.extend(str(item) for item in incomplete if str(item).strip())
+    if trimmed:
+        withdrawn_list = synthesis.get("withdrawn") if isinstance(synthesis, dict) else None
+        if isinstance(withdrawn_list, list) and withdrawn_list:
+            advisories.append(
+                f"已移除 {len(withdrawn_list)} 段未通过引用或数值检查的段落，其余正文已通过核验"
+            )
+        else:
+            advisories.append("已移除未通过引用或数值检查的段落，其余正文已通过核验")
+    raw_withdrawn = scratch.get("_uncontracted_withdrawn")
+    if isinstance(raw_withdrawn, list):
+        for item in raw_withdrawn:
+            if isinstance(item, dict) and item.get("reason"):
+                advisories.append(f"已撤回未获证据支持的段落：{item['reason']}")
+
+    gates: list[GateResult] = []
+    if fallback or skipped_diagnostic:
+        fb_issues: list[str] = []
+        if isinstance(validation, dict):
+            fb_issues.extend(str(x) for x in validation.get("issues", []) if str(x).strip())
+        if isinstance(prose_review, dict):
+            fb_issues.extend(str(x) for x in prose_review.get("issues", []) if str(x).strip())
+        if not fb_issues:
+            fb_issues.append("正文未通过事实或引用核验，需复核后使用")
+        gates.append(GateResult("task_content", "fail", list(dict.fromkeys(fb_issues))))
+    else:
+        hard_val_issues: list[str] = []
+        if isinstance(validation, dict) and not trimmed:
+            for item in validation.get("issues", []):
+                code = str(item).strip()
+                if code in _HARD_VALIDATION_CODES:
+                    hard_val_issues.append(code)
+        if detail.report is not None and (detail.results or detail.report.citations):
+            from ..report.service import requires_corroboration
+            from ..report.validation import validate_body
+
+            body_check = validate_body(
+                detail.report.markdown,
+                detail.results,
+                {url: idx for idx, url in enumerate(detail.report.citations, 1)},
+                require_corroboration=requires_corroboration(detail),
+                fallback=False,
+                uncited_sections=_uncontracted_uncited_sections(scratch),
+                allow_uncited=True,
+            )
+            for code in body_check.issues:
+                if code in _HARD_VALIDATION_CODES:
+                    hard_val_issues.append(code)
+        if hard_val_issues:
+            gates.append(GateResult("citation", "fail", list(dict.fromkeys(hard_val_issues))))
+
+        if prose_failed and isinstance(prose_review, dict):
+            from ..report.service import requires_corroboration
+            from .prose_review import reviewer_for_report
+
+            checker = (
+                reviewer_for_report(
+                    None,
+                    detail.query,
+                    detail.results,
+                    detail.report.citations,
+                    scratch,
+                    0,
+                    corroboration=requires_corroboration(detail),
+                    sources=detail.sources,
+                )
+                if detail.report is not None
+                else None
+            )
+            explicit_findings = prose_review.get("findings")
+            if checker is not None and detail.report is not None:
+                bound, findings = checker.check_findings(detail.report.markdown, prose_review)
+                if not bound and isinstance(explicit_findings, list) and explicit_findings:
+                    findings = [*explicit_findings, *findings]
+            elif isinstance(explicit_findings, list) and explicit_findings:
+                bound = not bool(prose_review.get("model_review_skipped"))
+                findings = list(explicit_findings)
+            else:
+                bound = False
+                raw_issues = [
+                    str(x) for x in prose_review.get("issues", []) if str(x).strip()
+                ] or ["正文未通过事实或引用核验，需复核后使用"]
+                findings = [
+                    {"code": "unclassified", "message": msg, "unit": None} for msg in raw_issues
+                ]
+            for raw in prose_review.get("issues", []):
+                text = str(raw).strip()
+                if text in _HARD_VALIDATION_CODES and not any(
+                    f.get("message") == text for f in findings if isinstance(f, dict)
+                ):
+                    findings.append({"code": text, "message": text, "unit": None})
+            prose_issues = [
+                str(item["message"])
+                for item in findings
+                if isinstance(item, dict) and str(item.get("message", "")).strip()
+            ]
+            if not prose_issues and prose_review.get("status") == "fail":
+                prose_issues = [
+                    str(x) for x in prose_review.get("issues", []) if str(x).strip()
+                ] or ["正文未通过事实或引用核验，需复核后使用"]
+                findings = [
+                    {"code": "unclassified", "message": msg, "unit": None} for msg in prose_issues
+                ]
+            gates.append(
+                GateResult(
+                    "prose_evidence",
+                    "fail" if prose_issues or not bound else "pass",
+                    prose_issues,
+                    {
+                        "review_bound": bound,
+                        "units": len(prose_review.get("units", [])),
+                        "method": "not_reviewed"
+                        if prose_review.get("model_review_skipped")
+                        else "model_assessment",
+                        "findings": findings,
+                    },
+                )
+            )
+
+    if not gates and not advisories:
         return None
-    issues: list[str] = []
-    if has_incomplete and isinstance(incomplete, list):
-        issues.extend(str(item) for item in incomplete if str(item).strip())
-    if isinstance(validation, dict):
-        issues.extend(str(item) for item in validation.get("issues", []) if str(item).strip())
-    if isinstance(prose_review, dict):
-        issues.extend(str(item) for item in prose_review.get("issues", []) if str(item).strip())
-    if not issues:
-        issues.append("正文未通过事实或引用核验，需复核后使用")
-    deduped = list(dict.fromkeys(issues))
+
+    strict = _strict_quality(detail)
+    classify_gates(gates, strict=strict)
+    issues = list(
+        dict.fromkeys(msg for gate in gates for msg in (gate.blocking_issues or []) if msg)
+    )
+    flagged = [item for item in flagged_items(gates) if item["issue"] not in issues]
+    all_advisories = list(
+        dict.fromkeys(
+            [*advisories, *(msg for gate in gates for msg in gate.advisories if msg)]
+        )
+    )
+    if not issues and not flagged and not all_advisories:
+        return None
+    status = "needs_review" if issues else "done"
     from .workflow_state import derive_workflow_state
 
     checked_at = datetime.now(UTC).isoformat()
     source = delivery_fingerprint(detail)
+    previous = detail.completion or scratch.get(COMPLETION_KEY)
+    previous = previous if isinstance(previous, dict) else {}
+    first_result = previous.get("first_result")
+    if not (
+        isinstance(first_result, dict)
+        and first_result.get("version") == 1
+        and first_result.get("run_id") == detail.id
+        and first_result.get("status") in {"done", "needs_review"}
+    ):
+        first_result = (
+            {
+                "version": 1,
+                "run_id": detail.id,
+                "status": status,
+                "input_version": source,
+                "checked_at": checked_at,
+            }
+            if not previous.get("status") and detail.status == "running"
+            else None
+        )
     return {
         "policy_version": COMPLETION_POLICY_VERSION,
-        "status": "needs_review",
-        "workflow": derive_workflow_state(detail, None, deduped),
+        "status": status,
+        "workflow": derive_workflow_state(detail, None, issues),
         "scope": "uncontracted_prose_verification",
         "input_version": source,
         "content_version": None,
         "required_formats": [],
         "required_gates": [],
-        "issues": deduped,
-        "flagged": [],
-        "advisories": [],
-        "gates": [],
+        "issues": issues,
+        "flagged": flagged,
+        "advisories": all_advisories,
+        "gates": [gate.to_dict() for gate in gates],
         "checked_at": checked_at,
-        "first_result": {
-            "version": 1,
-            "run_id": detail.id,
-            "status": "needs_review",
-            "input_version": source,
-            "checked_at": checked_at,
-        }
-        if detail.status == "running"
-        else None,
+        "first_result": first_result,
     }
 
 

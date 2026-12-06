@@ -517,6 +517,7 @@ export default function EvidencePanel({
             </button>
           </div>
         </div>
+        <p className="evidence-verse muted small">不独知其然，亦问其所据。</p>
         <div className="evidence-navigation">
           <button
             type="button"

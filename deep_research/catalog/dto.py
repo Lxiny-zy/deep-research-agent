@@ -93,6 +93,44 @@ class ModelProfileView(ModelCapacity):
     api_key_hints: list[str] = Field(default_factory=list)
 
 
+ModelKeyProbeStatus = Literal["ready", "invalid", "limited", "payment_required", "error"]
+ModelKeyHealthStatus = Literal["ready", "invalid", "limited", "payment_required", "disabled"]
+
+
+class ModelKeyProbeResult(BaseModel):
+    """单个模型 Key 的连通性测试结果（仅含尾号，不含明文密钥）。"""
+
+    slot: int = Field(ge=1)
+    hint: str = ""
+    ok: bool
+    status: ModelKeyProbeStatus
+    detail: str = ""
+
+
+class ModelKeyHealthView(BaseModel):
+    """当前进程内单个模型 Key 的运行健康与停用状态（仅含尾号，不含密钥）。"""
+
+    slot: int = Field(ge=1)
+    hint: str = ""
+    status: ModelKeyHealthStatus
+    retry_after_seconds: int = Field(0, ge=0)
+    disabled: bool = False
+    active: int = Field(0, ge=0)
+
+
+class ModelKeysHealthResponse(BaseModel):
+    """模型档案的按 Key 健康状态列表。"""
+
+    profile_id: str
+    keys: list[ModelKeyHealthView] = Field(default_factory=list)
+
+
+class ModelKeyStatusUpdate(BaseModel):
+    """手动停用或启用模型档案中的单个 Key。"""
+
+    disabled: bool
+
+
 class ModelProfileFull(ModelCapacity):
     """内部视图：含明文 api_key，供引擎构造 LLM。不下发前端。"""
 

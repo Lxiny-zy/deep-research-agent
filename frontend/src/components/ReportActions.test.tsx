@@ -259,3 +259,39 @@ it('aggregates formal deliverables (.docx / .pptx) inside the top export menu', 
   )
   expect(downloadBlob).toHaveBeenCalledWith('report.docx', expect.any(Blob))
 })
+
+it('labels deliverable group neutrally and surfaces non-pass item status without blocking download', () => {
+  renderActions({
+    deliverablesRegistry: {
+      version: 1,
+      run_id: 'run-1',
+      template: 'autoResearch',
+      title: '交付',
+      status: 'warn',
+      generated_at: '',
+      primary: null,
+      content_version: 'version-a',
+      can_retry: true,
+      items: [
+        {
+          name: 'report.docx',
+          title: '专著 Word',
+          format: 'docx',
+          mime_type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+          size: 4096,
+          role: 'report',
+          sha256: 'a'.repeat(64),
+          status: 'warn',
+          issues: ['存在待复核项'],
+          available: true,
+        },
+      ],
+      gates: [],
+    },
+  })
+
+  expect(screen.queryByText(/已验收/)).not.toBeInTheDocument()
+  expect(screen.getByText('交付文件')).toBeInTheDocument()
+  const docxBtn = screen.getByRole('button', { name: /专著 Word.*需关注/ })
+  expect(docxBtn).toBeEnabled()
+})

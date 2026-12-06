@@ -295,3 +295,125 @@ async def test_default_paper_question_uses_transport_retries_without_a_turn_quot
     finally:
         for model in models:
             await model.aclose()
+
+
+async def test_library_ranking_prefers_current_question_after_topic_switch(settings):
+    from deep_research.library.ingestion import prepare_source
+    from deep_research.library.repository import InMemoryLibraryRepository
+    from deep_research.library.search import ProjectCorpusSearch
+
+    library_repo = InMemoryLibraryRepository()
+    project = await library_repo.create_project("alice", "Optics notes", "Topic switch test")
+    corpus_id = (await library_repo.list_corpora(project.id))[0].id
+
+    doc_a = await prepare_source(
+        kind="markdown",
+        title="Historical CASSI Reconstruction Notes",
+        text=(
+            "CASSI coded aperture spectral reconstruction uses sparse prior mask calibration "
+            "and unfolding transformer blocks for high PSNR hyperspectral recovery. "
+            "Coded aperture mask calibration and sparse prior reconstruction fill earlier turns."
+        ),
+    )
+    doc_b = await prepare_source(
+        kind="markdown",
+        title="Radiometric Dark-Current Calibration Guide",
+        text=(
+            "Radiometric calibration measures dark current offset using a blackbody target "
+            "and flat-field gain coefficients across detector bands."
+        ),
+    )
+    for prepared in (doc_a, doc_b):
+        await library_repo.add_source(
+            project_id=project.id,
+            corpus_id=corpus_id,
+            title=prepared.title,
+            kind=prepared.kind,
+            status="included",
+            origin_url=prepared.origin_url,
+            mime_type=prepared.mime_type,
+            content_hash=prepared.content_hash,
+            char_count=prepared.char_count,
+            metadata=prepared.metadata,
+            chunks=prepared.chunks,
+        )
+
+    class WebSpy(FakeSearch):
+        def __init__(self) -> None:
+            self.queries: list[str] = []
+
+        async def search(self, query: str, **kwargs):
+            self.queries.append(query)
+            return []
+
+    model = AnswerOnly()
+    web_spy = WebSpy()
+    ctx = RunContext(llm=model, search_tool=web_spy, tracer=Tracer(), settings=settings)
+    history = [
+        {"query": "CASSI coded aperture spectral reconstruction mask calibration", "answer": "a1"},
+        {"query": "sparse prior unfolding transformer hyperspectral PSNR", "answer": "a2"},
+        {"query": "coded aperture mask calibration sparse prior recovery", "answer": "a3"},
+    ]
+    result = await answer_question(
+        "blackbody dark current",
+        history=history,
+        ctx=ctx,
+        include_web=True,
+        extra_search=ProjectCorpusSearch(library_repo, project.id, "alice"),
+    )
+
+    assert result.source_evidence
+    assert result.source_evidence[0]["source_title"] == "Radiometric Dark-Current Calibration Guide"
+    assert len(web_spy.queries) == 1
+    assert "【本轮问题】" not in web_spy.queries[0]
+    search_thought = next(t for t in result.thoughts if t["tool"] == "search_query")
+    assert len(search_thought["queries"]) == 2
+    assert any("【本轮问题】blackbody dark current" in q for q in search_thought["queries"])
+
+
+def test_out_of_range_citation_ranges_are_stripped():
+    from deep_research.workbench.qa_direct import _sanitize_direct_citations
+
+    text = (
+        "结论详见 [1-2]，旧文献 [14–16] 与越界区间 [1-3] 以及混合 [1, 14-16] 应清洗；"
+        "数学公式 $x[14-16]$ 和代码 `[14-16]` 保持原样。"
+    )
+    cleaned, stripped = _sanitize_direct_citations(text, max_citation=2)
+    assert "[1-2]" in cleaned
+    assert "[14–16]" not in cleaned
+    assert "[1-3]" not in cleaned
+    assert "[1, 2]" in cleaned
+    assert "以及混合 [1] 应清洗" in cleaned
+    assert "$x[14-16]$" in cleaned
+    assert "`[14-16]`" in cleaned
+    assert stripped == [3, 14, 15, 16]
+
+
+def test_chunk_url_keeps_schemeless_path_and_blocks_unsafe_schemes():
+    from deep_research.library.search import _chunk_url
+
+    assert (
+        _chunk_url("https://example.org/paper?p=1", "src-1", 0)
+        == "https://example.org/paper?p=1&dr_source=src-1&dr_chunk=1"
+    )
+    assert (
+        _chunk_url("papers/cassi-2025.pdf", "src-1", 2)
+        == "papers/cassi-2025.pdf?dr_source=src-1&dr_chunk=3"
+    )
+    assert (
+        _chunk_url("/local/archive/paper.pdf", "src-1", 0)
+        == "/local/archive/paper.pdf?dr_source=src-1&dr_chunk=1"
+    )
+    assert (
+        _chunk_url("javascript:alert(1)", "src-1", 0)
+        == "https://workspace.invalid/sources/src-1?chunk=1"
+    )
+    assert (
+        _chunk_url("//evil.example/path", "src-1", 0)
+        == "https://workspace.invalid/sources/src-1?chunk=1"
+    )
+    assert (
+        _chunk_url("", "src-1", 0)
+        == "https://workspace.invalid/sources/src-1?chunk=1"
+    )
+

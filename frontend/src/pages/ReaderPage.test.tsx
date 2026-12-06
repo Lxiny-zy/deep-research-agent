@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { MemoryRouter, Outlet, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import ReaderPage from './ReaderPage'
 import { documentForEvidence } from '../lib/readerDocuments'
@@ -34,6 +34,8 @@ vi.mock('../components/PdfViewer', async () => {
     documentId: string
     highlight?: { quote: string; preferredPage?: number | null; token: number } | null
     onPageLocation?: (loc: { page: number; total: number; sourceSha256: string }) => void
+    enableWordLookup?: boolean
+    allowModelExplain?: boolean
   }) {
     const { onPageLocation, documentId } = props
     useEffect(() => { onPageLocation?.({ page: 2, total: 4, sourceSha256: 'b'.repeat(64) }) }, [onPageLocation, documentId])
@@ -43,6 +45,8 @@ vi.mock('../components/PdfViewer', async () => {
       data-quote={props.highlight?.quote ?? ''}
       data-preferred-page={props.highlight?.preferredPage ?? ''}
       data-token={props.highlight?.token}
+      data-word-lookup={String(Boolean(props.enableWordLookup))}
+      data-model-explain={String(Boolean(props.allowModelExplain))}
     />
   } }
 })
@@ -106,13 +110,20 @@ const answered: QaConversation = {
   ],
 }
 
-function renderPage() {
+function renderPage(role?: string) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const wrapper = role ? <Outlet context={{ role }} /> : undefined
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={['/runs/r1/read']}>
         <Routes>
-          <Route path="/runs/:id/read" element={<ReaderPage />} />
+          {wrapper ? (
+            <Route element={wrapper}>
+              <Route path="/runs/:id/read" element={<ReaderPage />} />
+            </Route>
+          ) : (
+            <Route path="/runs/:id/read" element={<ReaderPage />} />
+          )}
         </Routes>
       </MemoryRouter>
     </QueryClientProvider>,
@@ -648,20 +659,21 @@ describe('ReaderPage', () => {
     expect(await screen.findByText('缩放点积注意力将内积除以根号 d_k。')).toBeInTheDocument()
 
     // Click block '提问' tool button (inside bilingual block, not the form submit button)
-    const blockCard = screen.getByRole('button', { name: /定位第 2 页正文块 4/ })
+    const blockCard = screen.getByRole('article', { name: /缩放点积注意力/ })
     fireEvent.click(within(blockCard).getByRole('button', { name: '提问' }))
 
-    // Draft MUST NOT be overwritten, and structured chip appears above input
+    // Draft MUST NOT be overwritten, and structured chip + quoted text appear above input
     expect(input).toHaveValue('我已写好的未发草稿问题')
-    expect(screen.getByText('引用：第 2 页 · 段落 #4')).toBeInTheDocument()
+    expect(screen.getByText('引用：第 2 页 · 正文第 1 段')).toBeInTheDocument()
+    expect(screen.getByText('「缩放点积注意力将内积除以根号 d_k。」')).toBeInTheDocument()
 
     // Removing chip keeps draft intact; clicking block '提问' again restores chip and submits full context
     fireEvent.click(screen.getByRole('button', { name: '移除选段引用' }))
-    expect(screen.queryByText('引用：第 2 页 · 段落 #4')).not.toBeInTheDocument()
+    expect(screen.queryByText('引用：第 2 页 · 正文第 1 段')).not.toBeInTheDocument()
     expect(input).toHaveValue('我已写好的未发草稿问题')
 
     fireEvent.click(within(blockCard).getByRole('button', { name: '提问' }))
-    expect(screen.getByText('引用：第 2 页 · 段落 #4')).toBeInTheDocument()
+    expect(screen.getByText('引用：第 2 页 · 正文第 1 段')).toBeInTheDocument()
 
     fireEvent.click(within(input.closest('form')!).getByRole('button', { name: '提问' }))
     await waitFor(() =>
@@ -688,7 +700,271 @@ describe('ReaderPage', () => {
       ),
     )
     // Chip clears after submit
-    expect(screen.queryByText('引用：第 2 页 · 段落 #4')).not.toBeInTheDocument()
+    expect(screen.queryByText('引用：第 2 页 · 正文第 1 段')).not.toBeInTheDocument()
+  })
+
+  it('omits selected_translation for blocks longer than 1000 code points but keeps paragraph_index and layout_sha256', async () => {
+    const layoutDigest = 'e'.repeat(64)
+    const exactLimitQuote = '稳'.repeat(1000)
+    const overLimitQuote = '长'.repeat(1001)
+    mocks.translateReaderPage.mockResolvedValueOnce({
+      page: 2,
+      total_pages: 4,
+      source_sha256: 'b'.repeat(64),
+      layout_digest: layoutDigest,
+      cached: false,
+      blocks: [
+        {
+          index: 1,
+          kind: 'prose',
+          column: 'left',
+          box: [0.08, 0.1, 0.48, 0.25],
+          text: 'Exact thousand code points.',
+          translated: exactLimitQuote,
+          verbatim: false,
+        },
+        {
+          index: 4,
+          kind: 'prose',
+          column: 'left',
+          box: [0.08, 0.3, 0.48, 0.65],
+          text: 'Over thousand code points.',
+          translated: overLimitQuote,
+          verbatim: false,
+        },
+      ],
+    })
+
+    renderPage()
+    await screen.findByTestId('pdf')
+    fireEvent.click(screen.getByRole('button', { name: /翻译第 2 页/ }))
+    const overBlock = await screen.findByRole('article', { name: /长{10}/ })
+
+    // 1. Over 1000 code points -> omits selected_translation, keeps paragraph_index + layout_sha256
+    fireEvent.click(within(overBlock).getByRole('button', { name: '提问' }))
+    expect(screen.getByText('引用：第 2 页 · 正文第 2 段')).toBeInTheDocument()
+    const input = screen.getByLabelText('向这篇论文提问')
+    fireEvent.change(input, { target: { value: '这段长文的核心结论是什么？' } })
+    fireEvent.click(within(input.closest('form')!).getByRole('button', { name: '提问' }))
+
+    await waitFor(() => expect(mocks.askQuestion).toHaveBeenCalledTimes(1))
+    const firstReaderContext = mocks.askQuestion.mock.calls[0][3].readerContext
+    expect(firstReaderContext).toEqual({
+      document_id: `att-${ATT}`,
+      source_sha256: 'b'.repeat(64),
+      page: 2,
+      paragraph_index: 4,
+      layout_sha256: layoutDigest,
+    })
+    expect(firstReaderContext).not.toHaveProperty('selected_translation')
+
+    // 2. Exactly 1000 code points -> preserves selected_translation
+    const exactBlock = screen.getByRole('article', { name: /稳{10}/ })
+    fireEvent.click(within(exactBlock).getByRole('button', { name: '提问' }))
+    fireEvent.change(input, { target: { value: '这段千字文讲了什么？' } })
+    fireEvent.click(within(input.closest('form')!).getByRole('button', { name: '提问' }))
+
+    await waitFor(() => expect(mocks.askQuestion).toHaveBeenCalledTimes(2))
+    expect(mocks.askQuestion.mock.calls[1][3].readerContext).toEqual({
+      document_id: `att-${ATT}`,
+      source_sha256: 'b'.repeat(64),
+      page: 2,
+      paragraph_index: 1,
+      layout_sha256: layoutDigest,
+      selected_translation: exactLimitQuote,
+    })
+  })
+
+  it('keeps translated pages across report tab switches and only flips mobile view on explicit locate', async () => {
+    const originalWidth = window.innerWidth
+    Object.defineProperty(window, 'innerWidth', { value: 390, configurable: true })
+    try {
+      mocks.translateReaderPage.mockResolvedValueOnce({
+        page: 2,
+        total_pages: 4,
+        source_sha256: 'b'.repeat(64),
+        layout_digest: 'd'.repeat(64),
+        cached: false,
+        blocks: [
+          {
+            index: 0,
+            kind: 'prose',
+            column: 'full',
+            box: [0.08, 0.2, 0.92, 0.36],
+            text: 'Mobile translation block.',
+            translated: '窄屏译文段落内容。',
+            verbatim: false,
+          },
+        ],
+      })
+
+      const { container } = renderPage()
+      await screen.findByTestId('pdf')
+      // jsdom does not evaluate @media (max-width: 960px), so .reader-mobile-switch has default display:none
+      fireEvent.click(screen.getByRole('button', { name: '对照译文', hidden: true }))
+      const layout = container.querySelector('.reader-layout')
+      expect(layout).toHaveAttribute('data-mobile-view', 'translation')
+
+      fireEvent.click(screen.getByRole('button', { name: /翻译第 2 页/ }))
+      expect(await screen.findByText('窄屏译文段落内容。')).toBeInTheDocument()
+
+      // Clicking block body or pressing J must NOT flip mobile view back to pdf
+      const block = screen.getByRole('article', { name: /窄屏译文段落内容/ })
+      fireEvent.click(block)
+      expect(layout).toHaveAttribute('data-mobile-view', 'translation')
+      fireEvent.keyDown(document, { key: 'j' })
+      expect(layout).toHaveAttribute('data-mobile-view', 'translation')
+
+      // Switching to report tab and back preserves translated page without a second request
+      fireEvent.click(screen.getByRole('tab', { name: '精读报告' }))
+      expect(await screen.findByRole('heading', { name: '精读报告' })).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('tab', { name: '原文' }))
+      expect(await screen.findByText('窄屏译文段落内容。')).toBeInTheDocument()
+      expect(mocks.translateReaderPage).toHaveBeenCalledTimes(1)
+
+      // Clicking explicit '定位' button flips mobile view to pdf
+      const restoredBlock = screen.getByRole('article', { name: /窄屏译文段落内容/ })
+      fireEvent.click(within(restoredBlock).getByRole('button', { name: '定位' }))
+      expect(layout).toHaveAttribute('data-mobile-view', 'pdf')
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { value: originalWidth, configurable: true })
+    }
+  })
+
+  it('renders the split separator only in the PDF bilingual view', async () => {
+    renderPage()
+    await screen.findByTestId('pdf')
+    expect(screen.getByRole('separator', { name: '调整原文与译文宽度比例' })).toBeInTheDocument()
+
+    // Wide PDF hides the separator
+    fireEvent.click(screen.getByRole('button', { name: '宽幅原文' }))
+    expect(screen.queryByRole('separator', { name: '调整原文与译文宽度比例' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '恢复对照' }))
+    expect(screen.getByRole('separator', { name: '调整原文与译文宽度比例' })).toBeInTheDocument()
+
+    // Report tab hides the separator
+    fireEvent.click(screen.getByRole('tab', { name: '精读报告' }))
+    expect(screen.queryByRole('separator', { name: '调整原文与译文宽度比例' })).not.toBeInTheDocument()
+
+    // Non-PDF document hides the separator
+    fireEvent.click(screen.getByRole('tab', { name: '原文' }))
+    expect(screen.getByRole('separator', { name: '调整原文与译文宽度比例' })).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('选择论文'), { target: { value: 'paper-0' } })
+    expect(screen.queryByRole('separator', { name: '调整原文与译文宽度比例' })).not.toBeInTheDocument()
+  })
+
+  it('chip shows a per-kind ordinal while sending the raw block index', async () => {
+    const layoutDigest = 'f'.repeat(64)
+    mocks.translateReaderPage.mockResolvedValueOnce({
+      page: 2,
+      total_pages: 4,
+      source_sha256: 'b'.repeat(64),
+      layout_digest: layoutDigest,
+      cached: false,
+      blocks: [
+        {
+          index: 0,
+          kind: 'heading',
+          column: 'full',
+          box: [0.08, 0.06, 0.9, 0.1],
+          text: '2. Method',
+          translated: '2. 方法',
+          verbatim: false,
+        },
+        {
+          index: 1,
+          kind: 'prose',
+          column: 'left',
+          box: [0.08, 0.12, 0.48, 0.2],
+          text: 'First paragraph.',
+          translated: '第一段正文。',
+          verbatim: false,
+        },
+        {
+          index: 2,
+          kind: 'formula',
+          column: 'left',
+          box: [0.08, 0.22, 0.48, 0.28],
+          text: 'y = Ax',
+          translated: '',
+          verbatim: true,
+        },
+        {
+          index: 3,
+          kind: 'prose',
+          column: 'left',
+          box: [0.08, 0.3, 0.48, 0.38],
+          text: 'Second paragraph.',
+          translated: '第二段正文。',
+          verbatim: false,
+        },
+        {
+          index: 4,
+          kind: 'table',
+          column: 'full',
+          box: [0.08, 0.4, 0.92, 0.52],
+          text: 'Table data',
+          translated: '',
+          verbatim: true,
+        },
+        {
+          index: 5,
+          kind: 'prose',
+          column: 'right',
+          box: [0.52, 0.54, 0.92, 0.64],
+          text: 'Third paragraph with target sentence.',
+          translated: '第三段正文包含目标句观察时间。',
+          verbatim: false,
+        },
+      ],
+    })
+
+    renderPage()
+    await screen.findByTestId('pdf')
+    fireEvent.click(screen.getByRole('button', { name: /翻译第 2 页/ }))
+    const thirdProseText = await screen.findByText('第三段正文包含目标句观察时间。')
+
+    // Select an exact phrase inside the 3rd prose block (raw block index 5)
+    const range = document.createRange()
+    const node = thirdProseText.firstChild!
+    range.setStart(node, 10)
+    range.setEnd(node, 14) // '观察时间'
+    const sel = window.getSelection()!
+    sel.removeAllRanges()
+    sel.addRange(range)
+    act(() => {
+      document.dispatchEvent(new Event('selectionchange'))
+    })
+
+    const thirdProseBlock = screen.getByRole('article', { name: /第三段正文/ })
+    fireEvent.click(within(thirdProseBlock).getByRole('button', { name: '问选句' }))
+
+    // Chip displays per-kind prose ordinal 3 and exact quoted sentence
+    expect(screen.getByText('引用：第 2 页 · 正文第 3 段')).toBeInTheDocument()
+    expect(screen.getByText('「观察时间」')).toBeInTheDocument()
+
+    const input = screen.getByLabelText('向这篇论文提问')
+    fireEvent.change(input, { target: { value: '这里如何定义？' } })
+    fireEvent.click(within(input.closest('form')!).getByRole('button', { name: '提问' }))
+
+    await waitFor(() => expect(mocks.askQuestion).toHaveBeenCalledTimes(1))
+    expect(mocks.askQuestion.mock.calls[0][3].readerContext).toEqual({
+      document_id: `att-${ATT}`,
+      source_sha256: 'b'.repeat(64),
+      page: 2,
+      paragraph_index: 5,
+      layout_sha256: layoutDigest,
+      selected_translation: '观察时间',
+    })
+    sel.removeAllRanges()
+  })
+
+  it('reader role still gets offline word lookup without model explain', async () => {
+    renderPage('reader')
+    const pdf = await screen.findByTestId('pdf')
+    expect(pdf).toHaveAttribute('data-word-lookup', 'true')
+    expect(pdf).toHaveAttribute('data-model-explain', 'false')
+    expect(screen.queryByRole('separator', { name: '调整原文与译文宽度比例' })).not.toBeInTheDocument()
   })
 })
 

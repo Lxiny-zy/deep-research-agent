@@ -141,22 +141,37 @@ it('keeps the chosen quotation centered when the evidence drawer changes the PDF
   )
   const scrollTo = vi.fn()
   scroller.scrollTo = scrollTo
-  await act(async () => resize())
+  vi.useFakeTimers()
+  await act(async () => {
+    resize()
+    await vi.advanceTimersByTimeAsync(120)
+  })
+  vi.useRealTimers()
   rerender(<PdfViewer runId="r" documentId="d" highlight={{ quote: 'target quote', token: 1 }} />)
   await screen.findByText('已定位完整引文 · 第 3 页')
   expect(scrollTo).toHaveBeenLastCalledWith({ top: 1505.75, behavior: 'smooth' })
 
+  vi.useFakeTimers()
   scrollTo.mockClear()
   width = 932
-  await act(async () => resize())
+  await act(async () => {
+    resize()
+    await vi.advanceTimersByTimeAsync(120)
+  })
   expect(scrollTo).toHaveBeenLastCalledWith({ top: 2408.625, behavior: 'instant' })
 
   width = 332
-  await act(async () => resize())
+  await act(async () => {
+    resize()
+    await vi.advanceTimersByTimeAsync(120)
+  })
   expect(scrollTo).toHaveBeenLastCalledWith({ top: 602.875, behavior: 'instant' })
 
   height = 400
-  await act(async () => resize())
+  await act(async () => {
+    resize()
+    await vi.advanceTimersByTimeAsync(120)
+  })
   expect(scrollTo).toHaveBeenLastCalledWith({ top: 702.875, behavior: 'instant' })
   expect(getTextContent).toHaveBeenCalledTimes(1)
   expect(mocks.quoteRects).toHaveBeenCalledTimes(1)
@@ -529,4 +544,180 @@ it('lets page binding recover after the first digest read fails, without reloadi
   }))
   expect(onError).toHaveBeenLastCalledWith(null)
   expect(mocks.fetchReaderPdf).toHaveBeenCalledTimes(1)
+})
+
+it('debounces fit-width re-measure so a burst of resizes renders once', async () => {
+  let resize!: () => void
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(callback: () => void) {
+        resize = callback
+      }
+      observe() {}
+      disconnect() {}
+    },
+  )
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+    drawImage: vi.fn(),
+  } as unknown as CanvasRenderingContext2D)
+  const renderPage = vi.fn(() => ({ promise: Promise.resolve(), cancel: vi.fn() }))
+  mocks.getDocument.mockReturnValue({
+    promise: Promise.resolve({
+      numPages: 2,
+      getPage: async () => ({
+        getViewport: ({ scale }: { scale: number }) => ({ width: 600 * scale, height: 800 * scale }),
+        render: renderPage,
+      }),
+    }),
+    destroy: vi.fn().mockResolvedValue(undefined),
+  })
+
+  const { container } = render(<PdfViewer runId="r" documentId="d" />)
+  await screen.findByText('共 2 页')
+  await waitFor(() => expect(renderPage).toHaveBeenCalledTimes(2))
+
+  const scroller = container.querySelector('.pdf-scroller') as HTMLDivElement
+  let width = 600
+  Object.defineProperty(scroller, 'clientWidth', { get: () => width, configurable: true })
+
+  renderPage.mockClear()
+  vi.useFakeTimers()
+
+  // Simulate 10 rapid resize bursts (every 10ms, width changing by 20px each time)
+  for (let i = 1; i <= 10; i += 1) {
+    width = 600 + i * 20
+    act(() => resize())
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10)
+    })
+  }
+
+  // Before the 120ms trailing debounce completes, zero re-renders should have fired
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(100)
+  })
+  expect(renderPage).toHaveBeenCalledTimes(0)
+
+  // After completing 120ms from the last resize, each of the 2 visible pages renders exactly once
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(20)
+  })
+  expect(renderPage).toHaveBeenCalledTimes(2)
+})
+
+it('skips fit-width re-renders while data-resizing is active and renders once after drag release', async () => {
+  let resize!: () => void
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(callback: () => void) {
+        resize = callback
+      }
+      observe() {}
+      disconnect() {}
+    },
+  )
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+    drawImage: vi.fn(),
+  } as unknown as CanvasRenderingContext2D)
+  const renderPage = vi.fn(() => ({ promise: Promise.resolve(), cancel: vi.fn() }))
+  mocks.getDocument.mockReturnValue({
+    promise: Promise.resolve({
+      numPages: 1,
+      getPage: async () => ({
+        getViewport: ({ scale }: { scale: number }) => ({ width: 600 * scale, height: 800 * scale }),
+        render: renderPage,
+      }),
+    }),
+    destroy: vi.fn().mockResolvedValue(undefined),
+  })
+
+  const { container } = render(
+    <div className="reader-layout">
+      <PdfViewer runId="r" documentId="d" />
+    </div>,
+  )
+  await screen.findByText('共 1 页')
+  await waitFor(() => expect(renderPage).toHaveBeenCalledTimes(1))
+
+  const layout = container.querySelector('.reader-layout') as HTMLDivElement
+  const scroller = container.querySelector('.pdf-scroller') as HTMLDivElement
+  let width = 600
+  Object.defineProperty(scroller, 'clientWidth', { get: () => width, configurable: true })
+
+  renderPage.mockClear()
+  vi.useFakeTimers()
+
+  // Simulate dragging the split spine (data-resizing="true" set during drag)
+  layout.dataset.resizing = 'true'
+  for (let i = 1; i <= 5; i += 1) {
+    width = 600 + i * 30
+    act(() => resize())
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(150)
+    })
+  }
+  // Zero renders during active drag even past 120ms debounce intervals
+  expect(renderPage).toHaveBeenCalledTimes(0)
+
+  // Release pointer -> remove data-resizing -> MutationObserver triggers one debounced re-render
+  await act(async () => {
+    delete layout.dataset.resizing
+    await Promise.resolve()
+    await vi.advanceTimersByTimeAsync(120)
+  })
+  expect(renderPage).toHaveBeenCalledTimes(1)
+})
+
+it('scrolls to a requested page once the viewer becomes visible', async () => {
+  let resize!: () => void
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(callback: () => void) {
+        resize = callback
+      }
+      observe() {}
+      disconnect() {}
+    },
+  )
+  mocks.getDocument.mockReturnValue({
+    promise: Promise.resolve({
+      numPages: 3,
+      getPage: async () => firstPage,
+    }),
+    destroy: vi.fn().mockResolvedValue(undefined),
+  })
+
+  const { container, rerender } = render(<PdfViewer runId="r" documentId="d" />)
+  await screen.findByText('共 3 页')
+
+  const scroller = container.querySelector('.pdf-scroller') as HTMLDivElement
+  const holders = [...container.querySelectorAll<HTMLDivElement>('.pdf-page')]
+  let visible = false
+  Object.defineProperty(scroller, 'clientWidth', { get: () => (visible ? 400 : 0), configurable: true })
+  Object.defineProperty(scroller, 'clientHeight', { get: () => (visible ? 600 : 0), configurable: true })
+  vi.spyOn(scroller, 'getBoundingClientRect').mockImplementation(() =>
+    visible ? new DOMRect(0, 0, 400, 600) : new DOMRect(0, 0, 0, 0),
+  )
+  holders.forEach((holder, index) => {
+    vi.spyOn(holder, 'getBoundingClientRect').mockImplementation(() =>
+      visible ? new DOMRect(0, index * 800, 400, 800) : new DOMRect(0, 0, 0, 0),
+    )
+  })
+  const scrollTo = vi.fn()
+  scroller.scrollTo = scrollTo
+
+  // Request page 2 while PDF viewer is hidden (e.g., mobile translation view)
+  rerender(<PdfViewer runId="r" documentId="d" goToPage={{ page: 2, token: 1 }} />)
+  expect(scrollTo).not.toHaveBeenCalled()
+
+  // Switch back to visible PDF -> ResizeObserver immediately scrolls to page 2
+  visible = true
+  act(() => {
+    resize()
+  })
+  expect(scrollTo).toHaveBeenCalledTimes(1)
+  expect(scrollTo).toHaveBeenCalledWith({ top: 788, behavior: 'instant' })
 })

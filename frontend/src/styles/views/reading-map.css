@@ -5,7 +5,7 @@
 
 @layer views {
 .reading-map:not(.embedded) {
-  border-radius: var(--radius-xl);
+  border-radius: var(--radius-lg);
   box-shadow: var(--shadow-sm);
 }
 
@@ -76,10 +76,16 @@
   border-color: var(--border-strong);
 }
 
+.reading-unit-button:focus-visible {
+  box-shadow: var(--focus-ring);
+  outline: var(--focus-outline);
+  outline-offset: 2px;
+}
+
 .reading-unit-button[aria-pressed='true'] {
   background: var(--primary-soft);
   border-color: var(--primary);
-  box-shadow: var(--focus-ring);
+  box-shadow: var(--shadow-xs);
 }
 
 .reading-unit-button small,
@@ -96,7 +102,6 @@
 .reading-unit-detail h3,
 .reading-peer-summary h3 {
   font-family: var(--font-editorial);
-  font-synthesis-weight: none;
   font-weight: 600;
   letter-spacing: 0.015em;
 }
@@ -127,7 +132,6 @@
   border-left: 3px solid var(--mark);
   border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
   font-family: var(--font-editorial);
-  font-synthesis-weight: none;
   letter-spacing: 0.008em;
   line-height: 1.76;
   margin: 0;

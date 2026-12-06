@@ -22,6 +22,7 @@ import re
 from collections.abc import Sequence
 
 from .model import normalize
+from .readiness import COMPARISON_GAP_PATTERN, SKIP_OPTION, rule_options
 from .types import ClarificationRequest, IntentDecision, IntentSlots
 
 # 低于此置信度才考虑澄清。与 MIN_ROUTING_CONFIDENCE 分开定义：
@@ -44,11 +45,6 @@ MIN_SELF_SUFFICIENT_CHARS = 6
 # 现在的取舍：只在用户**自己说了「看看」「随便」**这类无方向措辞时才问。
 # 代价是「向量数据库」这类裸主题不会被澄清（走默认流程研究一遍），
 # 这是刻意选择的失败方向——多跑一次研究的代价，远低于打断一个本来清楚的用户。
-_MULTI_TARGET_MARKERS = (
-    r"和|与|跟|及|同|对|或者|还是|、|,|，|/|\bvs\.?\b|\bversus\b|\band\b|\bor\b"
-    r"|主流|常见|各|几种|几类|不同|多个|多种|各大|两篇|三篇|多篇|现有"
-)
-
 _AMBIGUITY_PATTERNS: tuple[tuple[str, str, re.Pattern[str]], ...] = (
     (
         "vague_directive",
@@ -63,12 +59,8 @@ _AMBIGUITY_PATTERNS: tuple[tuple[str, str, re.Pattern[str]], ...] = (
     (
         "underspecified_comparison",
         "想对比哪几个对象？",
-        # 只在**说了要对比但没给齐对比双方**时才问（含单实体模糊比较，如「对比一下 Transformer」）。
-        re.compile(
-            rf"^(?:帮我|请)?(?:对比|比较)(?:一?下)?(?:\s*(?!.*(?:{_MULTI_TARGET_MARKERS}))[^。！？\n]{{0,36}})?$"
-            r"|^(?:选|用)哪(?:个|种)(?:好|比较好)?[？?]?$"
-            r"|^(?:哪个更好|怎么选|如何选择|怎么选择)[？?]?$"
-        ),
+        # 与 readiness.COMPARISON_GAP_PATTERN 同源：只在极短无宾语或单实体裸比较时才问。
+        COMPARISON_GAP_PATTERN,
     ),
 )
 
@@ -129,19 +121,13 @@ def plan_clarification(
     if code == "vague_directive" and not decision.slots.is_empty():
         return None
 
-    # 极短输入若已抽到非比较类实体，说明用户至少指明了对象，降级为不澄清。
-    if (
-        code != "underspecified_comparison"
-        and len(normalize(query)) < MIN_SELF_SUFFICIENT_CHARS
-        and decision.slots.entities
-    ):
+    # 极短输入若已抽到实体，说明用户至少指明了对象，降级为不澄清。
+    if len(normalize(query)) < MIN_SELF_SUFFICIENT_CHARS and decision.slots.entities:
         return None
 
     if code == "underspecified_comparison":
         options = _comparison_options(decision.slots)
     else:
-        from .readiness import SKIP_OPTION, rule_options
-
         options = [
             opt
             for opt in rule_options(

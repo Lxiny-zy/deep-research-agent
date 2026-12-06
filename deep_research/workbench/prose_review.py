@@ -19,11 +19,13 @@ from .delivery.markdown import _parser, framing_paragraphs, parse_blocks
 from .delivery.math_markdown import citation_text, equation_prose_spans, only_math
 from .gates import _body_without_references
 from .support import (
+    COMPATIBLE_SUPPORT_POLICIES,
     SUPPORT_POLICY_VERSION,
     SupportDecision,
     SupportReviewer,
     SupportUnit,
     asserted_comparison,
+    compatible_support_policies,
     digest,
     evidence_records,
 )
@@ -631,15 +633,17 @@ class ProseReviewer:
             accept_analysis=accept_analysis,
         )
 
-    def signature(self, markdown: str) -> str:
+    def signature(self, markdown: str, *, policy_version: int | None = None) -> str:
         from .analysis_review import STATISTICS_POLICY_VERSION
 
+        if policy_version is None:
+            policy_version = SUPPORT_POLICY_VERSION
         uses_fulltext = any(self.reviewer.needs_fulltext(unit) for unit in self.units(markdown)[0])
 
         return digest(
             {
                 "version": 4 if self.translation_citations is not None else 3,
-                "support_policy": SUPPORT_POLICY_VERSION,
+                "support_policy": policy_version,
                 **({"peer_review_policy": self.peer.policy_version}
                    if self.peer is not None else {}),
                 "body": body_text(markdown, strip_references=False),
@@ -668,6 +672,22 @@ class ProseReviewer:
                 ),
             }
         )
+
+    def matched_policy(self, markdown: str, record: Any) -> int | None:
+        if not isinstance(record, dict):
+            return None
+        recorded = record.get("input_hash")
+        if not isinstance(recorded, str) or not recorded:
+            return None
+        for version in compatible_support_policies(
+            SUPPORT_POLICY_VERSION, COMPATIBLE_SUPPORT_POLICIES
+        ):
+            if recorded == self.signature(markdown, policy_version=version):
+                return version
+        return None
+
+    def record_matches(self, markdown: str, record: Any) -> bool:
+        return self.matched_policy(markdown, record) is not None
 
     def units(self, markdown: str) -> tuple[list[SupportUnit], list[dict[str, Any]]]:
         return prose_units(
@@ -712,7 +732,7 @@ class ProseReviewer:
 
         if (
             self.statistics is None or not isinstance(record, dict)
-            or record.get("input_hash") != self.signature(markdown)
+            or not self.record_matches(markdown, record)
             or record.get("model_review_skipped")
             or record.get("scope") not in (
                 "model_assessed_final_prose_support", "model_assessed_partial_prose_support",
@@ -864,7 +884,13 @@ class ProseReviewer:
         bound, findings = self.check_findings(markdown, record)
         return bound, [finding["message"] for finding in findings]
 
-    def check_findings(self, markdown: str, record: Any) -> tuple[bool, list[dict[str, Any]]]:
+    def check_findings(
+        self,
+        markdown: str,
+        record: Any,
+        *,
+        include_advisories: bool = False,
+    ) -> tuple[bool, list[dict[str, Any]]]:
         """同 ``check``，但每条问题带检查代码与所在正文单元，供交付分级与待核标注。
 
         代码含义与分级见 ``issue_tiers.REVISABLE_PROSE_CODES``；``unit`` 为 None
@@ -874,7 +900,8 @@ class ProseReviewer:
         def finding(code: str, message: str, unit: str | None = None) -> dict[str, Any]:
             return {"code": code, "message": message, "unit": unit}
 
-        if not isinstance(record, dict) or record.get("input_hash") != self.signature(markdown):
+        matched = self.matched_policy(markdown, record)
+        if not isinstance(record, dict) or matched is None:
             return False, [
                 finding("record_stale", "正文、证据或核验规则已变更，原终稿核验记录不再适用")
             ]
@@ -993,6 +1020,13 @@ class ProseReviewer:
             if not bound:
                 return False, [finding("peer_record", issue) for issue in peer_issues]
             problems.extend(finding("peer_review", issue) for issue in peer_issues)
+        if include_advisories and matched != SUPPORT_POLICY_VERSION:
+            problems.append(
+                finding(
+                    "legacy_policy",
+                    f"本报告的核验结论形成于核验规则 v{matched}，内容未变，继续有效",
+                )
+            )
         return True, problems
 
 

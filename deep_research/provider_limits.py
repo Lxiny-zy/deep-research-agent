@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import logging
 import math
 import random
 import time
@@ -28,14 +29,24 @@ from .persistence.coordination import transaction_lock
 from .persistence.orm import ProviderLeaseRow, ProviderStateRow, RequestWindowRow
 from .tools.key_health import failure_kind, retry_delay, shared_health
 
+logger = logging.getLogger(__name__)
+
 
 class ProviderBusyError(RuntimeError):
     status_code = 429
+    admitted: bool = False
 
-    def __init__(self, delay: float, *, context: str = "") -> None:
+    def __init__(
+        self, delay: float, *, context: str = "", admitted: bool = False
+    ) -> None:
         self.retry_after = max(1, math.ceil(delay))
+        self.admitted = admitted
         message = f"供应商凭据正在限流或冷却，请在 {self.retry_after} 秒后重试"
         super().__init__(f"{context}：{message}" if context else message)
+
+
+class ProviderSaturated(ProviderBusyError):
+    """All local concurrency slots for this credential are currently occupied."""
 
 
 def fingerprint(endpoint: str, secret: str) -> str:
@@ -93,12 +104,14 @@ class ProviderCoordinator:
         requests_per_minute: int = 120,
         wait_seconds: float = 30,
         max_waiters: int = 128,
+        fail_fast_wait_seconds: float = 2.0,
     ) -> None:
         self.sessions = sessions
         self.concurrency = concurrency
         self.requests_per_minute = requests_per_minute
         self.wait_seconds = wait_seconds
         self.max_waiters = max_waiters
+        self.fail_fast_wait_seconds = fail_fast_wait_seconds
 
     def _gates(self) -> dict[tuple[int, str], _WaitGate]:
         return _wait_gates.setdefault(asyncio.get_running_loop(), {})
@@ -107,10 +120,15 @@ class ProviderCoordinator:
         return id(self.sessions.kw.get("bind", self.sessions)), identity
 
     async def acquire(self, identity: str) -> str:
-        deadline = time.monotonic() + self.wait_seconds
+        fail_fast = current_fail_fast_on_limit.get()
+        started = time.monotonic()
+        deadline = started + self.wait_seconds
+        saturation_deadline = started + min(self.fail_fast_wait_seconds, self.wait_seconds)
         gates, key = self._gates(), self._gate_key(identity)
         gate = gates.setdefault(key, _WaitGate())
         if gate.waiters >= self.max_waiters:
+            if fail_fast:
+                raise ProviderSaturated(1)
             raise ProviderBusyError(1)
         waiter = _ProviderWaiter(current_interactive.get())
         previous = gate.head()
@@ -121,24 +139,32 @@ class ProviderCoordinator:
         try:
             backoff = 0.25
             while True:
-                remaining = deadline - time.monotonic()
+                now = time.monotonic()
+                remaining = deadline - now
                 if remaining <= 0:
                     raise ProviderBusyError(1)
-                cooling = gate.retry_at - time.monotonic()
+                cooling = gate.retry_at - now
                 if cooling > 0:
                     # Soft limit: wait out a provider cooldown in place when it fits the
                     # queue budget instead of aborting the whole attempt. When a model
                     # key pool still has another ready backup key, fail fast so it can
                     # switch credentials immediately instead of sleeping on key 1.
-                    if current_fail_fast_on_limit.get() or cooling > remaining:
+                    if fail_fast or cooling > remaining:
                         raise ProviderBusyError(cooling)
                     await asyncio.sleep(cooling)
                     continue
                 if gate.head() is not waiter:
+                    if fail_fast and now >= saturation_deadline:
+                        raise ProviderSaturated(1)
+                    wait_limit = (
+                        min(remaining, saturation_deadline - now) if fail_fast else remaining
+                    )
                     waiter.ready.clear()
                     try:
-                        await asyncio.wait_for(waiter.ready.wait(), remaining)
+                        await asyncio.wait_for(waiter.ready.wait(), max(0.001, wait_limit))
                     except TimeoutError:
+                        if fail_fast and time.monotonic() < deadline:
+                            raise ProviderSaturated(1) from None
                         raise ProviderBusyError(1) from None
                     continue
                 # Only the selected waiter probes SQL. Release this short lock
@@ -152,10 +178,7 @@ class ProviderCoordinator:
                         lease, earliest = await self._try_acquire(identity)
                     except ProviderBusyError as exc:
                         gate.retry_at = time.monotonic() + exc.retry_after
-                        if (
-                            current_fail_fast_on_limit.get()
-                            or exc.retry_after > deadline - time.monotonic()
-                        ):
+                        if fail_fast or exc.retry_after > deadline - time.monotonic():
                             raise
                         continue
                     if lease is not None:
@@ -163,16 +186,23 @@ class ProviderCoordinator:
                             gate.interactive_streak + 1 if waiter.interactive else 0
                         )
                         return lease
-                remaining = deadline - time.monotonic()
+                now = time.monotonic()
+                remaining = deadline - now
                 if remaining <= 0:
                     raise ProviderBusyError(1)
-                delay = min(remaining, 2.0, backoff * random.uniform(0.8, 1.2))
+                if fail_fast and now >= saturation_deadline:
+                    raise ProviderSaturated(1)
+                wait_budget = min(remaining, saturation_deadline - now) if fail_fast else remaining
+                delay = min(wait_budget, 2.0, backoff * random.uniform(0.8, 1.2))
                 if earliest is not None:
                     delay = min(delay, max(0.01, earliest - time.time()))
                 try:
-                    await asyncio.wait_for(gate.changed.wait(), delay)
+                    await asyncio.wait_for(gate.changed.wait(), max(0.001, delay))
                 except TimeoutError:
-                    if time.monotonic() >= deadline:
+                    now = time.monotonic()
+                    if fail_fast and now >= saturation_deadline and now < deadline:
+                        raise ProviderSaturated(1) from None
+                    if now >= deadline:
                         raise ProviderBusyError(1) from None
                 backoff = min(2.0, backoff * 2)
         finally:
@@ -335,21 +365,41 @@ class ProviderCoordinator:
                 # 只撤销心跳发出的那一次取消；若外层 asyncio.timeout 或请求断开同时取消，
                 # uncancel() 返回值仍大于 0，须继续上抛 CancelledError。
                 if owner is not None and owner.uncancel() == 0:
-                    raise ProviderBusyError(self.lease_seconds) from None
+                    raise ProviderBusyError(self.lease_seconds, admitted=True) from None
             raise
         finally:
             import anyio
 
+            async def _release_lease() -> None:
+                async with asyncio.timeout(5.0):
+                    await self.release(lease)
+
             task.cancel()
+            interrupted = False
             with anyio.CancelScope(shield=True):
-                await asyncio.gather(task, return_exceptions=True)
-                # Under AnyIO level-triggered cancellation (e.g. HTTP disconnect),
-                # shielding ensures the DB lease is always released promptly.
-                try:
-                    async with asyncio.timeout(5.0):
-                        await self.release(lease)
-                except Exception:
-                    pass
+                while not task.done():
+                    try:
+                        await asyncio.gather(asyncio.shield(task), return_exceptions=True)
+                    except asyncio.CancelledError:
+                        interrupted = True
+                # Protect release against both AnyIO level-triggered cancellation
+                # (HTTP disconnect) and repeated native asyncio Task.cancel() calls.
+                cleanup = asyncio.create_task(_release_lease())
+                while not cleanup.done():
+                    try:
+                        await asyncio.shield(cleanup)
+                    except asyncio.CancelledError:
+                        if not cleanup.done():
+                            interrupted = True
+                    except Exception:
+                        break
+                if not cleanup.cancelled() and (release_err := cleanup.exception()) is not None:
+                    logger.warning(
+                        "provider lease release failed",
+                        exc_info=(type(release_err), release_err, release_err.__traceback__),
+                    )
+            if interrupted:
+                raise asyncio.CancelledError
 
 
 current_coordinator: ContextVar[ProviderCoordinator | None] = ContextVar(
@@ -403,7 +453,16 @@ async def provider_request(endpoint: str, secret: str) -> AsyncIterator[None]:
     health = shared_health("provider", "", identity)
     health.waiting += 1
     try:
-        async with health.slots:
+        if current_fail_fast_on_limit.get():
+            if not health.ready:
+                raise ProviderBusyError(health.retry_at - time.monotonic())
+            try:
+                await asyncio.wait_for(health.slots.acquire(), 2.0)
+            except TimeoutError:
+                raise ProviderSaturated(1) from None
+        else:
+            await health.slots.acquire()
+        try:
             if not health.ready:
                 raise ProviderBusyError(health.retry_at - time.monotonic())
             health.active += 1
@@ -411,10 +470,12 @@ async def provider_request(endpoint: str, secret: str) -> AsyncIterator[None]:
                 yield
             except Exception as error:
                 kind = failure_kind(error)
-                if kind:
+                if kind == "limited":
                     health.fail(error, kind)
                 raise
             finally:
                 health.active -= 1
+        finally:
+            health.slots.release()
     finally:
         health.waiting -= 1

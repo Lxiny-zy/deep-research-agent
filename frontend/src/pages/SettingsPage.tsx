@@ -1,13 +1,13 @@
 import '../styles/views/studio.css'
-import { useCallback, useEffect, useState } from 'react'
-import { Link, useLocation, useNavigate } from 'react-router-dom'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
 import Skeleton from '../components/Skeleton'
 import PageHeader from '../components/PageHeader'
 import { AppIcon, type AppIconName } from '../components/AppIcon'
-import { useConfirm } from '../components/ConfirmDialog'
 import { useModels, useSearchKeys } from '../hooks/useCatalog'
 import { useConfig, useUpdateConfig } from '../hooks/useConfig'
 import { useSearchProfiles } from '../hooks/useSearchProfiles'
+import { useUnsavedChangesGuard } from '../hooks/useUnsavedChangesGuard'
 import { BUILTIN_SEARCH_PROFILES, searchSelectionNames } from '../lib/searchProfiles'
 import InfoTip from '../components/InfoTip'
 import QualitySettings from '../components/QualitySettings'
@@ -118,7 +118,7 @@ function EffectiveConfig({ config }: { config: ConfigView }) {
         ).length ?? 0
       if (count) return `${profile.name}：${count} 个启用 Key`
       if (profile.builtin && fallbackKeys[profile.provider]) return `${profile.name}：已配置系统凭据`
-      return `${profile.name}：未配置可用 Key（可在「角色与模型 → 检索资源」添加）`
+      return `${profile.name}：未配置可用 Key（可在「角色与模型 / 检索资源」添加）`
     })
     .join('；')
 
@@ -232,9 +232,6 @@ function SwitchRow({
 
 export default function SettingsPage() {
   const toast = useToast()
-  const confirm = useConfirm()
-  const location = useLocation()
-  const navigate = useNavigate()
   const { data, isLoading, isError, error, refetch, isFetching } = useConfig()
   const update = useUpdateConfig()
   const searchProfiles = useSearchProfiles()
@@ -299,8 +296,14 @@ export default function SettingsPage() {
     setForm({ ...form, [key]: n })
   }
 
+  const submittingRef = useRef(false)
+  useEffect(() => {
+    if (!update.isPending) submittingRef.current = false
+  }, [update.isPending])
+
   const save = useCallback(() => {
-    if (!form || hasInvalidNumDraft) return
+    if (!form || hasInvalidNumDraft || update.isPending || submittingRef.current) return
+    submittingRef.current = true
     const body: ConfigUpdate = {
       version: data?.version,
       llm_model: form.llm_model.trim(),
@@ -326,61 +329,30 @@ export default function SettingsPage() {
         setEditingGlobalKey(false)
         toast.show({ tone: 'success', title: '设置已保存', detail: '将在新建研究任务中生效' })
       },
+      onSettled: () => {
+        submittingRef.current = false
+      },
     })
   }, [form, hasInvalidNumDraft, data?.version, editingGlobalKey, update, toast])
 
-  // 未保存离开保护（兼容浏览器刷新关闭与站内路由点击，且不依赖 data router）与 Ctrl+S 保存快捷键
+  useUnsavedChangesGuard(
+    hasChanges,
+    '离开当前页面将丢失未保存的修改，是否放弃更改并离开？',
+    { title: '有未保存的设置更改' },
+  )
+
+  // Ctrl+S / Cmd+S 保存快捷键
   useEffect(() => {
     if (!hasChanges) return
-    const onBeforeUnload = (event: BeforeUnloadEvent) => {
-      event.preventDefault()
-      event.returnValue = ''
-    }
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
         event.preventDefault()
         save()
       }
     }
-    const onDocumentClick = (event: MouseEvent) => {
-      if (
-        event.defaultPrevented ||
-        event.button !== 0 ||
-        event.metaKey ||
-        event.ctrlKey ||
-        event.shiftKey ||
-        event.altKey
-      ) {
-        return
-      }
-      const anchor = (event.target as HTMLElement | null)?.closest?.(
-        'a[href]',
-      ) as HTMLAnchorElement | null
-      if (!anchor || anchor.target === '_blank' || anchor.hasAttribute('download')) return
-      const rawHref = anchor.getAttribute('href') || ''
-      if (!rawHref || rawHref.startsWith('#') || /^https?:\/\//i.test(rawHref)) return
-      const currentPath = location.pathname + location.search
-      if (rawHref === currentPath) return
-      event.preventDefault()
-      event.stopPropagation()
-      void confirm({
-        title: '有未保存的设置更改',
-        message: '离开当前页面将丢失未保存的修改，是否放弃更改并离开？',
-        confirmLabel: '放弃更改并离开',
-        tone: 'danger',
-      }).then((ok) => {
-        if (ok) navigate(rawHref)
-      })
-    }
-    window.addEventListener('beforeunload', onBeforeUnload)
     window.addEventListener('keydown', onKeyDown)
-    document.addEventListener('click', onDocumentClick, true)
-    return () => {
-      window.removeEventListener('beforeunload', onBeforeUnload)
-      window.removeEventListener('keydown', onKeyDown)
-      document.removeEventListener('click', onDocumentClick, true)
-    }
-  }, [hasChanges, location.pathname, location.search, confirm, navigate, save])
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [hasChanges, save])
 
   function jump(id: string) {
     setActiveSection(id)
@@ -390,7 +362,7 @@ export default function SettingsPage() {
   return (
     <div className="stack page-stack settings-page">
       <PageHeader page="tools" title="设置">
-        配置全局兜底模型、默认检索档案、并发与轮次阈值及学术交付验收门禁。保存后对新建任务生效。
+        调整兜底模型、默认检索渠道、运行并发与轮次上限，以及报告质量口径；保存后对新建任务生效。
       </PageHeader>
 
       <div className="settings-layout">
@@ -456,7 +428,7 @@ export default function SettingsPage() {
                   <div className="settings-card-head">
                     <div>
                       <span className="atelier-kicker" aria-hidden="true">
-                        § 01 · 默认模型与访问凭据
+                        01 · 默认模型与访问凭据
                       </span>
                       <h2 id="settings-model-title">模型</h2>
                       <p className="hint">模型档案不可用或未绑定角色时，系统使用这里的兜底配置。</p>
@@ -553,7 +525,7 @@ export default function SettingsPage() {
                   <div className="settings-card-head">
                     <div>
                       <span className="atelier-kicker" aria-hidden="true">
-                        § 02 · 学术检索连接器
+                        02 · 学术检索连接器
                       </span>
                       <h2 className="settings-label" id="search-backend-title">
                         默认检索档案
@@ -629,7 +601,7 @@ export default function SettingsPage() {
                   <div className="settings-card-head">
                     <div>
                       <span className="atelier-kicker" aria-hidden="true">
-                        § 03 · 运行与并发策略
+                        03 · 运行与并发策略
                       </span>
                       <h2 id="settings-research-title">研究参数</h2>
                       <p className="hint">
@@ -715,7 +687,7 @@ export default function SettingsPage() {
                 <div className="settings-card-head">
                   <div>
                     <span className="atelier-kicker" aria-hidden="true">
-                      § 04 · 学术交付验收标准
+                      04 · 学术交付验收标准
                     </span>
                     <h2 id="settings-quality-title">交付质量</h2>
                     <p className="hint">
@@ -825,7 +797,7 @@ export default function SettingsPage() {
             <div className="settings-card-head">
               <div>
                 <span className="atelier-kicker" aria-hidden="true">
-                  § 05 · 专家角色
+                  05 · 专家角色
                 </span>
                 <h2 id="settings-advanced-title">高级</h2>
                 <p className="hint">

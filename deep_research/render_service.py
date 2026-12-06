@@ -52,6 +52,43 @@ def render_consumer_scope() -> Iterator[None]:
         _consumer_scope.reset(token)
 
 
+def attach_latex_math_fallback_advisories(bundle: Any, detail: RunDetail) -> list[str]:
+    """Surface LaTeX math escape fallbacks as non-blocking delivery gate advisories."""
+    report = getattr(detail, "report", None)
+    markdown = getattr(report, "markdown", None)
+    if not isinstance(markdown, str) or not markdown.strip():
+        return []
+    from .report.latex import latex_math_fallbacks
+    from .workbench.gates import GateResult
+
+    fallbacks = latex_math_fallbacks(markdown)
+    if not fallbacks:
+        return []
+    summary = f"（建议）{len(fallbacks)} 处公式无法排版，已按原文字符显示"
+    gates = getattr(bundle, "gates", None)
+    if not isinstance(gates, list):
+        return fallbacks
+    target = next((gate for gate in gates if getattr(gate, "name", None) == "markdown"), None)
+    if target is None:
+        gates.append(
+            GateResult(
+                name="markdown",
+                status="pass",
+                issues=[summary],
+                metrics={"latex_math_fallbacks": list(fallbacks)},
+                blocking_issues=[],
+                advisories=[summary],
+            )
+        )
+    else:
+        if summary not in target.issues:
+            target.issues.append(summary)
+        if target.blocking_issues is not None and summary not in target.advisories:
+            target.advisories.append(summary)
+        target.metrics["latex_math_fallbacks"] = list(fallbacks)
+    return fallbacks
+
+
 class RenderService:
     def __init__(
         self, repo: Any, settings: Settings, *, queue: Any = None, consume: bool | None = None
@@ -398,7 +435,9 @@ class RenderService:
 
         version = await run_blocking(current_version, detail, self.root)
         if version is not None:
-            return await run_blocking(load_version, detail, self.root, version)
+            bundle = await run_blocking(load_version, detail, self.root, version)
+            await run_blocking(attach_latex_math_fallback_advisories, bundle, detail)
+            return bundle
         payload = {**render_tasks.bundle_payload(detail, self.quota), "automatic": automatic}
         key = render_tasks.digest(
             [self.pool, detail.id, "bundle", payload["input_version"], automatic, self.quota]
@@ -414,7 +453,9 @@ class RenderService:
         version = await run_blocking(current_version, detail, self.root)
         if version is None:
             raise FileNotFoundError("交付生成后未找到已发布版本")
-        return await run_blocking(load_version, detail, self.root, version)
+        bundle = await run_blocking(load_version, detail, self.root, version)
+        await run_blocking(attach_latex_math_fallback_advisories, bundle, detail)
+        return bundle
 
     async def retry(
         self,
@@ -446,9 +487,11 @@ class RenderService:
             else None
         )
         try:
-            return await self.request(
+            bundle = await self.request(
                 "retry", detail.id, key, payload, restart_failed=bool(token), request_token=token
             )
+            await run_blocking(attach_latex_math_fallback_advisories, bundle, detail)
+            return bundle
         except RenderFailed as exc:
             if automatic:
                 raise
@@ -466,7 +509,7 @@ class RenderService:
         payload = render_tasks.export_payload(detail, document, format, options, self.quota)
         key = render_tasks.digest([self.pool, detail.id, "export", payload])
         try:
-            return await self.request(
+            rendered = await self.request(
                 "export",
                 detail.id,
                 key,
@@ -476,6 +519,25 @@ class RenderService:
             )
         except RenderFailed as exc:
             render_tasks.raise_render_error(exc.error)
+        if format in {"tex", "paper-pdf", "bundle"}:
+            from .report.latex import LatexSource, document_latex_math_fallbacks
+
+            profile = options.get("profile", "academic")
+            fallbacks = await run_blocking(
+                document_latex_math_fallbacks,
+                document,
+                profile=profile,
+            )
+            if fallbacks:
+                logger.warning(
+                    "latex math fallback advisory; run=%s format=%s count=%d",
+                    detail.id,
+                    format,
+                    len(fallbacks),
+                )
+            if format == "tex" and isinstance(rendered, str):
+                return LatexSource(rendered, math_fallbacks=fallbacks)
+        return rendered
 
     async def close(self, *, seconds: float = 5, deadline: float | None = None) -> None:
         deadline = time.monotonic() + seconds if deadline is None else deadline

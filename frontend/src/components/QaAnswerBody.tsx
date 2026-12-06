@@ -4,6 +4,7 @@ import remarkGfm from 'remark-gfm'
 import { mathRemarkPlugins, mathRehypePlugins, normalizeMathMarkdown } from '../lib/scientificMath'
 import { CITE_HREF_PREFIX, remarkCitations } from '../lib/evidence'
 import { catalogForReport, citationLocations, citationOccurrence } from '../lib/bibliography'
+import { safeHref } from '../lib/safeHref'
 import { useEvidenceFocus } from '../hooks/useEvidenceFocus'
 import { createPortal } from 'react-dom'
 import type { QaEvidence, ReportBibliography } from '../types'
@@ -12,19 +13,6 @@ const ORIGINS = { paper: '本论文', research: '本次任务', library: '资料
 const EMPTY_CITATIONS: string[] = []
 const EMPTY_EVIDENCE: QaEvidence[] = []
 const REMARK_PLUGINS = [remarkGfm, ...mathRemarkPlugins, remarkCitations]
-
-function safeHref(raw: string | null | undefined): string | null {
-  const trimmed = raw?.trim()
-  if (!trimmed || !/^https?:\/\//i.test(trimmed)) return null
-  try {
-    const parsed = new URL(trimmed)
-    const host = parsed.hostname.toLowerCase()
-    if (host === 'workspace.invalid' || host.endsWith('.invalid')) return null
-    return trimmed
-  } catch {
-    return null
-  }
-}
 
 interface CitationContextValue {
   citations: string[]

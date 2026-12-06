@@ -5,9 +5,9 @@ const THEME_KEY = 'sr_theme'
 export type Theme = 'light' | 'sepia' | 'dark'
 
 export const THEME_OPTIONS: readonly { value: Theme; label: string; hint: string }[] = [
-  { value: 'light', label: '宣石', hint: '切换到宣石亮色主题' },
-  { value: 'sepia', label: '暖羊皮', hint: '切换到暖羊皮护眼主题' },
-  { value: 'dark', label: '黑曜', hint: '切换到黑曜暗室主题' },
+  { value: 'light', label: '亮色', hint: '切换到亮色主题（宣石纸面）' },
+  { value: 'sepia', label: '暖色', hint: '切换到暖色纸面主题（暖羊皮）' },
+  { value: 'dark', label: '暗色', hint: '切换到暗色主题（黑曜）' },
 ]
 
 export function isTheme(value: unknown): value is Theme {
@@ -31,9 +31,29 @@ function initialTheme(): Theme {
     : 'light'
 }
 
+const THEME_COLOR: Record<Theme, string> = {
+  light: '#F5F4EF',
+  sepia: '#EFE9DA',
+  dark: '#0B0E14',
+}
+
+const themeListeners = new Set<(next: Theme) => void>()
+
+function notifyThemeListeners(next: Theme) {
+  for (const listener of themeListeners) {
+    listener(next)
+  }
+}
+
 export function applyTheme(theme: Theme) {
   if (typeof document !== 'undefined') {
     document.documentElement.dataset.theme = theme
+    const color = THEME_COLOR[theme]
+    if (color) {
+      document.querySelectorAll('meta[name="theme-color"]').forEach((meta) => {
+        meta.setAttribute('content', color)
+      })
+    }
   }
 }
 
@@ -93,7 +113,7 @@ export function transitionTheme(
     .finally(() => window.setTimeout(() => delete root.dataset.themeTo, 600))
 }
 
-/** 三色温主题（宣石 / 暖羊皮 / 黑曜）：默认跟随系统，用户手动切换后跨会话记住选择。 */
+/** 三色温主题（亮色 / 暖色 / 暗色）：默认跟随系统，用户手动切换后跨会话记住选择。 */
 export function useTheme() {
   const [theme, setTheme] = useState<Theme>(initialTheme)
   const current = useRef(theme)
@@ -103,26 +123,25 @@ export function useTheme() {
     applyTheme(theme)
   }, [theme])
 
-  // 同步外部面板（如文献精读页光学设置浮层）直接修改 html[data-theme] 的场景
+  // 同进程多处 ThemeSwitch 共享状态同步（无需 MutationObserver）
   useEffect(() => {
-    if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return
-    const root = document.documentElement
-    const observer = new MutationObserver(() => {
-      const attr = root.dataset.theme
-      if (isTheme(attr) && attr !== current.current) {
-        current.current = attr
-        persist(attr)
-        setTheme(attr)
+    const listener = (next: Theme) => {
+      if (next !== current.current) {
+        current.current = next
+        setTheme(next)
       }
-    })
-    observer.observe(root, { attributes: true, attributeFilter: ['data-theme'] })
-    return () => observer.disconnect()
+    }
+    themeListeners.add(listener)
+    return () => {
+      themeListeners.delete(listener)
+    }
   }, [])
 
   const select = useCallback((next: Theme, origin?: { x: number; y: number }) => {
     persist(next)
     if (next === current.current) {
       applyTheme(next)
+      notifyThemeListeners(next)
       return
     }
     transitionTheme(
@@ -130,7 +149,10 @@ export function useTheme() {
       () => {
         current.current = next
         applyTheme(next)
-        flushSync(() => setTheme(next))
+        flushSync(() => {
+          setTheme(next)
+          notifyThemeListeners(next)
+        })
       },
       origin,
     )

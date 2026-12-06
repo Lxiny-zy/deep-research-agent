@@ -63,7 +63,6 @@ from .config_service import (
     ConfigConflictError,
     ConfigStore,
     effective_settings,
-    sync_effective_settings,
 )
 from .execution import (
     ExecutionContext,
@@ -86,7 +85,7 @@ from .http.admission import (
 from .http.admission import (
     _run_admission as _run_admission,
 )
-from .http.auth import principal_for, require_api_key
+from .http.auth import principal_for, require_api_key, sync_app_settings
 from .http.errors import install_error_handlers
 from .http.paper_input import QUESTION_LIMIT, PaperInput
 from .http.sse import (
@@ -811,7 +810,9 @@ async def _check_assess_rate_limit(request: Request) -> None:
 async def _admit_reader_lookup(request: Request) -> None:
     if not await _shared_rate_limit(request, "reader-lookup", _reader_lookup_limiter):
         raise HTTPException(
-            429, {"code": "reader_lookup_busy", "message": "请求过于频繁，请稍后再试。"}
+            429,
+            {"code": "reader_lookup_busy", "message": "请求过于频繁，请稍后再试。"},
+            headers={"Retry-After": str(max(1, int(_reader_lookup_limiter.window)))},
         )
 
 
@@ -820,6 +821,7 @@ async def _admit_reader_translate(request: Request) -> None:
         raise HTTPException(
             429,
             {"code": "reader_translation_busy", "message": "整页翻译请求过于频繁，请稍后再试。"},
+            headers={"Retry-After": str(max(1, int(_reader_translate_limiter.window)))},
         )
 
 
@@ -1703,9 +1705,9 @@ async def create_run(
         )
         candidate_keys = [normalized_key]
         if raw_key is not None:
-            if principal.id in {"local", "admin"}:
+            if principal.can_manage:
                 candidate_keys.append(raw_key)
-            elif not principal.can_manage:
+            else:
                 candidate_keys.append(
                     hashlib.sha256(f"{principal.id}:{raw_key}".encode()).hexdigest()
                 )
@@ -2326,17 +2328,7 @@ async def list_roles(request: Request) -> list[dict[str, object]]:
 
 async def _sync_app_settings(app: Any) -> Settings:
     """Refresh in-memory Settings when another replica committed a newer ConfigStore version."""
-    current: Settings = app.state.settings
-    catalog = getattr(app.state, "catalog", None)
-    if catalog is None:
-        return current
-    synced = await sync_effective_settings(current, catalog)
-    if synced is not current:
-        app.state.settings = synced
-        consumer = getattr(app.state, "inline_worker", None)
-        if consumer is not None:
-            consumer.settings = synced
-    return synced
+    return await sync_app_settings(app)
 
 
 def _config_view_for_principal(settings: Settings, principal: Principal) -> ConfigView:

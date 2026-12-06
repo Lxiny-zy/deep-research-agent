@@ -124,43 +124,7 @@
     background: var(--primary);
   }
 
-  /* ---- Architectural 6px Controls Inside Reader (Eliminate 999px Pill Soup) ---- */
-  :is(.reader-layout, .upload-reader) .reader-tab {
-    border-radius: var(--radius-sm);
-    font-weight: 500;
-    height: 28px;
-    padding: 0 10px;
-  }
-
-  :is(.reader-layout, .upload-reader) .reader-tab.is-active {
-    font-weight: 600;
-  }
-
-  :is(.reader-layout, .upload-reader) .reader-back {
-    border-radius: var(--radius-sm);
-    font-weight: 500;
-    padding: 3px 9px;
-  }
-
-  :is(.reader-layout, .upload-reader) .reader-doc-select.input {
-    border-radius: var(--radius-sm);
-  }
-
-  :is(.reader-layout, .upload-reader) :is(.pdf-toolbar-count, .pdf-toolbar-note) {
-    border-radius: var(--radius-xs);
-    font-weight: 500;
-  }
-
-  :is(.reader-layout, .upload-reader) .pdf-toolbar-zoom {
-    border-radius: var(--radius-sm);
-  }
-
-  :is(.reader-layout, .upload-reader) .pdf-toolbar-zoom .btn {
-    border-radius: 4px;
-  }
-
   /* ---- Right-Pane Context & Dock Vertical Anti-Squeeze ---- */
-  .reader-ai-dock,
   .reader-context-surface {
     display: flex;
     flex-direction: column;
@@ -169,18 +133,24 @@
   }
 
   .reader-ai-dock {
+    display: flex;
     flex: 1;
+    flex-direction: column;
+    min-height: 0;
+    min-width: 0;
     position: relative;
   }
 
   .reader-layout[data-pdf-focus] .reader-context-surface {
     flex: 1;
+    min-height: 0;
+    overflow: hidden;
   }
 
   .reader-layout[data-pdf-focus] .reader-ai-dock {
     flex: 0 0 auto;
     border-top: 1px solid var(--border);
-    background: var(--surface-2-solid, var(--surface));
+    background: var(--surface-2-solid));
   }
 
   .reader-layout[data-dock-open] .reader-ai-dock {
@@ -202,31 +172,29 @@
     display: none;
   }
 
-  .reader-dock-bar,
-  .reader-dock-tools,
-  .reader-prompt-line,
-  .reader-dock-bar .reader-kicker {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-  }
-
   .reader-dock-bar {
+    align-items: center;
+    display: flex;
     flex: none;
     flex-wrap: wrap;
+    gap: var(--space-2);
     padding: 6px 14px 5px;
   }
 
   .reader-dock-bar .reader-kicker {
+    align-items: center;
+    display: flex;
     gap: 4px;
   }
 
   .reader-dock-tools {
+    align-items: center;
+    display: flex;
+    gap: var(--space-2);
     margin-left: auto;
   }
 
-  .reader-dock-reference,
-  .reader-answer-reference {
+  .reader-dock-reference {
     color: var(--text-2);
     font-size: var(--text-xs);
   }
@@ -246,6 +214,8 @@
   }
 
   .reader-answer-reference {
+    color: var(--text-2);
+    font-size: var(--text-xs);
     margin: 3px 0;
   }
 
@@ -336,7 +306,21 @@
     opacity: 1;
   }
 
+  .reader-pinned-text {
+    color: var(--text-2);
+    flex-basis: 100%;
+    font-size: var(--text-xs);
+    line-height: 1.45;
+    margin: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
   .reader-prompt-line {
+    align-items: center;
+    display: flex;
+    gap: var(--space-2);
     padding-right: 4px;
   }
 
@@ -371,10 +355,6 @@
   }
 
   /* ---- Selection-Anchored Contextual Word Lookup Card ---- */
-  .pdf-viewer {
-    position: relative;
-  }
-
   .pdf-word-lookup {
     animation: atelier-fade-in var(--dur-fast) var(--ease-out);
     background: var(--surface-solid);
@@ -522,10 +502,6 @@
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
-    }
-
-    .reader-layout[data-pdf-focus] .reader-context-surface .reader-subtitle {
-      display: none;
     }
 
     .reader-layout[data-pdf-focus] .reader-ai-dock {

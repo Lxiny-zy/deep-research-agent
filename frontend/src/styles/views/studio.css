@@ -917,7 +917,7 @@
 .drawer .search-backend-option {
   align-items: center;
   background: var(--surface);
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--control-border);
   border-radius: var(--radius-xs);
   color: var(--text-2);
   cursor: pointer;
@@ -943,6 +943,8 @@
 .drawer .search-backend-option:has(input:focus-visible) {
   border-color: var(--primary);
   box-shadow: var(--focus-ring);
+  outline: var(--focus-outline);
+  outline-offset: 2px;
 }
 
 .catalog-page .search-backend-option input:focus-visible,
@@ -1478,7 +1480,7 @@
 .settings-option {
   align-items: center;
   background: var(--surface);
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--control-border);
   border-radius: 4px;
   color: var(--text-2);
   cursor: pointer;
@@ -1509,6 +1511,8 @@
 .settings-option:has(input:focus-visible) {
   border-color: var(--primary);
   box-shadow: var(--focus-ring);
+  outline: var(--focus-outline);
+  outline-offset: 2px;
 }
 
 .settings-option input:focus-visible {

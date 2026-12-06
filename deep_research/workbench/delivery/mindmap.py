@@ -365,6 +365,13 @@ overview();
 MINDMAP_SCRIPT_CSP_HASH = (
     f"'sha256-{base64.b64encode(hashlib.sha256(_SCRIPT.encode('utf-8')).digest()).decode('ascii')}'"
 )
+# 兼容 2026-10-06 之前落盘的历史导图 HTML 内联脚本（仅限本渲染器历史固定脚本哈希）
+_LEGACY_MINDMAP_SCRIPT_HASHES = (
+    "'sha256-6QE8+GSh/KqqeRBUyaRsPrImY1N4FGXG+hbYAxS+GWs='",
+    "'sha256-CuT+g3gqBvetDZdgLYdz9nt9uwarbvgsLHqnt9vAMe0='",
+    "'sha256-efHAYzHek0qn1PtNydHcHveEQGmeGmQiEUgBGd/GKFo='",
+)
+MINDMAP_SCRIPT_CSP_SOURCES = " ".join((MINDMAP_SCRIPT_CSP_HASH, *_LEGACY_MINDMAP_SCRIPT_HASHES))
 
 
 def render_mindmap_html(mindmap: dict[str, Any], *, title: str) -> str:
@@ -671,4 +678,10 @@ def render_mindmap_png(mindmap: dict[str, Any]) -> bytes:
     return buffer.getvalue()
 
 
-__all__ = ["MINDMAP_SCRIPT_CSP_HASH", "render_mindmap_html", "render_mindmap_png", "render_svg"]
+__all__ = [
+    "MINDMAP_SCRIPT_CSP_HASH",
+    "MINDMAP_SCRIPT_CSP_SOURCES",
+    "render_mindmap_html",
+    "render_mindmap_png",
+    "render_svg",
+]

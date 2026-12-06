@@ -13,6 +13,7 @@ GenerationTask = Literal[
     "verification",
     "summary",
     "formatting",
+    "revision",
     "research_planning",
     "scientific_synthesis",
     "complex_derivation",
@@ -61,10 +62,11 @@ _SCHEMA_TASKS: dict[str, GenerationTask] = {
     "FullTextChecks": "verification",
     "FullTextMultiChecks": "verification",
     "PeerReviewRetentions": "verification",
-    "ReplanDecision": "verification",
-    "ProseEdits": "formatting",
-    "SlideTextEdits": "formatting",
-    "NodeEdits": "formatting",
+    "ReplanDecision": "research_planning",
+    # 修订类输出虽是编辑清单，但需要对照证据重写论断，沿用档案思考强度；不要为省 token 降为 low
+    "ProseEdits": "revision",
+    "SlideTextEdits": "revision",
+    "NodeEdits": "revision",
     "FormulaDecisions": "formula_verification",
     # 可选概念图：未通过核验时只是不纳入交付，不值得高思考强度（第十一轮一次修订 5.7 万思考）
     "ConceptFigure": "formatting",

@@ -21,10 +21,12 @@ from ..report.pivot import _cell
 from .delivery.markdown import _parser, parse_blocks, plain
 from .delivery.math_residual import mark_bare_math
 from .support import (
+    COMPATIBLE_SUPPORT_POLICIES,
     SUPPORT_POLICY_VERSION,
     SupportDecision,
     SupportReviewer,
     SupportUnit,
+    compatible_support_policies,
     digest,
     evidence_id,
     evidence_records,
@@ -776,17 +778,30 @@ def _compiled(
     ]
 
 
-def _signature(tables: list[RenderedTable]) -> str:
+def _signature(tables: list[RenderedTable], *, policy_version: int | None = None) -> str:
+    if policy_version is None:
+        policy_version = SUPPORT_POLICY_VERSION
     return digest(
         {
             "version": TABLES_VERSION,
-            "support_policy": SUPPORT_POLICY_VERSION,
+            "support_policy": policy_version,
             "rules": TABLE_RULES,
             "tables": [
                 {"block": t.block.model_dump(), "allowed": t.allowed, "evidence": t.evidence}
                 for t in tables
             ],
         }
+    )
+
+
+def _review_hash_matches(tables: list[RenderedTable], review_hash: Any) -> bool:
+    if not isinstance(review_hash, str) or not review_hash:
+        return False
+    return any(
+        review_hash == _signature(tables, policy_version=version)
+        for version in compatible_support_policies(
+            SUPPORT_POLICY_VERSION, COMPATIBLE_SUPPORT_POLICIES
+        )
     )
 
 
@@ -829,7 +844,7 @@ def table_issues(
     # 把它当硬门，线上三份综述因一张已省略的表而整份没有正式文件。
     if not require_review:
         return []
-    if record.get("review_hash") != _signature(tables):
+    if not _review_hash_matches(tables, record.get("review_hash")):
         return ["缺少与当前表格和来源一致的逐格核验"]
     try:
         decisions = [SupportDecision.model_validate(d) for d in record["decisions"]]
@@ -889,7 +904,7 @@ async def review_tables(
         return issues
     tables = _compiled(record, results, mapping, corroboration, ledger)
     signature = _signature(tables)
-    if record.get("review_hash") != signature:
+    if not _review_hash_matches(tables, record.get("review_hash")):
         decisions = []
         saved_reviews = record.get("unit_reviews")
         previous = {

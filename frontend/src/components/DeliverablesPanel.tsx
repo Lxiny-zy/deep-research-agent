@@ -4,6 +4,7 @@ import InfoTip from './InfoTip'
 import { formatLabel, humanSize } from '../lib/workbench'
 import { fetchDeliverable, getDeliverables, reviseRunContent } from '../api/client'
 import { downloadBlob } from '../lib/download'
+import { DELIVERABLE_STATUS_META as STATUS_META } from '../lib/deliverableStatus'
 import type {
   DeliverableItem,
   DeliverableRegistry,
@@ -49,12 +50,6 @@ const GATE_HELP: Record<string, string> = {
   uncited_paragraphs: '含事实陈述却没有引用角标的段落，需补上依据或改写。',
   file_readability: '逐个打开生成的文件，确认格式完好、内容可读取。',
   mindmap_composition: '节点类型比例、标签长度与跨分支关系的构成提示，仅作改进建议。',
-}
-
-const STATUS_META: Record<GateStatus, { label: string; icon: AppIconName }> = {
-  pass: { label: '通过', icon: 'check-circle' },
-  warn: { label: '需关注', icon: 'alert' },
-  fail: { label: '未通过', icon: 'circle-x' },
 }
 
 /** 交付整体结论的措辞：需关注 = 已交付但未完全达到质量要求（部分完成） */

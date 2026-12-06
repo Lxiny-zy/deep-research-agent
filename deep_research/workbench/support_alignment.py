@@ -7,6 +7,7 @@ import unicodedata
 from collections.abc import Collection
 from typing import Any
 
+from ..prompting import GENERIC_METRIC_TERMS, GENERIC_TECH_TERMS
 from .delivery.math_markdown import replace_citations
 from .support_numbers import normalize_scientific_numbers
 
@@ -15,16 +16,9 @@ _CITATION_GROUP = re.compile(r"\[\d+(?:\s*[,，]\s*\d+)*\](?:\s*\[\d+(?:\s*[,，
 _NAMES = re.compile(
     r"(?<![A-Za-z0-9\\])(?:[A-Z]{2,}[A-Za-z0-9]*|[A-Z][A-Za-z0-9]{2,})(?:\+\+)?"
 )
-_GENERIC_STEM_TERMS = frozenset(
-    "cnn cnns rnn rnns lstm gru mlp mlps gnn gnns gcn vae gan gans vit vits "
-    "transformer transformers attention ssm ssms llm llms vlm vlms mllm mllms "
-    "rag kv gpu gpus cpu cpus tpu tpus npu vram ram dram sram flops gflops tflops "
-    "macs fps qps rps api apis sdk cli gui http https json yaml xml sql html css "
-    "pdf csv url urls rgb bgr snr psnr ssim rmse mae mse auc auroc roc bleu rouge "
-    "ppl ood iid sota nlp cv ml dl rl ai sgd adam adamw relu gelu silu softmax "
-    "layernorm batchnorm rmsnorm lora qlora fp16 bf16 fp32 int8 int4 cuda pytorch "
-    "tensorflow numpy scipy".split()
-)
+# 与 prompting.VERBATIM_RULE 同源：指标词并入 _ORDINARY，技术词仅作为次级专名处理。
+_GENERIC_METRIC_TERMS = GENERIC_METRIC_TERMS
+_GENERIC_TECH_TERMS = GENERIC_TECH_TERMS
 _ORDINARY = (
     frozenset(
         "the this these those each all using from with without where when which while "
@@ -37,7 +31,7 @@ _ORDINARY = (
         "total sample group method model network algorithm input output paragraph slide "
         "page".split()
     )
-    | _GENERIC_STEM_TERMS
+    | _GENERIC_METRIC_TERMS
 )
 _NAME_ALIASES = {
     "hsi": ("hyperspectral imaging", "高光谱成像"),
@@ -67,12 +61,19 @@ _INLINE_GLOSS = re.compile(
     r"(?P<zh>[\u4e00-\u9fff][\u4e00-\u9fff·—\-]{1,24})\s*[（(]\s*"
     r"(?P<en>[A-Za-z][A-Za-z0-9\s\-/,+]{1,80})\s*[）)]"
 )
+_GLOSS_CATEGORY = re.compile(r"(?:方法|基线|模型|网络|算法|数据集|指标|工作)$")
 
 
 def _inline_gloss_aliases(
     text: str,
 ) -> tuple[dict[str, tuple[str, ...]], dict[str, tuple[str, ...]]]:
-    """Extract paragraph-local '中文译名（English Name, ACRONYM）' bilingual mappings."""
+    """Extract paragraph-local '中文译名（English Name, ACRONYM）' bilingual mappings.
+
+    Only accepts a single English translation or an explicit 2-tuple where one
+    entry is the acronym of the other; parenthetical lists of distinct methods
+    (e.g. '基线（MST, CST）') must never alias each other, and category-word
+    prefixes do not register ``zh_to_en`` aliases.
+    """
     normalized = unicodedata.normalize("NFKC", replace_citations(text, lambda _: ""))
     zh_to_en: dict[str, list[str]] = {}
     en_to_en: dict[str, list[str]] = {}
@@ -89,11 +90,18 @@ def _inline_gloss_aliases(
         ]
         if not zh or not english:
             continue
-        zh_to_en.setdefault(zh, []).extend(english)
-        for item in english:
-            others = [other for other in english if other != item]
-            if others:
-                en_to_en.setdefault(item, []).extend(others)
+        is_category = bool(_GLOSS_CATEGORY.search(zh))
+        if len(english) == 1:
+            if not is_category:
+                zh_to_en.setdefault(zh, []).extend(english)
+        elif len(english) == 2:
+            full, short = sorted(english, key=len, reverse=True)
+            if re.fullmatch(r"[a-z0-9]{2,8}", short) and _spelled_out(full, short):
+                if not is_category:
+                    zh_to_en.setdefault(zh, []).extend(english)
+                en_to_en.setdefault(full, []).append(short)
+                en_to_en.setdefault(short, []).append(full)
+        # 三个及以上或非全称-缩写配对：并列列表，不是译名，不登记
     return (
         {k: tuple(dict.fromkeys(v)) for k, v in zh_to_en.items()},
         {k: tuple(dict.fromkeys(v)) for k, v in en_to_en.items()},
@@ -246,6 +254,12 @@ def numeric_fact(text: str) -> bool:
     return False
 
 
+def _covers(approved: str, sentence: str) -> bool:
+    if sentence in approved:
+        return True
+    return approved in sentence and len(approved) >= 0.6 * len(sentence)
+
+
 def alignment_issue(
     text: str,
     citations: list[int],
@@ -304,6 +318,11 @@ def alignment_issue(
         for sentence in _segments(text)
     ]
     implicit_unit = not any(explicit for _, explicit in sentences)
+    explicit_entities = {
+        record["entity"].strip().casefold()
+        for record in evidence
+        if isinstance(record.get("entity"), str) and record["entity"].strip()
+    }
     preanchored: set[str] = set(anchored_ids or ())
     anchored: set[str] = set(preanchored)
     requires_anchor: set[str] = set()
@@ -314,7 +333,16 @@ def alignment_issue(
         binds = bool(explicit) or implicit_unit
         records = [record for record in selected if record["citation"] in scope]
         numeric_sentence = _numeric_text(sentence)
-        names, numbers = _names(sentence, evidence), _numbers(numeric_sentence)
+        names_all, numbers = _names(sentence, evidence), _numbers(numeric_sentence)
+        # 通用技术词作为次级专名：若本身是显式评测实体则按主专名核对；
+        # 否则有其他主专名或数值时不单独要求其逐字出现，作为唯一锚点时仍严格核对。
+        primary_names = (names_all - _GENERIC_TECH_TERMS) | (names_all & explicit_entities)
+        if primary_names:
+            names = primary_names
+        elif numbers:
+            names = set()
+        else:
+            names = names_all
         # 方法名里的数字（RDLUF-Mix$S^2$、DAUHST-9stg）是名字的一部分：发现的实体名已随陈述
         # 核验过，其中的数字不必再在摘录里出现一次。回放的 3 段「数值无依据：2」都是这种情况。
         support_numbers = set().union(
@@ -353,12 +381,12 @@ def alignment_issue(
         is_analysis = bool(
             clean_sentence
             and not numbers
-            and any(
-                clean_sentence in approved or approved in clean_sentence
-                for approved in compact_analysis
-            )
+            and any(_covers(approved, clean_sentence) for approved in compact_analysis)
         )
         if is_analysis:
+            # 显式角标句的专名只能在本句角标对应的 records 内锚定，不得借用句外引用；
+            # 仅无显式角标的归纳句或隐式单元才在全单元 selected 范围内锚定。
+            name_scope = records if explicit else selected
             grounded_all = True
             for name in names:
                 if not any(
@@ -385,11 +413,12 @@ def alignment_issue(
                             or _spelled_out(_entity_text(record), name)
                         )
                     )
-                    for record in selected
+                    for record in name_scope
                 ):
                     grounded_all = False
                     break
             if not grounded_all:
+                entry["anchored"] = False
                 return fail(
                     "selected_excerpt_missing_anchor",
                     "分析归纳句出现了所选依据未提及的具名专名，请收窄为已核验对象",

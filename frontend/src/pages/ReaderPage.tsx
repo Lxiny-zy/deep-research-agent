@@ -14,6 +14,7 @@ import ReaderTextView from '../components/ReaderTextView'
 import ReaderDockBar from '../components/ReaderDockBar'
 import ReaderTranslationPane from '../components/ReaderTranslationPane'
 import PanelErrorBoundary from '../components/PanelErrorBoundary'
+import ThemeSwitch from '../components/ThemeSwitch'
 import { ReadingMapPanel } from '../components/runFinishedPanels'
 import {
   canLocateReadingAnchor,
@@ -27,6 +28,7 @@ import type {
   PdfRegionHighlight,
 } from '../components/PdfViewer'
 import { useProjects } from '../hooks/useLibrary'
+import { useReaderOptics, type ReaderOpticsState } from '../hooks/useReaderOptics'
 import { useThreadScroll } from '../hooks/useThreadScroll'
 import { useConversations } from '../hooks/useConversations'
 import { useQaStreamSession } from '../hooks/useQaStreamSession'
@@ -36,6 +38,7 @@ import { flattenFindings, reportEvidenceToFindings } from '../lib/evidence'
 import { runIncludesHsiTables } from '../lib/hsiTables'
 import { parsePageHint } from '../lib/pdfMatch'
 import { documentForEvidence } from '../lib/readerDocuments'
+import { peekTranslation, translationKey } from '../lib/readerTranslationCache'
 import { latestQaContinuation } from '../lib/qaRequest'
 import { safeHref } from '../lib/safeHref'
 import type {
@@ -57,6 +60,15 @@ function readerReference(context: ReaderQuestionContext) {
 
 const SPLIT_STORAGE_KEY = 'sr_reader_split_pct'
 const DEFAULT_SPLIT_PCT = 54
+const MAX_SELECTED_TRANSLATION = 1000 // 与 qa_reader_focus.ReaderQuestionContext 一致，按 Unicode 码点计
+
+function isNarrowReaderViewport(): boolean {
+  if (typeof window === 'undefined') return false
+  if (typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 960px)').matches) {
+    return true
+  }
+  return window.innerWidth <= 960
+}
 
 function clampSplit(value: number): number {
   return Math.max(38, Math.min(72, Math.round(value)))
@@ -82,18 +94,22 @@ function writeStoredSplit(value: number | null): void {
   }
 }
 
-function blockChipLabel(kind: ReaderTranslatedBlock['kind']): string {
+function formatBlockReference(kind: ReaderTranslatedBlock['kind'], ordinal: number): string {
   switch (kind) {
-    case 'formula':
-      return '公式'
-    case 'figure':
-      return '图表'
-    case 'table':
-      return '表格'
+    case 'prose':
+      return `正文第 ${ordinal} 段`
+    case 'heading':
+      return `标题第 ${ordinal} 节`
     case 'caption':
-      return '图注'
-    default:
-      return '段落'
+      return `图注第 ${ordinal} 条`
+    case 'formula':
+      return `公式 #${ordinal}`
+    case 'figure':
+      return `图表 #${ordinal}`
+    case 'table':
+      return `表格 #${ordinal}`
+    case 'reference':
+      return `参考文献 #${ordinal}`
   }
 }
 
@@ -117,6 +133,97 @@ function anchorPreferredPage(
 export default function ReaderPage() {
   const { id = '' } = useParams<{ id: string }>()
   return <ReaderWorkspace key={id} id={id} />
+}
+
+function ReaderShellOpticsControl({
+  optics,
+  pushRight,
+}: {
+  optics: ReaderOpticsState
+  pushRight?: boolean
+}) {
+  const [open, setOpen] = useState(false)
+  const wrapRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!open) return
+    const onPointerDown = (event: PointerEvent | MouseEvent) => {
+      const target = event.target as Node | null
+      if (target && wrapRef.current?.contains(target)) return
+      setOpen(false)
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        setOpen(false)
+      }
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown)
+      document.removeEventListener('keydown', onKeyDown)
+    }
+  }, [open])
+
+  return (
+    <div
+      className="bilingual-optics-anchor"
+      ref={wrapRef}
+      style={pushRight ? { marginLeft: 'auto' } : undefined}
+    >
+      <button
+        type="button"
+        className={`reader-tab${open || optics.paperTheme === 'sepia' || optics.pdfSoftGlare ? ' is-active' : ''}`}
+        aria-expanded={open}
+        aria-haspopup="dialog"
+        title="阅读设置：界面主题与 PDF 柔光"
+        onClick={() => setOpen((prev) => !prev)}
+      >
+        <AppIcon name="eye" size={14} aria-hidden="true" />
+        阅读设置
+      </button>
+      {open && (
+        <div
+          className="bilingual-optics-popover"
+          role="dialog"
+          aria-label="阅读设置"
+        >
+          <div className="bilingual-optics-head">
+            <span>阅读设置</span>
+          </div>
+          <div className="bilingual-optics-group">
+            <span className="bilingual-optics-label">界面主题</span>
+            <ThemeSwitch
+              className="bilingual-theme-switch"
+              ariaLabel="界面主题"
+              theme={optics.paperTheme}
+              onChange={optics.selectPaperTheme}
+            />
+          </div>
+          <div className="bilingual-optics-toggles">
+            <button
+              type="button"
+              role="switch"
+              aria-checked={optics.pdfSoftGlare}
+              className="btn btn-ghost bilingual-optics-switch-row"
+              onClick={optics.toggleSoftGlare}
+            >
+              <span>
+                <strong>PDF 原页柔光</strong>
+                <small>降低原版 PDF 页面亮度，缓解明暗反差</small>
+              </span>
+              <span
+                className={`bilingual-rect-switch ${optics.pdfSoftGlare ? 'is-on' : ''}`}
+                aria-hidden="true"
+              />
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  )
 }
 
 function ReaderWorkspace({ id }: { id: string }) {
@@ -256,6 +363,7 @@ function ReaderWorkspace({ id }: { id: string }) {
   } | null>(null)
   const externalPinTokenRef = useRef(0)
   const [widePdf, setWidePdf] = useState(false)
+  const optics = useReaderOptics()
   const [splitPct, setSplitPct] = useState<number | null>(readStoredSplit)
   const splitDragRef = useRef<{
     startX: number
@@ -265,6 +373,8 @@ function ReaderWorkspace({ id }: { id: string }) {
     host: HTMLElement
   } | null>(null)
   const [mobileView, setMobileView] = useState<'pdf' | 'translation'>('pdf')
+  const [goToPage, setGoToPage] = useState<{ page: number; token: number } | null>(null)
+  const goToPageTokenRef = useRef(0)
   const [dockOpen, setDockOpen] = useState(false)
   const [dockShare, setDockShare] = useState<number | null>(null)
   const [optionsOpen, setOptionsOpen] = useState(false)
@@ -274,14 +384,16 @@ function ReaderWorkspace({ id }: { id: string }) {
     source_sha256: string
     page: number
     paragraph_index: number
+    ordinal: number
+    refLabel: string
+    previewQuote?: string
     layout_sha256?: string
     selected_translation?: string
-    kindLabel: string
   } | null>(null)
   const questionInput = useRef<HTMLTextAreaElement>(null)
   const pdfFocus = Boolean(current?.pdf) && pane === 'pdf' && access?.role !== 'reader'
   const showBilingualPane = pdfFocus
-  const showSplitSpine = !widePdf
+  const showSplitSpine = pdfFocus && !widePdf
   const currentSplit = splitPct ?? DEFAULT_SPLIT_PCT
   const activeRegion =
     hoverRegion &&
@@ -316,7 +428,13 @@ function ReaderWorkspace({ id }: { id: string }) {
       : pageContext
     : null
   const contextReady = !pdfFocus || wholePaper || Boolean(questionContext)
-  const reference = questionContext ? readerReference(questionContext) : wholePaper || !pdfFocus ? '本论文' : '本页尚未定位'
+  const reference = activePassage
+    ? `第 ${activePassage.page} 页 · ${activePassage.refLabel}`
+    : questionContext
+      ? readerReference(questionContext)
+      : wholePaper || !pdfFocus
+        ? '本论文'
+        : '本页尚未定位'
   const scopeSummary = useMemo(() => {
     const parts = [strictVerification ? '循证核验' : '快速回答']
     if (withLibrary) parts.push('资料库')
@@ -327,6 +445,7 @@ function ReaderWorkspace({ id }: { id: string }) {
     setWholePaper(false)
     setSelectedPassage(null)
     setVisiblePage(null)
+    setGoToPage(null)
     setPdfLocationError(null)
     setHoverRegion(null)
     setPinRegion(null)
@@ -334,6 +453,20 @@ function ReaderWorkspace({ id }: { id: string }) {
     setExternalHoverIndex(null)
     setExternalPin(null)
   }, [])
+  const handleRequestPage = useCallback(
+    (page: number) => {
+      if (!sourceId || !pdfLocation) return
+      const clamped = Math.max(1, Math.min(pdfLocation.total, page))
+      if (clamped === pdfLocation.page) return
+      setVisiblePage({
+        id: sourceId,
+        location: { ...pdfLocation, page: clamped },
+      })
+      goToPageTokenRef.current += 1
+      setGoToPage({ page: clamped, token: goToPageTokenRef.current })
+    },
+    [sourceId, pdfLocation],
+  )
   useEffect(() => {
     window.addEventListener('dr:credentials-cleared', resetReaderReference)
     return () => window.removeEventListener('dr:credentials-cleared', resetReaderReference)
@@ -346,27 +479,42 @@ function ReaderWorkspace({ id }: { id: string }) {
     },
     [pdfLocation],
   )
-  const handleTranslationPin = useCallback((region: PdfRegionHighlight) => {
-    setHoverRegion(null)
-    setPinRegion(region)
-    if (typeof window !== 'undefined' && window.innerWidth <= 960) {
-      setMobileView('pdf')
-    }
-  }, [])
+  const handleTranslationPin = useCallback(
+    (region: PdfRegionHighlight, intent?: { reveal: boolean }) => {
+      setHoverRegion(null)
+      setPinRegion(region)
+      if (intent?.reveal && isNarrowReaderViewport()) {
+        setMobileView('pdf')
+      }
+    },
+    [],
+  )
   const handleAskBlock = useCallback(
-    (block: ReaderTranslatedBlock, page: number, layoutDigest?: string) => {
+    (block: ReaderTranslatedBlock, page: number, layoutDigest?: string, selected?: string) => {
       const currentDoc = currentRef.current
       const sha = pdfLocation?.sourceSha256
       if (!currentDoc || !sha) return
+      const cachedPage = peekTranslation(translationKey(id, currentDoc.id, sha, page))
+      const ordinal = cachedPage
+        ? Math.max(
+            1,
+            cachedPage.blocks.filter((b) => b.kind === block.kind && b.index <= block.index).length,
+          )
+        : 1
+      const selectedTrimmed = selected?.trim() ?? ''
+      const quote = selectedTrimmed || (block.translated?.trim() ?? '')
+      const fits = quote.length > 0 && Array.from(quote).length <= MAX_SELECTED_TRANSLATION
       setWholePaper(false)
       setSelectedPassage({
         document_id: currentDoc.id,
         source_sha256: sha,
         page,
         paragraph_index: block.index,
+        ordinal,
+        refLabel: formatBlockReference(block.kind, ordinal),
+        ...(quote ? { previewQuote: quote } : {}),
         ...(layoutDigest ? { layout_sha256: layoutDigest } : {}),
-        ...(block.translated ? { selected_translation: block.translated } : {}),
-        kindLabel: blockChipLabel(block.kind),
+        ...(fits ? { selected_translation: quote } : {}),
       })
       setPinRegion({
         page,
@@ -376,7 +524,7 @@ function ReaderWorkspace({ id }: { id: string }) {
       })
       window.setTimeout(() => questionInput.current?.focus({ preventScroll: true }), 40)
     },
-    [pdfLocation?.sourceSha256],
+    [id, pdfLocation?.sourceSha256],
   )
   const projectList = projects.data ?? []
   const libraryReady = !withLibrary || Boolean(projectId)
@@ -669,14 +817,20 @@ function ReaderWorkspace({ id }: { id: string }) {
           {showBilingualPane && (
             <button
               type="button"
-              className={`reader-tab${widePdf ? ' is-active' : ''}`}
+              className={`reader-tab reader-wide-toggle${widePdf ? ' is-active' : ''}`}
               style={documents.length <= 1 ? { marginLeft: 'auto' } : undefined}
               onClick={() => setWidePdf((value) => !value)}
-              title={widePdf ? '恢复双栏对照视图' : '收起右侧专注阅读原版 PDF'}
+              title={widePdf ? '恢复双栏对照视图' : '收起右侧译文，专注阅读原版 PDF（保留底部页边问答）'}
             >
               <AppIcon name={widePdf ? 'panel-open' : 'panel-close'} size={14} aria-hidden="true" />
               {widePdf ? '恢复对照' : '宽幅原文'}
             </button>
+          )}
+          {pane === 'pdf' && Boolean(current?.pdf) && (!showBilingualPane || widePdf) && (
+            <ReaderShellOpticsControl
+              optics={optics}
+              pushRight={!showBilingualPane && documents.length <= 1}
+            />
           )}
         </div>
 
@@ -713,6 +867,7 @@ function ReaderWorkspace({ id }: { id: string }) {
                   runId={id}
                   documentId={current.id}
                   highlight={highlight}
+                  goToPage={showBilingualPane ? goToPage : null}
                   onPageLocation={showBilingualPane ? receivePage : undefined}
                   onPageLocationError={showBilingualPane ? setPdfLocationError : undefined}
                   onDocumentLoaded={showBilingualPane ? setPdfDoc : undefined}
@@ -720,7 +875,7 @@ function ReaderWorkspace({ id }: { id: string }) {
                   interactiveBoxes={showBilingualPane ? interactiveBoxes : null}
                   onBoxHover={showBilingualPane ? setExternalHoverIndex : undefined}
                   onBoxSelect={showBilingualPane ? handlePdfBoxSelect : undefined}
-                  enableWordLookup={showBilingualPane}
+                  enableWordLookup={Boolean(current?.pdf) && pane === 'pdf'}
                   allowModelExplain={access?.role !== 'reader'}
                 />
               </Suspense>
@@ -847,6 +1002,7 @@ function ReaderWorkspace({ id }: { id: string }) {
               lastPct: initialPct,
               host,
             }
+            host.dataset.resizing = 'true'
             event.currentTarget.setPointerCapture(event.pointerId)
           }}
           onPointerMove={(event) => {
@@ -863,6 +1019,7 @@ function ReaderWorkspace({ id }: { id: string }) {
             const drag = splitDragRef.current
             if (!drag) return
             splitDragRef.current = null
+            delete drag.host.dataset.resizing
             setSplitPct(drag.lastPct)
             writeStoredSplit(drag.lastPct)
           }}
@@ -870,6 +1027,7 @@ function ReaderWorkspace({ id }: { id: string }) {
             const drag = splitDragRef.current
             if (!drag) return
             splitDragRef.current = null
+            delete drag.host.dataset.resizing
             setSplitPct(drag.lastPct)
             writeStoredSplit(drag.lastPct)
           }}
@@ -910,10 +1068,10 @@ function ReaderWorkspace({ id }: { id: string }) {
               返回任务
             </Link>
             {showBilingualPane && (
-              <div className="reader-mobile-switch" role="group" aria-label="移动端视图切换">
+              <div className="segmented segmented-sm reader-mobile-switch" role="group" aria-label="移动端视图切换">
                 <button
                   type="button"
-                  className={`reader-mobile-switch-btn${mobileView === 'pdf' ? ' is-active' : ''}`}
+                  className="btn btn-ghost btn-sm"
                   aria-pressed={mobileView === 'pdf'}
                   onClick={() => setMobileView('pdf')}
                 >
@@ -921,7 +1079,7 @@ function ReaderWorkspace({ id }: { id: string }) {
                 </button>
                 <button
                   type="button"
-                  className={`reader-mobile-switch-btn${mobileView === 'translation' ? ' is-active' : ''}`}
+                  className="btn btn-ghost btn-sm"
                   aria-pressed={mobileView === 'translation'}
                   onClick={() => setMobileView('translation')}
                 >
@@ -946,12 +1104,14 @@ function ReaderWorkspace({ id }: { id: string }) {
             pageLocation={pdfLocation}
             locationError={pdfLocationError}
             canTranslate={access?.role !== 'reader'}
+            optics={optics}
             externalHoverIndex={externalHoverIndex}
             externalPin={externalPin}
             onBlockHover={setHoverRegion}
             onBlockPin={handleTranslationPin}
             onPageBlocksChange={setInteractiveBoxes}
             onAskBlock={canAsk ? handleAskBlock : undefined}
+            onRequestPage={handleRequestPage}
           />
         )}
         </div>
@@ -1129,7 +1289,7 @@ function ReaderWorkspace({ id }: { id: string }) {
             <div className="reader-selection-chip-bar">
               <span className="reader-selection-chip">
                 <span className="reader-selection-chip-label">
-                  引用：第 {activePassage.page} 页 · {activePassage.kindLabel} #{activePassage.paragraph_index + 1}
+                  引用：第 {activePassage.page} 页 · {activePassage.refLabel}
                 </span>
                 <button
                   type="button"
@@ -1141,6 +1301,11 @@ function ReaderWorkspace({ id }: { id: string }) {
                   <AppIcon name="x" size={12} aria-hidden="true" />
                 </button>
               </span>
+              {activePassage.previewQuote && (
+                <p className="reader-pinned-text" title={activePassage.previewQuote}>
+                  「{activePassage.previewQuote}」
+                </p>
+              )}
             </div>
           )}
           <div className="reader-prompt-line">

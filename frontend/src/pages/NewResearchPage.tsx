@@ -1,5 +1,6 @@
 import '../styles/views/composer.css'
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { QueryClient, QueryClientContext, useQuery } from '@tanstack/react-query'
 import { Link, useNavigate, useOutletContext, useSearchParams } from 'react-router-dom'
 import { AppIcon } from '../components/AppIcon'
 import ClarifyDialog from '../components/ClarifyDialog'
@@ -18,15 +19,13 @@ import type { ConversationTurn, ResearchParams, ResourcePreflight, StrategyKey, 
 import { useConfig } from '../hooks/useConfig'
 import { PAPER_DRAFT_MAX_CHARS, useResearchDraft } from '../hooks/useResearchDraft'
 import { useProjects } from '../hooks/useLibrary'
-import * as apiClient from '../api/client'
+import { assessIntent, checkResourcePreflight, createRun } from '../api/client'
 import { advance, emptySlots, isSkip, type ClarifyState } from '../lib/clarification'
 import { clearThread, loadThread } from '../lib/conversation'
 import { isPrimaryTemplate } from '../lib/templateEntry'
 import { PAGE_VOICE } from '../lib/pageVoice'
 import { useRunningHead } from '../lib/runningHead'
 import { prefetchPage } from '../lib/routeModules'
-
-const { assessIntent, createRun } = apiClient
 
 type PreflightStatus = ResourcePreflight & {
   model_ready?: boolean
@@ -102,14 +101,6 @@ function ResearchComposer() {
     : ((primaryTemplates.find((item) => item.key === DEFAULT_TEMPLATE) ?? primaryTemplates[0])
         ?.key ?? DEFAULT_TEMPLATE)
 
-  // 实时驱动全屏 CelestialCanvas 几何拓扑形变
-  useEffect(() => {
-    document.documentElement.dataset.researchMode = templateKey
-    return () => {
-      delete document.documentElement.dataset.researchMode
-    }
-  }, [templateKey])
-
   // 模板列表未到时 templateKey 必为默认的课题调研：按主题输入、可用资料库处理。
   const activeTemplate = primaryTemplates.find((item) => item.key === templateKey)
   const isDataTask = activeTemplate?.input_kind === 'dataset'
@@ -175,44 +166,32 @@ function ResearchComposer() {
   // 工作流完全由「模板 × 取证策略」决定；这里只把它交给运行前的配置检查。
   const plannedWorkflow =
     strategies.find((item) => item.key === strategy)?.workflow ?? activeTemplate?.workflow ?? ''
-  const [preflight, setPreflight] = useState<PreflightStatus | null>(null)
+  const preflightWorkflow = plannedWorkflow || 'deep'
+  const contextQueryClient = useContext(QueryClientContext)
+  const [fallbackQueryClient] = useState(
+    () => new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+  )
+  const preflightQueryClient = contextQueryClient ?? fallbackQueryClient
+  const preflightQuery = useQuery<PreflightStatus | null>(
+    {
+      queryKey: ['resource-preflight', preflightWorkflow],
+      queryFn: async ({ signal }) =>
+        ((await checkResourcePreflight(preflightWorkflow, signal)) as PreflightStatus | undefined) ??
+        null,
+      staleTime: 30_000,
+      refetchOnWindowFocus: true,
+      retry: false,
+    },
+    preflightQueryClient,
+  )
   useEffect(() => {
-    let checkFn: typeof apiClient.checkResourcePreflight | undefined
-    try {
-      checkFn =
-        'checkResourcePreflight' in apiClient ? apiClient.checkResourcePreflight : undefined
-    } catch {
-      checkFn = undefined
+    const invalidate = () => {
+      void preflightQueryClient.invalidateQueries({ queryKey: ['resource-preflight'] })
     }
-    if (typeof checkFn !== 'function') return
-    let active = true
-    let controller = new AbortController()
-    const runCheck = () => {
-      controller.abort()
-      controller = new AbortController()
-      setPreflight(null)
-      const pending = checkFn(plannedWorkflow || 'deep', controller.signal)
-      if (!pending || typeof pending.then !== 'function') return
-      pending
-        .then((result) => {
-          if (active && !controller.signal.aborted && result) {
-            setPreflight(result as PreflightStatus)
-          }
-        })
-        .catch(() => {
-          /* 预检瞬时不可达时不阻塞输入，由建任务接口最终校验 */
-        })
-    }
-    runCheck()
-    window.addEventListener('dr:config-changed', runCheck)
-    window.addEventListener('focus', runCheck)
-    return () => {
-      active = false
-      controller.abort()
-      window.removeEventListener('dr:config-changed', runCheck)
-      window.removeEventListener('focus', runCheck)
-    }
-  }, [plannedWorkflow])
+    window.addEventListener('dr:config-changed', invalidate)
+    return () => window.removeEventListener('dr:config-changed', invalidate)
+  }, [preflightQueryClient])
+  const preflight = preflightQuery.data ?? null
 
   const modelUnready = preflight?.model_ready === false
   const needsExternalSearch = strategy !== 'none' && !isPaperTask && !isDataTask
@@ -356,20 +335,27 @@ function ResearchComposer() {
     }
   }
 
-  async function launch(finalQuery: string, clarified = false) {
+  async function launch(
+    finalQuery: string,
+    clarified = false,
+    override?: { template?: string; attachments?: typeof attachments.payloads },
+  ) {
     setPhase('正在创建研究任务')
-    const effectiveParams = isPaperTask
-      ? Object.fromEntries(
-          Object.entries(params).filter(([key]) => key !== 'require_corroboration'),
-        )
-      : params
+    const effectiveTemplate = override?.template ?? (activeTemplate ? activeTemplate.key : null)
+    const effectiveAttachments = override?.attachments ?? (isDataTask ? [] : attachments.payloads)
+    const effectiveParams =
+      isPaperTask || effectiveTemplate === 'paperRead'
+        ? Object.fromEntries(
+            Object.entries(params).filter(([key]) => key !== 'require_corroboration'),
+          )
+        : params
     const hasParams = Object.values(effectiveParams).some((item) => item != null)
     const { run_id } = await createRun(
       {
         ...(finalQuery ? { query: finalQuery } : {}),
         ...(paperText ? { paper_text: paperText } : {}),
         params: hasParams ? effectiveParams : null,
-        template: activeTemplate ? activeTemplate.key : null,
+        template: effectiveTemplate,
         strategy,
         dataset: isDataTask && datasetSheet && dataset?.mode !== 'merge' ? datasetSheet.csv : null,
         dataset_merge:
@@ -388,7 +374,7 @@ function ResearchComposer() {
         project_id: effectiveProjectId || null,
         history: thread,
         clarified,
-        attachments: isDataTask ? [] : attachments.payloads,
+        attachments: effectiveAttachments,
       },
       requestRef.current?.signal,
       JSON.stringify({
@@ -397,7 +383,7 @@ function ResearchComposer() {
         params: effectiveParams,
         projectId: effectiveProjectId,
         thread,
-        templateKey,
+        templateKey: effectiveTemplate ?? templateKey,
         strategy,
         tier,
         dataset: dataset
@@ -410,12 +396,10 @@ function ResearchComposer() {
             ]
           : null,
         demoData,
-        attachments: isDataTask
-          ? []
-          : attachments.payloads.map((item) => ({
-              id: item.id,
-              image_regions: item.image_regions ?? [],
-            })),
+        attachments: effectiveAttachments.map((item) => ({
+          id: item.id,
+          image_regions: item.image_regions ?? [],
+        })),
       }),
     )
     if (requestRef.current?.signal.aborted) return
@@ -595,6 +579,27 @@ function ResearchComposer() {
       ? `${derivedTitles.slice(0, -1).join('、')}与${derivedTitles[derivedTitles.length - 1]}`
       : derivedTitles[0]
 
+  async function submitPaperRead(attachmentId: string) {
+    if (submitting) return
+    const matched = attachments.payloads.find((item) => item.id === attachmentId)
+    const fallbackName =
+      uploadedPdfs.find((doc) => doc.id === attachmentId)?.filename ?? 'paper.pdf'
+    const selectedAttachments = matched ? [matched] : [{ id: attachmentId, filename: fallbackName }]
+    beginRequest()
+    setClarifyHistory([])
+    setSubmitting(true)
+    setError(null)
+    prefetchPage('run')
+    try {
+      await launch(query.trim(), true, {
+        template: 'paperRead',
+        attachments: selectedAttachments,
+      })
+    } catch (cause) {
+      failed(cause)
+    }
+  }
+
   function showUploadedPaper(id: string | null, replace = false) {
     const next = new URLSearchParams(searchParams)
     next.set('template', 'paperRead')
@@ -604,10 +609,22 @@ function ResearchComposer() {
   }
 
   if (readId) {
-    return <Suspense fallback={<p role="status">正在打开 PDF 阅读器…</p>}>
-      <UploadedPdfReader key={readId} documentId={readId} documents={uploadedPdfs}
-        onSelect={id => showUploadedPaper(id, true)} onBack={() => showUploadedPaper(null, true)} />
-    </Suspense>
+    return (
+      <Suspense fallback={<p role="status">正在打开 PDF 阅读器…</p>}>
+        <UploadedPdfReader
+          key={readId}
+          documentId={readId}
+          documents={uploadedPdfs}
+          deepReadError={error}
+          onStartDeepRead={submitPaperRead}
+          onSelect={(id) => {
+            setError(null)
+            showUploadedPaper(id, true)
+          }}
+          onBack={() => showUploadedPaper(null, true)}
+        />
+      </Suspense>
+    )
   }
 
   return (
@@ -615,7 +632,7 @@ function ResearchComposer() {
       <header className="home-hero" ref={heroRef}>
         <p className="home-hero-eyebrow" aria-hidden="true">
           <i className="home-hero-rule" />
-          <span>RESEARCH COMMISSIONING DESK · 循证课题立项席</span>
+          <span>§ 01 · 立题</span>
           <i className="home-hero-rule" />
         </p>
         <h1 className="home-hero-title">
@@ -623,7 +640,7 @@ function ResearchComposer() {
           <span className="home-hero-verse">{PAGE_VOICE.home.verse}</span>
         </h1>
         <p className="home-hero-sub">
-          并发调度开放学术检索与私域文献解析，自动执行跨源冲突比对、数据口径核验与同源专著编纂。
+          同时检索公开文献和你的资料库，逐句核对原文，生成带出处的报告。
         </p>
       </header>
 
@@ -784,8 +801,8 @@ function ResearchComposer() {
                 )}
 
                 {draft.status === 'idle' && (
-                  <span className="stamp stamp-verified monolith-gate-stamp" aria-hidden="true">
-                    五道硬核验门已启用
+                  <span className="stamp monolith-gate-stamp" aria-hidden="true">
+                    交付前自动核验引用与数据
                   </span>
                 )}
 
@@ -1180,9 +1197,9 @@ function ResearchComposer() {
           </div>
 
           {examples.length > 0 && thread.length === 0 && (
-            <section className="home-examples-ledger" aria-label="参考命题范式">
+            <section className="home-examples-ledger" aria-label="示例问题">
               <div className="home-examples-head">
-                <span>REFERENCE PROPOSITIONS · 参考命题范式</span>
+                <span>示例问题</span>
                 <small>点击填入草稿，按需修订后发起</small>
               </div>
               <div className="home-examples" aria-label="示例输入">
@@ -1208,7 +1225,7 @@ function ResearchComposer() {
                       </span>
                     )}
                     <span className="home-example-fill" aria-hidden="true">
-                      填入 ↵
+                      填入 <AppIcon name="corner-down-left" size={12} aria-hidden="true" />
                     </span>
                   </button>
                 ))}
@@ -1216,11 +1233,18 @@ function ResearchComposer() {
             </section>
           )}
 
-          {thread.length === 0 && derivedNames && (
-            <p className="hint home-derived-note">
-              {`${derivedNames}不单独新建：任务完成后，可在结果页的交付物区用本结果继续生成，不支持的任务会在那里说明原因。`}
-            </p>
-          )}
+          {thread.length === 0 &&
+            (templateKey === 'autoResearch' || templateKey === 'litReview' || Boolean(derivedNames)) && (
+              <p className="hint home-derived-note">
+                {(templateKey === 'autoResearch' || templateKey === 'litReview') &&
+                  '题目属于高光谱 / 计算光学成像时，课题调研与文献综述会自动按该学科口径取证，并在报告中附上由代码渲染的对照表。'}
+                {(templateKey === 'autoResearch' || templateKey === 'litReview') && derivedNames && (
+                  <br />
+                )}
+                {derivedNames &&
+                  `${derivedNames}不单独新建：任务完成后，可在结果页的交付物区用本结果继续生成，不支持的任务会在那里说明原因。`}
+              </p>
+            )}
 
           {templateOwnsWorkflow && activeTemplate && (
             <ContractPreview

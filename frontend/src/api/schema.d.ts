@@ -329,6 +329,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/models/{profile_id}/keys/health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Model Keys Health
+         * @description 只读查看当前进程内该模型档案各 Key 的冷却/失效/停用状态（仅返回尾号）。
+         */
+        get: operations["get_model_keys_health_api_models__profile_id__keys_health_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/models/{profile_id}/keys/{slot}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Update Model Key Status
+         * @description 手动停用或启用模型档案中的单个 Key（仅作用于当前进程内 Key 池调度）。
+         */
+        put: operations["update_model_key_status_api_models__profile_id__keys__slot__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/models/{profile_id}/test": {
         parameters: {
             query?: never;
@@ -340,7 +380,7 @@ export interface paths {
         put?: never;
         /**
          * Test Model
-         * @description 对模型档案发一个最小补全,验证 base_url/key/model 可用。
+         * @description 对模型档案发一个最小补全,逐个 Key 验证 base_url/key/model 可用。
          */
         post: operations["test_model_api_models__profile_id__test_post"];
         delete?: never;
@@ -3614,6 +3654,82 @@ export interface components {
             models: string[];
         };
         /**
+         * ModelKeyHealthView
+         * @description 当前进程内单个模型 Key 的运行健康与停用状态（仅含尾号，不含密钥）。
+         */
+        ModelKeyHealthView: {
+            /**
+             * Active
+             * @default 0
+             */
+            active?: number;
+            /**
+             * Disabled
+             * @default false
+             */
+            disabled?: boolean;
+            /**
+             * Hint
+             * @default
+             */
+            hint?: string;
+            /**
+             * Retry After Seconds
+             * @default 0
+             */
+            retry_after_seconds?: number;
+            /** Slot */
+            slot: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ready" | "invalid" | "limited" | "payment_required" | "disabled";
+        };
+        /**
+         * ModelKeyProbeResult
+         * @description 单个模型 Key 的连通性测试结果（仅含尾号，不含明文密钥）。
+         */
+        ModelKeyProbeResult: {
+            /**
+             * Detail
+             * @default
+             */
+            detail?: string;
+            /**
+             * Hint
+             * @default
+             */
+            hint?: string;
+            /** Ok */
+            ok: boolean;
+            /** Slot */
+            slot: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ready" | "invalid" | "limited" | "payment_required" | "error";
+        };
+        /**
+         * ModelKeyStatusUpdate
+         * @description 手动停用或启用模型档案中的单个 Key。
+         */
+        ModelKeyStatusUpdate: {
+            /** Disabled */
+            disabled: boolean;
+        };
+        /**
+         * ModelKeysHealthResponse
+         * @description 模型档案的按 Key 健康状态列表。
+         */
+        ModelKeysHealthResponse: {
+            /** Keys */
+            keys?: components["schemas"]["ModelKeyHealthView"][];
+            /** Profile Id */
+            profile_id: string;
+        };
+        /**
          * ModelProfileView
          * @description 对外视图：api_key 脱敏，只露是否已设置 + 尾部 hint。
          */
@@ -3766,6 +3882,8 @@ export interface components {
              * @default
              */
             api_key?: string;
+            /** Api Keys */
+            api_keys?: string[];
             /** Base Url */
             base_url?: string | null;
             /** Context Window Tokens */
@@ -4140,6 +4258,8 @@ export interface components {
              * @enum {string}
              */
             column: "full" | "left" | "right";
+            /** Fidelity Note */
+            fidelity_note?: string | null;
             /** Index */
             index: number;
             /**
@@ -5193,6 +5313,8 @@ export interface components {
              * @default
              */
             detail?: string;
+            /** Keys */
+            keys?: components["schemas"]["ModelKeyProbeResult"][] | null;
             /** Latency Ms */
             latency_ms: number;
             /** Ok */
@@ -6032,6 +6154,79 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_model_keys_health_api_models__profile_id__keys_health_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-api-key"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                profile_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelKeysHealthResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_model_key_status_api_models__profile_id__keys__slot__put: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-api-key"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                profile_id: string;
+                slot: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModelKeyStatusUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelKeysHealthResponse"];
+                };
             };
             /** @description Validation Error */
             422: {

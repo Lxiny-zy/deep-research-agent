@@ -27,7 +27,7 @@
     'JetBrains Mono', 'SFMono-Regular', ui-monospace, 'Cascadia Code', Consolas, 'PingFang SC',
     'HarmonyOS Sans SC', 'Noto Sans SC', 'Microsoft YaHei', monospace;
 
-  /* ---- 清晰收敛的字号阶梯（11.5px 微刻索引 ↔ 64px 扉页标题） ---- */
+  /* ---- 清晰收敛的字号阶梯（11.5px 微刻索引 ↔ 28px 标题） ---- */
   --text-2xs: 11.5px;
   --text-xs: 12px;
   --text-sm: 13px;
@@ -36,25 +36,18 @@
   --text-lg: 18px;
   --text-xl: 22px;
   --text-2xl: 28px;
-  --text-3xl: 36px;
-  --text-display: clamp(30px, 3.4vw, 44px);
-  --text-hero: clamp(38px, 4.8vw, 60px);
 
   /* ---- 阅读字号行距密度默认值（standard） ---- */
   --reading-font-size: 16px;
-  --reading-bilingual-size: 15.5px;
   --reading-line-height: 1.85;
   --reading-para-gap: 0.96em;
   --reading-letter-spacing: 0.008em;
 
   /* ---- 精密出版物微倒角阶梯（告别浮肿大圆角与胶囊泛滥） ---- */
-  --radius-none: 0px;
   --radius-xs: 4px;
   --radius-sm: 6px;
   --radius-md: 10px;
   --radius-lg: 12px;
-  --radius-xl: 12px;
-  --radius-2xl: 12px;
   --radius-full: 999px;
 
   --space-1: 4px;
@@ -66,15 +59,11 @@
   --space-7: 28px;
   --space-8: 32px;
   --space-10: 40px;
-  --space-12: 52px;
 
   /* ---- 52px 精密通栏顶栏与版心标尺 ---- */
   --masthead-height: 52px;
-  --dock-height: 52px;
-  --dock-offset: 0px;
   --topbar-height: 52px;
   --content-max: 1440px;
-  --monolith-max: 920px;
   --manuscript-measure: 42rem;
 
   /* ---- 统一微动效令牌（光学仪器阻尼） ---- */
@@ -86,20 +75,17 @@
 
   --ease-out-quart: cubic-bezier(0.25, 1, 0.5, 1);
   --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
-  --ease-spring-subtle: cubic-bezier(0.22, 1.06, 0.36, 1);
 
   --ease: var(--ease-out-quart);
   --ease-out: var(--ease-out-expo);
   --ease-damped: var(--ease-out-quart);
   --duration: var(--dur-normal);
-  --duration-slow: var(--dur-slow);
 
   /* ---- 统一 Z 轴层级标尺（严禁视图 calc 魔法加减） ---- */
   --z-canvas: 0;
   --z-content: 1;
   --z-frame: 2;
   --z-sticky: 15;
-  --z-subnav: 25;
   --z-composer-open: 34;
   --z-scrim: 38;
   --z-dock: 40;
@@ -113,11 +99,8 @@
   --z-toast: 130;
   --z-skip: 200;
 
-  /* ---- Light · 宣石亮色（Xuan-Stone Archival Light） ---- */
+  /* ---- Light · 亮色宣石（Archival Light） ---- */
   --z0-desk: #f7f6f2;
-  --z0-canvas: none;
-  --z0-grid-major: rgba(18, 22, 31, 0.024);
-  --z0-grid-dot: rgba(18, 22, 31, 0.045);
 
   /* Z1: 仪器实色内凹槽（零毛玻璃） */
   --z1-well: #efece4;
@@ -136,13 +119,9 @@
     0 10px 28px -8px rgba(18, 22, 31, 0.14),
     0 2px 6px rgba(18, 22, 31, 0.06);
   --z3-shadow: var(--shadow-popover);
-  --blur-dock: none;
-  --blur-popover: none;
-  --monolith-glow: 0 1px 3px rgba(18, 22, 31, 0.05);
 
   /* 通用表面映射 */
   --bg: var(--z0-desk);
-  --bg-subtle: #efece4;
   --surface: #ffffff;
   --surface-2: #faf9f5;
   --surface-solid: #ffffff;
@@ -150,16 +129,15 @@
   --surface-3: #ece8de;
   --surface-hover: #f2efe7;
   --surface-light-table: #eae6dc;
-  --surface-light-table-bar: #f5f3ec;
   --paper-white: #ffffff;
   --pdf-page-filter: none;
   --backdrop-scrim: rgba(15, 20, 30, 0.46);
-  --glass: var(--z3-loupe);
 
   /* 1px 精密结构刻线与 1.5px 三线表重墨线 */
   --hairline: rgba(18, 22, 31, 0.08);
   --border: rgba(18, 22, 31, 0.12);
-  --border-strong: rgba(18, 22, 31, 0.21);
+  --border-strong: rgba(18, 22, 31, 0.48);
+  --control-border: var(--border-strong);
   --rule-heavy: #14171f;
 
   /* ---- 铅字级高锐度墨色（--text-muted / --ink-muted 在 --z1-well-deep 上 ≥ 4.9:1） ---- */
@@ -167,7 +145,6 @@
   --text-2: #2f3644;
   --text-3: #4b5466;
   --text-muted: #555e6e;
-  --text-inverse: #faf9f5;
   --on-primary: #ffffff;
   --on-danger: #ffffff;
 
@@ -179,12 +156,11 @@
 
   /* ---- 典藏蓝（焦点、激活刻线、引文定位） ---- */
   --primary: #1e3a6e;
-  --primary-hover: #162c56;
-  --primary-active: #0f2040;
   --primary-soft: rgba(30, 58, 110, 0.08);
   --primary-soft-2: rgba(30, 58, 110, 0.14);
   --primary-text: #18315e;
-  --focus-ring: 0 0 0 3px rgba(30, 58, 110, 0.22);
+  --focus-outline: 2px solid var(--primary);
+  --focus-ring: 0 0 0 2px rgba(30, 58, 110, 0.58);
 
   /* ---- 朱砂勘误印泥 ---- */
   --mark: #a62b22;
@@ -197,7 +173,6 @@
   --brass-border: rgba(138, 98, 32, 0.3);
 
   --ink: #14171f;
-  --ink-2: #262d3b;
   --ink-text: #faf9f5;
   --ink-muted: #555e6e;
 
@@ -246,10 +221,9 @@
   --sidebar-text-strong: #14171f;
   --sidebar-hover: #f2efe7;
   --sidebar-active: #efece4;
-  --sidebar-accent: #1e3a6e;
   --sidebar-muted: #555e6e;
 
-  /* ---- 扉页三维天球画布 RGB 令牌（供 introRender / CelestialCanvas 读取） ---- */
+  /* ---- 扉页三维天球画布 RGB 令牌（供 introRender 读取） ---- */
   --orbit-primary: 30, 58, 110;
   --orbit-secondary: 138, 98, 32;
   --orbit-accent: 166, 43, 34;
@@ -277,9 +251,6 @@
   color-scheme: light;
 
   --z0-desk: #efe9da;
-  --z0-canvas: none;
-  --z0-grid-major: rgba(42, 36, 26, 0.03);
-  --z0-grid-dot: rgba(42, 36, 26, 0.05);
 
   --z1-well: #e6dfce;
   --z1-well-deep: #ddd5c1;
@@ -295,10 +266,8 @@
     0 10px 28px -8px rgba(34, 31, 26, 0.16),
     0 2px 6px rgba(34, 31, 26, 0.08);
   --z3-shadow: var(--shadow-popover);
-  --monolith-glow: 0 1px 3px rgba(34, 31, 26, 0.06);
 
   --bg: var(--z0-desk);
-  --bg-subtle: #e6dfce;
   --surface: #faf6ec;
   --surface-2: #f4efe2;
   --surface-solid: #faf6ec;
@@ -306,22 +275,19 @@
   --surface-3: #e3dccb;
   --surface-hover: #ece5d5;
   --surface-light-table: #e4dec9;
-  --surface-light-table-bar: #f2ecdd;
   --paper-white: #f6f0e2;
   --pdf-page-filter: sepia(0.16) brightness(0.97) contrast(0.96);
   --backdrop-scrim: rgba(28, 24, 18, 0.48);
-  --glass: var(--z3-loupe);
 
   --hairline: rgba(42, 36, 26, 0.09);
   --border: rgba(42, 36, 26, 0.14);
-  --border-strong: rgba(42, 36, 26, 0.24);
+  --border-strong: rgba(42, 36, 26, 0.53);
   --rule-heavy: #221f1a;
 
   --text: #221f1a;
   --text-2: #3d3830;
   --text-3: #524b40;
   --text-muted: #5c5549;
-  --text-inverse: #faf6ec;
   --on-primary: #faf6ec;
   --on-danger: #faf6ec;
 
@@ -331,12 +297,10 @@
   --cta-fg: #faf6ec;
 
   --primary: #1e3d6b;
-  --primary-hover: #162e52;
-  --primary-active: #10223e;
   --primary-soft: rgba(30, 61, 107, 0.09);
   --primary-soft-2: rgba(30, 61, 107, 0.15);
   --primary-text: #19345c;
-  --focus-ring: 0 0 0 3px rgba(30, 61, 107, 0.24);
+  --focus-ring: 0 0 0 2px rgba(30, 61, 107, 0.6);
 
   --mark: #992a21;
   --mark-text: #822119;
@@ -347,7 +311,6 @@
   --brass-border: rgba(117, 80, 20, 0.32);
 
   --ink: #221f1a;
-  --ink-2: #38332b;
   --ink-text: #faf6ec;
   --ink-muted: #5c5549;
 
@@ -385,7 +348,6 @@
   --sidebar-text-strong: #221f1a;
   --sidebar-hover: #ece5d5;
   --sidebar-active: #e6dfce;
-  --sidebar-accent: #1e3d6b;
   --sidebar-muted: #5c5549;
 
   --orbit-primary: 30, 61, 107;
@@ -410,9 +372,6 @@
   color-scheme: dark;
 
   --z0-desk: #0a0c10;
-  --z0-canvas: none;
-  --z0-grid-major: rgba(226, 234, 255, 0.025);
-  --z0-grid-dot: rgba(226, 234, 255, 0.045);
 
   --z1-well: #07090c;
   --z1-well-deep: #050608;
@@ -432,14 +391,8 @@
     0 14px 36px -8px rgba(0, 0, 0, 0.72),
     0 3px 10px rgba(0, 0, 0, 0.48);
   --z3-shadow: var(--shadow-popover);
-  --blur-dock: none;
-  --blur-popover: none;
-  --monolith-glow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.06),
-    0 4px 14px rgba(0, 0, 0, 0.45);
 
   --bg: var(--z0-desk);
-  --bg-subtle: #0d1016;
   --surface: #11141b;
   --surface-2: #141821;
   --surface-solid: #11141b;
@@ -447,15 +400,13 @@
   --surface-3: #161a24;
   --surface-hover: #181d28;
   --surface-light-table: #0c0f15;
-  --surface-light-table-bar: #11141b;
   --paper-white: #f3f1ea;
   --pdf-page-filter: brightness(0.92) contrast(0.96);
   --backdrop-scrim: rgba(3, 5, 10, 0.72);
-  --glass: var(--z3-loupe);
 
   --hairline: rgba(226, 234, 255, 0.08);
   --border: rgba(226, 234, 255, 0.13);
-  --border-strong: rgba(226, 234, 255, 0.22);
+  --border-strong: rgba(226, 234, 255, 0.38);
   --rule-heavy: #dce2ee;
 
   /* --text-muted / --ink-muted 在 --z3-loupe (#191e2a) 上 ≥ 5.5:1 */
@@ -463,7 +414,6 @@
   --text-2: #c5ccd8;
   --text-3: #9ba4b5;
   --text-muted: #8e98a8;
-  --text-inverse: #0b0e14;
   --on-primary: #09101d;
   --on-danger: #ffffff;
 
@@ -474,12 +424,10 @@
   --cta-fg: #0b0e14;
 
   --primary: #82a8ff;
-  --primary-hover: #9bbaff;
-  --primary-active: #6692f8;
   --primary-soft: rgba(130, 168, 255, 0.13);
   --primary-soft-2: rgba(130, 168, 255, 0.2);
   --primary-text: #9dbdff;
-  --focus-ring: 0 0 0 3px rgba(130, 168, 255, 0.32);
+  --focus-ring: 0 0 0 2px rgba(130, 168, 255, 0.55);
 
   --mark: #e27868;
   --mark-text: #f09586;
@@ -490,7 +438,6 @@
   --brass-border: rgba(217, 176, 106, 0.32);
 
   --ink: #eef1f6;
-  --ink-2: #d5dceb;
   --ink-text: #0b0e14;
   --ink-muted: #8e98a8;
 
@@ -536,7 +483,6 @@
   --sidebar-text-strong: #f5f8ff;
   --sidebar-hover: #181d28;
   --sidebar-active: #161a24;
-  --sidebar-accent: #82a8ff;
   --sidebar-muted: #8e98a8;
 
   --orbit-primary: 130, 168, 255;
@@ -561,12 +507,27 @@
 }
 
 /* ============================================================================
+   PDF 柔光同温滤镜令牌（由 data-pdf-soft-glare="true" 统一驱动，避免视图层硬编码）
+   ========================================================================== */
+
+:root[data-pdf-soft-glare='true'] {
+  --pdf-page-filter: sepia(0.15) brightness(0.97) contrast(0.95);
+}
+
+:root[data-theme='sepia'][data-pdf-soft-glare='true'] {
+  --pdf-page-filter: sepia(0.24) brightness(0.955) contrast(0.93);
+}
+
+:root[data-theme='dark'][data-pdf-soft-glare='true'] {
+  --pdf-page-filter: brightness(0.88) contrast(0.93) sepia(0.06);
+}
+
+/* ============================================================================
    三档长时阅读字号与行距密度（紧凑审校 / 标准 / 舒朗长读 17px · 1.95）
    ========================================================================== */
 
 :root[data-reading-density='compact'] {
   --reading-font-size: 14.5px;
-  --reading-bilingual-size: 14px;
   --reading-line-height: 1.7;
   --reading-para-gap: 0.76em;
   --reading-letter-spacing: 0.004em;
@@ -574,7 +535,6 @@
 
 :root[data-reading-density='standard'] {
   --reading-font-size: 16px;
-  --reading-bilingual-size: 15.5px;
   --reading-line-height: 1.85;
   --reading-para-gap: 0.96em;
   --reading-letter-spacing: 0.008em;
@@ -582,7 +542,6 @@
 
 :root[data-reading-density='relaxed'] {
   --reading-font-size: 17px;
-  --reading-bilingual-size: 17px;
   --reading-line-height: 1.95;
   --reading-para-gap: 1.12em;
   --reading-letter-spacing: 0.012em;

@@ -1,5 +1,5 @@
 import { act, renderHook } from '@testing-library/react'
-import { streamRun } from '../api/client'
+import { ApiError, streamRun } from '../api/client'
 import type { ResearchEvent } from '../types'
 import {
   isTerminal,
@@ -371,5 +371,43 @@ describe('useResearchStream batching & historical CoT pruning', () => {
     expect(attempts).toBe(8)
     expect(result.current.status).toBe('done')
     expect(result.current.findings).toBe(2)
+  })
+
+  it('resumes the live stream after re-login following a 401', async () => {
+    streamRunMock
+      .mockRejectedValueOnce(new ApiError(401, 'unauthorized'))
+      .mockImplementationOnce((_runId, _onMessage, signal) => {
+        return new Promise((_resolve, reject) => {
+          signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), {
+            once: true,
+          })
+        })
+      })
+
+    const { result, unmount } = renderHook(() => useResearchStream('run-401'))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_000)
+    })
+    expect(streamRunMock).toHaveBeenCalledTimes(1)
+    expect(result.current.status).toBe('disconnected')
+
+    await act(async () => {
+      window.dispatchEvent(new Event('dr:credentials-changed'))
+      await Promise.resolve()
+    })
+    expect(streamRunMock).toHaveBeenCalledTimes(2)
+    expect(result.current.status).toBe('streaming')
+    unmount()
+  })
+
+  it('stops reconnecting on 404 without hammering the server', async () => {
+    streamRunMock.mockRejectedValue(new ApiError(404, 'not found'))
+
+    const { result } = renderHook(() => useResearchStream('run-404'))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000)
+    })
+    expect(streamRunMock).toHaveBeenCalledTimes(1)
+    expect(result.current.status).toBe('disconnected')
   })
 })

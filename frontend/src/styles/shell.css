@@ -5,10 +5,6 @@
    ========================================================================== */
 
 @layer shell {
-html {
-  scroll-padding-top: calc(var(--masthead-height) + 20px);
-}
-
 /* ---- 光学标徽动效 ---- */
 .optical-mark {
   display: block;
@@ -46,7 +42,7 @@ html {
   transform-origin: center top;
 }
 
-.app-shell[data-intro-stage='covered'] .celestial-dock {
+.app-shell[data-intro-stage='covered'] .editorial-masthead {
   opacity: 0;
   transform: translate3d(0, -8px, 0);
 }
@@ -61,7 +57,7 @@ html {
   will-change: transform, opacity;
 }
 
-.app-shell[data-intro-stage='revealing'] .celestial-dock {
+.app-shell[data-intro-stage='revealing'] .editorial-masthead {
   opacity: 1;
   transform: translate3d(0, 0, 0);
   transition:
@@ -72,7 +68,7 @@ html {
 
 @media (prefers-reduced-motion: reduce) {
   .app-shell[data-intro-stage] .main-column,
-  .app-shell[data-intro-stage] .celestial-dock {
+  .app-shell[data-intro-stage] .editorial-masthead {
     opacity: 1;
     transform: none;
     transition: none;
@@ -80,11 +76,10 @@ html {
 }
 
 /* ============================================================================
-   1. 52px 通栏精密学术顶栏（Editorial Masthead · 同时保留 .celestial-dock 兼容选择器）
+   1. 52px 通栏精密学术顶栏（Editorial Masthead）
    ========================================================================== */
 
-.editorial-masthead,
-.celestial-dock {
+.editorial-masthead {
   align-items: center;
   background: var(--sidebar-bg);
   border-bottom: 1px solid var(--sidebar-border);
@@ -101,10 +96,6 @@ html {
   top: 0;
   width: 100%;
   z-index: var(--z-dock);
-}
-
-.celestial-dock::before {
-  display: none;
 }
 
 /* 左侧同轴品牌徽标 */
@@ -142,7 +133,6 @@ html {
   color: var(--sidebar-text-strong);
   font-family: var(--font-display);
   font-size: 15px;
-  font-synthesis-weight: none;
   font-weight: 600;
   letter-spacing: 0.015em;
   white-space: nowrap;
@@ -164,6 +154,12 @@ html {
   height: 100%;
   margin-left: 6px;
   min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.sidebar-nav::-webkit-scrollbar {
+  display: none;
 }
 
 .dock-nav-sep,
@@ -196,9 +192,7 @@ html {
   position: relative;
   text-decoration: none;
   transition:
-    color var(--duration) var(--ease),
-    border-color var(--duration) var(--ease),
-    background var(--duration) var(--ease);
+    background var(--duration) var(--ease), border-color var(--duration) var(--ease), color var(--duration) var(--ease);
   white-space: nowrap;
 }
 
@@ -306,7 +300,7 @@ html {
   color: var(--sidebar-text-strong);
 }
 
-/* 三色温快捷切换器（宣石 / 暖羊皮 / 黑曜） */
+/* 三色温快捷切换器（亮色 / 暖色 / 暗色） */
 .masthead-theme-switch {
   align-items: center;
   background: var(--z1-well);
@@ -314,10 +308,12 @@ html {
   border-radius: var(--radius-sm);
   display: inline-flex;
   gap: 1px;
-  height: 28px;
+  height: 30px;
+  min-height: 30px;
   padding: 2px;
 }
 
+.masthead-theme-switch > .masthead-theme-btn,
 .masthead-theme-btn {
   align-items: center;
   background: transparent;
@@ -326,11 +322,11 @@ html {
   color: var(--text-3);
   cursor: pointer;
   display: inline-flex;
-  font-family: var(--font-sans);
   font-size: var(--text-2xs);
   font-weight: 500;
   gap: 4px;
-  height: 22px;
+  height: 24px;
+  min-height: 24px;
   padding: 0 7px;
   transition:
     background var(--dur-fast) var(--ease),
@@ -360,15 +356,16 @@ html {
   width: 7px;
 }
 
-.masthead-theme-swatch.is-light {
+/* 色块表示目标主题的纸面本色，不能随当前主题令牌变化 */
+.masthead-theme-swatch[data-swatch='light'] {
   background: #f7f6f2;
 }
 
-.masthead-theme-swatch.is-sepia {
+.masthead-theme-swatch[data-swatch='sepia'] {
   background: #e6dfce;
 }
 
-.masthead-theme-swatch.is-dark {
+.masthead-theme-swatch[data-swatch='dark'] {
   background: #141821;
 }
 
@@ -397,7 +394,6 @@ html {
   color: var(--sidebar-text);
   cursor: pointer;
   display: inline-flex;
-  font-family: var(--font-sans);
   font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
   font-weight: 500;
@@ -405,9 +401,7 @@ html {
   height: 28px;
   padding: 0 9px;
   transition:
-    background var(--duration) var(--ease),
-    color var(--duration) var(--ease),
-    border-color var(--duration) var(--ease);
+    background var(--duration) var(--ease), border-color var(--duration) var(--ease), color var(--duration) var(--ease);
   user-select: none;
   white-space: nowrap;
 }
@@ -456,7 +450,6 @@ html {
   display: flex;
   font-family: var(--font-editorial);
   font-size: var(--text-xs);
-  font-synthesis-weight: none;
   font-weight: 600;
   justify-content: space-between;
   letter-spacing: 0.04em;
@@ -465,10 +458,12 @@ html {
 }
 
 .dock-recent-all {
+  align-items: center;
   color: var(--primary-text);
-  font-family: var(--font-sans);
+  display: inline-flex;
   font-size: var(--text-xs);
   font-weight: 500;
+  min-height: 24px;
 }
 
 .sidebar-recent {
@@ -521,7 +516,6 @@ html {
   align-items: center;
   color: var(--text-muted);
   display: flex;
-  font-family: var(--font-sans);
   font-size: var(--text-2xs);
   font-variant-numeric: tabular-nums;
   gap: 5px;
@@ -618,7 +612,6 @@ html {
 }
 
 .identity-text strong {
-  font-family: var(--font-sans);
   font-size: var(--text-xs);
   font-weight: 600;
   white-space: nowrap;
@@ -752,7 +745,6 @@ html {
   display: inline-flex;
   font-family: var(--font-editorial);
   font-size: var(--text-xs);
-  font-synthesis-weight: none;
   font-variant-numeric: tabular-nums;
   font-weight: 500;
   gap: 6px;
@@ -820,7 +812,6 @@ html {
   color: var(--primary-text);
   font-family: var(--font-editorial);
   font-size: var(--text-xs);
-  font-synthesis-weight: none;
   font-weight: 600;
   letter-spacing: 0.05em;
 }
@@ -830,7 +821,6 @@ html {
   display: block;
   font-family: var(--font-display);
   font-size: var(--text-xl);
-  font-synthesis-weight: none;
   font-weight: 600;
   letter-spacing: 0.012em;
 }
@@ -847,7 +837,6 @@ html {
   border-radius: var(--radius-xs);
   color: var(--text-2);
   display: inline-flex;
-  font-family: var(--font-sans);
   font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
   gap: 7px;
@@ -869,8 +858,6 @@ html {
 .route-state {
   align-items: center;
   background: var(--z2-sheet);
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-md);
   box-shadow: none;
@@ -910,7 +897,6 @@ html {
   color: var(--mark-text);
   font-family: var(--font-editorial);
   font-size: var(--text-xs);
-  font-synthesis-weight: none;
   font-weight: 600;
   letter-spacing: 0.05em;
 }
@@ -919,7 +905,6 @@ html {
   color: var(--primary-text);
   font-family: var(--font-editorial);
   font-size: 48px;
-  font-synthesis-weight: none;
   font-variant-numeric: tabular-nums;
   font-weight: 600;
   letter-spacing: 0.02em;
@@ -983,15 +968,30 @@ html {
   gap: var(--space-1);
 }
 
-/* ---- 中等桌面端紧凑自适应（961px .. 1240px） ---- */
-@media (max-width: 1240px) and (min-width: 961px) {
-  .dock-brand-name,
-  .identity-text {
-    display: none;
+/* ---- 1241px .. 1320px 桌面紧凑间距（避免顶栏临界溢出） ---- */
+@media (max-width: 1320px) and (min-width: 1241px) {
+  .editorial-masthead {
+    gap: 6px;
+    padding: 0 14px;
+  }
+
+  .sidebar-nav {
+    margin-left: 2px;
   }
 
   .sidebar-link {
-    padding: 0 8px;
+    font-size: var(--text-xs);
+    gap: 5px;
+    padding: 0 7px;
+  }
+
+  .dock-nav-sep,
+  .dock-cluster-sep {
+    margin: 0 3px;
+  }
+
+  .identity-text {
+    display: none;
   }
 
   .identity-chip {
@@ -1001,10 +1001,42 @@ html {
   }
 }
 
+/* ---- 中等桌面端紧凑自适应（961px .. 1240px） ---- */
+@media (max-width: 1240px) and (min-width: 961px) {
+  .dock-brand-name,
+  .dock-utilities .masthead-theme-switch,
+  .identity-text {
+    display: none;
+  }
+
+  .masthead-theme-cycle {
+    display: inline-flex;
+  }
+
+  .sidebar-link {
+    padding: 0 8px;
+  }
+
+  .sidebar-link-text {
+    font-size: var(--text-xs);
+  }
+
+  .identity-chip {
+    justify-content: center;
+    padding: 0;
+    width: 28px;
+  }
+}
+
+@media (max-width: 1080px) and (min-width: 961px) {
+  .sidebar-link .app-icon {
+    display: none;
+  }
+}
+
 /* ---- 移动与窄屏（<= 960px 通栏 Masthead + 实底侧滑目录面板） ---- */
 @media (max-width: 960px) {
-  .editorial-masthead,
-  .celestial-dock {
+  .editorial-masthead {
     gap: 8px;
     justify-content: space-between;
     padding: 0 12px;
@@ -1014,7 +1046,7 @@ html {
   .dock-cluster-sep,
   .dock-desktop-only,
   .dock-recent,
-  .masthead-theme-switch,
+  .dock-utilities .masthead-theme-switch,
   .identity-text {
     display: none;
   }
@@ -1030,7 +1062,6 @@ html {
     flex: 1;
     font-family: var(--font-display);
     font-size: 14.5px;
-    font-synthesis-weight: none;
     font-weight: 600;
     gap: 6px;
     letter-spacing: 0.01em;
@@ -1199,7 +1230,6 @@ html {
   }
 
   .editorial-masthead,
-  .celestial-dock,
   .dock-drawer {
     transition: none;
   }

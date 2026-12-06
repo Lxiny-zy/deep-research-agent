@@ -9,7 +9,9 @@ import {
 const viewports = [
   [1504, 993],
   [1280, 720],
+  [1241, 800],
   [1024, 768],
+  [1000, 700],
   [901, 700],
   [900, 700],
   [760, 800],
@@ -49,17 +51,27 @@ for (const theme of ['light', 'dark']) {
           const m = monolith.getBoundingClientRect()
           const panelVisible = Boolean(panel && panel.getClientRects().length > 0)
           const p = panelVisible ? panel!.getBoundingClientRect() : null
+          const nav = document.querySelector<HTMLElement>('.sidebar-nav')
+          const utilities = document.querySelector<HTMLElement>('.dock-utilities')
+          const navRect = nav?.getBoundingClientRect()
+          const utilRect = utilities?.getBoundingClientRect()
           return {
             queryGap: f.top - q.bottom,
             buttonContained: b.left >= f.left - 1 && b.right <= f.right + 1,
             footerInMonolith: f.left >= m.left - 1 && f.right <= m.right + 1,
             panelInViewport: p ? p.left >= -1 && p.right <= innerWidth + 1 : true,
+            navOverflow: nav ? nav.scrollWidth - nav.clientWidth : 0,
+            navGapToUtilities: navRect && utilRect ? utilRect.left - navRect.right : 999,
           }
         })
         expect(layout.queryGap).toBeGreaterThanOrEqual(-1)
         expect(layout.buttonContained).toBe(true)
         expect(layout.footerInMonolith).toBe(true)
         expect(layout.panelInViewport).toBe(true)
+        if (width >= 961) {
+          expect(layout.navOverflow).toBeLessThanOrEqual(1)
+          expect(layout.navGapToUtilities).toBeGreaterThanOrEqual(4)
+        }
       }
 
       async function verifyHitTarget(selector: string) {
@@ -100,9 +112,10 @@ for (const theme of ['light', 'dark']) {
         }
       }
 
-      const openDrawer = page.locator('.home-config-drawer[open]')
+      const openDrawer = page.locator('.home-config-drawer.is-open, .home-config-drawer[open]')
       if ((await openDrawer.count()) > 0) {
         await page.keyboard.press('Escape')
+        await expect(page.locator('.home-config')).toBeHidden()
       }
 
       const submitBtn = page.locator('.home-actionbar .btn-lg')
@@ -120,4 +133,39 @@ for (const theme of ['light', 'dark']) {
       }
     })
   }
+}
+
+for (const [width, height] of [
+  [961, 700],
+  [1000, 700],
+  [1241, 800],
+  [1440, 900],
+]) {
+  test(`masthead nav no overflow or utility overlap at ${width}x${height}`, async ({
+    page,
+    api,
+  }) => {
+    void api
+    await page.setViewportSize({ width, height })
+    await page.goto('/')
+    await expect(page.locator('.sidebar-nav')).toBeVisible()
+    await expect(page.locator('.dock-utilities')).toBeVisible()
+    await page.evaluate(() => document.fonts.ready)
+
+    const metrics = await page.evaluate(() => {
+      const nav = document.querySelector<HTMLElement>('.sidebar-nav')!
+      const utilities = document.querySelector<HTMLElement>('.dock-utilities')!
+      const navRect = nav.getBoundingClientRect()
+      const utilRect = utilities.getBoundingClientRect()
+      return {
+        scrollWidth: nav.scrollWidth,
+        clientWidth: nav.clientWidth,
+        navRight: navRect.right,
+        utilLeft: utilRect.left,
+      }
+    })
+
+    expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.clientWidth + 1)
+    expect(metrics.navRight).toBeLessThanOrEqual(metrics.utilLeft - 4)
+  })
 }

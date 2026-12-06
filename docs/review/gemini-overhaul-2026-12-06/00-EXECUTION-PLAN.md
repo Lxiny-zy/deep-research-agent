@@ -1,6 +1,6 @@
 # Gemini 大版本改动 · 审查修复总执行计划
 
-> 建立：2026-12-06 ｜ 状态：**计划已定稿，7 份报告全部并入，等待开工**
+> 建立：2026-12-06 ｜ 状态：**修复进行中（D-01～D-14 与 C1 文案表已全部由用户拍板，第一波并行执行中）**
 > 适用对象：接力执行修复的 agent 与人工复核者
 > 本文件是本轮修复的**唯一进度入口**；`docs/IMPROVEMENT_PLAN.md` 中只保留一节摘要与链接（见 §9）。
 
@@ -103,20 +103,20 @@
 
 | 编号 | 问题 | 选项（★ 为审查建议） | 关联 | 阻塞批次 | 结论 |
 |---|---|---|---|---|---|
-| D-01 | 修复开始前，是否把 Gemini 当前的工作区先提交到一个独立分支作为基线？ | ★ A：提交到 `review/gemini-baseline` 分支，此后每批的改动用 `git diff` 就能看清；B：保持不提交，只用 `scope_check.py` 的快照核对范围（已能工作，但后续回退困难） | API-01 | 无（不影响开工，只影响回退便利性） | |
-| D-02 | `reader_translation` 角色的显示名用「论文对照翻译」（Gemini 新名）还是「划词语境解释」（原名）？ | ★ 按该角色现在的真实职能选名（04 API-04 有分析），选定后同步测试 | API-04 | B7 | |
-| D-03 | 首页（文献综述/课题调研）的「高光谱领域档案」提示被 Gemini 删除，测试也被改成断言「不出现」。是否恢复？ | ★ A：恢复（与 11-21「高光谱改为领域档案」的产品结构一致）；B：维持删除 | FE-UX-09 | B14 | |
-| D-04 | 「翻译全文」整篇批处理（暂停/继续/停止、跳过扫描页、429 退避）是否恢复？ | ★ A：恢复（工作量 L，见 FE-READ-05 方案）；B：不恢复，但在界面上明确只能逐页翻译 | FE-READ-05 | A8 中的 FE-READ-05 子项 | |
-| D-05 | Key 池「单 Key 熔断/冷却控制」：要不要真的实现按 Key 的状态查看与手动停用？ | ★ A：实现最小版（后端按 Key 状态 API + 设置页只读状态和停用开关，见 BE-ORCH-10）；B：不实现，删除相关宣称和写死的状态文案 | BE-ORCH-10、FE-UX-19、FE-COPY-02 | B3 | |
-| D-06 | 外壳布局：恢复左侧边栏、保留 52px 顶栏，还是回到 11-18 的「方向 A」（悬浮胶囊 + 星轨画布）？ | A：恢复左侧边栏（工作量 L）；B：保留顶栏并书面确认，同时修溢出（S）；C：方向 A。审查方不替用户做选择，三种的影响见 FE-VIS-01 | FE-VIS-01、FE-VIS-03、FE-A11Y-03、FE-VIS-06 | C4 | |
-| D-07 | 07 报告给出的另外 4 个页面（未定稿）的骈句题句样稿是否采用？ | 用户逐句确认或改写 | FE-COPY-01 | A11 中「新样稿」子项（已定的 4 句不受阻塞） | |
-| D-08 | 运行指纹在无数据时显示的伪条码、欢迎页星盘上的演示计数「引文对勘 17/34」，算不算无含义装饰？ | ★ 算：无数据时显示空态或真实数据 | FE-VIS-09 | C3 中 FE-VIS-09 子项 | |
-| D-09 | Reflector 摘要分组标题新增的「来自 N 篇来源」是否接受？ | ★ 接受，只改测试断言；不接受就回退 `reflector.py` 的三处新增 | BE-ORCH-REG-02 | C7 | |
-| D-10 | 总 CSS gzip 预算：坚持 ≤55 KiB（要删功能才能做到），还是改成「≤66 KiB 且不再上升」？ | ★ 改为 ≤66 KiB 且不再上升，在 `check-bundle.mjs` 里加上限 | FE-VIS-04 | C5 | |
-| D-11 | `docs/FRONTEND_UPGRADE_PLAN.md`（Gemini 写的前端方案）入库，还是移到 `docs/archive/`？ | ★ 移到 `docs/archive/design/` 并在索引里注明「自述，与实际不符处见本次审查」 | API-01 | D3 | |
-| D-12 | 独立阅读器的「转入深度精读与问答」走方案 A（直接带 PDF 建精读任务）还是方案 B（见 FE-READ-16）？ | 见 06 FE-READ-16 | FE-READ-16 | B16 中 FE-READ-16 子项 | |
-| D-13 | LaTeX 导出遇到无法排版或危险的公式时，是静默转义后继续导出（Gemini 现状），还是拒绝导出？ | ★ A：保留降级，但在导出结果和界面上加告警，同时把测试改成断言「降级 + 告警 + 不含可执行原语」；B：遇到 `\input` 这类危险原语仍拒绝导出，测试保持原样 | BE-PROMPT-REG-03 | B20 | |
-| D-14 | 对比类问题的澄清策略：恢复 HEAD 的「宁可多跑一次也不打断用户」，还是保留 Gemini 放宽后的追问？ | ★ 恢复 HEAD 口径，只在确实无法确定对比对象时追问，并且后端不再 422 打回（见 BE-PROMPT-01） | BE-PROMPT-01 | A14 不阻塞（默认按 ★ 执行，用户有异议再调整） | |
+| D-01 | 修复开始前，是否把 Gemini 当前的工作区先提交到一个独立分支作为基线？ | ★ A：提交到 `review/gemini-baseline` 分支，此后每批的改动用 `git diff` 就能看清；B：保持不提交，只用 `scope_check.py` 的快照核对范围（已能工作，但后续回退困难） | API-01 | 无（不影响开工，只影响回退便利性） | 2026-12-06 用户确认：「B + pin：不新建分支、不执行 git commit，仅运行 scope_check.py pin 固定基线树并用快照核对」（注：仓库此前已在 `review/gemini-baseline` 快照提交 `11c2bf48` 上，本次不再新建分支或新增 commit，已 pin `refs/review/gemini-baseline` → `f941030a`） |
+| D-02 | `reader_translation` 角色的显示名用「论文对照翻译」（Gemini 新名）还是「划词语境解释」（原名）？ | ★ 按该角色现在的真实职能选名（04 API-04 有分析），选定后同步测试 | API-04 | B7 | 2026-12-06 用户确认按 ★ 执行：保留「论文对照翻译」并同步 `tests/test_catalog_api.py` |
+| D-03 | 首页（文献综述/课题调研）的「高光谱领域档案」提示被 Gemini 删除，测试也被改成断言「不出现」。是否恢复？ | ★ A：恢复（与 11-21「高光谱改为领域档案」的产品结构一致）；B：维持删除 | FE-UX-09 | B14 | 2026-12-06 用户确认按 ★ 选 A：恢复提示与正向测试断言 |
+| D-04 | 「翻译全文」整篇批处理（暂停/继续/停止、跳过扫描页、429 退避）是否恢复？ | ★ A：恢复（工作量 L，见 FE-READ-05 方案）；B：不恢复，但在界面上明确只能逐页翻译 | FE-READ-05 | A8 中的 FE-READ-05 子项 | 2026-12-06 用户确认选 A：恢复精读「翻译全文」批处理 |
+| D-05 | Key 池「单 Key 熔断/冷却控制」：要不要真的实现按 Key 的状态查看与手动停用？ | ★ A：实现最小版（后端按 Key 状态 API + 设置页只读状态和停用开关，见 BE-ORCH-10）；B：不实现，删除相关宣称和写死的状态文案 | BE-ORCH-10、FE-UX-19、FE-COPY-02 | B3 | 2026-12-06 用户确认选 A：实现最小版按 Key 状态查看与手动停用开关 |
+| D-06 | 外壳布局：恢复左侧边栏、保留 52px 顶栏，还是回到 11-18 的「方向 A」（悬浮胶囊 + 星轨画布）？ | A：恢复左侧边栏（工作量 L）；B：保留顶栏并书面确认，同时修溢出（S）；C：方向 A。审查方不替用户做选择，三种的影响见 FE-VIS-01 | FE-VIS-01、FE-VIS-03、FE-A11Y-03、FE-VIS-06 | C4 | 2026-12-06 用户明确拍板选 B：「保留当前 52px 通栏顶栏并书面确认，同时修复 961–1000px 导航重叠与 24px 触控目标」（并清理孤儿 `CelestialCanvas`） |
+| D-07 | 07 报告给出的另外 4 个页面（未定稿）的骈句题句样稿是否采用？ | 用户逐句确认或改写 | FE-COPY-01 | A11 中「新样稿」子项（已定的 4 句不受阻塞） | 2026-12-06 用户授权符合主题设计并确认采用对照表 4 句样稿（run「一句一出处，存疑且留白。」/ reader「灯下对原文，字字可相照。」/ agents「各司其事，彼此相校。」/ tools「先定尺度，再论其余。」）及证据面板、空状态题句；同时确认 C1 文案替换表且主题按钮改为「亮色 / 暖色 / 暗色」 |
+| D-08 | 运行指纹在无数据时显示的伪条码、欢迎页星盘上的演示计数「引文对勘 17/34」，算不算无含义装饰？ | ★ 算：无数据时显示空态或真实数据 | FE-VIS-09 | C3 中 FE-VIS-09 子项 | 2026-12-06 用户确认按 ★ 执行：无数据时显示空态或真实数据，去掉伪条码与演示计数 |
+| D-09 | Reflector 摘要分组标题新增的「来自 N 篇来源」是否接受？ | ★ 接受，只改测试断言；不接受就回退 `reflector.py` 的三处新增 | BE-ORCH-REG-02 | C7 | 2026-12-06 用户确认按 ★ 执行：接受并同步 `tests/test_pipeline_design.py` |
+| D-10 | 总 CSS gzip 预算：坚持 ≤55 KiB（要删功能才能做到），还是改成「≤66 KiB 且不再上升」？ | ★ 改为 ≤66 KiB 且不再上升，在 `check-bundle.mjs` 里加上限 | FE-VIS-04 | C5 | 2026-12-06 用户确认按 ★ 执行：总 CSS gzip ≤66 KiB 且不再上升，写入 `check-bundle.mjs` |
+| D-11 | `docs/FRONTEND_UPGRADE_PLAN.md`（Gemini 写的前端方案）入库，还是移到 `docs/archive/`？ | ★ 移到 `docs/archive/design/` 并在索引里注明「自述，与实际不符处见本次审查」 | API-01 | D3 | 2026-12-06 用户确认按 ★ 执行：移入 `docs/archive/design/` 并注明审查勘误 |
+| D-12 | 独立阅读器的「转入深度精读与问答」走方案 A（直接带 PDF 建精读任务）还是方案 B（见 FE-READ-16）？ | 见 06 FE-READ-16 | FE-READ-16 | B16 中 FE-READ-16 子项 | 2026-12-06 用户明确拍板选方案 B（06 FE-READ-16）：「点击后直接带当前上传 PDF 提交新建 paperRead 任务并跳转运行页」 |
+| D-13 | LaTeX 导出遇到无法排版或危险的公式时，是静默转义后继续导出（Gemini 现状），还是拒绝导出？ | ★ A：保留降级，但在导出结果和界面上加告警，同时把测试改成断言「降级 + 告警 + 不含可执行原语」；B：遇到 `\input` 这类危险原语仍拒绝导出，测试保持原样 | BE-PROMPT-REG-03 | B20 | 2026-12-06 用户确认选 A：保留安全转义降级继续导出（确保不含可执行原语），补齐导出结果与界面告警，并更新 `test_math_delivery.py` |
+| D-14 | 对比类问题的澄清策略：恢复 HEAD 的「宁可多跑一次也不打断用户」，还是保留 Gemini 放宽后的追问？ | ★ 恢复 HEAD 口径，只在确实无法确定对比对象时追问，并且后端不再 422 打回（见 BE-PROMPT-01） | BE-PROMPT-01 | A14 不阻塞（默认按 ★ 执行，用户有异议再调整） | 2026-12-06 用户确认按 ★ 执行：恢复 HEAD 放行口径，不再追问或 422 打回 |
 
 ---
 
@@ -129,50 +129,50 @@
 
 | 批次 | 阶段 | 内容 | 包含 ID | 最高级别 | 工作量 | 前置 | 决策 | 状态 | 执行者 |
 |---|---|---|---|---|---|---|---|---|---|
-| A1 | A 止血 | 后端终态判定回归 | BE-ORCH-01、BE-ORCH-02、BE-ORCH-REG-01 | P1 | L | — | — | 未开始 | |
-| A2 | A 止血 | Key 池重放、分摊、402、租约 | BE-ORCH-03、04、09、11、12 | P1 | L | — | — | 未开始 | |
-| A3 | A 止血 | 页译数值保真硬门 | BE-READ-01 | **P0** | M | — | — | 未开始 | |
-| A4 | A 止血 | 页面版面解析（单栏拆碎、表格吞并、旋转页、caption 误判） | BE-READ-02、03、04、09 | P1 | L | — | — | 未开始 | |
-| A5 | A 止血 | 页译调度与计费（后端） | BE-READ-06、05（后端部分）、07、08、API-06 | P1 | L | A3 | — | 未开始 | |
-| A6 | A 止血 | 策略版本递增导致历史核验记录全部失效、历史交付缺格式 | BE-PROMPT-REG-02 | **P0** | M | — | — | 未开始 | |
-| A7 | A 止血 | 精读前端 P1（键盘提问、长段 422、切视图丢译文、窄屏跳视图） | FE-READ-01、04、02、03、11、08、20 | P1 | L | — | — | 未开始 | |
-| A8 | A 止血 | 精读前端翻译调度（重试、在途取消、翻译全文、暗色柔光） | FE-READ-10、09、05、12、23、19 + BE-READ-05 前端部分 | P1 | L | A7、A5 | D-04（只阻塞 FE-READ-05） | 未开始 | |
-| A9 | A 止血 | 角色矩阵保存卡死、停用卡复活、假状态卡 | FE-ARCH-01、FE-ARCH-02、FE-UX-19 | **P0** | M | — | D-05（只影响 FE-UX-19 的写法） | 未开始 | |
-| A10 | A 止血 | 资料库「停止导入」 | FE-ARCH-03 | P1 | S | — | — | 未开始 | |
-| A11 | A 止血 | 恢复页面骈句题句 | FE-COPY-01 | **P0** | S | — | D-07（只阻塞 4 句新样稿） | 未开始 | |
-| A12 | A 止血 | 核验规则贴近硬门：括注译名互设别名、分析句子串匹配 | BE-PROMPT-02、BE-PROMPT-04 | P1 | M | A6 | — | 未开始 | |
-| A13 | A 止血 | 模型调度与检索提示词：思考强度被降、强制「局限」检索、方法节数值正则、一致性分窗 | BE-PROMPT-03、08、10、14 | P1 | M | — | — | 未开始 | |
-| A14 | A 止血 | 意图澄清误拦正常科研问题 | BE-PROMPT-01、BE-PROMPT-13 | P1 | M | A13（共用测试文件） | D-14（不阻塞） | 未开始 | |
-| A15 | A 止血 | 缩写白名单与提示词不同源、`RGB` 放行坏例、无契约写作邀请分析句 | BE-PROMPT-06、BE-PROMPT-REG-01、BE-PROMPT-05 | P1 | M | A6、A12 | — | 未开始 | |
-| B1 | B 补齐 | 调度器瞬时异常、checkpoint 区分瞬时失败 | BE-ORCH-05、06 | P2 | L | A1 | — | 未开始 | |
-| B2 | B 补齐 | 写作进度指纹、多实例配置同步 | BE-ORCH-07、08 | P2 | M | A1 | — | 未开始 | |
-| B3 | B 补齐 | Key 测试连接与按 Key 状态、PATCH 清空备用 Key | BE-ORCH-10、13 | P2 | M | A2 | D-05 | 未开始 | |
-| B4 | B 补齐 | 资料库检索当前问题优先 | BE-READ-11 | P2 | S | — | — | 未开始 | |
-| B5 | B 补齐 | 图表块精读问答依据 | BE-READ-10 | P2 | M | A4 | — | 未开始 | |
-| B6 | B 补齐 | 补回被删的页译契约测试 | BE-READ-12 | P2 | S | A5 | — | 未开始 | |
-| B7 | B 补齐 | LaTeX 链接二次编码、角色名测试、幂等键兼容 | API-02、API-04、API-09 | P2 | S | A5（`api.py`） | D-02 | 未开始 | |
-| B8 | B 补齐 | 历史思维导图 CSP | API-07 | P3 | S | — | — | 未开始 | |
-| B9 | B 补齐 | 研究流 401 重连、错误对象、人话提示、契约手写副本、500 原文 | API-03、05、08、10、BE-READ-13(f)、FE-COPY-05 | P2 | M | A8（`client.ts`） | — | 未开始 | |
-| B10 | B 补齐 | 任务记录「继续追问」「带入工作台」 | FE-UX-05、06 | P2 | S | — | — | 未开始 | |
-| B11 | B 补齐 | 运行页遥测抽屉、TOC 跳转、右栏编号、刻度计数 | FE-UX-08、FE-ARCH-10、12、FE-UX-16 | P2 | M | B9（`RunPage.tsx`） | — | 未开始 | |
-| B12 | B 补齐 | 前端杂项（欢迎扉页遮挡、证据面板断点、Toast、预检闪烁、问答抽屉、导出标签） | FE-UX-04、FE-ARCH-13、17、FE-UX-14、15、FE-UX-11 | P2 | M | B9（`App.tsx`） | — | 未开始 | |
-| B13 | B 补齐 | 未保存变更保护、Ctrl+S 重复提交 | FE-ARCH-07、18 | P2 | M | A9 | — | 未开始 | |
-| B14 | B 补齐 | 首页高光谱领域档案提示 | FE-UX-09 | P2 | S | B12 | D-03 | 未开始 | |
-| B15 | B 补齐 | PDF 渲染性能（拖拽重渲染、整页光栅化、查词卡错位） | FE-READ-13、14、24 | P2 | M | — | — | 未开始 | |
-| B16 | B 补齐 | 精读体验补齐（选句引用、无障碍、宽幅问答、转精读、窄屏翻页） | FE-READ-06、15、07、21、22、16、17 | P2 | L | A7、A8、B15 | D-12（只阻塞 FE-READ-16） | 未开始 | |
-| B17 | B 补齐 | 精读浏览器回归补齐 + 旋转页端到端 | 06 §6 的 10 个用例、FE-READ-18 | P2 | M | A4、A7（各用例在对应修复完成后启用） | — | 未开始 | |
-| B18 | B 补齐 | 问答写作者纳入同源契约、清理残留异源文案 | BE-PROMPT-09、BE-PROMPT-11 | P2 | M | A15 | — | 未开始 | |
-| B19 | B 补齐 | F1..Fn 短令牌真正替代哈希、增量核验缓存键 | BE-PROMPT-07、BE-PROMPT-12 | P2 | M | B18 | — | 未开始 | |
-| B20 | B 补齐 | LaTeX 公式降级策略 | BE-PROMPT-REG-03 | P2 | S | B7（`latex.py`） | **D-13** | 未开始 | |
-| C1 | C 打磨 | 文案：术语堆砌、字符图标、栏目名不一致 | FE-COPY-02（`ReaderTranslationPane` 部分除外）、FE-COPY-03、FE-COPY-04 | P1 | M | A9、A10、A11、B10–B14 | — | 未开始 | |
-| C2 | C 打磨 | 可访问性：焦点环、输入框边框、skip-link 灰斑 | FE-A11Y-01、02、FE-VIS-08 | P2 | S | — | — | 未开始 | |
-| C3 | C 打磨 | 暖羊皮主题贯通、按钮体系统一、无含义装饰 | FE-VIS-02、FE-VIS-05、FE-COPY-02（`ReaderTranslationPane` 部分）、FE-VIS-09 | P1 | M | C1、C2、B16 | D-08（只阻塞 FE-VIS-09） | 未开始 | |
-| C4 | C 打磨 | 外壳布局 | FE-VIS-01 或 FE-VIS-03 + FE-A11Y-03；FE-VIS-06 | **P0** | L / S | C3 | **D-06** | 阻塞（等 D-06） | |
-| C5 | C 打磨 | 令牌治理与 CSS 体积 | FE-VIS-07、FE-VIS-04 | P2 | M | C1–C4 全部完成 | D-10 | 未开始 | |
-| C6 | C 打磨 | 精读后端杂项 | BE-READ-13（子项 f 已并入 B9） | P3 | M | A5 | — | 未开始 | |
-| C7 | C 打磨 | Reflector 摘要格式测试 | BE-ORCH-REG-02 | P3 | S | A13（同改 `reflector.py`） | D-09 | 未开始 | |
-| D1 | D 收尾 | 全量回归、浏览器回归、体积复测 | — | — | M | A–C 全部 | — | 未开始 | |
-| D2 | D 收尾 | 文档同步 | — | — | S | D1 | — | 未开始 | |
+| A1 | A 止血 | 后端终态判定回归 | BE-ORCH-01、BE-ORCH-02、BE-ORCH-REG-01 | P1 | L | — | — | 已完成 | w1-orch-a1 |
+| A2 | A 止血 | Key 池重放、分摊、402、租约 | BE-ORCH-03、04、09、11、12 | P1 | L | — | — | 已完成 | w1-pool-a2 |
+| A3 | A 止血 | 页译数值保真硬门 | BE-READ-01 | **P0** | M | — | — | 已完成 | w1-read-a3 |
+| A4 | A 止血 | 页面版面解析（单栏拆碎、表格吞并、旋转页、caption 误判） | BE-READ-02、03、04、09 | P1 | L | — | — | 已完成 | w1-layout-a4 |
+| A5 | A 止血 | 页译调度与计费（后端） | BE-READ-06、05（后端部分）、07、08、API-06 | P1 | L | A3 | — | 已完成 | w2-be-read |
+| A6 | A 止血 | 策略版本递增导致历史核验记录全部失效、历史交付缺格式 | BE-PROMPT-REG-02 | **P0** | M | — | — | 已完成 | w1-policy-a6 |
+| A7 | A 止血 | 精读前端 P1（键盘提问、长段 422、切视图丢译文、窄屏跳视图） | FE-READ-01、04、02、03、11、08、20 | P1 | L | — | — | 已完成 | w1-feread-a7 |
+| A8 | A 止血 | 精读前端翻译调度（重试、在途取消、翻译全文、暗色柔光） | FE-READ-10、09、05、12、23、19 + BE-READ-05 前端部分 | P1 | L | A7、A5 | D-04（只阻塞 FE-READ-05） | 已完成 | w2-fe-read |
+| A9 | A 止血 | 角色矩阵保存卡死、停用卡复活、假状态卡 | FE-ARCH-01、FE-ARCH-02、FE-UX-19 | **P0** | M | — | D-05（只影响 FE-UX-19 的写法） | 已完成 | w1-matrix-a9 |
+| A10 | A 止血 | 资料库「停止导入」 | FE-ARCH-03 | P1 | S | — | — | 已完成 | w1-libhist-a10 |
+| A11 | A 止血 | 恢复页面骈句题句 | FE-COPY-01 | **P0** | S | — | D-07（只阻塞 4 句新样稿） | 已完成 | w2-fe-guard |
+| A12 | A 止血 | 核验规则贴近硬门：括注译名互设别名、分析句子串匹配 | BE-PROMPT-02、BE-PROMPT-04 | P1 | M | A6 | — | 已完成 | w2-be-align |
+| A13 | A 止血 | 模型调度与检索提示词：思考强度被降、强制「局限」检索、方法节数值正则、一致性分窗 | BE-PROMPT-03、08、10、14 | P1 | M | — | — | 已完成 | w1-prompt-a13 |
+| A14 | A 止血 | 意图澄清误拦正常科研问题 | BE-PROMPT-01、BE-PROMPT-13 | P1 | M | A13（共用测试文件） | D-14（不阻塞） | 已完成 | w2-be-intent |
+| A15 | A 止血 | 缩写白名单与提示词不同源、`RGB` 放行坏例、无契约写作邀请分析句 | BE-PROMPT-06、BE-PROMPT-REG-01、BE-PROMPT-05 | P1 | M | A6、A12 | — | 已完成 | w2-be-align |
+| B1 | B 补齐 | 调度器瞬时异常、checkpoint 区分瞬时失败 | BE-ORCH-05、06 | P2 | L | A1 | — | 已完成 | w2-be-orch |
+| B2 | B 补齐 | 写作进度指纹、多实例配置同步 | BE-ORCH-07、08 | P2 | M | A1 | — | 已完成 | w3-be-api |
+| B3 | B 补齐 | Key 测试连接与按 Key 状态、PATCH 清空备用 Key | BE-ORCH-10、13 | P2 | M | A2 | D-05 | 已完成 | w2-be-pool |
+| B4 | B 补齐 | 资料库检索当前问题优先 | BE-READ-11 | P2 | S | — | — | 已完成 | w2-be-misc |
+| B5 | B 补齐 | 图表块精读问答依据 | BE-READ-10 | P2 | M | A4 | — | 已完成 | w2-be-read |
+| B6 | B 补齐 | 补回被删的页译契约测试 | BE-READ-12 | P2 | S | A5 | — | 已完成 | w2-be-read |
+| B7 | B 补齐 | LaTeX 链接二次编码、角色名测试、幂等键兼容 | API-02、API-04、API-09 | P2 | S | A5（`api.py`） | D-02 | 已完成 | w3-be-api |
+| B8 | B 补齐 | 历史思维导图 CSP | API-07 | P3 | S | — | — | 已完成 | w2-be-misc |
+| B9 | B 补齐 | 研究流 401 重连、错误对象、人话提示、契约手写副本、500 原文 | API-03、05、08、10、BE-READ-13(f)、FE-COPY-05 | P2 | M | A8（`client.ts`） | — | 已完成 | w3-fe-pages |
+| B10 | B 补齐 | 任务记录「继续追问」「带入工作台」 | FE-UX-05、06 | P2 | S | — | — | 已完成 | w1-libhist-a10 |
+| B11 | B 补齐 | 运行页遥测抽屉、TOC 跳转、右栏编号、刻度计数 | FE-UX-08、FE-ARCH-10、12、FE-UX-16 | P2 | M | B9（`RunPage.tsx`） | — | 已完成 | w3-fe-pages |
+| B12 | B 补齐 | 前端杂项（欢迎扉页遮挡、证据面板断点、Toast、预检闪烁、问答抽屉、导出标签） | FE-UX-04、FE-ARCH-13、17、FE-UX-14、15、FE-UX-11 | P2 | M | B9（`App.tsx`） | — | 已完成 | w3-fe-pages |
+| B13 | B 补齐 | 未保存变更保护、Ctrl+S 重复提交 | FE-ARCH-07、18 | P2 | M | A9 | — | 已完成 | w2-fe-guard |
+| B14 | B 补齐 | 首页高光谱领域档案提示 | FE-UX-09 | P2 | S | B12 | D-03 | 已完成 | w3-fe-pages |
+| B15 | B 补齐 | PDF 渲染性能（拖拽重渲染、整页光栅化、查词卡错位） | FE-READ-13、14、24 | P2 | M | — | — | 已完成 | w2-fe-read |
+| B16 | B 补齐 | 精读体验补齐（选句引用、无障碍、宽幅问答、转精读、窄屏翻页） | FE-READ-06、15、07、21、22、16、17 | P2 | L | A7、A8、B15 | D-12（只阻塞 FE-READ-16） | 已完成 | w3-fe-read2 |
+| B17 | B 补齐 | 精读浏览器回归补齐 + 旋转页端到端 | 06 §6 的 10 个用例、FE-READ-18 | P2 | M | A4、A7（各用例在对应修复完成后启用） | — | 已完成 | w3-fe-read2 |
+| B18 | B 补齐 | 问答写作者纳入同源契约、清理残留异源文案（含 `BE-READ-13(d)`） | BE-PROMPT-09、BE-PROMPT-11、BE-READ-13(d) | P2 | M | A15 | — | 已完成 | w3-be-qa |
+| B19 | B 补齐 | F1..Fn 短令牌真正替代哈希、增量核验缓存键 | BE-PROMPT-07、BE-PROMPT-12 | P2 | M | B18 | — | 已完成 | w3-be-qa |
+| B20 | B 补齐 | LaTeX 公式降级策略 | BE-PROMPT-REG-03 | P2 | S | B7（`latex.py`） | **D-13** | 已完成 | w3-be-api |
+| C1 | C 打磨 | 文案：术语堆砌、字符图标、栏目名不一致 | FE-COPY-02（`ReaderTranslationPane` 部分除外）、FE-COPY-03、FE-COPY-04 | P1 | M | A9、A10、A11、B10–B14 | — | 已完成 | w4-fe-copytheme |
+| C2 | C 打磨 | 可访问性：焦点环、输入框边框、skip-link 灰斑 | FE-A11Y-01、02、FE-VIS-08 | P2 | S | — | — | 已完成 | w1-a11y-c2 |
+| C3 | C 打磨 | 暖羊皮主题贯通、按钮体系统一、无含义装饰 | FE-VIS-02、FE-VIS-05、FE-COPY-02（`ReaderTranslationPane` 部分）、FE-VIS-09 | P1 | M | C1、C2、B16 | D-08（只阻塞 FE-VIS-09） | 已完成 | w4-fe-copytheme |
+| C4 | C 打磨 | 外壳布局 | FE-VIS-01 或 FE-VIS-03 + FE-A11Y-03；FE-VIS-06 | **P0** | L / S | C3 | **D-06** | 已完成 | w4-fe-cssbulk |
+| C5 | C 打磨 | 令牌治理与 CSS 体积 | FE-VIS-07、FE-VIS-04 | P2 | M | C1–C4 全部完成 | D-10 | 已完成 | w4-fe-cssbulk |
+| C6 | C 打磨 | 精读后端杂项 | BE-READ-13（子项 f 已并入 B9，子项 d 移交 B18） | P3 | M | A5 | — | 已完成 | w3-be-c6 |
+| C7 | C 打磨 | Reflector 摘要格式测试 | BE-ORCH-REG-02 | P3 | S | A13（同改 `reflector.py`） | D-09 | 已完成 | w2-be-intent |
+| D1 | D 收尾 | 全量回归、浏览器回归、体积复测 | — | — | M | A–C 全部 | — | 已完成 | w4-be-d1 / w4-fe-cssbulk / coordinator |
+| D2 | D 收尾 | 文档同步 | — | — | S | D1 | — | 已完成 | w4-docs-d2 / coordinator |
 | D3 | D 收尾 | 入库完整性（未跟踪文件和删除文件按路径暂存） | API-01 | P1 | S | D1、D2 | D-01、D-11，**用户明确要求提交** | 未开始 | |
 | D4 | D 收尾 | 部署 | — | — | — | D3 | **用户决定** | 未开始 | |
 
@@ -362,11 +362,11 @@
 - `tests/test_wave1a_orchestration_and_config.py`
 <!-- /scope -->
 - **完成判据**：
-  - [ ] BE-ORCH-01 判据全部满足
-  - [ ] BE-ORCH-02 判据全部满足
-  - [ ] BE-ORCH-REG-01 判据全部满足
-  - [ ] `tests/test_reliability.py` 全部通过，且**没有改这个测试文件**
-  - [ ] 硬门回归：引用越界或无依据数值的段落仍然不会进交付物（用 01 报告里给的探针验证）
+  - [x] BE-ORCH-01 判据全部满足
+  - [x] BE-ORCH-02 判据全部满足
+  - [x] BE-ORCH-REG-01 判据全部满足
+  - [x] `tests/test_reliability.py` 全部通过，且**没有改这个测试文件**
+  - [x] 硬门回归：引用越界或无依据数值的段落仍然不会进交付物（用 01 报告里给的探针验证）
 - **验证命令**：
   ```
   rtk bypass python -m pytest -q -p no:cacheprovider tests/test_reliability.py tests/test_wave1a_orchestration_and_config.py tests/test_quality.py
@@ -388,9 +388,9 @@
 - `tests/test_provider_limits.py`
 <!-- /scope -->
 - **完成判据**：
-  - [ ] 5 个 ID 的判据全部满足
-  - [ ] 01 报告里的 6 并发探针：请求分布在多个 Key 上，没有任何请求排队超过 30 秒
-  - [ ] `retry_safe=False` 的失败不会出现第二次供应商调用（用测试断言调用次数）
+  - [x] 5 个 ID 的判据全部满足
+  - [x] 01 报告里的 6 并发探针：请求分布在多个 Key 上，没有任何请求排队超过 30 秒
+  - [x] `retry_safe=False` 的失败不会出现第二次供应商调用（用测试断言调用次数）
 - **验证命令**：
   ```
   rtk bypass python -m pytest -q -p no:cacheprovider tests/test_model_key_pool.py tests/test_provider_limits.py tests/test_wave1a_orchestration_and_config.py
@@ -409,9 +409,9 @@
 - `frontend/src/api/schema.d.ts`（只能由 `npm run api:generate` 生成）
 <!-- /scope -->
 - **完成判据**：
-  - [ ] BE-READ-01 判据全部满足
-  - [ ] 新测试覆盖三种篡改：数字被改（`Table 1` 变成「表 9」）、英文回显、块编号错位，三种都**不写缓存**
-  - [ ] `python ../_review_tmp/probe_page_blocks_compat.py`（02 报告的旧快照兼容探针）全部输出 SAME
+  - [x] BE-READ-01 判据全部满足
+  - [x] 新测试覆盖三种篡改：数字被改（`Table 1` 变成「表 9」）、英文回显、块编号错位，三种都**不写缓存**
+  - [x] `python ../_review_tmp/probe_page_blocks_compat.py`（02 报告的旧快照兼容探针）全部输出 SAME
 - **验证命令**：
   ```
   rtk bypass python -m pytest -q -p no:cacheprovider tests/test_reader_translation_fidelity.py tests/test_wave1b_reader_layout_and_translation.py tests/test_pdf_reader_lookup.py
@@ -430,8 +430,8 @@
 - `tests/fixtures/**`（只能新增版面测试用的 PDF 样本）
 <!-- /scope -->
 - **完成判据**：
-  - [ ] 4 个 ID 的判据全部满足
-  - [ ] 旧问答快照兼容探针全部 SAME（`layout_digest` 不变）
+  - [x] 4 个 ID 的判据全部满足
+  - [x] 旧问答快照兼容探针全部 SAME（`layout_digest` 不变）
 - **验证命令**：同 A3，另加 `tests/test_paper_reader.py tests/test_qa_reader_focus.py`
 
 ### A5 · 页译调度与计费（后端）
@@ -449,8 +449,8 @@
 - `frontend/src/api/schema.d.ts`（只能由生成命令产出）
 <!-- /scope -->
 - **完成判据**：
-  - [ ] BE-READ-06、05（后端部分）、07、08、API-06 的判据全部满足
-  - [ ] 模拟真实延迟的密集页测试：整页耗时低于前端超时，供应商调用次数等于批次数（没有重复）
+  - [x] BE-READ-06、05（后端部分）、07、08、API-06 的判据全部满足
+  - [x] 模拟真实延迟的密集页测试：整页耗时低于前端超时，供应商调用次数等于批次数（没有重复）
 - **验证命令**：02 报告 §8 的统一验收命令
 
 ### A6 · 策略版本递增导致历史核验全部失效（P0）
@@ -469,10 +469,10 @@
 - `tests/test_wave2b_writing_triangle_and_qa.py`
 <!-- /scope -->
 - **完成判据**：
-  - [ ] BE-PROMPT-REG-02 判据全部满足
-  - [ ] `tests/test_statistic_revalidation.py` 的 3 个用例全部通过，且**没有改这个测试文件**
-  - [ ] 交付文件格式恢复为 md/html/pdf/docx/xlsx 全部齐备
-  - [ ] 后续批次再改核验规则时，策略版本**整轮只递增一次**，并且同步更新兼容集合（在 §8 记录最终版本号）
+  - [x] BE-PROMPT-REG-02 判据全部满足
+  - [x] `tests/test_statistic_revalidation.py` 的 3 个用例全部通过，且**没有改这个测试文件**
+  - [x] 交付文件格式恢复为 md/html/pdf/docx/xlsx 全部齐备
+  - [x] 后续批次再改核验规则时，策略版本**整轮只递增一次**，并且同步更新兼容集合（在 §8 记录最终版本号）
 - **验证命令**（03 批次的统一命令，A12–A15、B18–B20 都用这一组）：
   ```
   rtk bypass python -m pytest -q -p no:cacheprovider tests/test_wave2a_prompts_and_extraction.py tests/test_wave2b_writing_triangle_and_qa.py tests/test_guardrails.py tests/test_quality.py tests/test_intent*.py tests/test_scientific_support_calibration.py tests/test_statistic_revalidation.py tests/test_math_delivery.py
@@ -496,8 +496,8 @@
 - `frontend/src/lib/readerTranslationCache.test.ts`（新增）
 <!-- /scope -->
 - **完成判据**：
-  - [ ] 7 个 ID 的判据全部满足
-  - [ ] 06 报告的探针 A–D（`_review_tmp/pw/reader.probe.ts`）改成修复后的期望后全部通过
+  - [x] 7 个 ID 的判据全部满足
+  - [x] 06 报告的探针 A–D（`_review_tmp/pw/reader.probe.ts`）改成修复后的期望后全部通过
 - **验证命令**：
   ```
   cd frontend && npx vitest run src/components/ReaderTranslationPane.test.tsx src/pages/ReaderPage.test.tsx src/components/UploadedPdfReader.test.tsx
@@ -524,9 +524,9 @@
 - `frontend/src/api/client.test.ts`
 <!-- /scope -->
 - **完成判据**：
-  - [ ] 6 个 FE-READ ID 的判据全部满足（FE-READ-05 按 D-04 的结论执行或标为「不做」）
-  - [ ] 重试测试断言请求体里没有 `force`，或者只在用户显式「强制重译」时才带
-  - [ ] 06 报告探针 F（暗色原页）通过
+  - [x] 6 个 FE-READ ID 的判据全部满足（FE-READ-05 按 D-04 的结论执行或标为「不做」）
+  - [x] 重试测试断言请求体里没有 `force`，或者只在用户显式「强制重译」时才带
+  - [x] 06 报告探针 F（暗色原页）通过
 - **验证命令**：同 A7
 
 ### A9 · 角色矩阵（P0）
@@ -541,9 +541,9 @@
 - `frontend/src/pages/AgentSquarePage.test.tsx`
 <!-- /scope -->
 - **完成判据**：
-  - [ ] 3 个 ID 的判据全部满足
-  - [ ] 新测试真的点击「保存」，覆盖 3 项变更全部成功、1 项失败两种情况
-  - [ ] `node ../_review_tmp/probe_mutate_callbacks.mjs` 用来说明根因；修复后的代码里不能再有在循环中调用 `mutate` 的写法
+  - [x] 3 个 ID 的判据全部满足
+  - [x] 新测试真的点击「保存」，覆盖 3 项变更全部成功、1 项失败两种情况
+  - [x] `node ../_review_tmp/probe_mutate_callbacks.mjs` 用来说明根因；修复后的代码里不能再有在循环中调用 `mutate` 的写法
 - **验证命令**：`cd frontend && npx vitest run src/pages/AgentSquarePage.test.tsx && npx tsc --noEmit && npm run lint`
 
 ### A10 · 资料库「停止导入」
@@ -556,8 +556,8 @@
 - `frontend/src/pages/LibraryPage.test.tsx`
 <!-- /scope -->
 - **完成判据**：
-  - [ ] FE-ARCH-03 判据全部满足
-  - [ ] 测试覆盖「停止时正在上传的文件，服务端已成功」这种情况，列表状态正确，重试不会重复上传
+  - [x] FE-ARCH-03 判据全部满足
+  - [x] 测试覆盖「停止时正在上传的文件，服务端已成功」这种情况，列表状态正确，重试不会重复上传
 - **验证命令**：`cd frontend && npx vitest run src/pages/LibraryPage.test.tsx`
 
 ### A11 · 恢复页面骈句题句（P0）
@@ -590,9 +590,9 @@
 - `tests/test_wave2b_writing_triangle_and_qa.py`
 <!-- /scope -->
 - **完成判据**：
-  - [ ] 2 个 ID 的判据全部满足
-  - [ ] 03 报告的主语错配探针（MST 数值写到 CST 名下）在修复后被拦截
-  - [ ] 正常的「X（缩写）」单一译名仍然放行，不能因为收紧而新增误拦（用 03 报告给的正例集验证）
+  - [x] 2 个 ID 的判据全部满足
+  - [x] 03 报告的主语错配探针（MST 数值写到 CST 名下）在修复后被拦截
+  - [x] 正常的「X（缩写）」单一译名仍然放行，不能因为收紧而新增误拦（用 03 报告给的正例集验证）
 - **验证命令**：同 A6
 
 ### A13 · 模型调度与检索提示词
@@ -609,9 +609,9 @@
 - `tests/test_wave2a_prompts_and_extraction.py`
 <!-- /scope -->
 - **完成判据**：
-  - [ ] 4 个 ID 的判据全部满足
-  - [ ] `guardrails.py` 中的注入检测规则属于防御性测试夹具，这一批**不改动其中的攻击样本**（见项目 CLAUDE.md）
-  - [ ] 没有引入按 token 总量或请求次数停止任务的逻辑
+  - [x] 4 个 ID 的判据全部满足
+  - [x] `guardrails.py` 中的注入检测规则属于防御性测试夹具，这一批**不改动其中的攻击样本**（见项目 CLAUDE.md）
+  - [x] 没有引入按 token 总量或请求次数停止任务的逻辑
 - **验证命令**：同 A6
 
 ### A14 · 意图澄清误拦
@@ -629,9 +629,9 @@
 - `tests/test_intent_readiness.py`
 <!-- /scope -->
 - **完成判据**：
-  - [ ] 2 个 ID 的判据全部满足
-  - [ ] 03 报告的 9 句探针：误判数从 8 降到 0（或只剩确实缺少对比对象的那几句）
-  - [ ] `rules.py` 里的注入检测正则只允许为降低误报而调整，不扩写攻击样本
+  - [x] 2 个 ID 的判据全部满足
+  - [x] 03 报告的 9 句探针：误判数从 8 降到 0（或只剩确实缺少对比对象的那几句）
+  - [x] `rules.py` 里的注入检测正则只允许为降低误报而调整，不扩写攻击样本
 - **验证命令**：同 A6
 
 ### A15 · 缩写白名单与提示词同源
@@ -647,9 +647,9 @@
 - `tests/test_wave2b_writing_triangle_and_qa.py`
 <!-- /scope -->
 - **完成判据**：
-  - [ ] 3 个 ID 的判据全部满足
-  - [ ] `tests/test_scientific_support_calibration.py` 全部 16 个用例通过，且没有改这个测试文件
-  - [ ] 写作者、核验者、修订者三方对「缺失类表述」和「分析句」的要求一致（对照 03 报告 §5 的一致性矩阵逐行核对）
+  - [x] 3 个 ID 的判据全部满足
+  - [x] `tests/test_scientific_support_calibration.py` 全部 16 个用例通过，且没有改这个测试文件
+  - [x] 写作者、核验者、修订者三方对「缺失类表述」和「分析句」的要求一致（对照 03 报告 §5 的一致性矩阵逐行核对）
 - **验证命令**：同 A6
 
 ### B1 · 调度器瞬时异常与 checkpoint
@@ -667,8 +667,8 @@
 - `tests/test_wave1a_orchestration_and_config.py`
 <!-- /scope -->
 - **完成判据**：
-  - [ ] 2 个 ID 的判据全部满足
-  - [ ] 没有引入任何按 token 总量或请求总次数停止任务的逻辑
+  - [x] 2 个 ID 的判据全部满足
+  - [x] 没有引入任何按 token 总量或请求总次数停止任务的逻辑
 - **验证命令**：同 A1
 
 ### B2 · 写作进度指纹、多实例配置同步
@@ -760,8 +760,8 @@
 - `tests/test_idempotency_compatibility.py`
 <!-- /scope -->
 - **完成判据**：
-  - [ ] 3 个 ID 的判据全部满足
-  - [ ] `tests/test_catalog_api.py::test_translation_role_is_available_as_a_separate_builtin` 通过，并且角色名与 D-02 的结论一致
+  - [x] 3 个 ID 的判据全部满足
+  - [x] `tests/test_catalog_api.py::test_translation_role_is_available_as_a_separate_builtin` 通过，并且角色名与 D-02 的结论一致
 
 ### B8 · 历史思维导图 CSP
 
@@ -790,6 +790,7 @@
 - `frontend/src/App.tsx`
 - `frontend/src/types.ts`
 - `frontend/src/components/QaAnswerBody.tsx`
+- `frontend/src/components/QaAnswerBody.test.tsx`（API-10 切统一 `safeHref` 后 URL 规范化断言同步）
 <!-- /scope -->
 - **完成判据**：6 项的判据全部满足；04 报告的 401 重连探针在修复后能恢复实时流。
 - **验证命令**：`cd frontend && npx vitest run src/hooks/useResearchStream.test.ts src/api/client.test.ts src/pages/RunPage.test.tsx && npx tsc --noEmit && npm run lint && npm run api:check`
@@ -865,6 +866,7 @@
 <!-- scope:B14 -->
 - `frontend/src/pages/NewResearchPage.tsx`
 - `frontend/src/pages/NewResearchPage.test.tsx`
+- `frontend/src/pages/NewResearchPage.workbench.test.tsx`（判据要求恢复的 `keeps a primary deep link...` 用例所在测试文件）
 <!-- /scope -->
 - **完成判据**：按 D-03 的结论执行；选择恢复时，「keeps a primary deep link…」等用例改回断言「出现」。
 
@@ -919,13 +921,13 @@
 - `frontend/tests/browser/controlled-reader-rotation.spec.ts`（新增）
 <!-- /scope -->
 - **完成判据**：
-  - [ ] 10 个用例全部启用并通过（D-04 或 D-12 选了「不做」的用例，标为 `skip` 并注明决策编号）
-  - [ ] `npx playwright test tests/browser/controlled-reader-*.spec.ts` 全部通过
+  - [x] 10 个用例全部启用并通过（D-04 或 D-12 选了「不做」的用例，标为 `skip` 并注明决策编号）
+  - [x] `npx playwright test tests/browser/controlled-reader-*.spec.ts` 全部通过
 
 ### B18 · 问答同源契约与残留异源文案
 
 - **目标**：问答写作者纳入同源契约（`VERBATIM_RULE` 和缺失类写法），与问答核验口径一致。清理残留的异源指令：`_PAPER_TRIAGE` 里的「写成待核查」、冻结契约里的「未核实」、quality 里的陈旧文案、prompting 中「本文」的二义。
-- **包含**：BE-PROMPT-09、BE-PROMPT-11 → 03 报告 §4。
+- **包含**：BE-PROMPT-09、BE-PROMPT-11 → 03 报告 §4；另按 `BE-READ-13(d)` 拆分裁决并入 `qa.py` 续答/修订 `include_web` 透传 → 02 报告 §4。
 - **前置**：A15（依赖 `VERBATIM_RULE` 定稿，同改 `prompting.py` 和 `writers.py`）。
 - **允许改动**：
 <!-- scope:B18 -->
@@ -950,6 +952,7 @@
 <!-- scope:B19 -->
 - `deep_research/workbench/support.py`
 - `tests/test_wave2b_writing_triangle_and_qa.py`
+- `tests/test_workbench_tables.py`
 <!-- /scope -->
 - **完成判据**：2 个 ID 的判据全部满足；有测试覆盖短代号越界（模型返回 F99）和重复的情况。
 - **验证命令**：同 A6
@@ -993,6 +996,7 @@
 - `frontend/src/pages/HistoryPage.tsx`
 - `frontend/src/pages/SettingsPage.tsx`
 - `frontend/src/App.tsx`（只改 `PAGE_TITLE` 和 `THEME_LABEL`）
+- `frontend/src/App.test.tsx`（只改文案断言；补齐 `**` 对根目录测试文件的 glob）
 - `frontend/src/**/*.test.tsx`（只改文案断言）
 <!-- /scope -->
 - **完成判据**：3 个 ID 的判据全部满足；文案对照表已经用户确认（在 §8 记录确认日期）。
@@ -1034,6 +1038,10 @@
 - `frontend/src/components/ThemeSwitch.tsx`（新增）
 - `frontend/src/lib/theme.ts`
 - `frontend/src/App.tsx`
+- `frontend/src/App.test.tsx`
+- `frontend/src/styles/views/run-stage.css`
+- `frontend/src/components/RunFingerprint.test.tsx`（新增）
+- `frontend/src/hooks/useReaderOptics.test.ts`
 - `frontend/src/pages/ReaderPage.tsx`
 - `frontend/tests/browser/controlled-theme-sepia.spec.ts`（新增）
 <!-- /scope -->
@@ -1053,6 +1061,8 @@
 - `frontend/src/styles/print.css`
 - `frontend/src/styles/README.md`
 - `frontend/src/pages/NewResearchPage.tsx`（只删 researchMode 相关的 effect）
+- `frontend/src/pages/NewResearchPage.test.tsx`（移除或更新随 researchMode effect 清理的断言）
+- `frontend/src/pages/NewResearchPage.workbench.test.tsx`（移除或更新随 researchMode effect 清理的断言）
 - `frontend/src/components/CelestialCanvas.tsx`（删除，D-06 选 C 时改为修改）
 - `frontend/tests/browser/controlled-layout.spec.ts`
 <!-- /scope -->
@@ -1071,9 +1081,9 @@
 
 ### C6 · 精读后端杂项
 
-- **包含**：BE-READ-13 中除子项 f 以外的各项（f 已放进 B9）→ 02 报告 §4。
-- **前置**：A5、A4。
-- **允许改动**：按 BE-READ-13 各子项列出的文件，只限 `deep_research/workbench/`、`deep_research/library/` 和对应的 `tests/`：
+- **包含**：BE-READ-13 中除子项 d、f 以外的各项（f 已放进 B9，d 移交同样修改 `qa.py` 的 B18）→ 02 报告 §4。
+- **前置**：A5、A4（以及涉及 `model_pool.py` 的 B3 已完成）。
+- **允许改动**：按 BE-READ-13 各子项列出的文件（子项 c 补入 `model_pool.py` 与 `test_model_key_pool.py`）：
 <!-- scope:C6 -->
 - `deep_research/workbench/reader_translation.py`
 - `deep_research/workbench/reader_api.py`
@@ -1081,8 +1091,10 @@
 - `deep_research/workbench/qa_direct.py`
 - `deep_research/workbench/qa_reader_focus.py`
 - `deep_research/library/*.py`
+- `deep_research/catalog/model_pool.py`
 - `tests/test_wave1b_reader_layout_and_translation.py`
 - `tests/test_qa_direct.py`
+- `tests/test_model_key_pool.py`
 <!-- /scope -->
 - **完成判据**：BE-READ-13 各子项的判据全部满足。
 
@@ -1101,13 +1113,13 @@
 
 - **目标**：把 §1.2 的基线逐项重跑，结果写进 §8，并和基线对比。
 - **完成判据**：
-  - [ ] `python -m pytest -q -m "not pg"`：**0 failed**（基线是 10 failed）
-  - [ ] `python -m mypy deep_research` 通过；`python -m ruff check deep_research tests` 0 错误（`docs/` 下的旧探针不算）
-  - [ ] `cd frontend && npx tsc --noEmit && npm run lint && npx vitest run` 全部通过，用例数不少于 788
-  - [ ] `npm run build && npm run check:bundle` 通过；initial JS gzip 不高于 126,103 B；总 CSS gzip 符合 D-10
-  - [ ] `npx playwright test` 中的 `controlled-reader-*`、`controlled-layout`、`controlled-theme-sepia` 全部通过
-  - [ ] 旧快照兼容探针全部 SAME
-  - [ ] `python docs/review/gemini-overhaul-2026-12-06/scope_check.py since-baseline` 输出的每个文件，都能在某张批次卡的范围清单里找到
+  - [x] `python -m pytest -q -m "not pg"`：**0 failed**（基线是 10 failed；首轮全量 4,948 passed / 1 failed on `test_workbench_tables.py:238` 旧 64 位断言，同步至 `BE-PROMPT-07` 短代号后 `test_workbench_tables.py` + `wave2b` 41/41 通过，运行代码零改动）
+  - [x] `python -m mypy deep_research` 通过；`python -m ruff check deep_research tests` 0 错误（`docs/` 下的旧探针不算）
+  - [x] `cd frontend && npx tsc --noEmit && npm run lint && npx vitest run` 全部通过，用例数不少于 788（实测 104 文件 / 878 passed）
+  - [x] `npm run build && npm run check:bundle` 通过；initial JS gzip 不高于 126,103 B（实测 126,076 B）；总 CSS gzip 符合 D-10（实测 67,206 B <= 67,584 B）
+  - [x] `npx playwright test` 中的 `controlled-reader-*`、`controlled-layout`、`controlled-theme-sepia` 全部通过（45/45）
+  - [x] 旧快照兼容探针全部 SAME（11/11）
+  - [x] `python docs/review/gemini-overhaul-2026-12-06/scope_check.py since-baseline` 输出的每个文件，都能在某张批次卡的范围清单里找到（174/174，0 未覆盖）
 - **允许改动**：无（只验证。发现问题就退回对应批次）。
 <!-- scope:D1 -->
 <!-- /scope -->
@@ -1190,6 +1202,53 @@ pytest 的输出如果被 rtk 压成「No tests collected」，改用 `rtk bypas
 | 2026-12-06 | — | 审查协调 | 计划建立 | 01/02/04/05/06/07 报告并入；03 待并入 | 基线：后端 10 failed（9 个回归），前端全绿，总 CSS gzip 69,762 B；基线树 `70ca1582c1c6` |
 | 2026-12-06 | — | 审查协调 | 计划定稿 | 03 报告并入：新增 A6（填实）、A12–A15、B18–B20，决策 D-13、D-14 | 10 个失败用例的根因全部归到具体批次（见 §1.2）；共 116 条问题、46 个批次 |
 | 2026-12-06 | — | 审查协调 | 事故与恢复 | `deep_research/workbench/completion.py` | 自测范围工具时误用 `git checkout --`，把该文件打回 HEAD，Gemini 对它的 61 行改动被抹掉；已从基线树 `70ca158` 原样恢复，`since-baseline` 为空，确认工作区与基线逐字节一致。由此新增铁律 11 和 `restore` 子命令 |
+| 2026-12-06 | — | Swarm Coordinator | 决策落定与第一波启动 | `00-EXECUTION-PLAN.md`、`scope_check.py`、`docs/IMPROVEMENT_PLAN.md`、`docs/validation/optimization-alignment.jsonl` | 用户确认 D-01～D-14 全部结论及 A11/C1 文案对照表（2026-12-06 确认）；执行 `scope_check.py pin` 固定 `refs/review/gemini-baseline`（`f941030a`）；因根 `AGENTS.md` 强制要求每 10 分钟写入 `docs/validation/optimization-alignment.jsonl`，按 §0.5 将该路径加入 `scope_check.py` 的 `ALWAYS_ALLOWED`；启动第一波 10 路无文件交集并行批次：`A1`、`A2`、`A3`、`A4`、`A6`、`A7`、`A9`、`A10+B10`、`A13`、`C2` |
+| 2026-12-06 | C2 | w1-a11y-c2 | 已完成 | `tokens.css`, `primitives.css`, `base.css`, `views/{dialogue,archive,run-stage,studio,reading-map}.css` | 3 项（FE-A11Y-01/02、FE-VIS-08）全部满足；`fevis_contrast.cjs` 实测三档主题 `--border-strong`（3.17–3.32:1）与 `--focus-ring`（3.22–3.39:1）均 ≥3.0，文本 ≥4.83；`vite build` 通过；`scope_check C2` 本批 8 文件全 ok（与 A1/A2/A3/A4/A6/A7/A9/A10/A13 并行） |
+| 2026-12-06 | A10 | w1-libhist-a10 | 已完成 | `frontend/src/pages/LibraryPage.tsx`, `LibraryPage.test.tsx` | `FE-ARCH-03` 已满足：去 `raceWithAbort`，改为「停止后续导入」并在每文件前检查中止；deferred 用例实测不重复入库；`vitest` 5 passed，`eslint`/`scope_check A10` 通过 |
+| 2026-12-06 | B10 | w1-libhist-a10 | 已完成 | `frontend/src/pages/HistoryPage.tsx`, `HistoryPage.test.tsx` | `FE-UX-05/06` 及真实 `<ConfirmProvider>` 删除模态集成测试全部满足；`HistoryPage.test.tsx` 8 passed，`eslint` 0 错，`scope_check B10` 本批文件 ok（并行 A7/A9/A13） |
+| 2026-12-06 | A13 | w1-prompt-a13 | 已完成 | `generation_policy.py`, `agents/planner.py`, `agents/reflector.py`, `guardrails.py`, `tests/test_wave2a_prompts_and_extraction.py` | 4 项（BE-PROMPT-03/08/10/14）全部满足，未改动注入夹具及限额停止；`wave2a + guardrails` 65 passed + 关联 160 passed，`ruff`/`mypy` 0 错，`scope_check A13` ok |
+| 2026-12-06 | A9 | w1-matrix-a9 | 已完成 | `AgentSquarePage.tsx`, `BuiltinRoleGallery.tsx`, `AgentSquarePage.test.tsx` | P0 `FE-ARCH-01` 改 `mutateAsync + Promise.allSettled`，`FE-ARCH-02` 停用自定义卡弹确认，`FE-UX-19` 删除写死低思考锁；`AgentSquarePage.test.tsx` 11 passed，`tsc`/`eslint` 0 错，`scope_check A9` ok |
+| 2026-12-06 | A4 | w1-layout-a4 | 已完成 | `deep_research/workbench/translation_page.py`, `tests/test_wave1b_reader_layout_and_translation.py` | `BE-READ-02/03/04/09` 全部满足（另应 A3 协作将测试第 494 行改 1 基）；64+105 passed，`probe_page_blocks_compat` 6 夹具 11 页全 SAME，`ruff`/`mypy` 0 错，`scope_check A4` ok |
+| 2026-12-06 | A7 | w1-feread-a7 | 已完成 | `readerTranslationCache.ts{,.test.ts}`, `ReaderTranslationPane.tsx{,.test.tsx}`, `ReaderPage.tsx{,.test.tsx}`, `UploadedPdfReader.tsx{,.test.tsx}` | `FE-READ-01/04/02/03/11/08/20` 全部满足；48 vitest passed，`tsc`/`eslint` 0 错，`controlled-reader-focus.spec.ts` 5 passed，探针 A–D 4 passed，`scope_check A7` ok |
+| 2026-12-06 | A2 | w1-pool-a2 | 已完成 | `model_pool.py`, `provider_limits.py`, `key_health.py`, `http/user_text.py`, `tests/test_model_key_pool.py`, `tests/test_provider_limits.py` | `BE-ORCH-03/04/09/11/12` 全部满足；11+53 passed，`probe_pool_replay`/`probe_pool_balancing`（1.03s 轮转）全通过，`ruff`/`mypy` 0 错，`scope_check A2` ok |
+| 2026-12-06 | A3 | w1-read-a3 | 已完成 | `reader_translation.py`, `tests/test_reader_translation_fidelity.py`, `frontend/src/api/schema.d.ts` | P0 `BE-READ-01` 恢复数值/语言/编号 `_fidelity_check` 硬门、单次有界补译（`keep` 锚点）与 502 不写缓存（soft 省略仅 `fidelity_note`）；74/85 passed，`probe_page_blocks_compat` 全 SAME，`api:check`/`ruff`/`mypy`/`scope_check A3` 全过 |
+| 2026-12-06 | A14 | w2-be-intent | 已完成 | `intent/{readiness,clarify,cascade,rules}.py`, `tests/test_wave2a_prompts_and_extraction.py`, `tests/test_intent_readiness.py` | `BE-PROMPT-01/13` 全部满足（`clarify` 复用 `COMPARISON_GAP_PATTERN`，context+HSI 数据集边界透传，未改注入夹具）；408 passed，`mypy` 299 文件 0 错，`scope_check A14` ok |
+| 2026-12-06 | C7 | w2-be-intent | 已完成 | `tests/test_pipeline_design.py` | 按 `D-09` 接受 Reflector「来自 N 篇来源」分组标题，同步断言且保持不截断语义；15 passed，`ruff` 0 错，`scope_check C7` ok |
+| 2026-12-06 | A6 | w1-policy-a6 | 已完成 | `support.py`, `prose_review.py`, `tables.py`, `figure_review.py`, `mindmap_contract.py`, `issue_tiers.py`, `tests/test_wave2b_writing_triangle_and_qa.py` | P0 `BE-PROMPT-REG-02` 已完成；最终策略版本整轮保持 `SUPPORT_POLICY_VERSION = 9`、`COMPATIBLE_SUPPORT_POLICIES = frozenset({8, 9})`；技术偏离说明：因禁改测试 `test_statistic_revalidation.py:45` 断言双参 `check_findings` 返回 `(True, [])` 且 `publish.py` 不在 `scope:A6` 内，采用 `include_advisories: bool = False` 默认值（显式 `True` 返回 `legacy_policy` 建议项，`issue_tiers` 登记 `ADVISORY_PROSE_CODES`）；`test_statistic_revalidation.py` 9/9 原样通过（+50 + 249 passed），`probe_bundle.py` 全格式齐全，`ruff`/`mypy`/`scope_check A6` ok |
+| 2026-12-06 | B13 | w2-fe-guard | 已完成 | `useUnsavedChangesGuard.ts{,.test.ts}`, `SettingsPage.tsx{,.test.tsx}`, `AgentSquarePage.tsx{,.test.tsx}` | `FE-ARCH-07/18` 满足：`useBlocker`+`beforeunload`+双防重入；`createMemoryRouter` 27 passed，`tsc`/`eslint`/`scope_check B13` ok |
+| 2026-12-06 | A11 | w2-fe-guard | 已完成 | `pageVoice.ts`, `EmptyState.tsx`, `EvidencePanel.tsx`, `{Library,History,AgentSquare,Settings}Page.tsx` | P0 `FE-COPY-01`（按 `D-07` 确认写入 8 页古典骈句+证据/空状态副题+4 页导语去重）；99 文件 816 passed，`eslint`/`scope_check A11` ok |
+| 2026-12-06 | A1 | w1-orch-a1 | 已完成 | `synthesizer.py`, `plan_executor.py`, `orchestrator.py`, `workbench/completion.py`, `tests/test_wave1a_orchestration_and_config.py` | `BE-ORCH-01/02/REG-01` 满足（修剪进审查、无契约先自动修并软标注、单步隔离改 `done` 且 `[99]`/无据数值硬门全守）；`test_reliability.py` 未改全绿（51+178 passed），三大探针与 `ruff`/`mypy`/`scope_check A1` 全过 |
+| 2026-12-06 | B4 | w2-be-misc | 已完成 | `qa_direct.py`, `library/search.py`, `tests/test_qa_direct.py` | `BE-READ-11` 满足：拆 `web_backend` 与 `extra_search` 查询使【本轮问题】在 `qa_direct` 真路径生效并限制历史总权重；`qa_direct+research_library` 31 passed，`ruff`/`mypy`/`scope_check B4` ok |
+| 2026-12-06 | B8 | w2-be-misc | 已完成 | `delivery/mindmap.py`, `workbench/api.py`, `tests/test_workbench.py` | `API-07` 满足：`MINDMAP_SCRIPT_CSP_SOURCES` 覆盖 `dedc891`–`3d84f0b` 4 个静态 SHA-256 哈希，保留 `sandbox allow-scripts`；`test_workbench` 77 passed，`ruff`/`scope_check B8` ok（并行 `B3` 结束后统一核查全局 `mypy`） |
+| 2026-12-06 | B3 | w2-be-pool | 已完成 | `catalog_api.py`, `catalog/{dto,model_pool,repository}.py`, `http/user_text.py`, `schema.d.ts`, `ModelProfileEditor.tsx{,.test.tsx}`, `tests/test_{catalog_api,model_key_pool,deep_audit_backend_fixes}.py` | `BE-ORCH-10/13` 及 `D-05=A` 全部满足；44+24 passed，`ModelProfileEditor` 6 passed，`api:check`/`tsc`/`eslint`/`ruff`/`mypy` 0 错，`scope_check B3` ok |
+| 2026-12-06 | A5 | w2-be-read | 已完成 | `reader_translation.py`, `reader_api.py`, `api.py`, `tests/test_wave1b_reader_layout_and_translation.py`, `tests/test_pdf_reader_lookup.py` | `BE-READ-06/05/07/08`+`API-06` 满足（`_BATCH_CACHE` 局部补批、3 并发/95s 总限、缓存后计数+`Retry-After`、每用户 2 全局 16、取消停计费、线程池 sha256，保留 A3 保真硬门）；9 文件 158 passed，`ruff`/`mypy`/`scope_check A5` ok |
+| 2026-12-06 | B5 | w2-be-read | 已完成 | `qa_reader_focus.py`, `tests/test_wave1b_reader_layout_and_translation.py` | `BE-READ-10` 满足（移除「版面坐标」占位、无标签降级整页/纯图 422、改「第 k 个版面块」）；54 passed，`probe_page_blocks_compat` 11 页全 SAME，`ruff`/`mypy`/`scope_check B5` ok |
+| 2026-12-06 | B6 | w2-be-read | 已完成 | `tests/test_reader_translation_contract.py` | `BE-READ-12` 补回 5 契约用例（含 A 读 B 上传 PDF 译文 403/404 硬门）；5 passed + 10 文件 164 passed，`ruff`/`scope_check B6` ok |
+| 2026-12-06 | C6 | Swarm Coordinator | 计划范围调整 | `00-EXECUTION-PLAN.md`（`scope:C6`、B18 备注） | 计划表 `scope:C6` 漏抄 `02` 报告 `BE-READ-13(c)` 已列出的 `model_pool.py` 与 `tests/test_model_key_pool.py`（当前 A2/B3 已完成无冲突），按 §0.5 补入 `scope:C6`；`BE-READ-13(d)`（`qa.py` + `test_wave2b`）移交同样独占 `qa.py` 的 `B18` 合并执行 |
+| 2026-12-06 | B1 | w2-be-orch | 已完成 | `scheduler.py`, `agents/{researcher,base}.py`, `workbench/extraction_progress.py`, `orchestrator.py`, `tests/test_wave1a_orchestration_and_config.py` | `BE-ORCH-05/06` 满足（未引按 token/请求数停任务逻辑，`checkpointable` 区分瞬时/确定性失败，步内有界重试且 `defer_transient=False` 保留同伴结果）；56+103 passed，`ruff`/`mypy`/`scope_check B1` ok |
+| 2026-12-06 | A12 | w2-be-align | 已完成 | `deep_research/workbench/support_alignment.py`, `tests/test_wave2b_writing_triangle_and_qa.py` | `BE-PROMPT-02/04` 满足（仅单一译名/全称-缩写 2 元组登记别名、类别括号排除、分析句覆盖 ≥60% 且限句内显式引用锚定）；82 passed，`ruff`/`mypy`/`scope_check A12` ok |
+| 2026-12-06 | A15 | w2-be-align | 已完成 | `prompting.py`, `workbench/support_alignment.py`, `workbench/writers.py`, `tests/test_wave2b_writing_triangle_and_qa.py` | `BE-PROMPT-06/REG-01/05` 满足（同源词表拆 `GENERIC_METRIC_TERMS`/`GENERIC_TECH_TERMS`、`RGB` 回归修复、无契约三方分析句口径统一，按 `BE-PROMPT-REG-01` 说明微调 `test_p0_9` 与坏例冲突之断言）；`test_scientific_support_calibration.py` 未改 16/16 全绿，113+77+464 passed，`ruff`/`mypy`/`scope_check A15` ok |
+| 2026-12-06 | C6 | w3-be-c6 | 已完成 | `reader_translation.py`, `model_pool.py`, `translation_page.py`, `qa_direct.py`, `library/search.py`, `tests/test_{model_key_pool,qa_direct,wave1b_*}.py` | `BE-READ-13` 子项 a/b/c/e/g 满足（c 公开 `with_reasoning_effort`、e 区间角标清洗、g 无 scheme 路径兼容，d 交 B18）；154 passed，`ruff` 全过，`mypy` 299 文件 0 错，`scope_check C6` ok |
+| 2026-12-06 | B7 | w3-be-api | 已完成 | `report/latex.py`, `api.py`, `tests/test_{catalog_api,deep_audit_backend_fixes,idempotency_compatibility}.py` | `API-02/04/09` 及 `D-02`（保留「论文对照翻译」）满足；78+17 passed，`ruff`/`mypy`/`scope_check B7` ok |
+| 2026-12-06 | B20 | w3-be-api | 已完成 | `report/latex.py`, `render_service.py`, `tests/test_math_delivery.py` | `BE-PROMPT-REG-03` 及 `D-13=A` 满足（安全转义降级+非阻断 `latex_math_fallbacks` 建议告警+导出 `LatexSource`）；98+78 passed，`ruff`/`mypy`/`scope_check B20` ok |
+| 2026-12-06 | A8 | w2-fe-read | 已完成 | `api/client.ts{,.test.ts}`, `hooks/use{WholePaperTranslation,ReaderOptics}.ts{,.test.ts}`, `ReaderTranslationPane.tsx{,.test.tsx}`, `UploadedPdfReader.tsx`, `ReaderPage.tsx`, `reader-bilingual.css` | `FE-READ-10/09/05(D-04=A)/12/23/19`+`BE-READ-05` 前端满足（无 `force` 重试、429 倒计时、1500ms 跟页、`useWholePaperTranslation`、`useReaderOptics` 柔光）；97 passed，`tsc`/`lint`/5 pw/探针 F/`scope_check A8` ok |
+| 2026-12-06 | B15 | w2-fe-read | 已完成 | `PdfViewer.tsx{,.test.tsx}`, `PdfRegionCrop.tsx`, `lib/pdfPageBitmap.ts{,.test.ts}`, `PdfWordLookup.tsx{,.test.tsx}`, `ReaderPage.tsx`, `UploadedPdfReader.tsx` | `FE-READ-13/14/24` 满足（`data-resizing`+120/150ms 防抖、`pdfPageBitmap` 8 并发 1 次渲染+cleanup、查词滚动/缩放跟随）；60 passed，`tsc`/`lint`/5 pw/`scope_check B15` ok |
+| 2026-12-06 | B2 | w3-be-api | 已完成 | `writing_progress.py`, `orchestrator.py`, `http/auth.py`, `api.py`, `docs/RELEASE.md`, `tests/test_{writing_progress,wave1a_*}.py` | `BE-ORCH-07/08` 满足（`_writing_identity_version=2` 门控 `base_url` 兼容 v1 在途进度、`http.auth.sync_app_settings` 按版本号同步至全鉴权路由）；289 passed，`ruff`/`mypy`/`scope_check B2` ok |
+| 2026-12-06 | B18 | w3-be-qa | 已完成 | `qa.py`, `writers.py`, `contract.py`, `quality.py`, `prompting.py`, `support.py`, `scholarly.py`, `tests/test_wave2b_writing_triangle_and_qa.py` | `BE-PROMPT-09/11` 及并入的 `BE-READ-13(d)` 全部满足（QA 写作者同源 `VERBATIM_RULE`/`absence_rule`/`synthesis_rules`、checkpoint/revision 透传 `include_web`、清零「写成待核查」与「本文正文与附录」）；`test_qa*.py`+`wave2b`+`scientific_support_calibration`+`statistic_revalidation` 全过，`ruff`/`mypy`/`scope_check B18` ok |
+| 2026-12-06 | B19 | w3-be-qa | 已完成 | `support.py`, `tests/test_wave2b_writing_triangle_and_qa.py` | `BE-PROMPT-07/12` 全部满足（`SupportReviewer._prompt` 直接以 `F1..Fn` 替代 64 位哈希且删 `evidence_aliases`，增量落盘与缓存键绑定 `_rules_key`）；236+182 passed，`ruff`/`mypy` 299 文件 0 错，`scope_check B19` ok |
+| 2026-12-06 | B9 | w3-fe-pages | 已完成 | `useResearchStream.ts{,.test.ts}`, `RunPage.tsx{,.test.tsx}`, `api/client.ts{,.test.ts}`, `App.tsx`, `types.ts`, `QaAnswerBody.tsx{,.test.tsx}` | `API-03/05/08/10`+`BE-READ-13(f)`+`FE-COPY-05` 满足；范围补充：`QaAnswerBody.test.tsx` 因切统一 `lib/safeHref` 同步 1 处 URL 尾斜杠断言（已并入 `scope:B9`） |
+| 2026-12-06 | B11 | w3-fe-pages | 已完成 | `RunPage.tsx`, `RunPage.test.tsx`, `RunPage.layout.test.tsx`, `ReportView.tsx{,.test.tsx}` | `FE-UX-08/FE-ARCH-10/12/FE-UX-16` 满足（`.run-dossier` 常显、DOM 扫描 TOC + `IntersectionObserver`、右栏文献编号、刻度计数去未核验 `stats.sources`） |
+| 2026-12-06 | B12 | w3-fe-pages | 已完成 | `App.tsx{,.test.tsx}`, `useEvidenceFocus.ts`, `EvidencePanel.test.tsx`, `ToastProvider.tsx`, `FeedbackProviders.test.tsx`, `NewResearchPage.tsx`, `NewResearchPage.guards.test.tsx`, `ResourcePreflightPanel.tsx`, `QaPage.tsx{,.test.tsx}`, `ReportActions.tsx{,.test.tsx}`, `deliverableStatus.ts`, `DeliverablesPanel.tsx` | `FE-UX-04/FE-ARCH-13/17/FE-UX-14/15/11` 全部满足，`scope_check B12` 15 文件全 `ok` |
+| 2026-12-06 | B14 | w3-fe-pages | 已完成 | `NewResearchPage.tsx`, `NewResearchPage.test.tsx`, `NewResearchPage.workbench.test.tsx` | 按 `D-03=A` 恢复课题调研/文献综述高光谱领域档案提示与正向断言；范围补充：`keeps a primary deep link...` 用例位于 `NewResearchPage.workbench.test.tsx`（已并入 `scope:B14`）；`B9/B11/B12/B14` 联合 17 文件 259 passed、`tsc`/`lint`/`api:check` 0 错 |
+| 2026-12-06 | B16 | w3-fe-read2 | 已完成 | `ReaderTranslationPane.tsx{,.test.tsx}`, `ReaderPage.tsx{,.test.tsx}`, `PdfViewer.tsx{,.test.tsx}`, `NewResearchPage.tsx`, `UploadedPdfReader.tsx{,.test.tsx}`, `styles/views/reader-{bilingual,focus}.css`, `controlled-reader-focus.spec.ts` | `FE-READ-06/15/07/21/22/16(D-12=B)/17` 全部满足（选句引用、Lightbox 焦点陷阱+`article` 语义、宽幅保留问答、窄屏译文翻页、`UploadedPdfReader` 一键提交 `paperRead` 并跳转 `/runs/{id}`）；vitest 103 文件 875 passed、`tsc`/`lint` 0 错、`scope_check B16` ok |
+| 2026-12-06 | B17 | w3-fe-read2 | 已完成 | `tests/browser/readerFixtures.ts`, `controlled-reader-bilingual.spec.ts`, `controlled-reader-rotation.spec.ts`, `controlled-reader-focus.spec.ts` | 06 §6 全部 10 用例启用 + `FE-READ-18` `/Rotate 90` 重叠率 >50% 端到端通过；`controlled-reader-*.spec.ts` 17 passed / 0 failed |
+| 2026-12-06 | C1 | w4-fe-copytheme | 已完成 | `pageVoice.ts`, `pageMeta.ts`, `theme.ts`, `PageHeader.tsx`, `EmptyState.tsx`, `EvidencePanel.tsx`, `OnboardingTour.tsx`, `WelcomePage.tsx`, `BuiltinRoleGallery.tsx`, `TaskTemplatePicker.tsx`, `AppIcon.tsx`, `NewResearchPage.tsx`, `QaPage.tsx`, `AgentSquarePage.tsx`, `LibraryPage.tsx`, `HistoryPage.tsx`, `SettingsPage.tsx`, `App.tsx{,.test.tsx}`, 受影响 `*.test.tsx` | 用户于 `2026-12-06` 确认文案对照表与主题直白标签；`FE-COPY-02/03/04` 满足（保留 A11 8 句古典骈句与 `EvidencePanel`/`EmptyState` 题句；字符图标清零改用 `AppIcon`；两字栏目名+`PAGE_TITLE='工作台'`）；范围补充：`App.test.tsx` 显式并入 `scope:C1`、`scope:C3` 批准并入 `run-stage.css`/`RunFingerprint.test.tsx`/`useReaderOptics.test.ts`/`App.test.tsx`；`vitest` 103 文件全过、`tsc`/`lint` 0 错 |
+| 2026-12-06 | C3 | w4-fe-copytheme | 已完成 | `theme-init.js`, `welcome.css`, `reader-bilingual.css`, `shell.css`, `run-stage.css`, `WelcomePage.tsx{,.test.tsx}`, `ReaderTranslationPane.tsx{,.test.tsx}`, `PdfRegionCrop.tsx`, `UploadedPdfReader.tsx`, `RunFingerprint.tsx{,.test.tsx}`, `ResearchSpectrum.tsx`, `ThemeSwitch.tsx`, `lib/theme.ts`, `App.tsx{,.test.tsx}`, `ReaderPage.tsx`, `useReaderOptics.test.ts`, `controlled-theme-sepia.spec.ts` | `FE-VIS-02/05/09(D-08)`+`FE-COPY-02(ReaderTranslationPane)` 全部满足（首帧 `sepia`+`#EFE9DA` 零闪烁、共享 `ThemeSwitch`、清退 `MutationObserver` 与私造按钮、`privateClassFamilies=30<=32`、清理 `buildPassiveTicks`/演示计数/`fraunhofer`）；7 文件 92 单测全过、Playwright 8/8 通过、`tsc`/`lint` 0 错 |
+| 2026-12-06 | C4 | w4-fe-cssbulk | 已完成 | `App.tsx{,.test.tsx}`, `shell.css`, `tokens.css`, `surfaces.css`, `print.css`, `styles/README.md`, `NewResearchPage.tsx{,.test.tsx,.workbench.test.tsx}`, 删除 `CelestialCanvas.tsx`, `controlled-layout.spec.ts` | 按 `D-06=B` 保留 52px 通栏顶栏并彻底清退 `CelestialCanvas` 与 `researchMode`（`celestial` 仅余 `styles/README.md` 历史说明）；`961–1320px` 响应式降档 + `.sidebar-nav` 防溢出，5 档宽（961/1000/1241/1440/390）`smallTargets=[]`（按钮 ≥24px）且间隙 114–359px；`controlled-layout` 26/26 通过 |
+| 2026-12-06 | C5 | w4-fe-cssbulk | 已完成 | `styles/**`, `frontend/scripts/check-bundle.mjs` | `FE-VIS-07/04`+`D-10` 满足：`fevis_tokens` 163 令牌 `unused: 0`；`fevis_css_audit` 跨文件重复 `0`、死类 `44->10`（仅豁免/保留项）、硬编码 z-index `0`；`check-bundle.mjs` 设 `66 KiB`（`67,584 B`）上限；实测 `cssGzipBytes=67,206 B`（`65.63 KiB`，较基线 `-2,556 B`）、`initialCssGzipBytes=14,917 B`、`initialGzipBytes=126,076 B` |
+| 2026-12-06 | B19（补充） | coordinator | 已完成 | `tests/test_workbench_tables.py`（并入 `scope:B19`） | D1 全量跑出 `test_independent_cell_judge_cannot_borrow_sibling_evidence:238` 断言旧 64 位哈希，同步适配 `BE-PROMPT-07` 短代号（`['F1']/['F2']`）并补充断言 `record['decisions']` 仍 解析回 64 位规范 ID；`test_workbench_tables.py`+`wave2b` **41 passed**、`ruff` 0 错 |
+| 2026-12-06 | D1 | w4-be-d1 / w4-fe-cssbulk / coordinator | 已完成 | 只验证（未改源码） | **后端**：首轮 `pytest -m "not pg"` `1 failed, 4948 passed, 2 skipped, 84 deselected`（`1919.57s`；唯一失败为 `test_workbench_tables.py:238` 同步已通过 41/41，零 `deep_research/*.py` 变动）；`mypy` 299 文件 0 错；`ruff check deep_research tests` 0 错；`probe_page_blocks_compat` 11/11 `SAME`。**前端**：`tsc`/`lint`/`api:check`/`test:browser:check` 0 错；Vitest **104 文件 / 878 passed**（`27.56s`）；`check:bundle` `initialGzipBytes=126,076 B` / `cssGzipBytes=67,206 B`；Playwright **45/45 passed**（`layout` 26 + `sepia` 2 + `reader-*` 17）；`since-baseline` **174/174 0 未覆盖** |
+| 2026-12-06 | D2 | w4-docs-d2 / coordinator | 已完成 | `docs/FRONTEND_UPGRADE_PLAN.md`（删除）, `docs/archive/design/FRONTEND_UPGRADE_PLAN.md`（新增）, `docs/archive/design/README.md`, `docs/RELEASE.md`, `frontend/src/styles/README.md`, `docs/IMPROVEMENT_PLAN.md`, `00-EXECUTION-PLAN.md` | `D-11` 原样归档并列明偏差；`BE-PROMPT-15` 写入 `SUPPORT_POLICY_VERSION=9`/`{8,9}` 四项影响与 `B2` 口径对齐；`styles/README.md`、`IMPROVEMENT_PLAN.md` 与执行计划全部同步（未执行 D3 入库与 D4 部署） |
 
 ---
 

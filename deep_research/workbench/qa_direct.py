@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import re
 from collections import Counter
@@ -29,7 +30,7 @@ from .conversation_memory import (
     user_directive_spans,
     valid_memory,
 )
-from .delivery.math_markdown import replace_citations
+from .delivery.math_markdown import citation_text
 from .qa_context import dialogue_context
 
 _SYSTEM = (
@@ -57,20 +58,19 @@ _SEARCH_HINTS = (
 )
 
 
-def _clean_retrieval_query(
+def _retrieval_parts(
     question: str,
     history: History,
     *,
     memory: ConversationMemory | None = None,
     max_chars: int = 360,
-) -> str:
-    """Build a clean, instruction-free retrieval query with the current question first."""
+) -> tuple[str, list[str]]:
+    """Return (primary_question, deduplicated_history_snippets) for retrieval."""
     primary = re.sub(r"\s+", " ", question).strip()
     if not primary:
-        return ""
+        return "", []
     if len(primary) >= max_chars:
-        return primary[:max_chars]
-    parts = [primary]
+        return primary[:max_chars], []
     seen = {primary.casefold()}
     turns = history_turns(history)
     candidates: list[str] = []
@@ -88,6 +88,7 @@ def _clean_retrieval_query(
                 q = re.sub(r"\s+", " ", ref.source_quote).strip()
                 if q:
                     candidates.append(q)
+    history_snippets: list[str] = []
     used = len(primary)
     for extra in candidates:
         folded = extra.casefold()
@@ -99,9 +100,25 @@ def _clean_retrieval_query(
             break
         clipped = extra[:room].strip()
         if clipped:
-            parts.append(clipped)
+            history_snippets.append(clipped)
             used += len(clipped) + 1
-    return " ".join(parts)
+    return primary, history_snippets
+
+
+def _clean_retrieval_query(
+    question: str,
+    history: History,
+    *,
+    memory: ConversationMemory | None = None,
+    max_chars: int = 360,
+) -> str:
+    """Build a clean, instruction-free retrieval query with the current question first."""
+    primary, history_snippets = _retrieval_parts(
+        question, history, memory=memory, max_chars=max_chars
+    )
+    if not primary:
+        return ""
+    return " ".join([primary, *history_snippets])[:max_chars]
 
 
 async def _prepare_direct_memory(
@@ -221,25 +238,71 @@ async def _prepare_direct_memory(
     return valid_memory(previous, turns)
 
 
+_DIRECT_CITATION_GROUP_RE = re.compile(
+    r"\[(\d+(?:\s*[-–—−]\s*\d+)?(?:\s*[,，]\s*\d+(?:\s*[-–—−]\s*\d+)?)*)\]"
+)
+_DIRECT_CITATION_RANGE_RE = re.compile(r"^(\d+)\s*[-–—−]\s*(\d+)$")
+
+
 def _sanitize_direct_citations(answer: str, max_citation: int) -> tuple[str, list[int]]:
-    """Strip out-of-range [n] markers in prose (leaving math/code untouched) at zero LLM cost."""
+    """Strip out-of-range [n] and [a-b] markers in prose (leaving math/code untouched)."""
     if not answer or max_citation < 0:
         return answer, []
     stripped: list[int] = []
 
     def filter_group(match: re.Match[str]) -> str:
         kept: list[str] = []
+        group_stripped = False
         for raw in re.split(r"\s*[,，]\s*", match.group(1)):
-            if not raw:
+            token = raw.strip()
+            if not token:
                 continue
-            num = int(raw)
+            range_match = _DIRECT_CITATION_RANGE_RE.fullmatch(token)
+            if range_match is not None:
+                start_num = int(range_match.group(1))
+                end_num = int(range_match.group(2))
+                if start_num <= end_num:
+                    valid_lo = max(1, start_num)
+                    valid_hi = min(max_citation, end_num)
+                    if valid_lo <= valid_hi:
+                        kept.extend(str(n) for n in range(valid_lo, valid_hi + 1))
+                    if start_num < 1:
+                        group_stripped = True
+                        stripped.append(start_num)
+                    if end_num > max_citation:
+                        group_stripped = True
+                        bad_lo = max(start_num, max_citation + 1)
+                        if end_num - bad_lo <= 100:
+                            stripped.extend(range(bad_lo, end_num + 1))
+                        else:
+                            stripped.extend([bad_lo, end_num])
+                else:
+                    for num in (start_num, end_num):
+                        if 1 <= num <= max_citation:
+                            kept.append(str(num))
+                        else:
+                            group_stripped = True
+                            stripped.append(num)
+                continue
+            num = int(token)
             if 1 <= num <= max_citation:
                 kept.append(str(num))
             else:
+                group_stripped = True
                 stripped.append(num)
+        if not group_stripped:
+            return match.group(0)
         return f"[{', '.join(kept)}]" if kept else ""
 
-    cleaned = replace_citations(answer, filter_group)
+    masked = citation_text(answer)
+    parts: list[str] = []
+    cursor = 0
+    for match in _DIRECT_CITATION_GROUP_RE.finditer(masked):
+        parts.append(answer[cursor : match.start()])
+        parts.append(filter_group(match))
+        cursor = match.end()
+    parts.append(answer[cursor:])
+    cleaned = "".join(parts)
     if stripped:
         cleaned = re.sub(r"[ \t]+(?=[，。！？；：,.!?;:])", "", cleaned)
     return cleaned, sorted(set(stripped))
@@ -359,36 +422,46 @@ async def answer_direct_question(
     if paper_sources is None and not include_web and extra_search is None:
         return await _knowledge_answer(question, query, history, ctx, memory, thoughts, on_delta)
 
-    clean_query = _clean_retrieval_query(question, history, memory=memory, max_chars=360)
+    primary, history_snippets = _retrieval_parts(question, history, memory=memory, max_chars=360)
+    clean_query = " ".join([primary, *history_snippets])[:360] if primary else ""
     sources = list(paper_sources or [])
     focus_url = sources[0].url if sources and reader_hint else ""
     origins = {source.url: scope_kind for source in sources}
-    backends = []
-    if include_web:
-        backends.append(await ctx.search_for("researcher"))
-    if extra_search is not None:
-        backends.append(extra_search)
+    web_backend = await ctx.search_for("researcher") if include_web else None
     retrieval_incomplete = False
-    if backends:
-        from ..tools.composite import MultiBackendSearch
-
+    if web_backend is not None or extra_search is not None:
         if on_event:
             on_event({"type": "status", "message": "正在检索所选的附加资料…"})
-        search_query = clean_query or question.strip()
+        web_query = clean_query or question.strip()
+        library_query = (
+            "\n".join(reversed(history_snippets)) + f"\n【本轮问题】{primary}"
+            if primary and history_snippets
+            else web_query
+        )
+        search_tasks: list[tuple[SearchTool, str]] = []
+        if web_backend is not None:
+            search_tasks.append((web_backend, web_query))
+        if extra_search is not None:
+            search_tasks.append((extra_search, library_query))
         thoughts.append({
             "tool": "search_query", "input": "", "observation": "按本轮问题检索所选资料",
-            "queries": [search_query],
+            "queries": list(dict.fromkeys(q for _, q in search_tasks)),
         })
-        search = (
-            backends[0] if len(backends) == 1 else MultiBackendSearch(backends, tracer=ctx.tracer)
-        )
-        try:
-            found = await search.search(search_query, max_results=ctx.settings.results_per_search)
-        except LeaseLostError:
-            raise
-        except Exception:
-            found = []
-            retrieval_incomplete = True
+
+        async def _run_search(backend: SearchTool, q: str) -> tuple[list[Source], bool]:
+            try:
+                return await backend.search(q, max_results=ctx.settings.results_per_search), False
+            except LeaseLostError:
+                raise
+            except Exception:
+                return [], True
+
+        batches = await asyncio.gather(*(_run_search(b, q) for b, q in search_tasks))
+        found: list[Source] = []
+        for batch, failed in batches:
+            if failed:
+                retrieval_incomplete = True
+            found.extend(batch)
         for source in found:
             if source.url in origins:
                 continue

@@ -21,22 +21,36 @@ from .catalog.dto import (
     AgentCardUpdate,
     AgentCardView,
     ModelCapacity,
+    ModelKeyHealthView,
+    ModelKeyProbeResult,
+    ModelKeyProbeStatus,
+    ModelKeysHealthResponse,
+    ModelKeyStatusUpdate,
     ModelProfileFull,
     ModelProfileView,
     SearchKeyView,
     SearchProfileInput,
     SearchProfileView,
 )
-from .catalog.repository import CatalogRepository
+from .catalog.model_pool import (
+    key_health_state,
+    model_key_health,
+    record_model_key_probe_result,
+    set_model_key_disabled,
+)
+from .catalog.repository import CatalogRepository, mask
 from .catalog.search import build_profile_tool, list_search_profiles, validate_search_bindings
 from .config import Settings
+from .http.user_text import provider_error_message
 from .observability import Tracer
+from .provider_limits import ProviderBusyError
 from .security import (
     ProviderURLPolicyError,
     provider_http_client,
     validate_provider_url,
     validate_provider_url_resolved,
 )
+from .tools.key_health import failure_kind
 
 _PROBE_TIMEOUT_SECONDS = 20.0
 
@@ -207,12 +221,16 @@ class TestResult(BaseModel):
     ok: bool
     latency_ms: int
     detail: str = ""
+    keys: list[ModelKeyProbeResult] | None = None
 
 
 class ProfileProbe(ModelCapacity):
     profile_id: str | None = None
     base_url: str | None = Field(None, max_length=500)
     api_key: str = Field("", max_length=500)
+    api_keys: list[Annotated[str, Field(max_length=500)]] = Field(
+        default_factory=list, max_length=100
+    )
     model: str = Field("gpt-4o-mini", max_length=100)
     parameter_mode: str | None = Field(None, pattern="^(temperature|reasoning)$")
     reasoning_effort: str | None = Field(None, pattern="^(low|medium|high)$")
@@ -223,9 +241,52 @@ class ModelDiscoveryResult(BaseModel):
     latency_ms: int
 
 
+def _classify_probe_error(exc: Exception) -> tuple[ModelKeyProbeStatus, str]:
+    status_code = getattr(exc, "status_code", None)
+    if status_code is None:
+        response = getattr(exc, "response", None)
+        status_code = getattr(response, "status_code", None)
+    kind = failure_kind(exc)
+    if status_code in {401, 403} or kind == "invalid":
+        probe_status: ModelKeyProbeStatus = "invalid"
+    elif status_code == 402 or kind == "payment_required":
+        probe_status = "payment_required"
+    elif status_code == 429 or isinstance(exc, ProviderBusyError) or kind == "limited":
+        probe_status = "limited"
+    else:
+        probe_status = "error"
+    detail = provider_error_message(exc) or str(exc).strip() or exc.__class__.__name__
+    return probe_status, detail[:300]
+
+
+def _profile_keys(profile: ModelProfileFull) -> list[str]:
+    return list(dict.fromkeys(k for k in (profile.api_key_pool or [profile.api_key]) if k))
+
+
+def _build_model_keys_health(profile: ModelProfileFull) -> ModelKeysHealthResponse:
+    now = time.monotonic()
+    items: list[ModelKeyHealthView] = []
+    for slot, api_key in enumerate(_profile_keys(profile), start=1):
+        health = model_key_health(profile.id, profile.base_url, api_key)
+        status, retry_after, disabled = key_health_state(health, now=now)
+        items.append(
+            ModelKeyHealthView(
+                slot=slot,
+                hint=mask(api_key),
+                status=status,
+                retry_after_seconds=retry_after,
+                disabled=disabled,
+                active=max(0, health.active),
+            )
+        )
+    return ModelKeysHealthResponse(profile_id=profile.id, keys=items)
+
+
 # ── 连通性探针（网络调用隔离到此，便于单测 monkeypatch）────────────────────
-async def _probe_llm(profile: ModelProfileFull, settings: Settings) -> None:
-    """用档案参数发最小补全；主 Key 限流/欠费时沿凭据池验证后备 Key。"""
+async def _probe_llm(
+    profile: ModelProfileFull, settings: Settings
+) -> list[ModelKeyProbeResult] | None:
+    """对档案中的每个 Key 独立发最小补全（并发上限 3），逐个报告检测结果。"""
     from .llm import LLM
 
     await validate_provider_url_resolved(
@@ -233,45 +294,62 @@ async def _probe_llm(profile: ModelProfileFull, settings: Settings) -> None:
         allow_private=settings.allow_private_provider_urls,
         allowlist=settings.provider_host_allowlist,
     )
-    from .catalog.model_pool import ModelKeyPool
 
-    keys = list(dict.fromkeys(k for k in (profile.api_key_pool or [profile.api_key]) if k))
+    keys = _profile_keys(profile)
     if not keys:
         keys = [profile.api_key]
 
-    def make_client(api_key: str) -> LLM:
-        return LLM.from_params(
-            Tracer(),
-            api_key=api_key,
-            base_url=profile.base_url,
-            model=profile.model,
-            timeout=min(settings.request_timeout, _PROBE_TIMEOUT_SECONDS),
-            user_agent=settings.llm_user_agent,
-            temperature=profile.temperature,
-            parameter_mode=profile.parameter_mode,
-            reasoning_effort=profile.reasoning_effort,
-            context_window_tokens=profile.context_window_tokens,
-            max_output_tokens=profile.max_output_tokens,
-            allow_private_provider_urls=settings.allow_private_provider_urls,
-            base_settings=settings,
-        )
+    semaphore = asyncio.Semaphore(3)
+    record_runtime_health = bool(profile.id and profile.id != "probe")
 
-    llm = (
-        make_client(keys[0])
-        if len(keys) == 1
-        else ModelKeyPool(
-            profile.id,
-            keys=keys,
-            factory=make_client,
-            base_url=profile.base_url,
-            health_scope="model-profile-probe",
-        )
+    async def probe_one(slot: int, api_key: str) -> ModelKeyProbeResult:
+        async with semaphore:
+            client = LLM.from_params(
+                Tracer(),
+                api_key=api_key,
+                base_url=profile.base_url,
+                model=profile.model,
+                timeout=min(settings.request_timeout, _PROBE_TIMEOUT_SECONDS),
+                user_agent=settings.llm_user_agent,
+                temperature=profile.temperature,
+                parameter_mode=profile.parameter_mode,
+                reasoning_effort=profile.reasoning_effort,
+                context_window_tokens=profile.context_window_tokens,
+                max_output_tokens=profile.max_output_tokens,
+                allow_private_provider_urls=settings.allow_private_provider_urls,
+                base_settings=settings,
+            )
+            try:
+                async with asyncio.timeout(_PROBE_TIMEOUT_SECONDS):
+                    await client.complete("connectivity test", "ping", temperature=0.0)
+            except Exception as exc:  # noqa: BLE001
+                probe_status, detail = _classify_probe_error(exc)
+                if record_runtime_health:
+                    record_model_key_probe_result(
+                        profile.id, profile.base_url, api_key, probe_status, exc
+                    )
+                return ModelKeyProbeResult(
+                    slot=slot,
+                    hint=mask(api_key),
+                    ok=False,
+                    status=probe_status,
+                    detail=detail,
+                )
+            finally:
+                await client.aclose()
+            if record_runtime_health:
+                record_model_key_probe_result(profile.id, profile.base_url, api_key, "ready")
+            return ModelKeyProbeResult(
+                slot=slot,
+                hint=mask(api_key),
+                ok=True,
+                status="ready",
+                detail="",
+            )
+
+    return list(
+        await asyncio.gather(*(probe_one(slot, key) for slot, key in enumerate(keys, start=1)))
     )
-    try:
-        async with asyncio.timeout(_PROBE_TIMEOUT_SECONDS):
-            await llm.complete("connectivity test", "ping", temperature=0.0)
-    finally:
-        await llm.aclose()
 
 
 async def _probe_search_for_provider(provider: str, api_key: str, settings: Settings) -> None:
@@ -338,8 +416,11 @@ def _exception_detail(exc: BaseException) -> str:
 
 async def _resolve_probe(req: ProfileProbe, catalog: CatalogRepository) -> ModelProfileFull:
     stored = await catalog.get_profile_full(req.profile_id) if req.profile_id else None
+    supplied_keys = list(dict.fromkeys(k.strip() for k in req.api_keys if k.strip()))
     supplied_key = (req.api_key or "").strip()
-    if stored is not None and not supplied_key and req.base_url is not None:
+    if not supplied_keys and supplied_key:
+        supplied_keys = [supplied_key]
+    if stored is not None and not supplied_keys and req.base_url is not None:
         stored_host = (
             (urlsplit(stored.base_url).hostname or "").casefold() if stored.base_url else ""
         )
@@ -358,10 +439,10 @@ async def _resolve_probe(req: ProfileProbe, catalog: CatalogRepository) -> Model
         base_url=(
             req.base_url if req.base_url is not None else (stored.base_url if stored else None)
         ),
-        api_key=supplied_key or (stored.api_key if stored else ""),
+        api_key=supplied_keys[0] if supplied_keys else (stored.api_key if stored else ""),
         api_key_pool=(
-            [supplied_key]
-            if supplied_key
+            supplied_keys
+            if supplied_keys
             else list(stored.api_key_pool)
             if stored
             else []
@@ -397,6 +478,36 @@ async def _run_probe(coro) -> TestResult:  # type: ignore[no-untyped-def]
         return TestResult(ok=False, latency_ms=elapsed, detail=str(e)[:300])
     elapsed = int((time.perf_counter() - start) * 1000)
     return TestResult(ok=True, latency_ms=elapsed)
+
+
+async def _run_model_probe(coro) -> TestResult:  # type: ignore[no-untyped-def]
+    """统一计时并汇总逐 Key 探测结果；兼容返回 None 的旧探针替身。"""
+    start = time.perf_counter()
+    try:
+        key_results = await coro
+    except Exception as e:  # noqa: BLE001 —— 任何失败都归一为不可用,不向上抛
+        elapsed = int((time.perf_counter() - start) * 1000)
+        return TestResult(ok=False, latency_ms=elapsed, detail=str(e)[:300])
+    elapsed = int((time.perf_counter() - start) * 1000)
+    if key_results is None:
+        return TestResult(ok=True, latency_ms=elapsed)
+    results = list(key_results)
+    if not results:
+        return TestResult(ok=False, latency_ms=elapsed, detail="未设置 API Key", keys=[])
+    ok_count = sum(1 for item in results if item.ok)
+    failed = [item for item in results if not item.ok]
+    if ok_count == 0:
+        first_detail = failed[0].detail if failed else "连接失败"
+        detail = (
+            first_detail
+            if len(results) == 1
+            else f"{len(failed)} 个 Key 全部不可用：{first_detail}"
+        )
+        return TestResult(ok=False, latency_ms=elapsed, detail=detail[:300], keys=results)
+    if failed:
+        summary = f"{len(failed)} 个 Key 不可用（共 {len(results)} 个，{ok_count} 个可用）"
+        return TestResult(ok=True, latency_ms=elapsed, detail=summary, keys=results)
+    return TestResult(ok=True, latency_ms=elapsed, detail="", keys=results)
 
 
 def _catalog(request: Request) -> CatalogRepository:
@@ -648,25 +759,49 @@ async def delete_model(profile_id: str, request: Request) -> Response:
 
 @router.post("/models/{profile_id}/test")
 async def test_model(profile_id: str, request: Request) -> TestResult:
-    """对模型档案发一个最小补全,验证 base_url/key/model 可用。"""
+    """对模型档案发一个最小补全,逐个 Key 验证 base_url/key/model 可用。"""
     _check_probe_limit(request)
     profile = await _catalog(request).get_profile_full(profile_id)
     if profile is None:
         raise HTTPException(status_code=404, detail="model profile not found")
-    keys = [k for k in (profile.api_key_pool or [profile.api_key]) if k]
+    keys = _profile_keys(profile)
     if not keys:
         return TestResult(ok=False, latency_ms=0, detail="未设置 API Key")
-    return await _run_probe(_probe_llm(profile, request.app.state.settings))
+    return await _run_model_probe(_probe_llm(profile, request.app.state.settings))
+
+
+@router.get("/models/{profile_id}/keys/health")
+async def get_model_keys_health(profile_id: str, request: Request) -> ModelKeysHealthResponse:
+    """只读查看当前进程内该模型档案各 Key 的冷却/失效/停用状态（仅返回尾号）。"""
+    profile = await _catalog(request).get_profile_full(profile_id)
+    if profile is None:
+        raise HTTPException(status_code=404, detail="model profile not found")
+    return _build_model_keys_health(profile)
+
+
+@router.put("/models/{profile_id}/keys/{slot}")
+async def update_model_key_status(
+    profile_id: str, slot: int, req: ModelKeyStatusUpdate, request: Request
+) -> ModelKeysHealthResponse:
+    """手动停用或启用模型档案中的单个 Key（仅作用于当前进程内 Key 池调度）。"""
+    profile = await _catalog(request).get_profile_full(profile_id)
+    if profile is None:
+        raise HTTPException(status_code=404, detail="model profile not found")
+    keys = _profile_keys(profile)
+    if slot < 1 or slot > len(keys):
+        raise HTTPException(status_code=404, detail="model key slot not found")
+    set_model_key_disabled(profile.id, profile.base_url, keys[slot - 1], req.disabled)
+    return _build_model_keys_health(profile)
 
 
 @router.post("/models/test-config")
 async def test_model_config(req: ProfileProbe, request: Request) -> TestResult:
     _check_probe_limit(request)
     profile = await _resolve_probe(req, _catalog(request))
-    keys = [k for k in (profile.api_key_pool or [profile.api_key]) if k]
+    keys = _profile_keys(profile)
     if not keys:
         return TestResult(ok=False, latency_ms=0, detail="未设置 API Key")
-    return await _run_probe(_probe_llm(profile, request.app.state.settings))
+    return await _run_model_probe(_probe_llm(profile, request.app.state.settings))
 
 
 @router.post("/models/discover")

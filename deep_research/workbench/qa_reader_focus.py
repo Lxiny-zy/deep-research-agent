@@ -28,6 +28,16 @@ from .translation_page import (
 PRIVATE_FOCUS = "_reader_focus"
 _TABLE_CAPTION_RE = re.compile(r"^(?:table|tab\.?|表)\b", re.I)
 _FIGURE_CAPTION_RE = re.compile(r"^(?:fig(?:ure)?\.?|scheme|图)\b", re.I)
+_CAPTION_LABEL_RE = re.compile(
+    r"^\s*(?P<kind>fig(?:ure)?\.?|table|tab\.?|scheme|图|表)\s*(?P<num>S?\d+[a-z]?|[IVXLC]+)\b",
+    re.I,
+)
+_SENTENCE_SPLIT_RE = re.compile(
+    r"(?<!\bFig\.)(?<!\bFigs\.)(?<!\bTab\.)(?<!\bEq\.)(?<!\bEqs\.)"
+    r"(?<!\bSec\.)(?<!\bRef\.)(?<!\bNo\.)(?<!\bal\.)(?<!\bvs\.)"
+    r"(?<=[.!?。！？])\s+|(?<=[。！？])(?=\S)",
+    re.I,
+)
 
 
 class ReaderQuestionContext(BaseModel):
@@ -55,7 +65,10 @@ class ReaderQuestionContext(BaseModel):
     def hint(self) -> str:
         label = f"第 {self.page} 页"
         if self.paragraph_index is not None:
-            label += f"第 {self.paragraph_index + 1} 段"
+            if self.layout_sha256 is not None:
+                label += f"第 {self.paragraph_index + 1} 个版面块"
+            else:
+                label += f"第 {self.paragraph_index + 1} 段"
         result = f"【阅读范围】优先依据所选原版 PDF 的{label}作答，不把选段当作整篇论文。"
         if self.selected_translation:
             result += "\n【用户选中的译文，仅作为提问注释，不是原文或证据】\n" + json.dumps(
@@ -99,56 +112,82 @@ def _match_associated_caption(layout: PageLayout, target: LayoutBlock) -> Layout
     return None
 
 
-def _focus_block_content(layout: PageLayout, index: int) -> str:
-    """Extract target block text, enriching figure/table blocks with adjacent captions."""
-    target = layout.blocks[index]
-    raw_text = target.text.strip()
-    if target.kind == "figure":
-        caption = _match_associated_caption(layout, target)
-        parts: list[str] = []
-        if raw_text:
-            parts.append(f"图表文字标签：{raw_text}")
-        if caption is not None and caption.text.strip() not in raw_text:
-            parts.append(caption.text.strip())
-        if parts:
-            return "\n\n".join(parts)
-        x0, y0, x1, y1 = target.box
-        return (
-            f"[第 {layout.page} 页图表区域（块 #{target.index + 1}，"
-            f"版面坐标 {x0:.2f},{y0:.2f}–{x1:.2f},{y1:.2f}）：原图不含内嵌文字层标签]"
-        )
-    if target.kind == "table":
-        caption = _match_associated_caption(layout, target)
-        parts = []
-        if caption is not None and caption.text.strip() not in raw_text:
-            parts.append(caption.text.strip())
-        if raw_text:
-            parts.append(raw_text)
-        if parts:
-            return "\n\n".join(parts)
-        return (
-            f"[第 {layout.page} 页表格区域（块 #{target.index + 1}）："
-            "原表不含可提取文字层单元格]"
-        )
-    if raw_text:
-        return raw_text
-    return f"[第 {layout.page} 页版面块 #{target.index + 1}（{target.kind}）]"
+def _referencing_sentences(layout: PageLayout, caption_text: str, *, limit: int = 3) -> list[str]:
+    """Extract up to ``limit`` same-page prose sentences referencing the figure/table label."""
+    match = _CAPTION_LABEL_RE.match(caption_text.strip())
+    if match is None:
+        return []
+    kind_raw = match.group("kind").lower()
+    num = match.group("num")
+    if kind_raw.startswith(("fig", "图")):
+        prefix = r"(?:fig(?:ure)?\.?|图)"
+    elif kind_raw.startswith(("tab", "表")):
+        prefix = r"(?:tab(?:le)?\.?|表)"
+    else:
+        prefix = r"(?:scheme|图)"
+    ref_re = re.compile(rf"{prefix}\s*{re.escape(num)}(?![A-Za-z0-9])", re.I)
+
+    sentences: list[str] = []
+    seen: set[str] = set()
+    for block in layout.blocks:
+        if block.kind != "prose" or not block.text.strip():
+            continue
+        collapsed = " ".join(block.text.split())
+        for sentence in _SENTENCE_SPLIT_RE.split(collapsed):
+            cleaned = sentence.strip()
+            if not cleaned or cleaned in seen:
+                continue
+            if ref_re.search(cleaned):
+                seen.add(cleaned)
+                sentences.append(cleaned)
+                if len(sentences) >= limit:
+                    return sentences
+    return sentences
 
 
 def _focus_page_content(layout: PageLayout) -> str:
-    """Freeze full-page text or structured figure/layout metadata for figure-only pages."""
+    """Freeze readable full-page text; reject zero-text pages instead of placeholder metadata."""
     parts = [b.text.strip() for b in layout.blocks if b.text.strip()]
     if parts:
         return "\n\n".join(parts)
-    figures = [b for b in layout.blocks if b.kind == "figure"]
-    count = len(figures) or len(layout.blocks)
-    return (
-        f"[第 {layout.page} 页版面元数据：本页包含 {count} 处原版图表区域，"
-        "不含可提取的正文文字层标签]"
+    raise TranslationError(
+        422,
+        "translation_no_text",
+        "这页没有可读文字层，当前不支持图像内容问答。",
     )
 
 
-def _extract_focus_content(raw: bytes, context: ReaderQuestionContext) -> str:
+def _focus_block_content(layout: PageLayout, index: int) -> tuple[str, bool]:
+    """Extract target block text, enriching figure/table blocks with captions & prose references.
+
+    Returns ``(content, fell_back_to_page)``. When a selected figure/table block has no readable
+    caption, labels, or prose references, gracefully falls back to the full page text (with an
+    annotated locator); if the whole page has no text layer either, raises 422 instead of freezing
+    synthetic coordinate placeholders.
+    """
+    target = layout.blocks[index]
+    raw_text = target.text.strip()
+    if target.kind in {"figure", "table"}:
+        caption = _match_associated_caption(layout, target)
+        caption_text = caption.text.strip() if caption is not None else ""
+        parts: list[str] = []
+        if caption_text and caption_text not in raw_text:
+            parts.append(caption_text)
+        if raw_text:
+            parts.append(f"图表文字标签：{raw_text}" if target.kind == "figure" else raw_text)
+        if caption_text:
+            refs = _referencing_sentences(layout, caption_text, limit=3)
+            if refs:
+                parts.append("同页正文引用：\n" + "\n".join(refs))
+        if parts:
+            return "\n\n".join(parts), False
+        return _focus_page_content(layout), True
+    if raw_text:
+        return raw_text, False
+    return _focus_page_content(layout), True
+
+
+def _extract_focus_content(raw: bytes, context: ReaderQuestionContext) -> tuple[str, bool]:
     """Resolve page/block focus against Scheme B PageLayout with legacy backward compatibility."""
     index = context.paragraph_index
     if context.layout_sha256 is not None:
@@ -163,11 +202,9 @@ def _extract_focus_content(raw: bytes, context: ReaderQuestionContext) -> str:
                 raise TranslationError(
                     422, "reader_paragraph_range", "原文没有这一段，请重新选择。"
                 )
-            return (
-                _focus_block_content(layout, index)
-                if index is not None
-                else _focus_page_content(layout)
-            )
+            if index is not None:
+                return _focus_block_content(layout, index)
+            return _focus_page_content(layout), False
         try:
             legacy_blocks = page_blocks(raw, context.page)
         except TranslationError as exc:
@@ -188,7 +225,7 @@ def _extract_focus_content(raw: bytes, context: ReaderQuestionContext) -> str:
             legacy_blocks[index].text
             if index is not None
             else "\n\n".join(b.text for b in legacy_blocks)
-        )
+        ), False
 
     if index is not None:
         # Unanchored selection without layout_sha256: preserve legacy page_blocks index semantics,
@@ -206,10 +243,10 @@ def _extract_focus_content(raw: bytes, context: ReaderQuestionContext) -> str:
             return _focus_block_content(layout, index)
         if index >= len(legacy_blocks):
             raise TranslationError(422, "reader_paragraph_range", "原文没有这一段，请重新选择。")
-        return legacy_blocks[index].text
+        return legacy_blocks[index].text, False
 
     layout = page_layout_blocks(raw, context.page)
-    return _focus_page_content(layout)
+    return _focus_page_content(layout), False
 
 
 async def freeze_reader_focus(
@@ -222,12 +259,19 @@ async def freeze_reader_focus(
     def read() -> Source:
         check_source(raw, context.source_sha256)
         index = context.paragraph_index
-        content = _extract_focus_content(raw, context)
+        content, fell_back_to_page = _extract_focus_content(raw, context)
         document = next(doc for doc in reader_documents(detail) if doc["id"] == context.document_id)
         base = str(
             document.get("url") or ATTACHMENT_URL_PREFIX + context.document_id.removeprefix("att-")
         )
-        locator = f"第 {context.page} 页" + (f" · 第 {index + 1} 段" if index is not None else "")
+        if index is None:
+            locator = f"第 {context.page} 页"
+        elif fell_back_to_page:
+            locator = f"第 {context.page} 页（所选图表无文字层，按整页作答）"
+        elif context.layout_sha256 is not None:
+            locator = f"第 {context.page} 页 · 第 {index + 1} 个版面块"
+        else:
+            locator = f"第 {context.page} 页 · 第 {index + 1} 段"
         fragment = f"#page={context.page}&source_sha256={context.source_sha256}"
         return Source(
             title=document["title"],

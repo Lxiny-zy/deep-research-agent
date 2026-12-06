@@ -1,6 +1,6 @@
 # 历史设计与产品建议
 
-归档日期：2026-11-17。本目录保存从 `docs/` 主目录移出的四份文档。文件仅增加归档提示，原文保留；其中的“当前”“待实现”、行号和交接指令属于原方案语境，不能直接用于继续开发。
+归档日期：2026-11-17（2026-12-06 补充归档 `FRONTEND_UPGRADE_PLAN.md`）。本目录保存从 `docs/` 主目录移出的历史设计文档。前四份文件仅增加归档提示、原文保留，`FRONTEND_UPGRADE_PLAN.md` 原样归档未修改正文；其中的“当前”“待实现”、行号和交接指令属于原方案语境，不能直接用于继续开发。
 
 当前入口：[唯一主计划](../../IMPROVEMENT_PLAN.md)、[文档与配置索引](../../README.md)、[前端设计系统](../../../frontend/src/styles/README.md)、[工作流阶段状态说明](../../WORKFLOW_REDESIGN.md)。
 
@@ -12,9 +12,19 @@
 | `docs/FRONTEND_COPYWRITING_AND_THEME_IMPLEMENTATION_PLAN.md` | [前端文案与主题实现方案](FRONTEND_COPYWRITING_AND_THEME_IMPLEMENTATION_PLAN.md) | 原光谱实现指令，引用的 `spectralLines.ts`、`spectrumRender.ts` 已不在当前工作区；不再是可执行规范 |
 | `docs/FRONTEND_EDITORIAL_REDESIGN_PLAN.md` | [前端主题重塑方案](FRONTEND_EDITORIAL_REDESIGN_PLAN.md) | 包含多轮视觉设想及已失效的组件引用；当前欢迎页使用文献引用网络，样式另有 `journal/` 覆盖层 |
 | `docs/PRODUCT_IMPROVEMENTS.md` | [旧产品改进建议](PRODUCT_IMPROVEMENTS.md) | 保留十项原建议，下面仅映射实现位置；优先级和完成状态由唯一主计划维护 |
+| `docs/FRONTEND_UPGRADE_PLAN.md` | [前端深度审计与整体升级优化方案](FRONTEND_UPGRADE_PLAN.md) | 2026-12-06 原样归档（`D-11`，未修改正文）；部分设计目标、预算口径与测试基线已与审查事实及用户裁决存在偏差，见下节说明，不再作为当前执行规范 |
 
-前三份文件归档前未被 Git 跟踪，本次保留其完整正文，不假定旧版本已经存在于仓库历史。
+2026-11-17 归档的前三份文件归档前未被 Git 跟踪，本次保留其完整正文，不假定旧版本已经存在于仓库历史。
 归档文件内的原路径不做批量替换，追溯时以本表映射为准。
+
+## `FRONTEND_UPGRADE_PLAN.md` 与审查事实及用户裁决的主要偏差
+
+依据 `docs/review/gemini-overhaul-2026-12-06/` 全量审查结论与对应用户裁决，归档原文存在以下核心偏差，后续开发与验收不得再按该文档执行：
+
+1. **顶栏与背景画布（`D-06=B`）**：最终裁决为保留 `52px` 通栏顶栏并彻底清退 `CelestialCanvas`；原方案仅将 `CelestialCanvas` 改为非首页静态单帧几何弧线，未将其清退，且未体现保留 `52px` 通栏顶栏的最终口径。
+2. **总 CSS gzip 预算（`D-10`）**：总 CSS gzip 预算已收紧调整为不超过 `66 KiB`（`67,584 B`）；原方案仍沿用旧上限 `85 KiB`（及阶段目标 `<= 55 KiB`）。
+3. **前端界面文案与语调（`C1`、`D-07`）**：最终按 `C1` 与 `D-07` 清退英文大写眉题与生造术语，恢复古典骈句与直白按钮标签；原方案未覆盖该文案纠偏裁决。
+4. **修复前测试基线事实**：审查实测修复前基线实际存在 **10 个 pytest 失败**，并非原方案或后续声明所称联合门禁已通过；前后端真实测试基线与验收状态统一以 [唯一主计划](../../IMPROVEMENT_PLAN.md) 与实际验证记录为准。
 
 ## 旧产品建议的实现关联
 

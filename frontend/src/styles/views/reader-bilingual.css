@@ -1,35 +1,20 @@
 /* ============================================================================
-   ATELIER MONOLITH V2 · 视觉保真双栏对勘与长时抗视觉疲劳光学阅读台（views layer）
-   左原版 PDF 坐标框双向联动 + 暖羊皮消眩光同温滤镜 + 对勘段聚光降噪 + 2x 原页矢量裁图标本板
+   ATELIER MONOLITH V2 · 视觉保真双栏对勘与阅读设置（views layer）
+   左原版 PDF 坐标框双向联动 + 暖色纸面柔光滤镜 + 当前段落聚焦 + 2x 原页矢量裁图标本板
    严格使用设计系统令牌与 4px/6px/10px 建筑倒角，零毛玻璃、零药丸胶囊、零非标字重。
    ========================================================================== */
 
 @layer views {
-  /* ---- Warm Sepia Astigmatism-Friendly Fallback Tokens (harmonized with tokens.css) ---- */
-  :root[data-theme='sepia'] {
-    --surface-light-table: #e4dcc9;
-  }
-
   /* ---- PDF 原页柔光同温消眩光滤镜（消除左白灯泡刺眼与右栏明度断崖，不改动 canvas 像素数据） ---- */
-  :root[data-pdf-soft-glare='true'] .pdf-page-shell canvas,
-  :root[data-pdf-soft-glare='true'] .pdf-crop-canvas {
-    filter: sepia(0.15) brightness(0.97) contrast(0.95);
+  .pdf-page-shell canvas,
+  .pdf-crop-canvas {
+    filter: var(--pdf-page-filter);
     transition: filter var(--dur-normal) var(--ease-out);
   }
 
-  :root[data-theme='sepia'] .pdf-page-shell,
-  :root[data-theme='sepia'] .pdf-crop-frame {
-    background: #f6f0e2;
-  }
-
-  :root[data-theme='sepia'][data-pdf-soft-glare='true'] .pdf-page-shell canvas,
-  :root[data-theme='sepia'][data-pdf-soft-glare='true'] .pdf-crop-canvas {
-    filter: sepia(0.24) brightness(0.955) contrast(0.93);
-  }
-
-  :root[data-theme='dark'][data-pdf-soft-glare='true'] .pdf-page-shell canvas,
-  :root[data-theme='dark'][data-pdf-soft-glare='true'] .pdf-crop-canvas {
-    filter: brightness(0.88) contrast(0.93) sepia(0.06);
+  .pdf-page-shell,
+  .pdf-crop-frame {
+    background: var(--paper-white);
   }
 
   /* ---- 左舱 PDF 坐标同步框（百分比定位，任意缩放零偏移） ---- */
@@ -72,19 +57,41 @@
   }
 
   /* ---- ReaderPage 右舱宽幅折叠与移动端视图切换 ---- */
-  .reader-layout[data-wide-pdf] {
-    grid-template-columns: minmax(0, 1fr);
-  }
+  @media screen and (min-width: 961px) {
+    .reader-layout[data-wide-pdf] {
+      gap: 8px;
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: minmax(0, 1fr) auto;
+    }
 
-  .reader-layout[data-wide-pdf] > .reader-chat,
-  .reader-layout[data-wide-pdf] > .reader-split-divider {
-    display: none;
-  }
+    .reader-layout[data-wide-pdf] > .reader-split-divider {
+      display: none;
+    }
 
-  .reader-layout[data-pdf-focus] .reader-context-surface {
-    flex: 1;
-    min-height: 0;
-    overflow: hidden;
+    .reader-layout[data-wide-pdf] > .reader-chat {
+      display: contents;
+    }
+
+    .reader-layout[data-wide-pdf] .reader-context-surface {
+      display: none;
+    }
+
+    .reader-layout[data-wide-pdf] > .reader-pane {
+      grid-area: 1 / 1;
+      min-height: 0;
+    }
+
+    .reader-layout[data-wide-pdf] .reader-ai-dock {
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      grid-area: 2 / 1;
+      min-height: 0;
+      overflow: hidden;
+    }
+
+    .reader-layout[data-wide-pdf][data-dock-open] {
+      grid-template-rows: minmax(0, 1fr) var(--reader-dock-size, 36%);
+    }
   }
 
   .reader-layout[data-pdf-focus] .reader-head {
@@ -121,7 +128,7 @@
 
   .bilingual-bar {
     align-items: center;
-    background: var(--surface-2-solid, var(--z2-sheet-2));
+    background: var(--surface-2-solid));
     border-bottom: 1px solid var(--hairline);
     display: flex;
     flex: none;
@@ -138,6 +145,19 @@
     flex-wrap: wrap;
     gap: 6px;
     min-width: 0;
+  }
+
+  .bilingual-page-nav {
+    align-items: center;
+    display: inline-flex;
+    gap: 2px;
+  }
+
+  .bilingual-page-nav .btn.icon-button {
+    height: 22px;
+    min-width: 22px;
+    padding: 0;
+    width: 22px;
   }
 
   .bilingual-page-pill {
@@ -167,85 +187,56 @@
     color: var(--brass);
   }
 
-  /* Recessed Keycap Switch (6px track + 4px keycap) */
-  .bilingual-mode-switch {
-    align-items: center;
-    background: var(--z1-well);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    display: inline-flex;
-    padding: 2px;
+  .bilingual-status-tag.is-inflight {
+    background: var(--primary-soft);
+    border-color: color-mix(in srgb, var(--primary) 34%, var(--border));
+    color: var(--primary-text);
   }
 
-  .bilingual-mode-switch.is-full {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+  .bilingual-batch-bar {
+    background: var(--surface-2-solid));
+    border-bottom: 1px solid var(--hairline);
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    gap: 6px;
+    padding: 7px 14px;
+  }
+
+  .bilingual-batch-progress {
+    background: var(--z1-well);
+    border-radius: 2px;
+    height: 3px;
+    overflow: hidden;
     width: 100%;
   }
 
-  .bilingual-mode-btn {
-    background: transparent;
-    border: 0;
-    border-radius: 4px;
-    color: var(--text-3);
-    cursor: pointer;
-    font-size: 11.5px;
-    font-weight: 500;
-    height: 23px;
-    padding: 0 9px;
-    transition:
-      background var(--dur-fast) var(--ease-out),
-      color var(--dur-fast) var(--ease-out);
+  .bilingual-batch-progress-fill {
+    background: var(--primary);
+    height: 100%;
+    transition: width var(--dur-normal) var(--ease-out);
   }
 
-  .bilingual-mode-btn:hover {
-    color: var(--text);
+  .bilingual-batch-status {
+    font-size: var(--text-xs);
+    line-height: 1.5;
+    margin: 0;
   }
 
-  .bilingual-mode-btn.is-active {
-    background: var(--surface-solid);
-    box-shadow: 0 1px 2px rgba(15, 18, 26, 0.08);
-    color: var(--text);
-    font-weight: 600;
-  }
-
-  .bilingual-toggle-btn {
+  .bilingual-inflight-notice {
     align-items: center;
-    background: var(--surface);
+    background: var(--surface-2-solid));
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
-    color: var(--text-2);
-    cursor: pointer;
-    display: inline-flex;
-    font-size: 11.5px;
-    font-weight: 500;
-    gap: 5px;
-    height: 27px;
-    padding: 0 9px;
-    transition:
-      background var(--dur-fast) var(--ease-out),
-      border-color var(--dur-fast) var(--ease-out),
-      color var(--dur-fast) var(--ease-out);
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    justify-content: space-between;
+    margin: 0 0 10px;
+    padding: 8px 12px;
   }
 
-  .bilingual-toggle-btn:hover:not(:disabled) {
-    background: var(--surface-hover);
-    color: var(--text);
-  }
-
-  .bilingual-toggle-btn.is-active {
-    background: var(--primary-soft);
-    border-color: color-mix(in srgb, var(--primary) 38%, transparent);
-    color: var(--primary-text);
-    font-weight: 600;
-  }
-
-  .bilingual-toggle-btn:disabled {
-    cursor: not-allowed;
-    opacity: 0.48;
-  }
-
-  /* ---- 阅读光学与长时抗疲劳浮层（Optical Comfort Popover） ---- */
+  /* ---- 阅读设置浮层（复用全站 .segmented / .btn / ThemeSwitch 原语） ---- */
   .bilingual-optics-anchor {
     position: relative;
     display: inline-flex;
@@ -298,63 +289,16 @@
     letter-spacing: 0.02em;
   }
 
-  .bilingual-theme-grid {
+  .bilingual-theme-switch,
+  .bilingual-density-switch {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 6px;
+    width: 100%;
   }
 
-  .bilingual-swatch-btn {
-    height: 30px;
-    padding: 0 7px;
-    border-radius: var(--radius-sm);
-    border: 1px solid var(--border);
-    cursor: pointer;
-    display: inline-flex;
-    align-items: center;
+  .bilingual-theme-switch > button,
+  .bilingual-density-switch > button {
     justify-content: center;
-    gap: 5px;
-    font-size: 11px;
-    font-weight: 500;
-    white-space: nowrap;
-  }
-
-  .bilingual-swatch-btn.is-light {
-    background: #ffffff;
-    color: #14171f;
-  }
-
-  .bilingual-swatch-btn.is-sepia {
-    background: #f5efe0;
-    color: #221f1a;
-  }
-
-  .bilingual-swatch-btn.is-dark {
-    background: #14171f;
-    color: #eceae4;
-  }
-
-  .bilingual-swatch-btn.is-selected {
-    border: 1.5px solid var(--brass);
-    font-weight: 600;
-  }
-
-  .bilingual-swatch-dot {
-    width: 9px;
-    height: 9px;
-    border-radius: 50%;
-    border: 1px solid rgba(128, 128, 128, 0.35);
-    flex-shrink: 0;
-  }
-
-  .bilingual-swatch-dot.is-light {
-    background: #f7f6f2;
-  }
-  .bilingual-swatch-dot.is-sepia {
-    background: #e8dcc2;
-  }
-  .bilingual-swatch-dot.is-dark {
-    background: #0a0c10;
   }
 
   .bilingual-optics-toggles {
@@ -367,6 +311,8 @@
 
   .bilingual-optics-switch-row {
     width: 100%;
+    height: auto;
+    min-height: 34px;
     padding: 4px 2px;
     background: transparent;
     border: 0;
@@ -376,6 +322,7 @@
     justify-content: space-between;
     gap: 10px;
     text-align: left;
+    white-space: normal;
     color: var(--text);
   }
 
@@ -441,7 +388,7 @@
   /* ---- 已翻译 >= 1 页后的紧凑未译页操作条 ---- */
   .bilingual-compact-prompt {
     align-items: center;
-    background: var(--surface-2-solid, var(--z2-sheet-2));
+    background: var(--surface-2-solid));
     border: 1px solid var(--border);
     border-left: 2.5px solid var(--brass);
     border-radius: var(--radius-sm);
@@ -462,7 +409,6 @@
   .bilingual-compact-kicker {
     font-family: var(--font-serif);
     font-size: var(--text-base);
-    font-synthesis-weight: none;
     font-weight: 600;
     color: var(--text);
   }
@@ -487,7 +433,7 @@
   }
 
   .bilingual-empty-card {
-    background: var(--surface-2-solid, var(--z2-sheet-2));
+    background: var(--surface-2-solid));
     border: 1px solid var(--border);
     border-radius: var(--radius-md);
     box-shadow: var(--z2-shadow);
@@ -524,7 +470,6 @@
     color: var(--text);
     font-family: var(--font-serif);
     font-size: var(--text-lg);
-    font-synthesis-weight: none;
     font-weight: 600;
     letter-spacing: 0.01em;
     line-height: 1.34;
@@ -649,7 +594,7 @@
     flex-direction: column;
     gap: 8px;
     margin-inline: auto;
-    max-width: var(--manuscript-measure, 42rem);
+    max-width: var(--manuscript-measure);
     width: 100%;
   }
 
@@ -698,9 +643,15 @@
     border-left-color: var(--primary);
   }
 
-  /* Focus Spotlight Mode: Softly dim peripheral blocks to prevent line-skipping */
+  /* Focus Spotlight Mode: Softly dim peripheral blocks to prevent line-skipping while keeping AA contrast */
   .bilingual-sheet.is-spotlight-active .bilingual-block:not(.is-pinned):not(.is-linked-hover) {
-    opacity: 0.44;
+    opacity: 0.65;
+  }
+
+  :root[data-theme='dark']
+    .bilingual-sheet.is-spotlight-active
+    .bilingual-block:not(.is-pinned):not(.is-linked-hover) {
+    opacity: 0.72;
   }
 
   .bilingual-sheet.is-spotlight-active .bilingual-block:is(.is-pinned, .is-linked-hover) {
@@ -712,15 +663,15 @@
   }
 
   .bilingual-block:focus-visible {
-    outline: none;
     box-shadow: var(--focus-ring);
+    outline: var(--focus-outline);
+    outline-offset: 2px;
   }
 
   .bilingual-heading {
     color: var(--text);
     font-family: var(--font-serif);
     font-size: 16.5px;
-    font-synthesis-weight: none;
     font-weight: 600;
     letter-spacing: 0.01em;
     line-height: 1.42;
@@ -732,7 +683,6 @@
     color: var(--text);
     font-family: var(--font-serif);
     font-size: 15.5px;
-    font-synthesis-weight: none;
     font-weight: 400;
     letter-spacing: 0.01em;
     line-height: 1.82;
@@ -764,7 +714,6 @@
     color: var(--text-3);
     font-family: var(--font-serif);
     font-size: 13px;
-    font-synthesis-weight: none;
     line-height: 1.64;
     margin: 8px 0 0;
     overflow-wrap: anywhere;
@@ -784,7 +733,6 @@
     color: var(--text-2);
     font-family: var(--font-serif);
     font-size: 13.5px;
-    font-synthesis-weight: none;
     line-height: 1.7;
     margin: 0;
   }
@@ -841,33 +789,11 @@
 
   .bilingual-block:hover .bilingual-block-tools,
   .bilingual-block:focus-within .bilingual-block-tools,
-  .bilingual-block.is-pinned .bilingual-block-tools {
+  .bilingual-block.is-pinned .bilingual-block-tools,
+  .bilingual-block.has-selection .bilingual-block-tools {
     opacity: 1;
     pointer-events: auto;
     transform: translateY(0);
-  }
-
-  .bilingual-tool-btn {
-    align-items: center;
-    background: transparent;
-    border: 0;
-    border-radius: 4px;
-    color: var(--text-2);
-    cursor: pointer;
-    display: inline-flex;
-    font-size: 11px;
-    font-weight: 500;
-    gap: 3px;
-    height: 21px;
-    padding: 0 7px;
-    transition:
-      background var(--dur-fast) var(--ease-out),
-      color var(--dur-fast) var(--ease-out);
-  }
-
-  .bilingual-tool-btn:hover {
-    background: var(--primary-soft);
-    color: var(--primary-text);
   }
 
   /* ---- 公式 / 图表 / 表格 原页矢量裁图标本板 ---- */
@@ -878,7 +804,7 @@
   }
 
   .bilingual-plate {
-    background: var(--surface-2-solid, var(--z2-sheet-2));
+    background: var(--surface-2-solid));
     border: 1px solid var(--border);
     border-left: 2.5px solid var(--brass);
     border-radius: var(--radius-sm);
@@ -893,6 +819,13 @@
     gap: 8px;
     min-height: 28px;
     padding: 3px 8px 3px 10px;
+  }
+
+  .bilingual-plate-title {
+    align-items: center;
+    display: inline-flex;
+    gap: 8px;
+    min-width: 0;
   }
 
   .bilingual-plate-badge {
@@ -924,7 +857,6 @@
   }
 
   .pdf-crop-frame {
-    background: #ffffff;
     display: flex;
     justify-content: center;
     min-height: 44px;
@@ -937,7 +869,6 @@
   }
 
   :root[data-theme='dark'] .pdf-crop-frame {
-    background: #f6f5f0;
     box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
   }
 
@@ -970,16 +901,10 @@
     position: absolute;
   }
 
-  .pdf-crop-zoom-btn {
-    align-items: center;
-    background: rgba(18, 22, 31, 0.78);
-    border: 0;
-    border-radius: var(--radius-xs);
-    color: #faf9f5;
-    cursor: pointer;
-    display: inline-flex;
-    height: 26px;
-    justify-content: center;
+  .pdf-crop-zoom {
+    background: var(--z3-loupe);
+    border-color: var(--border-strong);
+    color: var(--text);
     opacity: 0;
     position: absolute;
     right: 6px;
@@ -987,15 +912,14 @@
     transition:
       opacity var(--dur-fast) var(--ease-out),
       transform var(--dur-fast) var(--ease-out);
-    width: 26px;
   }
 
-  .pdf-crop-stage:hover .pdf-crop-zoom-btn,
-  .pdf-crop-zoom-btn:focus-visible {
+  .pdf-crop-stage:hover .pdf-crop-zoom,
+  .pdf-crop-zoom:focus-visible {
     opacity: 1;
   }
 
-  .pdf-crop-zoom-btn:hover {
+  .pdf-crop-zoom:hover {
     transform: scale(1.05);
   }
 
@@ -1071,37 +995,20 @@
       display: none;
     }
 
+    .reader-wide-toggle {
+      display: none;
+    }
+
     .reader-layout[data-wide-pdf] {
       grid-template-columns: minmax(0, 1fr);
     }
 
+    .reader-layout[data-pdf-focus][data-wide-pdf] .reader-context-surface {
+      display: flex;
+    }
+
     .reader-mobile-switch {
-      align-items: center;
-      background: var(--z1-well);
-      border: 1px solid var(--border);
-      border-radius: var(--radius-sm);
       display: inline-flex;
-      gap: 2px;
-      padding: 2px;
-    }
-
-    .reader-mobile-switch-btn {
-      background: transparent;
-      border: 0;
-      border-radius: 4px;
-      color: var(--text-2);
-      cursor: pointer;
-      font-size: 12px;
-      font-weight: 500;
-      height: 25px;
-      padding: 0 10px;
-    }
-
-    .reader-mobile-switch-btn.is-active {
-      background: var(--surface-solid);
-      box-shadow: 0 1px 2px rgba(15, 18, 26, 0.08);
-      color: var(--text);
-      font-weight: 600;
     }
 
     .reader-layout[data-pdf-focus][data-mobile-view='pdf'] .bilingual-pane {
@@ -1149,7 +1056,7 @@
   @media print {
     .bilingual-bar-actions,
     .bilingual-block-tools,
-    .pdf-crop-zoom-btn,
+    .pdf-crop-zoom,
     .bilingual-lightbox,
     .reader-mobile-switch {
       display: none;

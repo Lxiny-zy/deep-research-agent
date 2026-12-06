@@ -248,13 +248,14 @@ it('enables inline locate buttons for workspace library/task citations and filte
   const locate = vi.fn()
   render(
     <QaAnswerBody
-      text="结构生成依赖扩散先验 [1]，详见 [开放页面](https://a.com) 与 [内部快照](https://workspace.invalid/sources/lib-1)。"
+      text="结构生成依赖扩散先验 [1]，详见 [开放页面](https://a.com)、[带凭据链接](https://user:pass@a.com/doc) 与 [内部快照](https://workspace.invalid/sources/lib-1)。"
       citations={[libraryEvidence.source_url]}
       evidence={[libraryEvidence]}
       onLocate={locate}
     />,
   )
-  expect(screen.getByRole('link', { name: '开放页面' })).toHaveAttribute('href', 'https://a.com')
+  expect(screen.getByRole('link', { name: '开放页面' })).toHaveAttribute('href', 'https://a.com/')
+  expect(screen.queryByRole('link', { name: '带凭据链接' })).toBeNull()
   expect(screen.queryByRole('link', { name: '内部快照' })).toBeNull()
   const citeBtn = screen.getByRole('button', { name: '定位引用 1：ProteinDiff 2024' })
   expect(citeBtn).not.toHaveClass('is-unavailable')

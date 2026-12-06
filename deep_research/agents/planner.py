@@ -27,15 +27,20 @@ from .intent_router import (
     INTENT_SUB_QUESTION_KEY,
 )
 
-SEARCH_QUERY_RULES = (
+SEARCH_QUERY_BASE = (
     "search_queries 是实际发送给搜索引擎的检索式。通常用 1–3 条简洁、互补的关键词组，"
     "不要把长问句、回答格式说明或所有细节塞进一个查询。"
     "国际学术主题优先使用通行的英文术语；地域性事务和中文专名保留合适的中文关键词。"
     "明确指定的年份、地域、对象与任务范围不能丢失；不同具名方法需要分别检索时分成不同查询，"
     "不要把它们强行组合成必须同时出现的条件，不猜论文标题、作者或 DOI。"
-    "在覆盖核心方法与指标的同时，至少安排检索适用边界、消融局限、失效情形或反例对比"
-    "（如 limitations / ablation / failure cases / trade-off），避免只搜正面宣传结论。"
 )
+
+SEARCH_QUERY_BOUNDARY = (
+    "问题涉及方法比较、方案选型、综述或结论可靠性时，再安排一组检索适用边界、消融或失效情形的检索式"
+    "（如 limitations / ablation / failure cases）；单点事实或定义类问题不加。"
+)
+
+SEARCH_QUERY_RULES = SEARCH_QUERY_BASE + SEARCH_QUERY_BOUNDARY
 
 SYSTEM = (
     "你是一名资深研究规划师。把用户的研究问题拆解为若干互补、可独立检索的子问题，"
@@ -86,7 +91,7 @@ async def plan_search_queries(query: str, ctx: RunContext) -> list[str]:
         leaf_system_prompt(
             "为本轮学术问答规划检索式，不拆解为新的研究任务，也不生成答案。"
             "问题包含前文指代时，结合给出的原问题理解当前所问对象。"
-            + SEARCH_QUERY_RULES,
+            + SEARCH_QUERY_BASE,
             ctx.global_rules,
         ),
         f"【本轮检索问题】\n{query}",

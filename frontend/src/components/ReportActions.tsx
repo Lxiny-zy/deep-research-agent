@@ -6,6 +6,7 @@ import {
   type LatexTemplateName,
   type RunDocumentFormat,
 } from '../api/client'
+import { DELIVERABLE_STATUS_META } from '../lib/deliverableStatus'
 import { downloadBlob, downloadText, slugify } from '../lib/download'
 import { formatLabel } from '../lib/workbench'
 import type { DeliverableItem, DeliverableRegistry } from '../types'
@@ -300,9 +301,13 @@ function ReportActions({
         <div className="run-export-panel" role="group" aria-label="导出格式">
           {readyDeliverables.length > 0 && (
             <>
-              <span className="run-export-group">已验收正式交付</span>
+              <span className="run-export-group">交付文件</span>
               {readyDeliverables.map((item) => {
                 const busy = downloadingDeliverable === item.name
+                const statusSuffix =
+                  item.status === 'pass'
+                    ? ''
+                    : ` · ${DELIVERABLE_STATUS_META[item.status].label}`
                 return (
                   <button
                     key={item.name}
@@ -318,7 +323,7 @@ function ReportActions({
                       className={busy ? 'spin' : ''}
                       aria-hidden="true"
                     />
-                    {busy ? '下载中…' : `导出 ${formatLabel(item.format)} · ${item.title}`}
+                    {busy ? '下载中…' : `导出 ${formatLabel(item.format)} · ${item.title}${statusSuffix}`}
                   </button>
                 )
               })}

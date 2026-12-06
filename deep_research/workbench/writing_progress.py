@@ -316,6 +316,10 @@ OUTPUT_KEYS = frozenset(
 )
 
 
+WRITING_IDENTITY_VERSION_KEY = "_writing_identity_version"
+WRITING_IDENTITY_VERSION = 2
+
+
 def for_writer(
     bb: Any, ctx: Any, role: str, system: str, *, inputs: Any = None
 ) -> WritingProgress | None:
@@ -330,9 +334,14 @@ def for_writer(
     if not isinstance(ctx.artifact_store, ArtifactStore) or not ctx.run_id:
         return None
 
+    include_endpoint = int(bb.scratch.get(WRITING_IDENTITY_VERSION_KEY, 1)) >= 2
+
     def model(role_name: str) -> dict[str, str]:
         llm = ctx.llm_for(role_name)
-        return {key: str(getattr(llm, key, "")) for key in ("model", "base_url")}
+        return {
+            "model": str(getattr(llm, "model", "")),
+            "base_url": str(getattr(llm, "base_url", "")) if include_endpoint else "",
+        }
 
     from ..checkpoints import RUN_SETTINGS_KEY
 

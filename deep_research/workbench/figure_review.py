@@ -8,11 +8,13 @@ from typing import Any
 
 from .figures import ConceptFigure
 from .support import (
+    COMPATIBLE_SUPPORT_POLICIES,
     SUPPORT_POLICY_VERSION,
     SupportDecision,
     SupportReviewer,
     SupportUnit,
     asserted_comparison,
+    compatible_support_policies,
     digest,
 )
 
@@ -151,7 +153,14 @@ def structure_issues(figure: ConceptFigure) -> list[str]:
     return []
 
 
-def figure_signature(figure: ConceptFigure, evidence: list[dict[str, Any]]) -> str:
+def figure_signature(
+    figure: ConceptFigure,
+    evidence: list[dict[str, Any]],
+    *,
+    policy_version: int | None = None,
+) -> str:
+    if policy_version is None:
+        policy_version = SUPPORT_POLICY_VERSION
     scoped = uses_bindings(figure)
     selected = (
         {n for unit in figure_units(figure, []) for n in unit.citations}
@@ -161,12 +170,28 @@ def figure_signature(figure: ConceptFigure, evidence: list[dict[str, Any]]) -> s
     return digest(
         {
             "version": 2 if scoped else 1,
-            "policy": SUPPORT_POLICY_VERSION,
+            "policy": policy_version,
             "figure": figure_payload(_normalized(figure)),
             "evidence": [e for e in evidence if e["citation"] in selected]
             if selected is not None
             else evidence,
         }
+    )
+
+
+def figure_record_matches(
+    figure: ConceptFigure, evidence: list[dict[str, Any]], record: Any
+) -> bool:
+    if not isinstance(record, dict):
+        return False
+    recorded = record.get("input_hash")
+    if not isinstance(recorded, str) or not recorded:
+        return False
+    return any(
+        recorded == figure_signature(figure, evidence, policy_version=version)
+        for version in compatible_support_policies(
+            SUPPORT_POLICY_VERSION, COMPATIBLE_SUPPORT_POLICIES
+        )
     )
 
 
@@ -203,9 +228,7 @@ def check_figure(
     structural = structure_issues(figure)
     if structural:
         return structural
-    if not isinstance(record, dict) or record.get("input_hash") != figure_signature(
-        figure, evidence
-    ):
+    if not figure_record_matches(figure, evidence, record):
         return ["缺少与当前图示及证据匹配的关系核验记录"]
     units = figure_units(figure, sorted({e["citation"] for e in evidence}))
     available = {e["citation"] for e in evidence}

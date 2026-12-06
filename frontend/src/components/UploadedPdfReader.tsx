@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
 import { AppIcon } from './AppIcon'
+import { useReaderOptics, type ReaderOpticsState } from '../hooks/useReaderOptics'
 import PdfViewer, {
   type PdfInteractiveBlock,
   type PdfPageLocation,
@@ -8,10 +9,19 @@ import PdfViewer, {
 } from './PdfViewer'
 import ReaderTranslationPane from './ReaderTranslationPane'
 import PanelErrorBoundary from './PanelErrorBoundary'
+import ThemeSwitch from './ThemeSwitch'
 import '../styles/views/reader-focus.css'
 
 const SPLIT_STORAGE_KEY = 'sr_reader_split_pct'
 const DEFAULT_SPLIT_PCT = 54
+
+function isNarrowReaderViewport(): boolean {
+  if (typeof window === 'undefined') return false
+  if (typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 960px)').matches) {
+    return true
+  }
+  return window.innerWidth <= 960
+}
 
 function clampSplit(value: number): number {
   return Math.max(38, Math.min(72, Math.round(value)))
@@ -38,18 +48,101 @@ function writeStoredSplit(value: number | null): void {
 }
 
 /** A standalone dual-pane PDF & visual-fidelity bilingual reader; opening it does not create a research run. */
+function ShellOpticsTrigger({ optics }: { optics: ReaderOpticsState }) {
+  const [open, setOpen] = useState(false)
+  const wrapRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!open) return
+    const onPointerDown = (event: PointerEvent | MouseEvent) => {
+      const target = event.target as Node | null
+      if (target && wrapRef.current?.contains(target)) return
+      setOpen(false)
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        setOpen(false)
+      }
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown)
+      document.removeEventListener('keydown', onKeyDown)
+    }
+  }, [open])
+
+  return (
+    <div className="bilingual-optics-anchor" ref={wrapRef}>
+      <button
+        type="button"
+        className={`reader-tab${open || optics.paperTheme === 'sepia' || optics.pdfSoftGlare ? ' is-active' : ''}`}
+        aria-expanded={open}
+        aria-haspopup="dialog"
+        title="阅读设置：界面主题与 PDF 柔光"
+        onClick={() => setOpen((prev) => !prev)}
+      >
+        <AppIcon name="eye" size={14} aria-hidden="true" />
+        阅读设置
+      </button>
+      {open && (
+        <div
+          className="bilingual-optics-popover"
+          role="dialog"
+          aria-label="阅读设置"
+        >
+          <div className="bilingual-optics-head">
+            <span>阅读设置</span>
+          </div>
+          <div className="bilingual-optics-group">
+            <span className="bilingual-optics-label">界面主题</span>
+            <ThemeSwitch
+              className="bilingual-theme-switch"
+              ariaLabel="界面主题"
+              theme={optics.paperTheme}
+              onChange={optics.selectPaperTheme}
+            />
+          </div>
+          <div className="bilingual-optics-toggles">
+            <button
+              type="button"
+              role="switch"
+              aria-checked={optics.pdfSoftGlare}
+              className="btn btn-ghost bilingual-optics-switch-row"
+              onClick={optics.toggleSoftGlare}
+            >
+              <span>
+                <strong>PDF 原页柔光</strong>
+                <small>降低原版 PDF 页面亮度，缓解明暗反差</small>
+              </span>
+              <span
+                className={`bilingual-rect-switch ${optics.pdfSoftGlare ? 'is-on' : ''}`}
+                aria-hidden="true"
+              />
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
 export default function UploadedPdfReader({
   documentId,
   documents,
+  deepReadError,
   onBack,
   onSelect,
   onStartDeepRead,
 }: {
   documentId: string
   documents: { id: string; filename: string }[]
+  deepReadError?: string | null
   onBack: () => void
   onSelect: (id: string) => void
-  onStartDeepRead?: (id: string) => void
+  onStartDeepRead?: (id: string) => void | Promise<unknown>
 }) {
   const heading = useRef<HTMLHeadingElement>(null)
   useEffect(() => {
@@ -59,6 +152,7 @@ export default function UploadedPdfReader({
   const name = unique.find((doc) => doc.id === documentId)?.filename
 
   const [showTranslation, setShowTranslation] = useState(true)
+  const optics = useReaderOptics()
   const [splitPct, setSplitPct] = useState<number | null>(readStoredSplit)
   const splitDragRef = useRef<{
     startX: number
@@ -68,6 +162,10 @@ export default function UploadedPdfReader({
     host: HTMLElement
   } | null>(null)
   const [mobileView, setMobileView] = useState<'pdf' | 'translation'>('pdf')
+  const [goToPage, setGoToPage] = useState<{ page: number; token: number } | null>(null)
+  const goToPageTokenRef = useRef(0)
+  const [transferring, setTransferring] = useState(false)
+  const transferringRef = useRef(false)
   const [pdfDoc, setPdfDoc] = useState<PDFDocumentProxy | null>(null)
   const [pageLocation, setPageLocation] = useState<PdfPageLocation | null>(null)
   const [locationError, setLocationError] = useState<string | null>(null)
@@ -84,9 +182,13 @@ export default function UploadedPdfReader({
     token: number
   } | null>(null)
   const pinTokenRef = useRef(0)
+  const prevDocumentIdRef = useRef(documentId)
 
   useEffect(() => {
+    if (prevDocumentIdRef.current === documentId) return
+    prevDocumentIdRef.current = documentId
     setPageLocation(null)
+    setGoToPage(null)
     setLocationError(null)
     setHoverRegion(null)
     setPinRegion(null)
@@ -94,6 +196,18 @@ export default function UploadedPdfReader({
     setExternalHoverIndex(null)
     setExternalPin(null)
   }, [documentId])
+
+  useEffect(() => {
+    const onCredentialsCleared = () => {
+      setHoverRegion(null)
+      setPinRegion(null)
+      setInteractiveBoxes(null)
+      setExternalHoverIndex(null)
+      setExternalPin(null)
+    }
+    window.addEventListener('dr:credentials-cleared', onCredentialsCleared)
+    return () => window.removeEventListener('dr:credentials-cleared', onCredentialsCleared)
+  }, [])
 
   const handleBoxSelect = useCallback(
     (index: number) => {
@@ -104,17 +218,41 @@ export default function UploadedPdfReader({
     [pageLocation],
   )
 
-  const handlePinRegion = useCallback((region: PdfRegionHighlight) => {
-    setHoverRegion(null)
-    setPinRegion(region)
-    if (typeof window !== 'undefined' && window.innerWidth <= 960) {
-      setMobileView('pdf')
-    }
-  }, [])
+  const handlePinRegion = useCallback(
+    (region: PdfRegionHighlight, intent?: { reveal: boolean }) => {
+      setHoverRegion(null)
+      setPinRegion(region)
+      if (intent?.reveal && isNarrowReaderViewport()) {
+        setMobileView('pdf')
+      }
+    },
+    [],
+  )
+
+  const handleRequestPage = useCallback(
+    (page: number) => {
+      if (!pageLocation) return
+      const clamped = Math.max(1, Math.min(pageLocation.total, page))
+      if (clamped === pageLocation.page) return
+      setPageLocation({ ...pageLocation, page: clamped })
+      goToPageTokenRef.current += 1
+      setGoToPage({ page: clamped, token: goToPageTokenRef.current })
+    },
+    [pageLocation],
+  )
 
   const handleTransferToDeepRead = useCallback(() => {
+    if (transferringRef.current) return
     if (onStartDeepRead) {
-      onStartDeepRead(documentId)
+      const result = onStartDeepRead(documentId)
+      if (result && typeof (result as Promise<unknown>).then === 'function') {
+        transferringRef.current = true
+        setTransferring(true)
+        void (result as Promise<unknown>).finally(() => {
+          transferringRef.current = false
+          setTransferring(false)
+        })
+      }
       return
     }
     onBack()
@@ -162,10 +300,10 @@ export default function UploadedPdfReader({
         )}
         <div className="upload-reader-header-actions">
           {showTranslation && (
-            <div className="reader-mobile-switch" role="group" aria-label="移动端视图切换">
+            <div className="segmented segmented-sm reader-mobile-switch" role="group" aria-label="移动端视图切换">
               <button
                 type="button"
-                className={`reader-mobile-switch-btn${mobileView === 'pdf' ? ' is-active' : ''}`}
+                className="btn btn-ghost btn-sm"
                 aria-pressed={mobileView === 'pdf'}
                 onClick={() => setMobileView('pdf')}
               >
@@ -173,7 +311,7 @@ export default function UploadedPdfReader({
               </button>
               <button
                 type="button"
-                className={`reader-mobile-switch-btn${mobileView === 'translation' ? ' is-active' : ''}`}
+                className="btn btn-ghost btn-sm"
                 aria-pressed={mobileView === 'translation'}
                 onClick={() => setMobileView('translation')}
               >
@@ -194,17 +332,30 @@ export default function UploadedPdfReader({
             />
             {showTranslation ? '收起译文' : '对照译文'}
           </button>
+          {!showTranslation && <ShellOpticsTrigger optics={optics} />}
           <button
             type="button"
             className="btn btn-primary btn-xs upload-reader-deep-btn"
+            disabled={transferring}
             onClick={handleTransferToDeepRead}
             title="携当前已上传 PDF 转入文献精读立项与问答工作台"
           >
-            <span>转入深度精读与问答</span>
-            <AppIcon name="arrow-right" size={13} aria-hidden="true" />
+            <span>{transferring ? '正在创建精读任务…' : '转入深度精读与问答'}</span>
+            <AppIcon
+              name={transferring ? 'loader' : 'arrow-right'}
+              size={13}
+              className={transferring ? 'spin' : ''}
+              aria-hidden="true"
+            />
           </button>
         </div>
       </header>
+      {deepReadError && (
+        <div className="alert error" role="alert">
+          <AppIcon name="circle-x" size={14} aria-hidden="true" />
+          <span>{deepReadError}</span>
+        </div>
+      )}
       <div
         className={`reader-layout${showTranslation ? ' is-bilingual has-split-spine' : ''}`}
         data-mobile-view={showTranslation ? mobileView : undefined}
@@ -221,6 +372,7 @@ export default function UploadedPdfReader({
                 key={documentId}
                 runId={null}
                 documentId={documentId}
+                goToPage={goToPage}
                 onPageLocation={setPageLocation}
                 onPageLocationError={setLocationError}
                 onDocumentLoaded={setPdfDoc}
@@ -264,6 +416,7 @@ export default function UploadedPdfReader({
                 lastPct: initialPct,
                 host,
               }
+              host.dataset.resizing = 'true'
               event.currentTarget.setPointerCapture(event.pointerId)
             }}
             onPointerMove={(event) => {
@@ -280,6 +433,7 @@ export default function UploadedPdfReader({
               const drag = splitDragRef.current
               if (!drag) return
               splitDragRef.current = null
+              delete drag.host.dataset.resizing
               setSplitPct(drag.lastPct)
               writeStoredSplit(drag.lastPct)
             }}
@@ -287,6 +441,7 @@ export default function UploadedPdfReader({
               const drag = splitDragRef.current
               if (!drag) return
               splitDragRef.current = null
+              delete drag.host.dataset.resizing
               setSplitPct(drag.lastPct)
               writeStoredSplit(drag.lastPct)
             }}
@@ -328,11 +483,13 @@ export default function UploadedPdfReader({
               pageLocation={pageLocation}
               locationError={locationError}
               canTranslate
+              optics={optics}
               externalHoverIndex={externalHoverIndex}
               externalPin={externalPin}
               onBlockHover={setHoverRegion}
               onBlockPin={handlePinRegion}
               onPageBlocksChange={setInteractiveBoxes}
+              onRequestPage={handleRequestPage}
             />
           </section>
         )}

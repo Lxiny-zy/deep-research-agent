@@ -145,6 +145,12 @@ export function formatErrorBody(body: unknown, fallback: string): string {
 const CJK_RE = /[\u4e00-\u9fff]/
 const GENERIC_HTTP_FALLBACK_RE = /^请求失败（HTTP \d+）$/
 
+let viewerRole: 'admin' | 'researcher' | 'reader' | null = null
+
+export function setViewerRole(role: 'admin' | 'researcher' | 'reader' | null): void {
+  viewerRole = role
+}
+
 function parseRetryAfterSeconds(
   headerValue: string | null,
   payload?: Record<string, unknown>,
@@ -154,6 +160,36 @@ function parseRetryAfterSeconds(
   const fromBody = Number(payload?.retry_after ?? payload?.retryAfterSeconds)
   if (Number.isFinite(fromBody) && fromBody > 0) return Math.ceil(fromBody)
   return undefined
+}
+
+function apiErrorFrom(
+  status: number,
+  body: unknown,
+  fallback: string,
+  retryHeader: string | null,
+  url?: string,
+  requestIdHeader?: string | null,
+): ApiError {
+  const raw = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>
+  const payload =
+    raw.detail && typeof raw.detail === 'object' && !Array.isArray(raw.detail)
+      ? { ...raw, ...(raw.detail as Record<string, unknown>) }
+      : raw
+  const retryAfterSeconds = parseRetryAfterSeconds(retryHeader, payload)
+  const error = new ApiError(
+    status,
+    formatHttpRecoveryMessage(status, formatErrorBody(body, fallback), retryAfterSeconds, url),
+  )
+  error.code = typeof payload.code === 'string' ? payload.code : undefined
+  error.requestId =
+    requestIdHeader ??
+    (typeof payload.request_id === 'string' ? payload.request_id : undefined)
+  error.retryable =
+    typeof payload.retryable === 'boolean'
+      ? payload.retryable
+      : [408, 429, 502, 503, 504].includes(status)
+  if (retryAfterSeconds !== undefined) error.retryAfterSeconds = retryAfterSeconds
+  return error
 }
 
 /**
@@ -169,6 +205,7 @@ export function formatHttpRecoveryMessage(
   const trimmed = rawMessage.trim()
   const isBareOrGeneric =
     !trimmed || !CJK_RE.test(trimmed) || GENERIC_HTTP_FALLBACK_RE.test(trimmed)
+  const canManageModels = viewerRole === null || viewerRole === 'admin'
 
   if (status === 401) {
     return isBareOrGeneric
@@ -179,7 +216,9 @@ export function formatHttpRecoveryMessage(
     const waitClause =
       retryAfterSeconds && retryAfterSeconds > 0
         ? `请等待约 ${retryAfterSeconds} 秒后重试。`
-        : '请稍等片刻后重试，或在「角色与模型」中补充备用 API Key。'
+        : canManageModels
+          ? '请稍等片刻后重试，或在「角色与模型」中补充备用 API Key。'
+          : '请稍后重试；如持续出现，请联系管理员检查模型渠道。'
     if (isBareOrGeneric) {
       return `请求过于频繁（HTTP 429），${waitClause}`
     }
@@ -192,10 +231,16 @@ export function formatHttpRecoveryMessage(
     }
     return trimmed
   }
+  if (status === 500 && isBareOrGeneric) {
+    return '服务端内部错误（HTTP 500），请稍后重试；若持续出现请查看服务日志。'
+  }
   if (status === 502 && isBareOrGeneric) {
-    return url && /\/api\/(?:models|search-profiles|search-keys)/.test(url)
-      ? '上游模型或检索接口连通失败（HTTP 502），请检查接口地址（Base URL）、密钥权限与网络代理设置后重试。'
-      : '上游模型或检索网关响应异常（HTTP 502），请稍后重试，或前往「角色与模型」检查渠道配置。'
+    if (url && /\/api\/(?:models|search-profiles|search-keys)/.test(url)) {
+      return '上游模型或检索接口连通失败（HTTP 502），请检查接口地址（Base URL）、密钥权限与网络代理设置后重试。'
+    }
+    return canManageModels
+      ? '上游模型或检索网关响应异常（HTTP 502），请稍后重试，或前往「角色与模型」检查渠道配置。'
+      : '上游模型或检索网关响应异常（HTTP 502），请稍后重试；如持续出现，请联系管理员检查模型渠道。'
   }
   if (status === 503 && isBareOrGeneric) {
     return '服务暂时繁忙或正在维护（HTTP 503），请稍候片刻后重试。'
@@ -257,12 +302,14 @@ export function setApiKey(key: string, remember = false): 'local' | 'session' | 
   for (const storage of destinations) {
     try {
       window[storage].setItem(API_KEY_STORAGE, value)
+      if (typeof window !== 'undefined') window.dispatchEvent(new Event('dr:credentials-changed'))
       return storage === 'localStorage' ? 'local' : 'session'
     } catch {
       // Retain a usable login even when browser storage is disabled.
     }
   }
   memoryApiKey = value
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event('dr:credentials-changed'))
   return 'memory'
 }
 
@@ -322,28 +369,20 @@ async function request<T>(url: string, init?: RequestInit, timeoutMs = 30_000): 
     async (res) => {
       if (!res.ok) {
         if (res.status === 401) signalUnauthorized(key)
-        let detail = res.statusText || `请求失败（HTTP ${res.status}）`
-        let payload: Record<string, unknown> = {}
+        let body: unknown
         try {
-          const body = (await res.json()) as Record<string, unknown>
-          detail = formatErrorBody(body, detail)
-          payload = body.detail && typeof body.detail === 'object' && !Array.isArray(body.detail)
-            ? { ...body, ...body.detail as Record<string, unknown> } : body
+          body = (await res.json()) as unknown
         } catch {
-          // 错误体非 JSON，沿用 statusText
+          // Non-JSON error bodies fall back to Chinese HTTP recovery messages instead of statusText.
         }
-        const retryAfterSeconds = parseRetryAfterSeconds(res.headers.get('Retry-After'), payload)
-        const error = new ApiError(
+        throw apiErrorFrom(
           res.status,
-          formatHttpRecoveryMessage(res.status, detail, retryAfterSeconds, url),
+          body,
+          '',
+          res.headers.get('Retry-After'),
+          url,
+          res.headers.get('X-Request-ID'),
         )
-        error.code = typeof payload.code === 'string' ? payload.code : undefined
-        error.requestId = res.headers.get('X-Request-ID') ??
-          (typeof payload.request_id === 'string' ? payload.request_id : undefined)
-        error.retryable = typeof payload.retryable === 'boolean' ? payload.retryable :
-          [408, 429, 502, 503, 504].includes(res.status)
-        if (retryAfterSeconds !== undefined) error.retryAfterSeconds = retryAfterSeconds
-        throw error
       }
       if (res.status === 204) return undefined as T
       return (await res.json()) as T
@@ -717,22 +756,20 @@ export async function downloadRunDocument(
     async (res) => {
       if (!res.ok) {
         if (res.status === 401) signalUnauthorized(key)
-        let detail = res.statusText
-        let payload: Record<string, unknown> = {}
+        let body: unknown
         try {
-          const body = (await res.json()) as Record<string, unknown>
-          detail = formatErrorBody(body, res.statusText)
-          payload = body
+          body = (await res.json()) as unknown
         } catch {
-          // Error responses are allowed to be non-JSON; retain statusText.
+          // Error responses are allowed to be non-JSON.
         }
-        const retryAfterSeconds = parseRetryAfterSeconds(res.headers.get('Retry-After'), payload)
-        const error = new ApiError(
+        throw apiErrorFrom(
           res.status,
-          formatHttpRecoveryMessage(res.status, detail, retryAfterSeconds),
+          body,
+          '',
+          res.headers.get('Retry-After'),
+          undefined,
+          res.headers.get('X-Request-ID'),
         )
-        if (retryAfterSeconds !== undefined) error.retryAfterSeconds = retryAfterSeconds
-        throw error
       }
       return {
         blob: await res.blob(),
@@ -822,22 +859,20 @@ export async function streamRun(
     ])
     if (!res.ok) {
       if (res.status === 401) signalUnauthorized(key)
-      let detail = res.statusText || `请求失败（HTTP ${res.status}）`
-      let payload: Record<string, unknown> = {}
+      let body: unknown
       try {
-        const body = (await res.json()) as Record<string, unknown>
-        detail = formatErrorBody(body, detail)
-        payload = body
+        body = (await res.json()) as unknown
       } catch {
-        // Keep status text when the error body is not JSON.
+        // Non-JSON error bodies fall back to Chinese HTTP recovery messages.
       }
-      const retryAfterSeconds = parseRetryAfterSeconds(res.headers.get('Retry-After'), payload)
-      const error = new ApiError(
+      throw apiErrorFrom(
         res.status,
-        formatHttpRecoveryMessage(res.status, detail, retryAfterSeconds),
+        body,
+        '',
+        res.headers.get('Retry-After'),
+        undefined,
+        res.headers.get('X-Request-ID'),
       )
-      if (retryAfterSeconds !== undefined) error.retryAfterSeconds = retryAfterSeconds
-      throw error
     }
     if (!res.body) throw new ApiError(0, '事件流响应为空，请稍后重试。')
 
@@ -1236,14 +1271,20 @@ export async function fetchDeliverable(
     async (res) => {
       if (!res.ok) {
         if (res.status === 401) signalUnauthorized(key)
-        let detail = res.statusText
+        let body: unknown
         try {
-          const body = (await res.json()) as unknown
-          detail = formatErrorBody(body, res.statusText)
+          body = (await res.json()) as unknown
         } catch {
           // Error responses are allowed to be non-JSON.
         }
-        throw new ApiError(res.status, detail)
+        throw apiErrorFrom(
+          res.status,
+          body,
+          '',
+          res.headers.get('Retry-After'),
+          undefined,
+          res.headers.get('X-Request-ID'),
+        )
       }
       return {
         blob: await res.blob(),
@@ -1400,22 +1441,20 @@ async function askQuestionStream(
     )
     if (!response.ok) {
       if (response.status === 401) signalUnauthorized(key)
-      let detail = response.statusText || `请求失败（HTTP ${response.status}）`
-      let payload: Record<string, unknown> = {}
+      let body: unknown
       try {
-        const parsed = (await response.json()) as Record<string, unknown>
-        detail = formatErrorBody(parsed, detail)
-        payload = parsed
+        body = (await response.json()) as unknown
       } catch {
-        // Keep status text when the error body is not JSON.
+        // Non-JSON error bodies fall back to Chinese HTTP recovery messages.
       }
-      const retryAfterSeconds = parseRetryAfterSeconds(response.headers.get('Retry-After'), payload)
-      const error = new ApiError(
+      throw apiErrorFrom(
         response.status,
-        formatHttpRecoveryMessage(response.status, detail, retryAfterSeconds),
+        body,
+        '',
+        response.headers.get('Retry-After'),
+        undefined,
+        response.headers.get('X-Request-ID'),
       )
-      if (retryAfterSeconds !== undefined) error.retryAfterSeconds = retryAfterSeconds
-      throw error
     }
     if (!response.body) throw new ApiError(0, '问答流没有响应内容')
 
@@ -1472,10 +1511,7 @@ async function askQuestionStream(
       }
       if (event === 'error' && data) {
         const payload = parseJson(data) as { status?: number; detail?: unknown }
-        const failure = new ApiError(
-          payload.status ?? 502,
-          formatErrorBody(payload, '问答失败'),
-        )
+        const failure = apiErrorFrom(payload.status ?? 502, payload, '问答失败', null)
         failure.qaTerminal = true
         throw failure
       }
@@ -1556,7 +1592,7 @@ export function translateReaderPage(
   return request<ReaderPageTranslation>(
     `${readerDocumentPath(runId, documentId)}/translation`,
     { method: 'POST', body: JSON.stringify(body), signal },
-    105_000,
+    200_000,
   )
 }
 
@@ -1598,7 +1634,21 @@ export async function fetchReaderPdf(
     async (res) => {
       if (!res.ok) {
         if (res.status === 401) signalUnauthorized(key)
-        throw new ApiError(res.status, res.status === 404 ? '原版 PDF 暂不可用' : res.statusText)
+        if (res.status === 404) throw new ApiError(404, '原版 PDF 暂不可用')
+        let body: unknown
+        try {
+          body = (await res.json()) as unknown
+        } catch {
+          // Non-JSON error bodies fall back to Chinese HTTP recovery messages.
+        }
+        throw apiErrorFrom(
+          res.status,
+          body,
+          '',
+          res.headers.get('Retry-After'),
+          undefined,
+          res.headers.get('X-Request-ID'),
+        )
       }
       if (!res.body || !onProgress) return res.arrayBuffer()
       const length = Number(res.headers.get('Content-Length'))
@@ -1663,7 +1713,20 @@ export async function readWorkspaceFile(
     async (res) => {
       if (!res.ok) {
         if (res.status === 401) signalUnauthorized(key)
-        throw new ApiError(res.status, res.statusText || `HTTP ${res.status}`)
+        let body: unknown
+        try {
+          body = (await res.json()) as unknown
+        } catch {
+          // Non-JSON error bodies fall back to Chinese HTTP recovery messages.
+        }
+        throw apiErrorFrom(
+          res.status,
+          body,
+          '',
+          res.headers.get('Retry-After'),
+          undefined,
+          res.headers.get('X-Request-ID'),
+        )
       }
       return { text: await res.text(), truncated: res.headers.get('X-Truncated') === '1' }
     },

@@ -10,11 +10,13 @@ from pydantic import BaseModel, Field
 from ..document_corpus import FullTextCorpus, corpus_from_inputs
 from ..models import ResearchResult
 from .support import (
+    COMPATIBLE_SUPPORT_POLICIES,
     SUPPORT_POLICY_VERSION,
     SupportDecision,
     SupportReviewer,
     SupportUnit,
     asserted_comparison,
+    compatible_support_policies,
     digest,
     evidence_records,
 )
@@ -247,15 +249,39 @@ def structural_findings(mindmap: Mindmap, citation_count: int) -> list[tuple[str
     return list(dict.fromkeys(issues))
 
 
-def input_hash(raw: dict, citations: list[str], results: list[ResearchResult]) -> str:
+def input_hash(
+    raw: dict,
+    citations: list[str],
+    results: list[ResearchResult],
+    *,
+    policy_version: int | None = None,
+) -> str:
+    if policy_version is None:
+        policy_version = SUPPORT_POLICY_VERSION
     return digest(
         {
             "version": MINDMAP_REVIEW_VERSION,
-            "policy": SUPPORT_POLICY_VERSION,
+            "policy": policy_version,
             "mindmap": semantic_payload(Mindmap.model_validate(raw)),
             "citations": citations,
             "results": [r.material_data() for r in results],
         }
+    )
+
+
+def record_matches(
+    raw: dict, citations: list[str], results: list[ResearchResult], record: Any
+) -> bool:
+    if not isinstance(record, dict):
+        return False
+    recorded = record.get("input_hash")
+    if not isinstance(recorded, str) or not recorded:
+        return False
+    return any(
+        recorded == input_hash(raw, citations, results, policy_version=version)
+        for version in compatible_support_policies(
+            SUPPORT_POLICY_VERSION, COMPATIBLE_SUPPORT_POLICIES
+        )
     )
 
 
@@ -324,7 +350,7 @@ def checked_review_findings(
                 "record_missing", "历史导图没有节点证据核对记录，不能确认事实与关系均有支持"
             ),
         ]
-    if record.get("input_hash") != input_hash(raw, citations, results):
+    if not record_matches(raw, citations, results, record):
         return False, [finding("record_stale", "导图或证据已变更，原核对记录不再适用")]
     try:
         decisions = [SupportDecision.model_validate(d) for d in record.get("decisions", [])]

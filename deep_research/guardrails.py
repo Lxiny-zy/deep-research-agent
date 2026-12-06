@@ -11,7 +11,7 @@ import ipaddress
 import json
 import re
 import unicodedata
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Literal
 from urllib.parse import unquote, unquote_plus, urlsplit
@@ -378,7 +378,7 @@ class EvidenceVerifier:
                 "unsupported",
                 f"quantity_section_not_allowed:{normalized_section}",
             )
-        if normalized_section == "method" and _is_benchmark_outcome_metric(quantity.metric):
+        if normalized_section == "method" and not _is_architecture_metric(quantity.metric):
             return (
                 "unsupported",
                 "quantity_section_not_allowed:method",
@@ -638,6 +638,24 @@ class ClaimConsistencyReport(BaseModel):
     corroborations: list[CorroborationPair] = Field(default_factory=list)
 
 
+_ENTITY_SCALE_SUFFIX_RE = re.compile(
+    r"(?:[-_\s]+(?:xs|s|m|l|xl|xxl|b|t|h|tiny|small|medium|base|large|huge|"
+    r"lite|mini|nano|micro|plus|\d+\s*(?:stg|stages?|layers?|b|m)))+$",
+    re.IGNORECASE,
+)
+_WINDOWED_CONSISTENCY_REASON = "windowed:分窗核查，跨窗未比对"
+
+
+def _normalize_entity_family(entity: str) -> str:
+    """Normalize hyphens, casing, and scale suffixes so method families cluster together."""
+    raw = (entity or "").strip().casefold()
+    if not raw:
+        return ""
+    trimmed = _ENTITY_SCALE_SUFFIX_RE.sub("", raw).strip()
+    base = trimmed if trimmed else raw
+    return re.sub(r"[-_\s]+", "", base)
+
+
 class ClaimConsistencyVerifier:
     """Validate proposed contradictions and independent corroborations across claims."""
 
@@ -680,8 +698,9 @@ class ClaimConsistencyVerifier:
         ordered = sorted(
             eligible,
             key=lambda f: (
-                (f.entity or "").strip().casefold(),
+                _normalize_entity_family(f.entity),
                 (f.quantity.metric if f.quantity else "").strip().casefold(),
+                (f.entity or "").strip().casefold(),
                 f.verification.claim_id,
             ),
         )
@@ -715,6 +734,7 @@ class ClaimConsistencyVerifier:
         options: Mapping[str, Any],
         *,
         splits: int = 2,
+        on_split: Callable[[], None] | None = None,
     ) -> ClaimConsistencyReport:
         from .llm import ModelOutputTruncated
 
@@ -758,13 +778,25 @@ class ClaimConsistencyVerifier:
             return response
         except ModelOutputTruncated:
             if len(window) >= 3 and splits > 0:
+                if on_split is not None:
+                    on_split()
                 mid = len(window) // 2
                 overlap = min(2, max(1, mid // 2))
                 left = await self._judge_window(
-                    window[: mid + overlap], llm, system, options, splits=splits - 1
+                    window[: mid + overlap],
+                    llm,
+                    system,
+                    options,
+                    splits=splits - 1,
+                    on_split=on_split,
                 )
                 right = await self._judge_window(
-                    window[max(0, mid - overlap) :], llm, system, options, splits=splits - 1
+                    window[max(0, mid - overlap) :],
+                    llm,
+                    system,
+                    options,
+                    splits=splits - 1,
+                    on_split=on_split,
                 )
                 return ClaimConsistencyReport(
                     contradictions=[*left.contradictions, *right.contradictions],
@@ -802,6 +834,12 @@ class ClaimConsistencyVerifier:
         room = max(2048, avail - min(8192, max(256, avail // 8)))
 
         windows = self._plan_windows(eligible, room)
+        split_used = False
+
+        def mark_split() -> None:
+            nonlocal split_used
+            split_used = True
+
         merged_contradictions: list[ContradictionPair] = []
         merged_corroborations: list[CorroborationPair] = []
         checked_claim_ids: set[str] = set()
@@ -809,7 +847,9 @@ class ClaimConsistencyVerifier:
 
         for window in windows:
             try:
-                part = await self._judge_window(window, llm, system, options)
+                part = await self._judge_window(
+                    window, llm, system, options, on_split=mark_split
+                )
             except LeaseLostError:
                 raise
             except Exception as exc:
@@ -894,6 +934,7 @@ class ClaimConsistencyVerifier:
             corroborations[left].append((right, corroboration.reason))
             corroborations[right].append((left, corroboration.reason))
 
+        is_windowed = len(windows) > 1 or split_used
         updated: dict[str, Finding] = {}
         for claim_id, finding in by_id.items():
             if claim_id not in checked_claim_ids:
@@ -906,11 +947,20 @@ class ClaimConsistencyVerifier:
             contradiction_reason = "; ".join(
                 dict.fromkeys(reason for _, reason in claim_conflicts if reason).keys()
             )
+            if claim_conflicts:
+                base_conflict = contradiction_reason or "contradiction_detected"
+                consistency_reason = (
+                    f"{base_conflict}; {_WINDOWED_CONSISTENCY_REASON}"
+                    if is_windowed
+                    else base_conflict
+                )
+            else:
+                consistency_reason = _WINDOWED_CONSISTENCY_REASON if is_windowed else ""
             consistency_checked = _with_consistency(
                 finding,
                 "conflicted" if claim_conflicts else "clear",
                 contradicts,
-                (contradiction_reason or "contradiction_detected") if claim_conflicts else "",
+                consistency_reason,
             )
 
             claim_corroborations = corroborations[claim_id]
@@ -1359,24 +1409,30 @@ def _same_claim(left: Finding, right: Finding) -> bool:
     )
 
 
-_BENCHMARK_OUTCOME_METRICS = re.compile(
-    r"\b(?:"
-    r"psnr|ssim|ms-ssim|sam|ergas|rmse|nrmse|mae|mse|lpips|fid|"
-    r"acc|accuracy|top-[15]|f1|f1-score|precision|recall|ap|map|miou|iou|dice|"
-    r"auc|auroc|auprc|roc-auc|bleu|rouge(?:-[12l])?|meteor|cider|perplexity|ppl|"
-    r"wer|cer|pass@\d+|win\s*rate|spearman|pearson|r2"
-    r")\b"
-    r"|(?:准确率|精确率|召回率|均方误差|峰值信噪比|结构相似性)",
+_ARCHITECTURE_METRICS = re.compile(
+    r"(?<![a-z0-9])(?:"
+    r"layers?|stages?|blocks?|depths?|widths?|"
+    r"hidden(?:\s*(?:dims?|dimensions?|sizes?))?|dims?|dimensions?|"
+    r"channels?|windows?|patches|patch|heads?|"
+    r"params?|parameters?|[tgmk]?flops|[tgmk]?macs|"
+    r"bands?|batches|batch|learning\s*rate|lr|"
+    r"epochs?|iters?|iterations?|weight\s*decay|"
+    r"(?<!-)resolutions?|sizes?|strides?|kernels?"
+    r")(?![a-z0-9])"
+    r"|(?:层数|阶段(?:数)?|深度|宽度|隐藏维(?:度)?|通道(?:数)?|"
+    r"窗口(?:大小|尺寸)?|头数|参数(?:量|数)?|波段(?:数)?|"
+    r"批(?:大小|尺寸|次)|学习率|轮数|迭代(?:次数|步数)?|"
+    r"权重衰减|分辨率|掩模尺寸|尺寸|步长)",
     re.IGNORECASE,
 )
 
 
-def _is_benchmark_outcome_metric(metric: str) -> bool:
-    """Distinguish benchmark outcome claims from architectural/method hyperparameters."""
+def _is_architecture_metric(metric: str) -> bool:
+    """Admit only architectural specs and training hyperparameters in method sections."""
     cleaned = (metric or "").strip()
     if not cleaned:
-        return True
-    return bool(_BENCHMARK_OUTCOME_METRICS.search(cleaned))
+        return False
+    return bool(_ARCHITECTURE_METRICS.search(cleaned))
 
 
 @dataclass(frozen=True)

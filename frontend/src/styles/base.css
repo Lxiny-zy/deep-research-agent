@@ -13,25 +13,30 @@ html {
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
   background: var(--z0-desk);
-}
-
-html,
-body,
-#root {
   min-height: 100%;
+  scroll-padding-top: calc(var(--masthead-height) + 20px);
 }
 
 body {
-  margin: 0;
+  background-color: var(--z0-desk);
+  background-image: none;
   color: var(--text);
   font-family: var(--font-sans);
-  font-size: var(--text-base);
-  line-height: 1.65;
-  letter-spacing: 0.005em;
   font-feature-settings: 'cv02', 'cv03', 'cv04';
+  font-size: var(--text-base);
+  font-synthesis-weight: none;
+  letter-spacing: 0.005em;
+  line-height: 1.65;
+  margin: 0;
+  min-height: 100%;
+  overflow-x: clip;
+  position: relative;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  overflow-x: clip;
+}
+
+#root {
+  min-height: 100%;
   position: relative;
 }
 
@@ -43,7 +48,6 @@ h5,
 h6 {
   margin: 0;
   color: var(--text);
-  font-synthesis-weight: none;
   font-weight: 600;
   line-height: 1.34;
   letter-spacing: 0.01em;
@@ -52,7 +56,6 @@ h6 {
 h1 {
   font-family: var(--font-display);
   font-size: var(--text-2xl);
-  font-weight: 600;
   letter-spacing: 0.015em;
 }
 
@@ -177,7 +180,7 @@ table {
 
 /* 使用 outline 替代易被高层 box-shadow 覆盖的焦点环，确保全站所有按钮/链接键盘聚焦清晰可见 */
 :focus-visible {
-  outline: 2px solid var(--primary);
+  outline: var(--focus-outline);
   outline-offset: 2px;
 }
 
@@ -228,7 +231,7 @@ table {
 .skip-link {
   background: var(--cta-bg);
   border-radius: var(--radius-sm);
-  box-shadow: var(--shadow-popover);
+  box-shadow: none;
   color: var(--cta-fg);
   font-size: var(--text-sm);
   font-weight: 500;
@@ -236,29 +239,30 @@ table {
   padding: var(--space-2) var(--space-4);
   position: fixed;
   top: var(--space-4);
-  transform: translateY(-160%);
+  transform: translateY(calc(-100% - var(--space-4) - 12px));
   transition: transform var(--dur-normal) var(--ease-out);
   z-index: var(--z-skip);
 }
 
-.skip-link:focus {
+.skip-link:focus,
+.skip-link:focus-visible {
+  box-shadow: var(--shadow-popover);
+  outline: var(--focus-outline);
+  outline-offset: 2px;
   text-decoration: none;
   transform: translateY(0);
 }
 
 /* ---- 主题切换光学虹膜揭开（View Transitions · 520ms 利落过渡） ---- */
-::view-transition-old(root),
-::view-transition-new(root) {
-  animation: none;
-  mix-blend-mode: normal;
-}
-
 ::view-transition-old(root) {
   animation: atelier-theme-recede 520ms var(--ease-out) both;
+  mix-blend-mode: normal;
   z-index: 1;
 }
 
 ::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
   z-index: 2;
 }
 
@@ -274,11 +278,7 @@ html.theme-fading *,
 html.theme-fading *::before,
 html.theme-fading *::after {
   transition:
-    background-color 380ms var(--ease),
-    border-color 380ms var(--ease),
-    color 380ms var(--ease),
-    fill 380ms var(--ease),
-    box-shadow 380ms var(--ease) !important;
+    background-color 380ms var(--ease), border-color 380ms var(--ease), box-shadow 380ms var(--ease), color 380ms var(--ease), fill 380ms var(--ease) !important;
 }
 
 .theme-toggle .app-icon {

@@ -24,6 +24,7 @@ import {
   latestQaContinuation,
   pendingConversationId,
 } from '../lib/qaRequest'
+import { PAGE_META } from '../lib/pageMeta'
 import { PAGE_VOICE } from '../lib/pageVoice'
 import { safeHref } from '../lib/safeHref'
 import type {
@@ -106,6 +107,9 @@ function QaWorkspace({ id, requestedRunId, fresh }: { id?: string; requestedRunI
   const [contextOpen, setContextOpen] = useState(false)
   const [highlightedSourceIndex, setHighlightedSourceIndex] = useState<number | null>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
+  const sidebarCloseRef = useRef<HTMLButtonElement>(null)
+  const sidebarToggleRef = useRef<HTMLButtonElement>(null)
+  const sidebarReturnFocusRef = useRef<HTMLElement | null>(null)
   const contextCloseRef = useRef<HTMLButtonElement>(null)
   const contextTriggerRef = useRef<HTMLButtonElement>(null)
   const contextReturnFocusRef = useRef<HTMLElement | null>(null)
@@ -276,6 +280,37 @@ function QaWorkspace({ id, requestedRunId, fresh }: { id?: string; requestedRunI
   }, [hasReferenceSource, strictVerification])
 
   useEffect(() => {
+    if (!sidebarOpen) return
+    const fallbackTrigger = sidebarToggleRef.current
+    sidebarReturnFocusRef.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : fallbackTrigger
+    const frame = requestAnimationFrame(() => sidebarCloseRef.current?.focus())
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.stopPropagation()
+        setSidebarOpen(false)
+      }
+    }
+    document.addEventListener('keydown', onKeyDown)
+    const narrow =
+      typeof window !== 'undefined' ? window.matchMedia?.('(max-width: 760px)') : undefined
+    const onViewport = (event: MediaQueryListEvent) => {
+      if (!event.matches) setSidebarOpen(false)
+    }
+    narrow?.addEventListener?.('change', onViewport)
+    return () => {
+      cancelAnimationFrame(frame)
+      document.removeEventListener('keydown', onKeyDown)
+      narrow?.removeEventListener?.('change', onViewport)
+      const target = sidebarReturnFocusRef.current
+      if (target?.isConnected) target.focus()
+      else if (fallbackTrigger?.isConnected) fallbackTrigger.focus()
+    }
+  }, [sidebarOpen])
+
+  useEffect(() => {
     if (!contextOpen) return
     const narrow =
       typeof window !== 'undefined' && Boolean(window.matchMedia?.('(max-width: 1280px)').matches)
@@ -404,10 +439,11 @@ function QaWorkspace({ id, requestedRunId, fresh }: { id?: string; requestedRunI
         <div className="qa-sidebar-head">
           <div className="qa-sidebar-head-top">
             <span className="qa-sidebar-kicker" aria-hidden="true">
-              SEMINAR FOLIOS · 历史会话
+              历史会话
             </span>
             {sidebarOpen && (
               <button
+                ref={sidebarCloseRef}
                 type="button"
                 className="btn btn-ghost btn-sm icon-button qa-sidebar-close"
                 aria-label="收起会话列表"
@@ -554,6 +590,7 @@ function QaWorkspace({ id, requestedRunId, fresh }: { id?: string; requestedRunI
           <div className="qa-header-main">
             <div className="qa-header-top-row">
               <button
+                ref={sidebarToggleRef}
                 type="button"
                 className="btn btn-secondary btn-sm qa-sidebar-toggle"
                 aria-expanded={sidebarOpen}
@@ -564,7 +601,7 @@ function QaWorkspace({ id, requestedRunId, fresh }: { id?: string; requestedRunI
                 会话目录
               </button>
               <span className="qa-header-kicker" aria-hidden="true">
-                {runId ? '§ 任务原文追问' : '§ 02 · 学术问答'}
+                {runId ? '§ 任务原文追问' : `§ ${PAGE_META.qa.section} · ${PAGE_META.qa.stage}`}
               </span>
             </div>
             <h1>{conversation.data?.title || (runId ? '任务追问' : '学术问答')}</h1>
@@ -629,7 +666,7 @@ function QaWorkspace({ id, requestedRunId, fresh }: { id?: string; requestedRunI
                   <OpticalMark size={38} active />
                 </div>
                 <span className="qa-welcome-kicker" aria-hidden="true">
-                  § 02 · 循证学术研讨
+                  循证学术研讨
                 </span>
                 <h2>{PAGE_VOICE.qa.verse}</h2>
                 <p className="hint">
@@ -963,7 +1000,7 @@ function QaWorkspace({ id, requestedRunId, fresh }: { id?: string; requestedRunI
                 </span>
                 <span className="qa-starter-text">{starter.text}</span>
                 <span className="qa-starter-fill" aria-hidden="true">
-                  填入草稿 ↵
+                  填入草稿 <AppIcon name="corner-down-left" size={12} aria-hidden="true" />
                 </span>
               </button>
             ))}

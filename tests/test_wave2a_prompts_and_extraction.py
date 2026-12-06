@@ -10,6 +10,8 @@ from typing import Any, cast
 import httpx
 import pytest
 
+from deep_research.agents import planner as planner_module
+from deep_research.agents import reflector as reflector_module
 from deep_research.agents.base import Blackboard, RunContext
 from deep_research.agents.coordinator import Coordinator
 from deep_research.agents.intent_router import (
@@ -17,7 +19,7 @@ from deep_research.agents.intent_router import (
     INTENT_ROUTE_KEY,
 )
 from deep_research.agents.plan_executor import _skill_block
-from deep_research.agents.planner import Planner
+from deep_research.agents.planner import Planner, SearchQueryPlan, plan_search_queries
 from deep_research.agents.reflector import Reflector
 from deep_research.agents.researcher import Researcher, source_context
 from deep_research.config import Settings
@@ -33,8 +35,8 @@ from deep_research.guardrails import (
     slice_long_tables,
 )
 from deep_research.intent import clarify, readiness
-from deep_research.intent.cascade import IntentCascade, QueryIntentJudgment
-from deep_research.intent.types import IntentDecision, normalize_query_intent
+from deep_research.intent.cascade import IntentCascade, QueryIntentJudgment, _guard_hsi_intent
+from deep_research.intent.types import ConversationTurn, IntentDecision, normalize_query_intent
 from deep_research.llm import ModelOutputTruncated
 from deep_research.models import (
     EvidenceVerification,
@@ -257,18 +259,30 @@ async def test_leaf_verifiers_and_coordinator_preserve_prompt_boundaries(
     "schema_name",
     [
         "FullTextMultiChecks",
-        "ProseEdits",
-        "SlideTextEdits",
-        "NodeEdits",
         "PeerReviewRetentions",
-        "ReplanDecision",
     ],
 )
 def test_newly_registered_structured_schemas_use_low_reasoning_effort(schema_name: str) -> None:
     task = schema_task(schema_name)
-    assert task is not None
+    assert task == "verification"
     reasoning_llm = SimpleNamespace(parameter_mode="reasoning", reasoning_effort="high")
     assert generation_options(reasoning_llm, task) == {"reasoning_effort": "low"}
+
+
+def test_revision_and_replan_schemas_preserve_profile_reasoning_effort() -> None:
+    assert (
+        schema_task("ProseEdits")
+        == schema_task("SlideTextEdits")
+        == schema_task("NodeEdits")
+        == "revision"
+    )
+    assert schema_task("ReplanDecision") == "research_planning"
+    reasoning_llm = SimpleNamespace(parameter_mode="reasoning", reasoning_effort="high")
+    assert generation_options(reasoning_llm, "revision") == {}
+    for schema_name in ("ProseEdits", "SlideTextEdits", "NodeEdits", "ReplanDecision"):
+        task = schema_task(schema_name)
+        assert task is not None
+        assert generation_options(reasoning_llm, task) == {}
 
 
 # ---------------------------------------------------------------------------
@@ -318,6 +332,51 @@ async def test_generic_surveys_never_drift_into_hsi_intent_or_four_table_contrac
         scratch={DOMAIN_PROFILE_KEY: HSI_PROFILE, "requested_workflow": "lit_review"},
     )
     assert "HSI 结构化报告策略" in Planner._constraints(bb_hsi)
+
+
+@pytest.mark.asyncio
+async def test_hsi_intent_guard_uses_history_context_and_hsi_datasets() -> None:
+    class HsiMethodCompareLLM:
+        async def parse(self, system, user, schema, **kwargs):  # type: ignore[no-untyped-def]
+            if schema is QueryIntentJudgment:
+                return QueryIntentJudgment(intent="method_comparison", confidence=0.9)
+            raise RuntimeError("skip followup llm")
+
+    cascade = IntentCascade(classifier=None, llm=HsiMethodCompareLLM())
+
+    # Follow-up with HSI history must preserve HSI intent even when current turn omits "高光谱".
+    hsi_history = [
+        ConversationTurn(query="CASSI 高光谱重建方法综述", intent="literature_review")
+    ]
+    followup = await cascade.classify(
+        "那它在重建速度上比 DAUHST 好多少？",
+        history=hsi_history,
+        extract_slots=False,
+        allow_clarification=False,
+    )
+    assert followup.intent == "method_comparison"
+
+    # Explicit HSI benchmark dataset name keeps HSI intent without needing "高光谱".
+    assert (
+        _guard_hsi_intent("method_comparison", "MST 在 KAIST 上的 PSNR 对比")
+        == "method_comparison"
+    )
+    dataset_rule = await cascade.classify_query("MST 在 KAIST 上的方法对比")
+    assert dataset_rule.intent == "method_comparison"
+    dataset_llm = await cascade.classify_query("MST 在 KAIST 上的 PSNR 表现如何")
+    assert dataset_llm.intent == "method_comparison"
+
+    # Non-HSI history must still downgrade hallucinated HSI intent to generic intent.
+    generic_history = [
+        ConversationTurn(query="大语言模型推理加速综述", intent="exploratory")
+    ]
+    generic_followup = await cascade.classify(
+        "那它在长上下文上的吞吐量如何？",
+        history=generic_history,
+        extract_slots=False,
+        allow_clarification=False,
+    )
+    assert generic_followup.intent == "comparative"
 
 
 # ---------------------------------------------------------------------------
@@ -372,6 +431,57 @@ def test_method_section_admits_architecture_specs_while_blocking_outcome_metrics
     assert abs_check.finding is not None
     assert abs_check.finding.verification.quantity_status == "unsupported"
     assert abs_check.finding.verification.quantity_reason == "quantity_section_not_allowed:abstract"
+
+    hsi_method_source = Source(
+        url="https://arxiv.org/abs/2401.00002?dr_section=3",
+        title="HSI Method Paper",
+        content=(
+            "We capture 28 bands across 9 stages with 6.15 M params and learning rate 0.0004. "
+            "Our method improves SNR to 28.4 dB, reduces spectral angle mapper to 2.41, "
+            "cuts inference time to 18.5 ms, and lowers 重建误差 to 0.032."
+        ),
+        scholarly={"section": "method"},
+    )
+    for metric_name, val, unit, rendered, quote_piece in (
+        ("SNR", 28.4, "dB", "28.4", "improves SNR to 28.4 dB"),
+        ("spectral angle mapper", 2.41, "", "2.41", "reduces spectral angle mapper to 2.41"),
+        ("inference time", 18.5, "ms", "18.5", "cuts inference time to 18.5 ms"),
+        ("重建误差", 0.032, "", "0.032", "lowers 重建误差 to 0.032"),
+    ):
+        rejected = verifier.verify(
+            Finding(
+                statement=f"Method reports {metric_name} {rendered}.",
+                source_url=hsi_method_source.url,
+                evidence_quote=quote_piece,
+                entity="Ours",
+                quantity=Quantity(metric=metric_name, value=val, unit=unit, rendered=rendered),
+            ),
+            hsi_method_source,
+        )
+        assert rejected.accepted and rejected.finding is not None
+        assert rejected.finding.verification.quantity_status == "unsupported", metric_name
+        assert (
+            rejected.finding.verification.quantity_reason == "quantity_section_not_allowed:method"
+        ), metric_name
+
+    for metric_name, val, unit, rendered, quote_piece in (
+        ("bands", 28.0, "", "28", "We capture 28 bands"),
+        ("stages", 9.0, "", "9", "across 9 stages"),
+        ("learning rate", 0.0004, "", "0.0004", "learning rate 0.0004"),
+        ("params", 6.15, "M", "6.15", "6.15 M params"),
+    ):
+        admitted = verifier.verify(
+            Finding(
+                statement=f"Architecture uses {metric_name} {rendered}.",
+                source_url=hsi_method_source.url,
+                evidence_quote=quote_piece,
+                entity="Ours",
+                quantity=Quantity(metric=metric_name, value=val, unit=unit, rendered=rendered),
+            ),
+            hsi_method_source,
+        )
+        assert admitted.accepted and admitted.finding is not None
+        assert admitted.finding.verification.quantity_status == "verified", metric_name
 
 
 @pytest.mark.asyncio
@@ -461,9 +571,20 @@ async def test_single_entity_vague_comparison_and_context_aware_clarify_options(
         verdict = readiness.assess(decision, single)
         assert not verdict.ready and verdict.gap == "entities"
 
-    for complete in ("对比 Milvus 和 Qdrant 的延迟", "对比主流向量数据库的读写吞吐"):
+    for complete in (
+        "对比 Milvus 和 Qdrant 的延迟",
+        "对比主流向量数据库的读写吞吐",
+        "比较 MST 的重建精度",
+        "比较深度展开网络在CASSI重建中的优劣",
+        "比较 Mamba 在高光谱重建中的表现",
+        "对比 DAUHST 的计算开销",
+        "比较 CASSI 系统的光通量",
+        "比较一下近三年的掩模优化方法",
+        "比较 Restormer 的推理速度",
+        "比较MST和CST",
+    ):
         decision = await cascade.classify(complete)
-        assert readiness.assess(decision, complete).ready
+        assert readiness.assess(decision, complete).ready, f"{complete!r} should be ready"
 
     opts = readiness.rule_options(
         "direction", template="paperRead", attachment_titles=["Attention Is All You Need"]
@@ -499,13 +620,19 @@ def test_requested_content_preserves_compound_academic_clauses_without_fragments
 async def test_reflector_uses_resolved_query_contract_and_clean_gap_search_queries(
     settings: Settings,
 ) -> None:
+    seen_systems: list[str] = []
     seen_users: list[str] = []
+    qa_systems: list[str] = []
 
     class EmptyGapReflectorLLM(FakeLLM):
         async def parse(self, system, user, schema, **kwargs):  # type: ignore[no-untyped-def]
             if schema is Reflection:
+                seen_systems.append(system)
                 seen_users.append(user)
                 return Reflection(is_sufficient=True, gaps=[], new_sub_questions=[])
+            if schema is SearchQueryPlan:
+                qa_systems.append(system)
+                return SearchQueryPlan(search_queries=["MST parameters count"])
             return await super().parse(system, user, schema)
 
     template = get_template("litReview")
@@ -532,8 +659,18 @@ async def test_reflector_uses_resolved_query_contract_and_clean_gap_search_queri
     )
     await Reflector().step(bb, ctx)
     assert seen_users and "原始问题：图神经网络分子性质预测综述" in seen_users[0]
+    assert "来自 1 篇来源" in seen_users[0]
     assert "任务交付与必答项契约" in seen_users[0]
     assert "交换性假设" in seen_users[0]
+    assert "不为求全追加检索" in reflector_module.SYSTEM
+    assert seen_systems and "不为求全追加检索" in seen_systems[0]
+
+    qa_queries = await plan_search_queries("MST 的参数量是多少", ctx)
+    assert qa_queries == ["MST parameters count"]
+    assert qa_systems
+    assert "至少安排" not in qa_systems[0]
+    assert "limitations" not in qa_systems[0]
+    assert "问题涉及" in planner_module.SYSTEM
 
     reflection = bb.reflections[-1]
     assert not reflection.is_sufficient
@@ -671,4 +808,59 @@ async def test_non_hsi_extraction_scrubs_hallucinated_optical_conditions_and_con
     checked = await ClaimConsistencyVerifier().verify_batch(claims, judge)
     assert judge.calls >= 2
     assert any(f.verification.corroboration_status == "corroborated" for f in checked)
+    assert all("windowed" in f.verification.contradiction_reason for f in checked)
     assert all(report_eligible(f, require_corroboration=False) for f in checked)
+
+    # Multi-window entity-family clustering (MST vs MST-L) & windowed reason marker
+    family_specs = [
+        ("MST", "PSNR", "MST achieves 35.18 dB PSNR on KAIST.", "https://a.edu/mst"),
+        ("MST", "SAM", "MST achieves 2.41 SAM on KAIST.", "https://b.edu/mst"),
+        ("MST", "SSIM", "MST achieves 0.948 SSIM on KAIST.", "https://c.edu/mst"),
+        ("MST", "ERGAS", "MST achieves 3.12 ERGAS on KAIST.", "https://d.edu/mst"),
+        ("MST-L", "PSNR", "MST-L achieves 35.18 dB PSNR on KAIST.", "https://e.edu/mstl"),
+    ]
+    family_claims = [
+        Finding(
+            statement=stmt,
+            source_url=url,
+            evidence_quote=stmt,
+            entity=ent,
+            quantity=Quantity(metric=metric, value=1.0, unit="", rendered="1.0"),
+            verification=EvidenceVerification(
+                status="verified",
+                method="normalized_quote",
+                semantic_status="supported",
+                quantity_status="verified",
+                source_content_hash=f"fam-{idx}",
+                claim_id=f"claim-{idx:02d}",
+            ),
+        )
+        for idx, (ent, metric, stmt, url) in enumerate(family_specs)
+    ]
+    consistency_verifier = ClaimConsistencyVerifier()
+    planned_windows = consistency_verifier._plan_windows(family_claims, room=420)
+    assert len(planned_windows) >= 2
+    assert any(
+        {("MST", "PSNR"), ("MST-L", "PSNR")}
+        <= {(item.entity, item.quantity.metric if item.quantity else "") for item in win}
+        for win in planned_windows
+    )
+
+    class MultiWindowLLM:
+        input_capacity_chars = 2_400
+
+        async def parse(self, system, user, schema, **kwargs):  # type: ignore[no-untyped-def]
+            return ClaimConsistencyReport()
+
+    # Force _plan_windows multi-window path with longer padding statements
+    padded_claims = [
+        item.model_copy(
+            update={
+                "statement": item.statement + " " + ("benchmark context " * 25),
+                "evidence_quote": item.evidence_quote + " " + ("verbatim context " * 25),
+            }
+        )
+        for item in family_claims
+    ]
+    multi_checked = await consistency_verifier.verify_batch(padded_claims, MultiWindowLLM())
+    assert all("windowed" in f.verification.contradiction_reason for f in multi_checked)

@@ -316,20 +316,29 @@ class CatalogRepository:
                 await s.execute(update(orm.ModelProfileRow).values(is_default=0))
             has_api_keys = "api_keys" in fields
             raw_api_key = str(fields.get("api_key") or "").strip() if "api_key" in fields else ""
-            if has_api_keys or raw_api_key:
-                secrets = (
-                    list(
-                        dict.fromkeys(
-                            key.strip() for key in (fields.get("api_keys") or []) if key.strip()
-                        )
+            if has_api_keys:
+                secrets = list(
+                    dict.fromkeys(
+                        key.strip() for key in (fields.get("api_keys") or []) if key.strip()
                     )
-                    if has_api_keys
-                    else []
                 )
                 if not secrets and raw_api_key:
                     secrets = [raw_api_key]
                 row.api_key = self._cipher.encrypt(secrets[0]) if secrets else ""
                 row.additional_api_keys = [self._cipher.encrypt(key) for key in secrets[1:]]
+            elif raw_api_key:
+                # Legacy clients updating only primary api_key must preserve backup keys
+                # while removing any duplicate of the new primary key.
+                kept_additional: list[str] = []
+                seen_plain: set[str] = {raw_api_key}
+                for stored in row.additional_api_keys or []:
+                    plain = self._cipher.decrypt(stored).strip()
+                    if not plain or plain in seen_plain:
+                        continue
+                    seen_plain.add(plain)
+                    kept_additional.append(stored)
+                row.api_key = self._cipher.encrypt(raw_api_key)
+                row.additional_api_keys = kept_additional
             for k, v in fields.items():
                 if k in {"api_key", "api_keys"}:
                     continue

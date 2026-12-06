@@ -19,9 +19,11 @@ import {
   getApiKeyStorage,
   getConfig,
   listRuns,
+  setViewerRole,
 } from './api/client'
 import { recentEntry } from './lib/recentEntry'
-import { THEME_OPTIONS, useTheme } from './lib/theme'
+import { useTheme } from './lib/theme'
+import ThemeSwitch from './components/ThemeSwitch'
 import { useRouteFocus } from './hooks/useRouteFocus'
 import { prefetchPagesWhenIdle, prefetchPath, type PageModuleKey } from './lib/routeModules'
 
@@ -68,7 +70,7 @@ const ADVANCED_NAV: NavItem[] = [
 ]
 
 const PAGE_TITLE: [RegExp, string][] = [
-  [/^\/$/, '科研工作台'],
+  [/^\/$/, '工作台'],
   [/^\/runs\/[^/]+\/read/, '文献精读'],
   [/^\/runs\//, '任务详情'],
   [/^\/history/, '任务记录'],
@@ -96,9 +98,9 @@ const RECENT_STATUS: Record<string, string> = {
 }
 
 const THEME_LABEL = {
-  light: '宣石',
-  sepia: '暖羊皮',
-  dark: '黑曜',
+  light: '亮色',
+  sepia: '暖色',
+  dark: '暗色',
 } as const
 
 function recentDate(value: string) {
@@ -240,6 +242,11 @@ export default function App() {
   const [authError, setAuthError] = useState('')
   const [authAttempt, setAuthAttempt] = useState(0)
   const [mobileOpen, setMobileOpen] = useState(false)
+  const location = useLocation()
+  const navigate = useNavigate()
+  const [introEligible] = useState(
+    () => !hasSeenIntro() && (location.pathname === '/' || location.pathname === '/welcome'),
+  )
   const [introDone, setIntroDone] = useState(hasSeenIntro)
   const [introLeaving, setIntroLeaving] = useState(false)
   const [showTour, setShowTour] = useState(() => hasSeenIntro() && !hasSeenTour())
@@ -248,8 +255,6 @@ export default function App() {
   const mobileMenuBtnRef = useRef<HTMLButtonElement>(null)
   const outletContext = useMemo(() => ({ role }), [role])
   const theme = useTheme()
-  const location = useLocation()
-  const navigate = useNavigate()
 
   const closeTour = () => {
     markTourSeen()
@@ -322,7 +327,7 @@ export default function App() {
         return
       }
       if (event.key === 'Tab') {
-        const dock = document.querySelector<HTMLElement>('.celestial-dock')
+        const dock = document.querySelector<HTMLElement>('.editorial-masthead')
         if (!dock) return
         const focusables = Array.from(
           dock.querySelectorAll<HTMLElement>(
@@ -385,7 +390,9 @@ export default function App() {
     getConfig(controller.signal)
       .then((config) => {
         if (controller.signal.aborted) return
-        setRole((config.access?.role as Role | undefined) ?? 'admin')
+        const nextRole: Role = (config.access?.role as Role | undefined) ?? 'admin'
+        setRole(nextRole)
+        setViewerRole(nextRole)
         setAuthError('')
         setAuthStatus('verified')
       })
@@ -485,7 +492,9 @@ export default function App() {
               enterWorkspace()
             }}
             onTour={() => setShowTour(true)}
-            onToggleTheme={theme.toggle}
+            theme={theme.theme}
+            onSelectTheme={theme.select}
+            onToggleTheme={theme.cycle}
             dark={theme.dark}
             reveal={false}
             held={showLogin}
@@ -503,7 +512,8 @@ export default function App() {
   const pageTitle = titleEntry?.[1] ?? 'Science Research'
   const pageMeta = PAGE_META[pageKey(location.pathname)]
   // 直达 /runs/*、/qa/*、/history 等深链时零遮挡直进正文；仅根路径首次造访或显式访问 /welcome 展示扉页
-  const showIntro = location.pathname === '/welcome' || (location.pathname === '/' && !introDone)
+  const showIntro =
+    location.pathname === '/welcome' || (introEligible && location.pathname === '/' && !introDone)
   const roleCn = ROLE_LABEL[role]
   const identity = getApiKeyStorage() === 'none' ? '本地研究者' : roleCn
   const visible = (items: NavItem[]) => items.filter((item) => item.roles.includes(role))
@@ -544,7 +554,7 @@ export default function App() {
             跳到页面内容
           </a>
 
-          <header className="editorial-masthead celestial-dock sidebar" aria-label="主导航栏">
+          <header className="editorial-masthead sidebar" aria-label="主导航栏">
             <NavLink
               to={role === 'reader' ? '/history' : '/'}
               className="sidebar-brand"
@@ -577,26 +587,11 @@ export default function App() {
               </nav>
 
               <div className="dock-drawer-foot">
-                <div className="dock-drawer-themes" role="group" aria-label="界面色温">
-                  {THEME_OPTIONS.map((option) => (
-                    <button
-                      key={option.value}
-                      type="button"
-                      className={`masthead-theme-btn${theme.theme === option.value ? ' is-active' : ''}`}
-                      aria-pressed={theme.theme === option.value}
-                      onClick={(event) => {
-                        theme.select(option.value, buttonOrigin(event.currentTarget))
-                      }}
-                    >
-                      <i
-                        className="masthead-theme-swatch"
-                        data-swatch={option.value}
-                        aria-hidden="true"
-                      />
-                      <span>{option.label}</span>
-                    </button>
-                  ))}
-                </div>
+                <ThemeSwitch
+                  className="dock-drawer-themes"
+                  theme={theme.theme}
+                  onSelect={theme.select}
+                />
 
                 <button
                   type="button"
@@ -644,28 +639,7 @@ export default function App() {
                 <AppIcon name="search" size={15} strokeWidth={1.7} aria-hidden="true" />
               </button>
 
-              <div className="masthead-theme-switch" role="group" aria-label="界面色温">
-                {THEME_OPTIONS.map((option) => (
-                  <button
-                    key={option.value}
-                    type="button"
-                    className={`masthead-theme-btn${theme.theme === option.value ? ' is-active' : ''}`}
-                    aria-pressed={theme.theme === option.value}
-                    aria-label={option.hint}
-                    title={option.hint}
-                    onClick={(event) => {
-                      theme.select(option.value, buttonOrigin(event.currentTarget))
-                    }}
-                  >
-                    <i
-                      className="masthead-theme-swatch"
-                      data-swatch={option.value}
-                      aria-hidden="true"
-                    />
-                    <span>{option.label}</span>
-                  </button>
-                ))}
-              </div>
+              <ThemeSwitch theme={theme.theme} onSelect={theme.select} />
 
               <button
                 type="button"
@@ -768,7 +742,9 @@ export default function App() {
               <WelcomePage
                 onEnter={finishIntro}
                 onLeavingChange={setIntroLeaving}
-                onToggleTheme={theme.toggle}
+                theme={theme.theme}
+                onSelectTheme={theme.select}
+                onToggleTheme={theme.cycle}
                 dark={theme.dark}
               />
             </Suspense>

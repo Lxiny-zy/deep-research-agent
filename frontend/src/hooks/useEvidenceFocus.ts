@@ -8,24 +8,25 @@ export function useEvidenceFocus(onClose: () => void, returnFocus?: () => HTMLEl
   close.current = onClose
   target.current = returnFocus
   useEffect(() => {
-    const panel = ref.current
+    const getPanel = () => ref.current
     const previous = document.activeElement as HTMLElement | null
     let restore = true
     const otherPanel = (event: Event) => {
-      if ((event as CustomEvent).detail !== panel) {
+      if ((event as CustomEvent).detail !== getPanel()) {
         restore = false
         close.current()
       }
     }
-    document.dispatchEvent(new CustomEvent('evidence-panel-open', { detail: panel }))
+    document.dispatchEvent(new CustomEvent('evidence-panel-open', { detail: getPanel() }))
     document.addEventListener('evidence-panel-open', otherPanel)
-    panel?.focus({ preventScroll: true })
+    getPanel()?.focus({ preventScroll: true })
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return
       event.preventDefault()
       close.current()
     }
     const outside = (event: MouseEvent) => {
+      const panel = getPanel()
       if (!(event.target instanceof Element) || panel?.contains(event.target)) return
       if (
         event.target.closest(
@@ -44,6 +45,7 @@ export function useEvidenceFocus(onClose: () => void, returnFocus?: () => HTMLEl
       document.removeEventListener('click', outside)
       document.removeEventListener('evidence-panel-open', otherPanel)
       const active = document.activeElement
+      const panel = getPanel()
       const trigger = target.current?.() ?? previous
       if (restore && (panel?.contains(active) || active === document.body) && trigger?.isConnected)
         trigger.focus({ preventScroll: true })

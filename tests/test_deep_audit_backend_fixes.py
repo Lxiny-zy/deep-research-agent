@@ -34,6 +34,7 @@ from deep_research.provider_limits import ProviderBusyError, current_fail_fast_o
 from deep_research.report.charts import render_chart_svg
 from deep_research.report.document import (
     ChartBlock,
+    ReferenceEntry,
     ReportDocument,
     TableBlock,
     TableCell,
@@ -187,6 +188,46 @@ async def test_catalog_repository_update_profile_key_precedence_and_no_reencrypt
         await engine.dispose()
 
 
+@pytest.mark.asyncio
+async def test_update_primary_key_only_preserves_backup_keys():
+    engine = create_async_engine(
+        "sqlite+aiosqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    await create_all(engine)
+    cipher = SecretCipher(Fernet(Fernet.generate_key()))
+    repo = CatalogRepository(
+        async_sessionmaker(engine, expire_on_commit=False), secret_cipher=cipher
+    )
+    try:
+        created = await repo.create_profile(
+            name="legacy-patch-multi",
+            base_url="https://api.example/v1",
+            api_key="",
+            api_keys=["sk-alpha-1111", "sk-beta-2222", "sk-gamma-3333"],
+            model="demo",
+            temperature=0.2,
+            is_default=False,
+        )
+
+        # Updating only primary api_key (without api_keys) must preserve backup keys.
+        updated = await repo.update_profile(created.id, {"api_key": "sk-new-4444"})
+        assert updated is not None
+        assert updated.api_key_count == 3
+        full = await repo.get_profile_full(created.id)
+        assert full is not None
+        assert full.api_key_pool == ["sk-new-4444", "sk-beta-2222", "sk-gamma-3333"]
+
+        # Promoting an existing backup key to primary deduplicates it out of backups.
+        await repo.update_profile(created.id, {"api_key": "sk-beta-2222"})
+        full2 = await repo.get_profile_full(created.id)
+        assert full2 is not None
+        assert full2.api_key_pool == ["sk-beta-2222", "sk-gamma-3333"]
+    finally:
+        await engine.dispose()
+
+
 def test_terminal_roles_for_cards_keeps_reader_translation_non_terminal():
     cards = [
         AgentCardView(
@@ -274,7 +315,7 @@ def test_xlsx_latex_and_chart_export_boundaries():
 
     tex = render_latex(doc)
     assert r"\url{" not in tex or "%7D" not in tex  # renders without MathRenderError crash
-    assert _url("https://a.example/{x}\\y#z") == "https://a.example/%7Bx%7D%5Cy%23z"
+    assert _url("https://a.example/{x}\\y#z") == r"https://a.example/%7Bx%7D%5Cy\#z"
     inline = _inline("**a `b** c`")
     assert inline.count("{") == inline.count("}")
     tbl = _table(table)
@@ -285,6 +326,35 @@ def test_xlsx_latex_and_chart_export_boundaries():
     )
     svg = render_chart_svg(chart, table)
     assert "\x0b" not in svg
+
+
+def test_latex_url_preserves_percent_encoding_and_fragment():
+    encoded = _url("https://a/b%2Fc#S2")
+    assert encoded == r"https://a/b\%2Fc\#S2"
+    assert "%25" not in encoded
+    assert "%23" not in encoded
+
+    springer = _url("https://link.springer.com/content/pdf/10.1007%2Fs11263-020-01234-5.pdf")
+    assert springer == r"https://link.springer.com/content/pdf/10.1007\%2Fs11263-020-01234-5.pdf"
+    assert _url("https://ex.org/a b#frag") == r"https://ex.org/a%20b\#frag"
+
+    doc = ReportDocument(
+        run_id="r-url",
+        query="q",
+        title="URL Test",
+        markdown="See reference [1].",
+        references=[
+            ReferenceEntry(
+                index=1,
+                url="https://a/b%2Fc#S2",
+                reference="Author (2024). Example.",
+            )
+        ],
+    )
+    tex = render_latex(doc)
+    assert r"\url{https://a/b\%2Fc\#S2}" in tex
+    assert "%252F" not in tex
+    assert "%23S2" not in tex
 
 
 def test_retry_after_header_is_clamped_and_arxiv_rejects_utf16_doctype():

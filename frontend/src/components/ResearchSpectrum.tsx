@@ -71,41 +71,41 @@ function ResearchSpectrum({
         <p className="research-spectrum-verse">{PAGE_VOICE.run.verse}</p>
       </header>
 
-      <div className="fraunhofer-bar-wrap" aria-hidden="true">
-        <div className="fraunhofer-scale">
+      <div className="coverage-bar-wrap" aria-hidden="true">
+        <div className="coverage-scale">
           <span>0%</span>
           <span>25%</span>
           <span>50%</span>
           <span>75%</span>
           <span>100%</span>
         </div>
-        <div className="fraunhofer-track">
+        <div className="coverage-track">
           {verifiedWeight > 0 && (
             <span
-              className="fraunhofer-seg is-verified"
+              className="coverage-seg is-verified"
               style={{ flexGrow: verifiedWeight / totalWeight }}
             />
           )}
           {pendingWeight > 0 && (
             <span
-              className="fraunhofer-seg is-pending"
+              className="coverage-seg is-pending"
               style={{ flexGrow: pendingWeight / totalWeight }}
             />
           )}
           {conflictWeight > 0 && (
             <span
-              className="fraunhofer-seg is-conflict"
+              className="coverage-seg is-conflict"
               style={{ flexGrow: conflictWeight / totalWeight }}
             />
           )}
           {unverifiedWeight > 0 && (
             <span
-              className="fraunhofer-seg is-unverified"
+              className="coverage-seg is-unverified"
               style={{ flexGrow: unverifiedWeight / totalWeight }}
             />
           )}
         </div>
-        <ul className="fraunhofer-legend">
+        <ul className="coverage-legend">
           <li className="is-verified">
             <i />
             <span>已核验发现</span>

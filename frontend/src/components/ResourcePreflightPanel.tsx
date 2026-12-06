@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useState } from 'react'
+import { QueryClient, QueryClientContext, useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { checkResourcePreflight } from '../api/client'
 import { stepLabel } from '../lib/workbench'
@@ -12,45 +13,53 @@ export default function ResourcePreflightPanel({
   workflow: string
   canManageResources?: boolean
 }) {
-  const [result, setResult] = useState<ResourcePreflight | null>(null)
-  const [pending, setPending] = useState(false)
-  const [error, setError] = useState('')
-  const requestRef = useRef<AbortController | null>(null)
+  const targetWorkflow = workflow || 'deep'
+  const [checked, setChecked] = useState(false)
+  const contextQueryClient = useContext(QueryClientContext)
+  const [fallbackQueryClient] = useState(
+    () => new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+  )
+  const queryClient = contextQueryClient ?? fallbackQueryClient
+
+  const query = useQuery<ResourcePreflight>(
+    {
+      queryKey: ['resource-preflight', targetWorkflow],
+      queryFn: ({ signal }) => checkResourcePreflight(targetWorkflow, signal),
+      enabled: checked,
+      staleTime: 30_000,
+      retry: false,
+    },
+    queryClient,
+  )
+
   useEffect(() => {
-    requestRef.current?.abort()
-    setResult(null)
-    setError('')
-    setPending(false)
+    setChecked(false)
+  }, [targetWorkflow])
+
+  useEffect(() => {
     const invalidate = () => {
-      requestRef.current?.abort()
-      setResult(null)
-      setPending(false)
+      void queryClient.invalidateQueries({ queryKey: ['resource-preflight'] })
     }
     window.addEventListener('dr:config-changed', invalidate)
-    window.addEventListener('focus', invalidate)
-    return () => {
-      requestRef.current?.abort()
-      window.removeEventListener('dr:config-changed', invalidate)
-      window.removeEventListener('focus', invalidate)
-    }
-  }, [workflow])
-  async function check() {
-    requestRef.current?.abort()
-    const controller = new AbortController()
-    requestRef.current = controller
-    setPending(true)
-    setError('')
-    setResult(null)
-    try {
-      const next = await checkResourcePreflight(workflow || 'deep', controller.signal)
-      if (!controller.signal.aborted) setResult(next)
-    } catch (cause) {
-      if (!controller.signal.aborted)
-        setError(cause instanceof Error ? cause.message : '无法检查配置')
-    } finally {
-      if (!controller.signal.aborted) setPending(false)
+    return () => window.removeEventListener('dr:config-changed', invalidate)
+  }, [queryClient])
+
+  function check() {
+    if (!checked) {
+      setChecked(true)
+    } else {
+      void query.refetch()
     }
   }
+
+  const pending = checked && query.isFetching
+  const error =
+    checked && query.isError
+      ? query.error instanceof Error
+        ? query.error.message
+        : '无法检查配置'
+      : ''
+  const result = checked ? (query.data ?? null) : null
   return (
     <section className="preflight" aria-label="运行前配置检查">
       <button

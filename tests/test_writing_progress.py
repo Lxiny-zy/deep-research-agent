@@ -552,3 +552,113 @@ async def test_stricter_intent_evidence_policy_does_not_reuse_weaker_progress(tm
     assert first.scope != second.scope
     await write_with_revisions(write, lambda _: Assessment(), max_revisions=0, progress=second)
     assert len(calls) == 2
+
+
+async def test_legacy_writing_identity_ignores_base_url(tmp_path):
+    from dataclasses import replace
+
+    from deep_research.agents.base import Blackboard, RunContext
+    from deep_research.config import Settings
+    from deep_research.llm import LLM
+    from deep_research.observability import Tracer
+    from deep_research.workbench.writing_progress import for_writer
+    from tests.fakes import FakeSearch
+
+    base = Settings(
+        llm_api_key="k1",
+        llm_base_url="",
+        llm_model="shared-model",
+    )
+    with_url = replace(base, llm_base_url="https://gateway-a.example/v1")
+    llm_empty = LLM(base, Tracer())
+    llm_with_url = LLM(with_url, Tracer())
+    try:
+        store = ArtifactStore(tmp_path)
+        bb_legacy = Blackboard(query="历史在途综述")
+        ctx_empty = RunContext(
+            llm=llm_empty,
+            search_tool=FakeSearch(),
+            tracer=Tracer(),
+            settings=base,
+            artifact_store=store,
+            run_id="legacy-run",
+        )
+        ctx_with_url = RunContext(
+            llm=llm_with_url,
+            search_tool=FakeSearch(),
+            tracer=Tracer(),
+            settings=with_url,
+            artifact_store=store,
+            run_id="legacy-run",
+        )
+        wp_empty = for_writer(bb_legacy, ctx_empty, "research_writer", "sys")
+        wp_url = for_writer(bb_legacy, ctx_with_url, "research_writer", "sys")
+        assert wp_empty is not None and wp_url is not None
+        assert wp_url.scope == wp_empty.scope
+    finally:
+        await llm_empty.aclose()
+        await llm_with_url.aclose()
+
+
+async def test_new_run_writing_identity_binds_base_url(tmp_path):
+    from dataclasses import replace
+
+    from deep_research.agents.base import Blackboard, RunContext
+    from deep_research.config import Settings
+    from deep_research.llm import LLM
+    from deep_research.observability import Tracer
+    from deep_research.orchestrator import _LazyOwnedLLM, create_initial_execution
+    from deep_research.workbench.writing_progress import for_writer
+    from tests.fakes import FakeSearch
+
+    s_a = Settings(
+        llm_api_key="k1",
+        llm_base_url="https://gateway-a.example/v1",
+        llm_model="shared-model",
+    )
+    s_b = replace(s_a, llm_base_url="https://gateway-b.example/v1")
+    execution = create_initial_execution("新建综述", "quick", s_a)
+    assert execution.checkpoint is not None
+    assert execution.checkpoint["scratch"]["_writing_identity_version"] == 2
+
+    llm_a = LLM(s_a, Tracer())
+    llm_b = LLM(s_b, Tracer())
+    try:
+        store = ArtifactStore(tmp_path)
+        bb_a = Blackboard(query="新建综述", scratch=dict(execution.checkpoint["scratch"]))
+        bb_b = Blackboard(query="新建综述", scratch=dict(execution.checkpoint["scratch"]))
+        ctx_a = RunContext(
+            llm=llm_a,
+            search_tool=FakeSearch(),
+            tracer=Tracer(),
+            settings=s_a,
+            artifact_store=store,
+            run_id="new-run",
+        )
+        ctx_b = RunContext(
+            llm=llm_b,
+            search_tool=FakeSearch(),
+            tracer=Tracer(),
+            settings=s_b,
+            artifact_store=store,
+            run_id="new-run",
+        )
+        wp_a = for_writer(bb_a, ctx_a, "research_writer", "sys")
+        wp_b = for_writer(bb_b, ctx_b, "research_writer", "sys")
+        assert wp_a is not None and wp_b is not None
+        assert wp_a.scope != wp_b.scope
+
+        # Reading base_url on an uninitialized _LazyOwnedLLM must not instantiate the client.
+        created: list[bool] = []
+
+        def factory() -> LLM:
+            created.append(True)
+            return llm_a
+
+        lazy = _LazyOwnedLLM(factory, base_url=s_a.llm_base_url)
+        assert lazy.base_url == "https://gateway-a.example/v1"
+        assert lazy.for_role("research_writer").base_url == "https://gateway-a.example/v1"
+        assert created == []
+    finally:
+        await llm_a.aclose()
+        await llm_b.aclose()

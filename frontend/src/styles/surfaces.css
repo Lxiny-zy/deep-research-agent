@@ -4,38 +4,11 @@
    ========================================================================== */
 
 @layer surfaces {
-body {
-  background-color: var(--z0-desk);
-  background-image: none;
-}
-
-#root {
-  position: relative;
-}
-
-/* 兼容保留类（内页已卸除常驻画布，确保专注研读零背景干扰） */
-.celestial-canvas {
-  display: block;
-  height: 100%;
-  inset: 0;
-  opacity: 0.48;
-  pointer-events: none;
-  position: fixed;
-  width: 100%;
-  z-index: var(--z-canvas);
-}
-
-.celestial-canvas.is-ambient {
-  opacity: 0.22;
-}
-
 /* ---- Z2: 实体学术纸页与工作台容器（100% 不透明实底，零毛玻璃） ---- */
 .atelier-sheet,
 .panel,
 .card {
   background: var(--z2-sheet);
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   box-shadow: none;
@@ -66,7 +39,6 @@ body {
   flex-wrap: wrap;
   font-family: var(--font-display);
   font-size: var(--text-md);
-  font-synthesis-weight: none;
   font-weight: 600;
   gap: var(--space-2);
   letter-spacing: 0.01em;
@@ -115,8 +87,6 @@ body {
 /* ---- Z3: 高锐度实底浮层（清退冗余毛玻璃，保持清晰边界） ---- */
 .atelier-loupe {
   background: var(--z3-loupe);
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-popover);

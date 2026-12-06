@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
-from typing import cast
+from typing import Any, cast
 
 from ..config import Settings
 from ..guardrails import report_eligible
@@ -44,15 +44,19 @@ class Synthesizer:
         self.settings = cast(Settings, settings)
         self.system = SYSTEM  # 可被角色卡片覆盖
         self.global_rules: str | None = None
+        self.last_validation: dict[str, Any] | None = None
 
     async def step(self, bb: Blackboard, ctx: RunContext) -> Blackboard:
         self.llm, self.tracer, self.settings = ctx.llm_for(self.name), ctx.tracer, ctx.settings
         self.global_rules = ctx.global_rules
+        self.last_validation = None
         bb.report = await self.run(
             bb.query,
             bb.results,
             require_corroboration=effective_require_corroboration(bb, ctx.settings),
         )
+        if self.last_validation is not None:
+            bb.scratch["_synthesis_validation"] = dict(self.last_validation)
         return bb
 
     def _material(
@@ -206,13 +210,14 @@ class Synthesizer:
             if require_corroboration is None
             else require_corroboration
         )
+        uncited_sections = ("摘要", "概述")
         check = validate_body(
             body,
             results,
             url_to_idx,
             require_corroboration=corroboration,
             preserve_valid=True,
-            uncited_sections=("摘要", "概述"),
+            uncited_sections=uncited_sections,
         )
         if check.issues and not check.partial:
             check = validate_body(
@@ -221,9 +226,26 @@ class Synthesizer:
                 url_to_idx,
                 require_corroboration=corroboration,
                 preserve_valid=False,
-                uncited_sections=("摘要", "概述"),
+                uncited_sections=uncited_sections,
             )
         fell_back = bool(check.issues) and not check.partial
+        self.last_validation = {
+            "fallback": fell_back,
+            "trimmed": check.partial,
+            "issues": list(check.issues),
+            "uncited_sections": list(uncited_sections),
+            **(
+                {
+                    "withdrawn": [
+                        {"text": excerpt, "reason": message, "stage": "final_check"}
+                        for _code, excerpt, message in check.problems
+                        if excerpt
+                    ]
+                }
+                if check.partial
+                else {}
+            ),
+        }
         self.tracer.emit(
             "SYNTHESIZER",
             "info",

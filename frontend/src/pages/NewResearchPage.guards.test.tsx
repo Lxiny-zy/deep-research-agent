@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   createRun: vi.fn(),
   assessIntent: vi.fn(),
   uploadAttachment: vi.fn(),
+  checkResourcePreflight: vi.fn(),
   templates: { data: undefined as unknown, isError: false, isPending: false, isFetching: false, error: null as unknown, refetch: vi.fn() },
   projects: { data: [] as unknown, isError: false, isPending: false, isFetching: false, error: null as unknown, refetch: vi.fn() },
   contract: { data: undefined as unknown, isFetching: false, error: null as unknown },
@@ -19,6 +20,7 @@ vi.mock('../api/client', () => ({
   createRun: mocks.createRun,
   assessIntent: mocks.assessIntent,
   uploadAttachment: mocks.uploadAttachment,
+  checkResourcePreflight: mocks.checkResourcePreflight,
 }))
 vi.mock('../hooks/useConfig', () => ({ useConfig: () => ({ data: { require_corroboration: false } }) }))
 vi.mock('../hooks/useWorkbench', () => ({
@@ -123,6 +125,7 @@ beforeEach(() => {
   mocks.createRun.mockReset().mockResolvedValue({ run_id: 'run-1' })
   mocks.assessIntent.mockReset()
   mocks.uploadAttachment.mockReset()
+  mocks.checkResourcePreflight.mockReset().mockResolvedValue(null)
   mocks.templates = { data: TEMPLATES, isError: false, isPending: false, isFetching: false, error: null, refetch: vi.fn() }
   mocks.projects = { data: [], isError: false, isPending: false, isFetching: false, error: null, refetch: vi.fn() }
   mocks.contract = { data: undefined, isFetching: false, error: null }
@@ -352,5 +355,28 @@ describe('论文正文进草稿', () => {
       setItem.mockRestore()
     }
     expect(localStorage.getItem('dr_research_paper_draft')).toBeNull()
+  })
+})
+
+describe('资源预检去闪烁', () => {
+  it('模型未就绪时触发 window focus 不会清空预检结果导致阻断提示闪烁', async () => {
+    mocks.checkResourcePreflight.mockResolvedValue({
+      ok: false,
+      workflow: 'deep',
+      errors: ['尚未配置可用模型'],
+      warnings: [],
+      roles: [],
+      model_ready: false,
+      search_ready: true,
+    })
+
+    renderPage()
+    const alert = await screen.findByText(/尚未配置可用模型/)
+    expect(alert).toBeInTheDocument()
+
+    // 下一次预检悬而未决时触发 window focus，阻断文案仍应始终保留
+    mocks.checkResourcePreflight.mockImplementation(() => new Promise(() => {}))
+    fireEvent(window, new Event('focus'))
+    expect(screen.getByText(/尚未配置可用模型/)).toBeInTheDocument()
   })
 })

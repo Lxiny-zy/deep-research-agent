@@ -30,24 +30,6 @@
   z-index: var(--z-frame);
 }
 
-.qa-header,
-.reader-head,
-.qa-composer,
-.reader-composer,
-.reader-tabs,
-.pdf-toolbar {
-  flex-shrink: 0;
-}
-
-.qa-thread,
-.reader-thread,
-.reader-report,
-.pdf-scroller,
-.qa-context {
-  overscroll-behavior: contain;
-  scrollbar-gutter: stable;
-}
-
 /* 清退问答流中的聊天机器人圆环头像（含 QaStreamingAnswer 内部实例） */
 .qa-turn .qa-avatar,
 .qa-answer-row > .qa-avatar {
@@ -69,7 +51,6 @@
   display: inline-flex;
   font-family: var(--font-editorial);
   font-size: 0.78em;
-  font-synthesis-weight: none;
   font-variant-numeric: tabular-nums;
   font-weight: 600;
   letter-spacing: 0.02em;
@@ -95,7 +76,8 @@
 
 .qa-inline-cite:focus-visible {
   box-shadow: var(--focus-ring);
-  outline: none;
+  outline: var(--focus-outline);
+  outline-offset: 2px;
 }
 
 .qa-inline-cite.is-unavailable {
@@ -113,23 +95,6 @@
   }
 }
 
-.qa-citation-locate {
-  align-items: center;
-  background: none;
-  border: 0;
-  color: var(--primary-text);
-  cursor: pointer;
-  display: inline-flex;
-  font: inherit;
-  gap: 4px;
-  padding: 0;
-  text-align: left;
-}
-
-.qa-citation-locate:hover {
-  text-decoration: underline;
-}
-
 /* ============================================================================
    2. 三栏学术问答工作台（QaPage · 244px 会话目录 | 联体折页流 | 296px 引文快览）
    ========================================================================== */
@@ -139,8 +104,8 @@
   display: grid;
   gap: 20px;
   grid-template-columns: 244px minmax(0, 1fr) 296px;
-  height: calc(100vh - var(--topbar-height, 64px) - 24px);
-  height: calc(100dvh - var(--topbar-height, 64px) - 24px);
+  height: calc(100vh - var(--topbar-height) - 24px);
+  height: calc(100dvh - var(--topbar-height) - 24px);
   min-height: 520px;
   min-width: 0;
   position: relative;
@@ -184,7 +149,6 @@
 
 .qa-sidebar-kicker {
   color: var(--text-muted);
-  font-family: var(--font-sans);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
   font-weight: 600;
@@ -200,7 +164,6 @@
   align-items: center;
   color: var(--text-3);
   display: flex;
-  font-family: var(--font-sans);
   font-size: 11.5px;
   font-weight: 600;
   gap: var(--space-2);
@@ -290,7 +253,6 @@
   color: var(--text-3);
   display: flex;
   flex-wrap: wrap;
-  font-family: var(--font-sans);
   font-size: 11.5px;
   font-variant-numeric: tabular-nums;
   gap: 6px;
@@ -299,7 +261,6 @@
 .qa-session-stamp {
   border: 1px solid var(--border);
   border-radius: 2px;
-  font-family: var(--font-sans);
   font-size: 10.5px;
   font-weight: 560;
   letter-spacing: 0.02em;
@@ -358,7 +319,6 @@
   color: var(--text-2);
   cursor: pointer;
   display: grid;
-  font-family: var(--font-sans);
   font-size: 11.5px;
   gap: 6px;
   grid-template-columns: auto minmax(0, 1fr) auto;
@@ -418,6 +378,7 @@
   background: transparent;
   border-bottom: 1px solid var(--border);
   display: flex;
+  flex-shrink: 0;
   flex-wrap: wrap;
   gap: var(--space-3);
   justify-content: space-between;
@@ -455,7 +416,6 @@
   color: var(--mark-text);
   font-family: var(--font-editorial);
   font-size: var(--text-xs);
-  font-synthesis-weight: none;
   font-weight: 600;
   letter-spacing: 0.06em;
 }
@@ -463,7 +423,6 @@
 .qa-header h1 {
   font-family: var(--font-editorial);
   font-size: var(--text-xl);
-  font-synthesis-weight: none;
   font-weight: 600;
   letter-spacing: 0.015em;
   overflow: hidden;
@@ -497,7 +456,6 @@
   border: 1px solid var(--border);
   border-radius: 3px;
   color: var(--text-2);
-  font-family: var(--font-sans);
   font-size: 11.5px;
   font-variant-numeric: tabular-nums;
   font-weight: 560;
@@ -519,7 +477,9 @@
   gap: 18px;
   min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: var(--space-4) 4px var(--space-5);
+  scrollbar-gutter: stable;
 }
 
 .qa-thread > .thread-content {
@@ -564,7 +524,6 @@
   color: var(--mark-text);
   font-family: var(--font-editorial);
   font-size: var(--text-xs);
-  font-synthesis-weight: none;
   font-variant-numeric: tabular-nums;
   font-weight: 600;
   letter-spacing: 0.08em;
@@ -573,7 +532,6 @@
 .qa-welcome h2 {
   font-family: var(--font-editorial);
   font-size: clamp(24px, 2.8vw, 34px);
-  font-synthesis-weight: none;
   font-weight: 600;
   letter-spacing: 0.015em;
   line-height: 1.28;
@@ -659,7 +617,6 @@
   font-family: var(--font-editorial);
   font-size: var(--text-sm);
   font-style: italic;
-  font-synthesis-weight: none;
   font-variant-numeric: tabular-nums;
   font-weight: 600;
 }
@@ -669,7 +626,6 @@
   border: 1px solid var(--border);
   border-radius: 2px;
   color: var(--text-2);
-  font-family: var(--font-sans);
   font-size: 11px;
   font-weight: 560;
   padding: 1px 7px;
@@ -680,7 +636,6 @@
   color: var(--text);
   font-family: var(--font-editorial);
   font-size: var(--text-base);
-  font-synthesis-weight: none;
   line-height: 1.52;
   min-width: 0;
   overflow-wrap: anywhere;
@@ -688,7 +643,6 @@
 
 .qa-starter-fill {
   color: var(--primary-text);
-  font-family: var(--font-sans);
   font-size: var(--text-xs);
   font-weight: 560;
   white-space: nowrap;
@@ -754,7 +708,6 @@
   align-items: center;
   border-radius: 3px;
   display: inline-flex;
-  font-family: var(--font-sans);
   font-size: 11.5px;
   font-variant-numeric: tabular-nums;
   font-weight: 700;
@@ -779,7 +732,6 @@
 .qa-mode-stamp {
   border: 1px solid var(--border);
   border-radius: 2px;
-  font-family: var(--font-sans);
   font-size: 11px;
   font-weight: 560;
   letter-spacing: 0.02em;
@@ -800,7 +752,6 @@
 
 .qa-question-time {
   color: var(--text-3);
-  font-family: var(--font-sans);
   font-size: 11.5px;
   font-variant-numeric: tabular-nums;
   margin-left: auto;
@@ -826,7 +777,6 @@
 .qa-question p,
 .qa-question-text {
   color: var(--text);
-  font-family: var(--font-sans);
   font-size: 15.5px;
   font-weight: 600;
   letter-spacing: 0.005em;
@@ -866,7 +816,6 @@
   border: 1px solid color-mix(in srgb, var(--success) 26%, transparent);
   border-radius: 2px;
   color: var(--success-text);
-  font-family: var(--font-sans);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
   font-weight: 600;
@@ -906,7 +855,6 @@
 
 .qa-answer-rubric-meta {
   color: var(--text-3);
-  font-family: var(--font-sans);
   font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
 }
@@ -942,7 +890,6 @@
   color: var(--text);
   font-family: var(--font-serif);
   font-size: 15.5px;
-  font-synthesis-weight: none;
   letter-spacing: 0.008em;
   line-height: 1.86;
   max-width: var(--manuscript-measure);
@@ -960,7 +907,6 @@
 .qa-answer .qa-answer-body :is(h1, h2, h3, h4) {
   color: var(--text);
   font-family: var(--font-editorial);
-  font-synthesis-weight: none;
   font-weight: 600;
   letter-spacing: 0.015em;
   line-height: 1.46;
@@ -987,7 +933,6 @@
 
 .qa-answer .qa-answer-body strong {
   color: var(--text);
-  font-synthesis-weight: none;
   font-weight: 600;
 }
 
@@ -1017,7 +962,6 @@
   border: 1px solid var(--brass-border);
   border-radius: 2px;
   color: var(--warning-text);
-  font-family: var(--font-sans);
   font-size: var(--text-xs);
   font-weight: 520;
   margin: 0;
@@ -1146,7 +1090,6 @@
   border: 1px solid var(--thinking-border);
   border-radius: 2px;
   color: var(--thinking-muted);
-  font-family: var(--font-sans);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
   margin-left: auto;
@@ -1174,7 +1117,6 @@
   color: var(--thinking-accent);
   font-family: var(--font-editorial);
   font-size: var(--text-xs);
-  font-synthesis-weight: none;
   font-variant-numeric: tabular-nums;
   font-weight: 600;
   letter-spacing: 0.03em;
@@ -1210,7 +1152,6 @@
   border: 1px solid var(--hairline);
   border-radius: 2px;
   color: var(--text-2);
-  font-family: var(--font-sans);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.02em;
@@ -1238,6 +1179,7 @@
   box-shadow: var(--shadow-xs);
   display: flex;
   flex-direction: column;
+  flex-shrink: 0;
   margin: 0 auto 6px;
   max-width: 820px;
   min-width: 0;
@@ -1262,7 +1204,6 @@
   border: 0;
   box-shadow: none;
   color: var(--text);
-  font-family: var(--font-sans);
   font-size: var(--text-md);
   line-height: 1.62;
   max-height: 200px;
@@ -1327,7 +1268,6 @@
 
 .qa-scope-title {
   color: var(--text-3);
-  font-family: var(--font-sans);
   font-size: 11.5px;
   font-weight: 560;
   letter-spacing: 0.03em;
@@ -1379,6 +1319,8 @@
 
 .qa-scope-toggle input:focus-visible + .qa-scope-option {
   box-shadow: var(--focus-ring);
+  outline: var(--focus-outline);
+  outline-offset: 2px;
 }
 
 .qa-scope-toggle input:focus,
@@ -1419,15 +1361,14 @@
   min-width: 0;
 }
 
-.qa-scope-project label,
-.qa-scope-hint {
+.qa-scope-project label {
   color: var(--text-3);
   font-size: 11.5px;
 }
 
 .qa-scope-project select {
   background: var(--surface);
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--control-border);
   border-radius: 4px;
   box-shadow: none;
   color: var(--text);
@@ -1451,6 +1392,8 @@
 }
 
 .qa-scope-hint {
+  color: var(--text-3);
+  font-size: 11.5px;
   line-height: 1.48;
   margin: 0;
 }
@@ -1486,7 +1429,9 @@
   min-height: 0;
   min-width: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 0 0 8px;
+  scrollbar-gutter: stable;
 }
 
 .qa-context-block {
@@ -1503,7 +1448,6 @@
 
 .qa-context-kicker {
   color: var(--text-muted);
-  font-family: var(--font-sans);
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.06em;
@@ -1514,7 +1458,6 @@
   display: flex;
   font-family: var(--font-editorial);
   font-size: var(--text-md);
-  font-synthesis-weight: none;
   font-weight: 600;
   gap: var(--space-2);
   letter-spacing: 0.015em;
@@ -1526,7 +1469,6 @@
   border: 1px solid color-mix(in srgb, var(--mark) 26%, transparent);
   border-radius: 2px;
   color: var(--mark-text);
-  font-family: var(--font-sans);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
   font-weight: 600;
@@ -1560,7 +1502,6 @@
   color: var(--mark-text);
   font-family: var(--font-editorial);
   font-size: var(--text-xs);
-  font-synthesis-weight: none;
   font-variant-numeric: tabular-nums;
   font-weight: 600;
   letter-spacing: 0.02em;
@@ -1581,7 +1522,6 @@
   display: -webkit-box;
   font-family: var(--font-editorial);
   font-size: var(--text-sm);
-  font-synthesis-weight: none;
   font-weight: 540;
   letter-spacing: 0.008em;
   line-height: 1.56;
@@ -1616,7 +1556,6 @@
 .qa-context-source-locations {
   display: flex;
   flex-wrap: wrap;
-  font-family: var(--font-sans);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
   gap: 4px 6px;
@@ -1658,7 +1597,6 @@
   color: var(--text-2);
   font-family: var(--font-editorial);
   font-size: 12.5px;
-  font-synthesis-weight: none;
   letter-spacing: 0.008em;
   line-height: 1.6;
   margin: 2px 0 0;
@@ -1692,7 +1630,6 @@
   display: grid;
   font-family: var(--font-editorial);
   font-size: 11px;
-  font-synthesis-weight: none;
   font-variant-numeric: tabular-nums;
   font-weight: 600;
   grid-row: span 2;
@@ -1718,7 +1655,6 @@
   color: var(--text-3);
   font-family: var(--font-editorial);
   font-size: 13px;
-  font-synthesis-weight: none;
   letter-spacing: 0.06em;
   line-height: 1.78;
   margin: auto 4px 0;
@@ -1744,7 +1680,7 @@
 .reader-pane {
   background: var(--surface-light-table);
   border: 1px solid var(--border-strong);
-  border-radius: var(--radius-xl);
+  border-radius: var(--radius-lg);
   box-shadow: var(--z2-shadow);
   display: flex;
   flex-direction: column;
@@ -1758,6 +1694,7 @@
   background: var(--z2-sheet);
   border-bottom: 1px solid var(--border);
   display: flex;
+  flex-shrink: 0;
   flex-wrap: wrap;
   gap: 6px;
   min-width: 0;
@@ -1770,7 +1707,6 @@
   display: inline-flex;
   font-family: var(--font-editorial);
   font-size: var(--text-xs);
-  font-synthesis-weight: none;
   font-weight: 600;
   gap: 5px;
   letter-spacing: 0.05em;
@@ -1781,16 +1717,16 @@
   align-items: center;
   background: transparent;
   border: 1px solid transparent;
-  border-radius: var(--radius-full);
+  border-radius: var(--radius-sm);
   color: var(--text-2);
   cursor: pointer;
   display: inline-flex;
   flex-shrink: 0;
   font-size: var(--text-sm);
-  font-weight: 520;
+  font-weight: 500;
   gap: 5px;
-  height: 30px;
-  padding: 0 12px;
+  height: 28px;
+  padding: 0 10px;
   position: relative;
   transition:
     background var(--duration) var(--ease),
@@ -1811,7 +1747,7 @@
 }
 
 .reader-doc-select.input {
-  border-radius: var(--radius-full);
+  border-radius: var(--radius-sm);
   font-size: var(--text-xs);
   height: 30px;
   margin-left: auto;
@@ -1880,7 +1816,9 @@
   min-height: 0;
   min-width: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: var(--space-5) var(--space-6);
+  scrollbar-gutter: stable;
 }
 
 /* ---- PDF 检视器与悬浮胶囊工具栏（Floating Pill .pdf-toolbar） ---- */
@@ -1900,6 +1838,7 @@
   border-radius: var(--radius-sm);
   box-shadow: var(--shadow-sm);
   display: flex;
+  flex-shrink: 0;
   flex-wrap: wrap;
   font-size: var(--text-xs);
   gap: 6px 10px;
@@ -1912,23 +1851,22 @@
 .pdf-toolbar-count {
   background: var(--z1-well);
   border: 1px solid var(--border);
-  border-radius: var(--radius-full);
+  border-radius: var(--radius-xs);
   color: var(--text-2);
-  font-family: var(--font-sans);
   font-size: 11.5px;
   font-variant-numeric: tabular-nums;
-  font-weight: 560;
+  font-weight: 500;
   padding: 2px 10px;
 }
 
 .pdf-toolbar-note {
   background: var(--warning-soft);
   border: 1px solid color-mix(in srgb, var(--warning) 32%, transparent);
-  border-radius: var(--radius-full);
+  border-radius: var(--radius-xs);
   color: var(--warning-text);
-  font-family: var(--font-sans);
   font-size: 11.5px;
   font-variant-numeric: tabular-nums;
+  font-weight: 500;
   line-height: 1.45;
   min-width: 0;
   overflow-wrap: anywhere;
@@ -1939,7 +1877,7 @@
   align-items: center;
   background: var(--z1-well);
   border: 1px solid var(--border);
-  border-radius: var(--radius-full);
+  border-radius: var(--radius-sm);
   display: inline-flex;
   flex-shrink: 0;
   gap: 2px;
@@ -1948,8 +1886,7 @@
 }
 
 .pdf-toolbar-zoom .btn {
-  border-radius: var(--radius-full);
-  font-family: var(--font-sans);
+  border-radius: var(--radius-xs);
   font-size: 11.5px;
   font-variant-numeric: tabular-nums;
   height: 26px;
@@ -1978,10 +1915,13 @@
   min-height: 0;
   min-width: 0;
   overflow: auto;
+  overscroll-behavior: contain;
   padding: 14px var(--space-4) var(--space-8);
+  scrollbar-gutter: stable;
 }
 
 .pdf-page {
+  /* PDF 渲染页面固定模拟纸张白底（不随暗色主题反相） */
   background: #ffffff;
   border-radius: 4px;
   box-shadow:
@@ -2031,7 +1971,6 @@
   box-shadow: var(--shadow-sm);
   color: var(--text-2);
   display: inline-flex;
-  font-family: var(--font-sans);
   font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
   gap: var(--space-2);
@@ -2074,7 +2013,6 @@
   color: var(--mark-text);
   font-family: var(--font-editorial);
   font-size: var(--text-sm);
-  font-synthesis-weight: none;
   font-weight: 600;
   letter-spacing: 0.02em;
   margin: 0 0 6px;
@@ -2083,7 +2021,6 @@
 .reader-text-passage p {
   font-family: var(--font-editorial);
   font-size: var(--text-md);
-  font-synthesis-weight: none;
   letter-spacing: 0.008em;
   line-height: 1.88;
   margin: 0;
@@ -2113,6 +2050,7 @@
 .reader-head {
   border-bottom: 1px solid var(--hairline);
   display: grid;
+  flex-shrink: 0;
   gap: 5px;
   min-width: 0;
   padding: 16px 20px 14px;
@@ -2130,13 +2068,13 @@
   align-items: center;
   background: var(--z1-well);
   border: 1px solid var(--border);
-  border-radius: var(--radius-full);
+  border-radius: var(--radius-sm);
   color: var(--text-2);
   display: inline-flex;
   font-size: var(--text-xs);
-  font-weight: 540;
+  font-weight: 500;
   gap: 4px;
-  padding: 2px 10px;
+  padding: 3px 9px;
   text-decoration: none;
   width: fit-content;
 }
@@ -2151,7 +2089,6 @@
   color: var(--mark-text);
   font-family: var(--font-editorial);
   font-size: var(--text-xs);
-  font-synthesis-weight: none;
   font-weight: 600;
   letter-spacing: 0.06em;
 }
@@ -2159,7 +2096,6 @@
 .reader-title {
   font-family: var(--font-editorial);
   font-size: var(--text-lg);
-  font-synthesis-weight: none;
   font-weight: 600;
   letter-spacing: 0.015em;
   line-height: 1.4;
@@ -2171,7 +2107,6 @@
   color: var(--brass);
   font-family: var(--font-editorial);
   font-size: var(--text-xs);
-  font-synthesis-weight: none;
   font-weight: 540;
   letter-spacing: 0.06em;
   margin: 0;
@@ -2192,7 +2127,6 @@
 
 .reader-conversations label {
   color: var(--text-2);
-  font-family: var(--font-sans);
   font-size: var(--text-xs);
   font-weight: 560;
   letter-spacing: 0.03em;
@@ -2220,7 +2154,9 @@
   min-height: 0;
   min-width: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 16px 20px;
+  scrollbar-gutter: stable;
 }
 
 .reader-empty {
@@ -2257,6 +2193,7 @@
   box-shadow: var(--shadow-xs);
   display: flex;
   flex-direction: column;
+  flex-shrink: 0;
   gap: 0;
   margin: 0 14px 14px;
   min-width: 0;
@@ -2318,7 +2255,6 @@
 .reader-scope legend {
   color: var(--text-3);
   float: left;
-  font-family: var(--font-sans);
   font-size: 11.5px;
   font-weight: 560;
   letter-spacing: 0.03em;
@@ -2384,6 +2320,8 @@
 
 .reader-scope-item:has(input:focus-visible) {
   box-shadow: var(--focus-ring);
+  outline: var(--focus-outline);
+  outline-offset: 2px;
 }
 
 .reader-scope-item input:focus,
@@ -2451,7 +2389,7 @@
   }
 
   .qa-context-scrim {
-    background: var(--backdrop-scrim, rgba(15, 20, 30, 0.42));
+    background: var(--backdrop-scrim));
     display: block;
     inset: 0;
     position: fixed;
@@ -2473,7 +2411,7 @@
     padding: 12px;
     position: fixed;
     right: 16px;
-    top: calc(var(--topbar-height, 48px) + 12px);
+    top: calc(var(--topbar-height) + 12px);
     width: 340px;
     z-index: var(--z-drawer);
   }
@@ -2519,8 +2457,8 @@
     gap: 10px;
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr);
-    height: calc(100vh - var(--topbar-height, 48px) - 16px);
-    height: calc(100dvh - var(--topbar-height, 48px) - 16px);
+    height: calc(100vh - var(--topbar-height) - 16px);
+    height: calc(100dvh - var(--topbar-height) - 16px);
   }
 
   .qa-sidebar-toggle {
@@ -2528,7 +2466,7 @@
   }
 
   .qa-sidebar-scrim {
-    background: var(--backdrop-scrim, rgba(15, 20, 30, 0.42));
+    background: var(--backdrop-scrim));
     display: block;
     inset: 0;
     position: fixed;
@@ -2551,7 +2489,7 @@
     max-width: calc(100vw - 48px);
     padding: 14px 12px;
     position: fixed;
-    top: var(--topbar-height, 48px);
+    top: var(--topbar-height);
     width: 280px;
     z-index: var(--z-drawer);
   }
@@ -2676,8 +2614,6 @@
 }
 
 @media print {
-  .model-reasoning-panel,
-  .evidence-overlay,
   .qa-composer,
   .reader-composer {
     display: none !important;

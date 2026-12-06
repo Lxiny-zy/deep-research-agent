@@ -249,7 +249,7 @@ async def test_translation_role_is_available_as_a_separate_builtin(cat_app):
         roles = (await c.get("/api/roles")).json()
         role = next(item for item in roles if item["name"] == "reader_translation")
         assert role["builtin"] is True
-        assert role["label"] == "划词语境解释"
+        assert role["label"] == "论文对照翻译"
         assert role["produces_report"] is False
 
         profile = (
@@ -262,7 +262,7 @@ async def test_translation_role_is_available_as_a_separate_builtin(cat_app):
             "/api/agents",
             json={
                 "name": "reader_translation",
-                "display_name": "划词语境解释",
+                "display_name": "论文对照翻译",
                 "behavior": "paper_reader",
                 "model_profile_id": profile["id"],
             },
@@ -484,3 +484,162 @@ async def test_reserved_agent_name_orchestrator_rejected(cat_app):
             r = await c.post("/api/agents", json={"name": name, "behavior": "critique"})
             assert r.status_code == 422
             assert "保留" in r.json()["detail"]
+
+
+@pytest.mark.asyncio
+async def test_model_probe_reports_each_key_status(cat_app, monkeypatch):
+    from openai import APIStatusError
+
+    from deep_research.llm import LLM
+
+    async def allow_host(*args, **kwargs):  # type: ignore[no-untyped-def]
+        return None
+
+    monkeypatch.setattr("deep_research.catalog_api.validate_provider_url_resolved", allow_host)
+
+    probed_keys: list[str] = []
+
+    async def fake_complete(self, system: str, user: str, *, temperature: float = 0.3) -> str:
+        key = self.settings.llm_api_key
+        probed_keys.append(key)
+        if key == "sk-bad-1111":
+            req = httpx.Request("POST", "https://models.example/v1/chat/completions")
+            resp = httpx.Response(401, request=req)
+            raise APIStatusError("unauthorized", response=resp, body={})
+        if key == "sk-empty-3333":
+            req = httpx.Request("POST", "https://models.example/v1/chat/completions")
+            resp = httpx.Response(402, request=req)
+            raise APIStatusError("payment required", response=resp, body={})
+        return "pong"
+
+    monkeypatch.setattr(LLM, "complete", fake_complete)
+
+    async with _client() as c:
+        created = await c.post(
+            "/api/models",
+            json={
+                "name": "pool-probe",
+                "base_url": "https://models.example/v1",
+                "model": "demo",
+                "api_keys": ["sk-bad-1111", "sk-good-2222"],
+            },
+        )
+        assert created.status_code == 201
+        pid = created.json()["id"]
+
+        res = await c.post(f"/api/models/{pid}/test")
+        assert res.status_code == 200
+        body = res.json()
+        assert body["ok"] is True
+        assert "1 个 Key 不可用" in body["detail"]
+        assert "sk-bad-1111" not in res.text
+        assert "sk-good-2222" not in res.text
+        assert isinstance(body["keys"], list) and len(body["keys"]) == 2
+        assert body["keys"][0]["slot"] == 1
+        assert body["keys"][0]["hint"] == "…1111"
+        assert body["keys"][0]["ok"] is False
+        assert body["keys"][0]["status"] == "invalid"
+        assert body["keys"][1]["slot"] == 2
+        assert body["keys"][1]["hint"] == "…2222"
+        assert body["keys"][1]["ok"] is True
+        assert body["keys"][1]["status"] == "ready"
+        assert set(probed_keys) == {"sk-bad-1111", "sk-good-2222"}
+
+        # All-failing pool reports ok=False and per-key status for each key.
+        all_bad = await c.post(
+            "/api/models",
+            json={
+                "name": "pool-probe-all-bad",
+                "base_url": "https://models.example/v1",
+                "model": "demo",
+                "api_keys": ["sk-bad-1111", "sk-empty-3333"],
+            },
+        )
+        bad_id = all_bad.json()["id"]
+        bad_res = await c.post(f"/api/models/{bad_id}/test")
+        assert bad_res.status_code == 200
+        bad_body = bad_res.json()
+        assert bad_body["ok"] is False
+        assert [k["status"] for k in bad_body["keys"]] == ["invalid", "payment_required"]
+
+
+@pytest.mark.asyncio
+async def test_model_keys_health_and_manual_disable_toggle(cat_app, monkeypatch):
+    from deep_research.access import ApiCredential, Principal
+
+    async def allow_host(*args, **kwargs):  # type: ignore[no-untyped-def]
+        return None
+
+    monkeypatch.setattr("deep_research.catalog_api.validate_provider_url_resolved", allow_host)
+
+    async with _client() as c:
+        created = await c.post(
+            "/api/models",
+            json={
+                "name": "health-toggle",
+                "base_url": "https://health.example/v1",
+                "model": "demo",
+                "api_keys": ["sk-first-1111", "sk-second-2222"],
+            },
+        )
+        assert created.status_code == 201
+        pid = created.json()["id"]
+
+        health_res = await c.get(f"/api/models/{pid}/keys/health")
+        assert health_res.status_code == 200
+        assert "sk-first-1111" not in health_res.text
+        assert "sk-second-2222" not in health_res.text
+        data = health_res.json()
+        assert data["profile_id"] == pid
+        assert [k["slot"] for k in data["keys"]] == [1, 2]
+        assert [k["hint"] for k in data["keys"]] == ["…1111", "…2222"]
+        assert all(k["status"] == "ready" and k["disabled"] is False for k in data["keys"])
+
+        # Manually disable slot 1
+        dis_res = await c.put(f"/api/models/{pid}/keys/1", json={"disabled": True})
+        assert dis_res.status_code == 200
+        dis_keys = dis_res.json()["keys"]
+        assert dis_keys[0]["status"] == "disabled" and dis_keys[0]["disabled"] is True
+        assert dis_keys[1]["status"] == "ready" and dis_keys[1]["disabled"] is False
+
+        # Re-read health confirms disabled state persists in process
+        recheck = (await c.get(f"/api/models/{pid}/keys/health")).json()["keys"]
+        assert recheck[0]["status"] == "disabled" and recheck[0]["disabled"] is True
+
+        # Re-enable slot 1
+        en_res = await c.put(f"/api/models/{pid}/keys/1", json={"disabled": False})
+        assert en_res.status_code == 200
+        en_keys = en_res.json()["keys"]
+        assert en_keys[0]["status"] == "ready" and en_keys[0]["disabled"] is False
+
+        # Out-of-range slot and unknown profile return 404
+        assert (
+            await c.put(f"/api/models/{pid}/keys/99", json={"disabled": True})
+        ).status_code == 404
+        assert (
+            await c.put(f"/api/models/{pid}/keys/0", json={"disabled": True})
+        ).status_code == 404
+        assert (await c.get("/api/models/missing-id/keys/health")).status_code == 404
+        assert (
+            await c.put("/api/models/missing-id/keys/1", json={"disabled": True})
+        ).status_code == 404
+
+        # Non-admin researcher is forbidden (403)
+        api.app.state.settings = Settings(
+            api_key="admin-secret",
+            api_credentials=(ApiCredential(Principal("alice", "researcher"), "alice-secret"),),
+        )
+        assert (
+            await c.get(
+                f"/api/models/{pid}/keys/health",
+                headers={"Authorization": "Bearer alice-secret"},
+            )
+        ).status_code == 403
+        assert (
+            await c.put(
+                f"/api/models/{pid}/keys/1",
+                headers={"Authorization": "Bearer alice-secret"},
+                json={"disabled": True},
+            )
+        ).status_code == 403
+

@@ -168,6 +168,11 @@ const ReportMarkdownBody = memo(function ReportMarkdownBody({ body }: { body: st
   )
 })
 
+export interface ActiveCitationInfo {
+  location: number
+  display: number
+}
+
 // 可审计报告视图：
 // - [n] 引用渲染为可点击角标（有匹配 findings 时），点击打开证据侧栏；
 // - 报告头部证据链概览条分开展示原文匹配、语义支持、交叉印证、冲突与来源拦截；
@@ -196,7 +201,7 @@ export default function ReportView({
   bibliography?: ReportBibliography | null
   document?: ReportDocument
   evidencePortalTarget?: HTMLElement | null
-  onActiveCitationChange?: (citation: number | null) => void
+  onActiveCitationChange?: (citation: ActiveCitationInfo | null) => void
 }) {
   const [activeLocations, setActiveLocations] = useState<number[]>([])
   const [activeTarget, setActiveTarget] = useState<string | null>(null)
@@ -231,10 +236,6 @@ export default function ReportView({
     }
   }, [activeCitation, activeTarget, selectedOccurrenceId])
 
-  useEffect(() => {
-    onActiveCitationChange?.(activeCitation)
-  }, [activeCitation, onActiveCitationChange])
-
   const setActiveCitation = useCallback((value: number | null) => {
     setActiveLocations(value == null ? [] : [value])
     setActiveTarget(value == null ? null : `#cite-${value}`)
@@ -249,6 +250,17 @@ export default function ReportView({
     () => (streaming ? undefined : catalogForReport(markdown, targets, bibliography)),
     [markdown, targets, bibliography, streaming],
   )
+  const activeUrl = activeCitation != null ? targets[activeCitation - 1] : undefined
+  const activeDisplayCitation =
+    activeCitation != null && activeUrl ? documentNumber(catalog, activeCitation) : null
+
+  useEffect(() => {
+    if (activeCitation != null && activeUrl && activeDisplayCitation != null) {
+      onActiveCitationChange?.({ location: activeCitation, display: activeDisplayCitation })
+    } else {
+      onActiveCitationChange?.(null)
+    }
+  }, [activeCitation, activeUrl, activeDisplayCitation, onActiveCitationChange])
   // 参考来源列表。结构化文档把「## 参考来源」从正文里剥掉并放进独立的
   // references 字段（见 report/assemble.py 的 _body），所以正文本身不再带
   // 这一段——不在这里补渲染，读者就只剩下角标，没有可平铺核对的来源清单。
@@ -386,7 +398,6 @@ export default function ReportView({
     )
   }
 
-  const activeUrl = activeCitation != null ? targets[activeCitation - 1] : undefined
   const scoped = selectedOccurrence && selectedOccurrence.scope !== 'source_location'
   const activeFindings =
     !browsingSource && scoped

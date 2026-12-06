@@ -236,6 +236,9 @@ async def test_independent_cell_judge_cannot_borrow_sibling_evidence():
     assert not await review_tables(body, record, results, mapping, judge, 50000)
     assert len(judge.calls) == 1
     assert [unit["allowed_evidence_ids"] for unit in judge.calls[0]["units"]] == [
+        ["F1"], ["F2"],
+    ]
+    assert [d["evidence_ids"] for d in record["decisions"]] == [
         [evidence_id(a)], [evidence_id(b)],
     ]
     record.pop("review_hash")

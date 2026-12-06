@@ -157,6 +157,7 @@ async def test_reader_lookup_quota_is_separate_from_research_creation(reader_cli
     limited = await client.post("/api/reader/lookup", headers=_headers(ALICE), json=body)
     assert limited.status_code == 429
     assert limited.json()["detail"]["code"] == "reader_lookup_busy"
+    assert limited.headers.get("Retry-After") == "60"
     completion.assert_awaited_once()
 
     created = await client.post(
@@ -595,4 +596,91 @@ async def test_page_translation_api_binds_source_caches_and_preserves_visual_blo
     assert busy.status_code == 429
     assert busy.headers.get("Retry-After") == "7"
     assert ProviderBusyError is not None
+    translation.clear_page_translation_cache()
+
+
+@pytest.mark.asyncio
+async def test_translation_quota_counts_only_model_work(reader_client, monkeypatch):
+    import hashlib
+
+    translation.clear_page_translation_cache()
+    client, repo, settings = reader_client
+    monkeypatch.setattr(
+        api, "_reader_translate_limiter", api._RateLimiter(max_calls=2, window_seconds=60)
+    )
+
+    with pymupdf.open() as doc:
+        for p in range(1, 4):
+            page = doc.new_page(width=600, height=800)
+            page.insert_text(
+                (50, 80),
+                f"Section {p} reports hyperspectral fidelity of {35 + p}.2 dB PSNR.",
+                fontsize=10,
+                fontname="tiro",
+            )
+        verbatim_page = doc.new_page(width=600, height=800)
+        verbatim_page.insert_text((72, 120), "y = Phi x + n", fontsize=10.5, fontname="tiro")
+        verbatim_page.insert_text((260, 120), "(1)", fontsize=10.5, fontname="tiro")
+        raw = doc.tobytes()
+
+    digest = hashlib.sha256(raw).hexdigest()
+    uploaded = await client.post(
+        "/api/attachments",
+        headers=_headers(ALICE),
+        json={
+            "filename": "quota-check.pdf",
+            "mime_type": "application/pdf",
+            "data_base64": base64.b64encode(raw).decode(),
+        },
+    )
+    assert uploaded.status_code == 201, uploaded.text
+    att = Attachment.model_validate(uploaded.json()["attachment"])
+    run_id = await _paper_run(repo, settings, attachments=[att])
+    url = f"/api/runs/{run_id}/reader/att-{att.id}/translation"
+
+    async def _ok(_system: str, user: str, *_args, **_kwargs) -> str:
+        payload = json.loads(user)
+        return json.dumps(
+            {
+                "translations": [
+                    {"index": b["index"], "translated": f"译文：{b['text']}"}
+                    for b in payload["blocks"]
+                ]
+            },
+            ensure_ascii=False,
+        )
+
+    completion = AsyncMock(side_effect=_ok)
+    monkeypatch.setattr(translation, "_complete", completion)
+
+    # Page 1 miss + two cache hits: all 200, model called once, only 1 quota unit spent.
+    r1 = await client.post(url, headers=_headers(ALICE), json={"page": 1, "source_sha256": digest})
+    r2 = await client.post(url, headers=_headers(ALICE), json={"page": 1, "source_sha256": digest})
+    r3 = await client.post(url, headers=_headers(ALICE), json={"page": 1, "source_sha256": digest})
+    assert r1.status_code == 200 and r1.json()["cached"] is False
+    assert r2.status_code == 200 and r2.json()["cached"] is True
+    assert r3.status_code == 200 and r3.json()["cached"] is True
+    assert completion.await_count == 1
+
+    # Verbatim-only references page (page 4) requires no model call and spends no quota.
+    r_ref = await client.post(
+        url, headers=_headers(ALICE), json={"page": 4, "source_sha256": digest}
+    )
+    assert r_ref.status_code == 200
+    assert completion.await_count == 1
+
+    # Page 2 miss spends the 2nd quota unit; Page 3 miss hits 429 with Retry-After.
+    r_p2 = await client.post(
+        url, headers=_headers(ALICE), json={"page": 2, "source_sha256": digest}
+    )
+    assert r_p2.status_code == 200 and r_p2.json()["cached"] is False
+    assert completion.await_count == 2
+
+    r_p3 = await client.post(
+        url, headers=_headers(ALICE), json={"page": 3, "source_sha256": digest}
+    )
+    assert r_p3.status_code == 429
+    assert r_p3.json()["detail"]["code"] == "reader_translation_busy"
+    assert r_p3.headers.get("Retry-After") == "60"
+    assert completion.await_count == 2
     translation.clear_page_translation_cache()

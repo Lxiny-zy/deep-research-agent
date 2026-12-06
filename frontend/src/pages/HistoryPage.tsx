@@ -11,9 +11,9 @@ import PageHeader from '../components/PageHeader'
 import RunFingerprint from '../components/RunFingerprint'
 import { useToast } from '../components/ToastProvider'
 import { useBatchDeleteRuns, useDeleteRun, useRunsList, useTags } from '../hooks/useRuns'
-import type { RunStatus } from '../types'
+import type { RunStatus, RunSummary } from '../types'
 import { prefetchPage } from '../lib/routeModules'
-import { saveResearchDraft } from '../lib/researchDraft'
+import { loadResearchDraft, saveResearchDraft } from '../lib/researchDraft'
 
 const PAGE = 20
 
@@ -210,6 +210,22 @@ export default function HistoryPage() {
     }
   }
 
+  async function bringToWorkbench(run: RunSummary & { template?: string | null }) {
+    const existing = loadResearchDraft()
+    if (existing && existing.query.trim() && existing.query.trim() !== run.query.trim()) {
+      const ok = await confirm({
+        title: '替换工作台草稿？',
+        message: '工作台已有未提交的研究命题，带入后将被替换。',
+        confirmLabel: '替换并前往',
+        tone: 'danger',
+      })
+      if (!ok) return
+    }
+    saveResearchDraft({ query: run.query, params: {}, project_id: '' })
+    const runTemplate = typeof run.template === 'string' ? run.template.trim() : ''
+    navigate(runTemplate ? `/?template=${encodeURIComponent(runTemplate)}` : '/')
+  }
+
   return (
     <div className="stack page-stack history-page">
       <PageHeader
@@ -224,7 +240,7 @@ export default function HistoryPage() {
           )
         }
       >
-        检索与回看历次科研任务的执行进度、子问题取证覆盖度、原文核验记录与多格式交付文件。
+        按关键词、状态与标签筛选历次任务，查看执行进度、原文核验详情并下载交付产物。
       </PageHeader>
 
       <OperationsOverview allowWorkspace={access?.role === 'admin'} />
@@ -424,6 +440,8 @@ export default function HistoryPage() {
             <div className="history-run-list" role="rowgroup">
               {rows.map((run, rowIndex) => {
                 const active = ACTIVE_STATUSES.includes(run.status)
+                const canFollowUpRun =
+                  canCreate && (run.status === 'done' || run.status === 'needs_review')
                 const isSelected = selected.has(run.id)
                 const folioNo = String(offset + rowIndex + 1).padStart(2, '0')
                 return (
@@ -509,24 +527,25 @@ export default function HistoryPage() {
                       />
                     </span>
                     <span role="cell" className="history-col-action">
-                      <Link
-                        to={`/qa?run=${encodeURIComponent(run.id)}`}
-                        className="btn btn-ghost btn-sm history-quick-btn"
-                        title="基于此任务材料继续追问"
-                        onClick={(event) => event.stopPropagation()}
-                      >
-                        继续追问
-                      </Link>
+                      {canFollowUpRun && (
+                        <Link
+                          to={`/qa?run=${encodeURIComponent(run.id)}`}
+                          className="btn btn-ghost btn-sm history-quick-btn"
+                          title="基于此任务材料继续追问"
+                          onClick={(event) => event.stopPropagation()}
+                        >
+                          继续追问
+                        </Link>
+                      )}
                       {canCreate && (
                         <>
                           <button
                             type="button"
                             className="btn btn-ghost btn-sm history-quick-btn"
-                            title="将该命题带入工作台编辑或重新发起"
+                            title="仅带入研究命题文字，场景与参数需在工作台重新选择"
                             onClick={(event) => {
                               event.stopPropagation()
-                              saveResearchDraft({ query: run.query, params: {}, project_id: '' })
-                              navigate('/')
+                              void bringToWorkbench(run)
                             }}
                           >
                             带入工作台

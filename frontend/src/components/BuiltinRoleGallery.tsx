@@ -6,7 +6,7 @@ import { AppIcon, type AppIconName } from './AppIcon'
 
 /**
  * V2 富交互一屏式编排角色与模型分配矩阵（Booktabs Role-Model Assignment Matrix）。
- * 支持行内绑定切换与未保存 Diff 预览、富能力指标选择浮层、慢思考实时防呆提示及行内微样本探测。
+ * 支持行内绑定切换与未保存 Diff 预览、富能力指标选择浮层、慢思考实时防呆提示及行内连通测试。
  */
 
 const ROLE_ICONS: Record<string, AppIconName> = {
@@ -99,6 +99,9 @@ export default function BuiltinRoleGallery({
                 override && override.enabled && override.system_prompt.trim(),
               )
               const isMuted = Boolean(override && !override.enabled)
+              const hasMutedCustomPrompt = Boolean(
+                override && !override.enabled && override.system_prompt.trim(),
+              )
               const savedProfileId =
                 override && override.enabled ? (override.model_profile_id ?? null) : null
               const hasDraft = draftBindings?.has(role.name) ?? false
@@ -169,7 +172,14 @@ export default function BuiltinRoleGallery({
                     {role.description && <p className="builtin-card-desc">{role.description}</p>}
                     {isDirty && (
                       <span className="role-diff-stamp" role="status">
-                        已变更：{savedModelLabel} → {nextModelLabel}
+                        已变更：{savedModelLabel}{' '}
+                        <AppIcon name="arrow-right" size={11} aria-hidden="true" />{' '}
+                        {nextModelLabel}
+                      </span>
+                    )}
+                    {hasMutedCustomPrompt && (
+                      <span className="role-guardrail-note is-caution">
+                        该角色有已停用的自定义指令，绑定模型将一并启用
                       </span>
                     )}
                     {isTranslation && (
@@ -263,10 +273,20 @@ export default function BuiltinRoleGallery({
                                       <div className="role-capability-top">
                                         <strong>
                                           {p.name} · {p.model}
-                                          {selected ? ' ✓' : ''}
+                                          {selected && (
+                                            <>
+                                              {' '}
+                                              <AppIcon name="check" size={12} aria-hidden="true" />
+                                            </>
+                                          )}
                                         </strong>
                                         <span className="role-capability-pool">
-                                          {pKeys > 0 ? `● ${pKeys} Keys 轮询` : '○ 未设 Key'}
+                                          <AppIcon
+                                            name={pKeys > 0 ? 'check-circle' : 'circle-dashed'}
+                                            size={12}
+                                            aria-hidden="true"
+                                          />
+                                          {pKeys > 0 ? ` ${pKeys} 个 Key 轮询` : ' 未设 Key'}
                                         </span>
                                       </div>
                                       <div className="role-capability-tags">

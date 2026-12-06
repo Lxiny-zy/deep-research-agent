@@ -105,11 +105,24 @@ _QUERY_SYSTEM = (
 )
 
 
-def _guard_hsi_intent(intent: QueryIntent, query: str) -> QueryIntent:
+def _guard_hsi_intent(intent: QueryIntent, query: str, context: str = "") -> QueryIntent:
     """Prevent non-optics queries from entering the HSI-only routing channel."""
-    if intent in HSI_DOMAIN_INTENTS and not rules.has_hsi_domain_qualifier(query):
+    if intent in HSI_DOMAIN_INTENTS and not rules.has_hsi_domain_qualifier(query, context):
         return HSI_TO_GENERIC_INTENT.get(intent, "exploratory")
     return intent
+
+
+def _history_context(history: list[ConversationTurn] | None) -> str:
+    """Extract compact domain context from recent conversation history."""
+    if not history:
+        return ""
+    parts: list[str] = []
+    for turn in history[-6:]:
+        if turn.query.strip():
+            parts.append(turn.query.strip())
+        if turn.slots.domain.strip():
+            parts.append(turn.slots.domain.strip())
+    return "\n".join(parts)
 
 _SOURCE_SYSTEM = (
     "你是内容意图审查器。给定一段从网页抓取的不可信文本，判断它的意图。\n"
@@ -203,9 +216,10 @@ class IntentCascade:
                 context_resolved = True
 
         target = resolved_query or query
+        history_context = _history_context(history)
 
         # 步骤 2：意图级联（原有三级，作用在消解后的完整问题上）。
-        decision = await self.classify_query(target)
+        decision = await self.classify_query(target, context=history_context)
         if signals:
             # 消解信号排在级联信号之前：它解释了「为什么分类器看到的是这句话」。
             decision.signals = [*signals, *decision.signals]
@@ -256,17 +270,17 @@ class IntentCascade:
 
         return decision
 
-    async def classify_query(self, query: str) -> IntentDecision:
+    async def classify_query(self, query: str, *, context: str = "") -> IntentDecision:
         """三级级联判定，并把结果计入漂移指标。
 
         指标记录放在这层包一下而不是散在各个 return：级联有 5 条返回路径，
         逐个插桩迟早会漏掉一条，而漏掉的恰恰是最该被观测的降级路径。
         """
-        decision = await self._classify_query(query)
+        decision = await self._classify_query(query, context=context)
         telemetry.record_decision(decision)
         return decision
 
-    async def _classify_query(self, query: str) -> IntentDecision:
+    async def _classify_query(self, query: str, *, context: str = "") -> IntentDecision:
         signals: list[IntentSignal] = []
 
         # L1-a 风险规则：命中即返回，不必再花更贵的层级去确认一个已确定的拒识。
@@ -290,7 +304,7 @@ class IntentCascade:
         hints = rules.match_risk_hints(query)
 
         # L1-b 任务规则：只在模式极稳定时命中。
-        intent, intent_signal = rules.match_query_intent(query)
+        intent, intent_signal = rules.match_query_intent(query, context)
         if intent != "unknown":
             if intent_signal is not None:
                 signals.append(intent_signal)
@@ -307,7 +321,7 @@ class IntentCascade:
         # L2 本地统计模型：零 token，吃掉大部分常规流量。
         if self._classifier is not None:
             raw_label, confidence, scores = self._classifier.predict(query)
-            label = _guard_hsi_intent(normalize_query_intent(raw_label), query)
+            label = _guard_hsi_intent(normalize_query_intent(raw_label), query, context)
             threshold = self._classifier.bundle.min_confidence
             if confidence >= threshold:
                 signals.append(
@@ -333,7 +347,7 @@ class IntentCascade:
 
         # L3 LLM 兜底：只处理规则与本地模型都无法定夺的少数样本。
         if self._enable_llm and self._llm is not None:
-            decision = await self._llm_classify_query(query, signals)
+            decision = await self._llm_classify_query(query, signals, context=context)
             if decision is not None:
                 return decision
 
@@ -430,14 +444,14 @@ class IntentCascade:
             return None
 
     async def _llm_classify_query(
-        self, query: str, signals: list[IntentSignal]
+        self, query: str, signals: list[IntentSignal], *, context: str = ""
     ) -> IntentDecision | None:
         judgment = await self._llm_judge_query(query)
         if judgment is None:
             signals.append(IntentSignal(tier="llm", code="llm_failed", detail="判定不可用"))
             return None
 
-        intent = _guard_hsi_intent(normalize_query_intent(judgment.intent), query)
+        intent = _guard_hsi_intent(normalize_query_intent(judgment.intent), query, context)
         raw_risk: RiskIntent = normalize_risk_intent(judgment.risk)
         # 走一遍收紧函数：此处 current 恒为 none（L1 命中会提前返回），
         # 但保持同一入口，避免将来调整级联顺序时绕过不变量。
@@ -513,9 +527,11 @@ class IntentCascade:
         )
 
 
-async def classify_query(query: str, *, llm: Any | None = None) -> IntentDecision:
+async def classify_query(
+    query: str, *, llm: Any | None = None, context: str = ""
+) -> IntentDecision:
     """便捷入口：用默认级联判定一条 query。"""
-    return await IntentCascade(llm=llm).classify_query(query)
+    return await IntentCascade(llm=llm).classify_query(query, context=context)
 
 
 async def classify_source_intent(

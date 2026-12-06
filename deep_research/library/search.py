@@ -225,11 +225,17 @@ def _rank_chunks(query: str, chunks: list[SearchChunk]) -> list[_RankedChunk]:
     average_title = sum(document.title_length for document in all_documents) / count
     average_section = sum(document.section_length for document in all_documents) / count
 
+    history_term_count = max(0, len(terms) - len(coverage_basis))
+    history_weight = (
+        min(_HISTORY_TERM_WEIGHT, 0.5 * len(coverage_basis) / history_term_count)
+        if history_term_count > 0
+        else _HISTORY_TERM_WEIGHT
+    )
     raw_scores: list[tuple[float, float, _Document]] = []
     for document in documents:
         bm25 = 0.0
         for term in terms:
-            weight = 1.0 if term in coverage_basis else _HISTORY_TERM_WEIGHT
+            weight = 1.0 if term in coverage_basis else history_weight
             frequency = document_frequency[term]
             inverse_frequency = math.log(1.0 + (count - frequency + 0.5) / (frequency + 0.5))
             bm25 += weight * inverse_frequency * (
@@ -239,11 +245,17 @@ def _rank_chunks(query: str, chunks: list[SearchChunk]) -> list[_RankedChunk]:
                 * _bm25_term(document.section_terms[term], document.section_length, average_section)
             )
         focal_coverage = len(document.matched_terms & coverage_basis) / max(len(coverage_basis), 1)
+        title_score = sum(
+            1.0 if term in coverage_basis else history_weight for term in document.title_terms
+        )
+        section_score = sum(
+            1.0 if term in coverage_basis else history_weight for term in document.section_terms
+        )
         structural = (
             document.phrase_score
             + focal_coverage * 2.0
-            + len(document.title_terms) * 0.8
-            + len(document.section_terms) * 0.4
+            + title_score * 0.8
+            + section_score * 0.4
         )
         raw_scores.append((bm25, structural, document))
 
@@ -288,7 +300,10 @@ def _chunk_url(origin_url: str, source_id: str, ordinal: int) -> str:
     if not origin_url:
         return f"https://workspace.invalid/sources/{source_id}?chunk={ordinal + 1}"
     parsed = urlsplit(origin_url)
-    if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
+    if parsed.scheme:
+        if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
+            return f"https://workspace.invalid/sources/{source_id}?chunk={ordinal + 1}"
+    elif parsed.netloc or not parsed.path.strip():
         return f"https://workspace.invalid/sources/{source_id}?chunk={ordinal + 1}"
     suffix = f"dr_source={quote(source_id)}&dr_chunk={ordinal + 1}"
     query = f"{parsed.query}&{suffix}" if parsed.query else suffix

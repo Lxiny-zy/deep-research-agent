@@ -68,7 +68,8 @@ describe('LibraryPage batch import', () => {
     expect(api.importLibrarySource.mock.calls[3][1].title).toBe('two')
   })
 
-  it('allows aborting an in-flight batch PDF import and preserves remaining files', async () => {
+  it('stops subsequent files after the in-flight upload finishes and does not re-import completed files', async () => {
+    api.importLibrarySource.mockReset()
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     const { container } = render(
       <QueryClientProvider client={client}>
@@ -76,7 +77,7 @@ describe('LibraryPage batch import', () => {
       </QueryClientProvider>,
     )
     fireEvent.click(await screen.findByRole('button', { name: 'PDF' }))
-    const files = ['first.pdf', 'second.pdf'].map((name) => {
+    const files = ['first.pdf', 'second.pdf', 'third.pdf'].map((name) => {
       const file = new File(['%PDF'], name, { type: 'application/pdf' })
       Object.defineProperty(file, 'arrayBuffer', {
         value: async () => new TextEncoder().encode('%PDF').buffer,
@@ -85,16 +86,45 @@ describe('LibraryPage batch import', () => {
     })
     const input = container.querySelector('input[type="file"]') as HTMLInputElement
     fireEvent.change(input, { target: { files } })
-    api.importLibrarySource.mockImplementationOnce(() => new Promise(() => undefined))
+
+    let finishSecond!: (value: { id: string }) => void
+    api.importLibrarySource
+      .mockResolvedValueOnce({ id: 's1' })
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finishSecond = resolve
+          }),
+      )
+      .mockResolvedValueOnce({ id: 's3' })
 
     fireEvent.click(screen.getByRole('button', { name: '导入资料库' }))
-    const stopBtn = await screen.findByRole('button', { name: '停止导入' })
+    await waitFor(() => expect(api.importLibrarySource).toHaveBeenCalledTimes(2))
+
+    const stopBtn = await screen.findByRole('button', { name: '停止后续导入' })
     fireEvent.click(stopBtn)
+    expect(screen.getByRole('button', { name: '当前文件完成后停止…' })).toBeDisabled()
+
+    finishSecond({ id: 's2' })
+
     expect(
-      await screen.findByText('已停止导入：已完成 0 个文件，剩余 2 个未导入文件已保留。'),
+      await screen.findByText('已停止：已完成 2 个，剩余 1 个未开始的文件已保留。'),
     ).toBeInTheDocument()
-    expect(screen.getByText('first.pdf')).toBeInTheDocument()
-    expect(screen.getByText('second.pdf')).toBeInTheDocument()
+    expect(api.importLibrarySource).toHaveBeenCalledTimes(2)
+    expect(screen.queryByRole('button', { name: '移除文件 first.pdf' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '移除文件 second.pdf' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '移除文件 third.pdf' })).toBeInTheDocument()
+    expect(screen.getAllByText('third.pdf').length).toBeGreaterThan(0)
+
+    // 再次点击导入，仅上传真正未开始的第 3 个文件，绝不重复入库第 2 个文件
+    fireEvent.click(screen.getByRole('button', { name: '导入资料库' }))
+    expect(await screen.findByText('成功导入 1 个文件，失败 0 个。')).toBeInTheDocument()
+    expect(api.importLibrarySource).toHaveBeenCalledTimes(3)
+    expect(api.importLibrarySource.mock.calls.map((call) => call[1].title)).toEqual([
+      'first',
+      'second',
+      'third',
+    ])
   })
 })
 

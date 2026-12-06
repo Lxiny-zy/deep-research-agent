@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 
 _INVISIBLE = re.compile(
     "[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u200b\u2060\ufeff\u202a-\u202e\u2066-\u2069\ud800-\udfff\ufffe\uffff]"
@@ -34,3 +35,50 @@ def clean_question(value: str, *, label: str = "研究问题") -> str:
     if not any(char.isalnum() for char in text):
         raise ValueError(f"{label}只有标点或符号，请写出要研究的对象或问题")
     return text
+
+
+PROVIDER_STATUS_MESSAGES: dict[int, str] = {
+    401: "供应商凭据无效或已过期，请检查或更换 API Key",
+    402: "供应商账户余额不足，请充值或更换 API Key",
+    403: "供应商凭据无权访问该模型或接口，请检查权限或更换 API Key",
+    429: "供应商凭据正在限流或冷却，请稍后重试",
+}
+
+
+def format_model_keys_unavailable(profile_id: str, statuses: Mapping[int, str]) -> str:
+    """Format a user-facing summary when every key in a model profile is unavailable."""
+    values = {str(status) for status in statuses.values()}
+    active_failures = values - {"disabled"}
+    label = f"模型档案 {profile_id}" if profile_id else "当前模型档案"
+    if values and not active_failures:
+        return f"{label}的全部 API Key 均已手动停用，请在模型设置中启用或补充可用 Key"
+    if active_failures == {"payment_required"}:
+        return f"{label}的可用 API Key 均余额不足（HTTP 402），请充值或更换 API Key"
+    if active_failures == {"invalid"}:
+        return f"{label}的可用 API Key 均已失效或鉴权失败（HTTP 401），请检查或更换 API Key"
+    if active_failures == {"limited"}:
+        return f"{label}的可用 API Key 均正在限流冷却（HTTP 429），请稍后重试"
+    return (
+        f"{label}的全部 API Key 均不可用（鉴权失败、余额不足或已停用），"
+        "请检查、充值或启用可用 Key"
+    )
+
+
+def provider_error_message(exc: BaseException) -> str | None:
+    """Map provider status errors (including HTTP 402 and exhausted key pools) to clear text."""
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        statuses = getattr(current, "statuses", None)
+        if isinstance(statuses, Mapping) and statuses:
+            profile_id = str(getattr(current, "profile_id", "") or "")
+            return format_model_keys_unavailable(profile_id, statuses)
+        status = getattr(current, "status_code", None)
+        if not isinstance(status, int):
+            response = getattr(current, "response", None)
+            status = getattr(response, "status_code", None)
+        if isinstance(status, int) and status in PROVIDER_STATUS_MESSAGES:
+            return PROVIDER_STATUS_MESSAGES[status]
+        current = current.__cause__ or current.__context__
+    return None

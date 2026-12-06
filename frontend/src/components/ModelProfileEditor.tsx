@@ -1,9 +1,62 @@
-import { useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { formatErrorBody, formatHttpRecoveryMessage, getApiKey } from '../api/client'
+import type { components } from '../api/schema'
+import { withResponse } from '../api/transport'
 import { useModelProbe } from '../hooks/useCatalog'
 import type { ModelProfile, ModelProfileInput } from '../types'
-import { AppIcon } from './AppIcon'
+import { AppIcon, type AppIconName } from './AppIcon'
 import { useFocusTrap } from '../hooks/useFocusTrap'
+
+type ModelKeyHealthView = components['schemas']['ModelKeyHealthView']
+type ModelKeysHealthResponse = components['schemas']['ModelKeysHealthResponse']
+type ModelKeyProbeResult = components['schemas']['ModelKeyProbeResult']
+type TestResultWithKeys = components['schemas']['TestResult']
+
+const KEY_STATUS_META: Record<string, { label: string; icon: AppIconName }> = {
+  ready: { label: '可用', icon: 'check-circle' },
+  invalid: { label: '凭据失效', icon: 'circle-x' },
+  payment_required: { label: '余额不足', icon: 'alert' },
+  limited: { label: '限流冷却', icon: 'clock' },
+  disabled: { label: '已手动停用', icon: 'pause' },
+  error: { label: '连接异常', icon: 'circle-x' },
+}
+
+function formatCooldown(seconds?: number): string {
+  if (!seconds || seconds <= 0) return ''
+  if (seconds >= 3600) {
+    const hours = Math.ceil(seconds / 3600)
+    return `约 ${hours} 小时后重试`
+  }
+  if (seconds >= 60) {
+    const mins = Math.ceil(seconds / 60)
+    return `约 ${mins} 分钟后重试`
+  }
+  return `约 ${seconds} 秒后重试`
+}
+
+async function requestModelKeyHealth<T>(
+  url: string,
+  init?: RequestInit,
+): Promise<T> {
+  const key = getApiKey()
+  const headers = new Headers(init?.headers)
+  if (!headers.has('Content-Type')) headers.set('Content-Type', 'application/json')
+  if (key && !headers.has('Authorization')) headers.set('Authorization', `Bearer ${key}`)
+  return withResponse(url, { ...init, headers }, async (res) => {
+    if (!res.ok) {
+      let detail = res.statusText || `请求失败（HTTP ${res.status}）`
+      try {
+        const body = (await res.json()) as Record<string, unknown>
+        detail = formatErrorBody(body, detail)
+      } catch {
+        // Non-JSON error body; keep statusText fallback.
+      }
+      throw new Error(formatHttpRecoveryMessage(res.status, detail, undefined, url))
+    }
+    return (await res.json()) as T
+  })
+}
 
 interface Props {
   initial?: ModelProfile | null
@@ -51,13 +104,19 @@ export default function ModelProfileEditor({ initial, onSubmit, onCancel, pendin
   const [models, setModels] = useState<string[]>(initial?.model ? [initial.model] : [])
   const [modelQuery, setModelQuery] = useState('')
   const [manualModelEntry, setManualModelEntry] = useState(false)
+  const [keyHealth, setKeyHealth] = useState<ModelKeyHealthView[]>([])
+  const [keyHealthLoading, setKeyHealthLoading] = useState(false)
+  const [keyHealthError, setKeyHealthError] = useState('')
+  const [togglingSlot, setTogglingSlot] = useState<number | null>(null)
   const rawKeys = keyRows.map((row) => row.value.trim()).filter(Boolean)
   const parsedKeys = [...new Set(rawKeys)]
   const probe = useModelProbe()
+  const probeData = probe.test.data as TestResultWithKeys | undefined
   const probeBody = {
     profile_id: initial?.id ?? null,
     base_url: baseUrl.trim() || null,
     api_key: editingApiKeys && !clearAllKeys ? (parsedKeys[0] ?? '') : '',
+    api_keys: editingApiKeys && !clearAllKeys ? parsedKeys : [],
     model: model.trim(),
     parameter_mode: parameterMode,
     reasoning_effort: reasoningEffort,
@@ -67,6 +126,67 @@ export default function ModelProfileEditor({ initial, onSubmit, onCancel, pendin
   const filteredModels = models.filter((item) =>
     item.toLowerCase().includes(modelQuery.trim().toLowerCase()),
   )
+  const profileId = initial?.id ?? null
+  const hasSavedKeys = Boolean(profileId && initial?.api_key_set)
+
+  const loadKeyHealth = useCallback(
+    async (options?: { signal?: AbortSignal; surfaceError?: boolean }) => {
+      if (!profileId || !hasSavedKeys) {
+        setKeyHealth([])
+        return
+      }
+      setKeyHealthLoading(true)
+      if (options?.surfaceError) setKeyHealthError('')
+      try {
+        const res = await requestModelKeyHealth<ModelKeysHealthResponse>(
+          `/api/models/${encodeURIComponent(profileId)}/keys/health`,
+          { signal: options?.signal },
+        )
+        setKeyHealth(res.keys ?? [])
+        setKeyHealthError('')
+      } catch (err) {
+        if (options?.signal?.aborted) return
+        if (options?.surfaceError) {
+          setKeyHealthError(err instanceof Error ? err.message : '无法读取按 Key 状态')
+        }
+      } finally {
+        if (!options?.signal?.aborted) setKeyHealthLoading(false)
+      }
+    },
+    [profileId, hasSavedKeys],
+  )
+
+  useEffect(() => {
+    if (!profileId || !hasSavedKeys) return
+    const controller = new AbortController()
+    void loadKeyHealth({ signal: controller.signal, surfaceError: false })
+    return () => controller.abort()
+  }, [profileId, hasSavedKeys, loadKeyHealth])
+
+  useEffect(() => {
+    if (!profileId || !hasSavedKeys || !probeData) return
+    void loadKeyHealth({ surfaceError: false })
+  }, [profileId, hasSavedKeys, probeData, loadKeyHealth])
+
+  async function toggleKeyDisabled(slot: number, disabled: boolean) {
+    if (!profileId) return
+    setTogglingSlot(slot)
+    setKeyHealthError('')
+    try {
+      const res = await requestModelKeyHealth<ModelKeysHealthResponse>(
+        `/api/models/${encodeURIComponent(profileId)}/keys/${slot}`,
+        {
+          method: 'PUT',
+          body: JSON.stringify({ disabled }),
+        },
+      )
+      setKeyHealth(res.keys ?? [])
+    } catch (err) {
+      setKeyHealthError(err instanceof Error ? err.message : '更新 Key 停用状态失败')
+    } finally {
+      setTogglingSlot(null)
+    }
+  }
 
   function updateKeyRow(rowId: number, raw: string) {
     const lines = raw.split(/\r?\n/)
@@ -200,26 +320,116 @@ export default function ModelProfileEditor({ initial, onSubmit, onCancel, pendin
           <div className="field-label api-key-field">
             <span>API Keys（同渠道凭据池）</span>
             {!editingApiKeys ? (
-              <div className="saved-credential-row">
-                <div>
-                  <strong>
-                    {initial?.api_key_set
-                      ? `${initial.api_key_count ?? 1} 个已保存 Key`
-                      : '尚未配置密钥'}
-                  </strong>
-                  <small>
-                    {initial?.api_key_set
-                      ? `${(initial.api_key_hints?.length ? initial.api_key_hints : [initial.api_key_hint]).join('、')} · 服务端加密保存`
-                      : '浏览器不会自动填入；点击右侧按钮后手动输入'}
-                  </small>
+              <div className="stack">
+                <div className="saved-credential-row">
+                  <div>
+                    <strong>
+                      {initial?.api_key_set
+                        ? `${initial.api_key_count ?? 1} 个已保存 Key`
+                        : '尚未配置密钥'}
+                    </strong>
+                    <small>
+                      {initial?.api_key_set
+                        ? `${(initial.api_key_hints?.length ? initial.api_key_hints : [initial.api_key_hint]).join('、')} · 服务端加密保存`
+                        : '浏览器不会自动填入；点击右侧按钮后手动输入'}
+                    </small>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => setEditingApiKeys(true)}
+                  >
+                    {initial?.api_key_set ? '管理 Key' : '添加 Key'}
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm"
-                  onClick={() => setEditingApiKeys(true)}
-                >
-                  {initial?.api_key_set ? '管理 Key' : '添加 Key'}
-                </button>
+                {hasSavedKeys && (
+                  <div className="stack model-key-health-panel">
+                    <div className="row between gap-sm">
+                      <span className="muted small">按 Key 运行状态（当前进程，只读尾号）</span>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        disabled={keyHealthLoading}
+                        onClick={() => void loadKeyHealth({ surfaceError: true })}
+                      >
+                        <AppIcon
+                          name={keyHealthLoading ? 'loader' : 'refresh'}
+                          size={12}
+                          aria-hidden="true"
+                          className={keyHealthLoading ? 'spin' : ''}
+                        />
+                        刷新状态
+                      </button>
+                    </div>
+                    {keyHealth.length > 0 && (
+                      <ul
+                        className="stack"
+                        aria-label="按 Key 运行状态"
+                        style={{ listStyle: 'none', padding: 0, margin: 0, gap: 6 }}
+                      >
+                        {keyHealth.map((item) => {
+                          const meta = KEY_STATUS_META[item.status] ?? KEY_STATUS_META.error
+                          const cooldownText = formatCooldown(item.retry_after_seconds)
+                          const isDisabled = Boolean(item.disabled || item.status === 'disabled')
+                          return (
+                            <li
+                              key={item.slot}
+                              className="row between gap-sm"
+                              style={{ alignItems: 'center' }}
+                            >
+                              <div className="row gap-sm" style={{ alignItems: 'center', flexWrap: 'wrap' }}>
+                                <span>Key #{item.slot}</span>
+                                <code>{item.hint || '—'}</code>
+                                <span className="muted small row gap-sm" style={{ alignItems: 'center' }}>
+                                  <AppIcon name={meta.icon} size={13} aria-hidden="true" />
+                                  {meta.label}
+                                  {cooldownText ? ` · ${cooldownText}` : ''}
+                                </span>
+                              </div>
+                              <button
+                                type="button"
+                                className="btn btn-ghost btn-sm"
+                                aria-pressed={isDisabled}
+                                aria-label={
+                                  isDisabled
+                                    ? `启用 Key #${item.slot} ${item.hint ?? ''}`.trim()
+                                    : `停用 Key #${item.slot} ${item.hint ?? ''}`.trim()
+                                }
+                                disabled={togglingSlot === item.slot}
+                                onClick={() => void toggleKeyDisabled(item.slot, !isDisabled)}
+                              >
+                                <AppIcon
+                                  name={
+                                    togglingSlot === item.slot
+                                      ? 'loader'
+                                      : isDisabled
+                                        ? 'play'
+                                        : 'pause'
+                                  }
+                                  size={12}
+                                  aria-hidden="true"
+                                  className={togglingSlot === item.slot ? 'spin' : ''}
+                                />
+                                {isDisabled ? '启用' : '停用'}
+                              </button>
+                            </li>
+                          )
+                        })}
+                      </ul>
+                    )}
+                    {keyHealth.length > 0 && keyHealth.every((item) => item.disabled) && (
+                      <small className="muted">
+                        当前全部 Key 均已手动停用，重新启用前该档案无法调用模型。
+                      </small>
+                    )}
+                    {keyHealthError && (
+                      <p className="error-text" role="alert">
+                        <AppIcon name="circle-x" size={13} aria-hidden="true" />
+                        {keyHealthError}
+                      </p>
+                    )}
+                  </div>
+                )}
               </div>
             ) : (
               <div className="stack model-key-pool-editor">
@@ -504,17 +714,69 @@ export default function ModelProfileEditor({ initial, onSubmit, onCancel, pendin
             </p>
           )}
 
-          {(probe.test.data || probe.test.isPending || probe.test.isError) && (
-            <p
-              role={probe.test.isError || (probe.test.data && !probe.test.data.ok) ? 'alert' : 'status'}
-              className={`test-result ${probe.test.isPending ? 'test-pending' : probe.test.data?.ok ? 'test-ok' : 'test-fail'}`}
-            >
-              {probe.test.isPending
-                ? '正在测试模型调用…'
-                : probe.test.data?.ok
-                  ? `连接可用 · ${probe.test.data.latency_ms}ms`
-                  : probe.test.data?.detail || probe.test.error?.message}
-            </p>
+          {(probeData || probe.test.isPending || probe.test.isError) && (
+            <div className="stack" style={{ gap: 6 }}>
+              <p
+                role={
+                  probe.test.isError || (probeData && (!probeData.ok || Boolean(probeData.detail)))
+                    ? 'alert'
+                    : 'status'
+                }
+                className={`test-result ${
+                  probe.test.isPending
+                    ? 'test-pending'
+                    : probeData?.ok
+                      ? probeData.detail
+                        ? 'test-pending'
+                        : 'test-ok'
+                      : 'test-fail'
+                }`}
+              >
+                {probe.test.isPending ? (
+                  '正在测试模型调用…'
+                ) : probeData?.ok ? (
+                  <>
+                    <AppIcon
+                      name={probeData.detail ? 'alert' : 'check-circle'}
+                      size={14}
+                      aria-hidden="true"
+                    />
+                    {probeData.detail
+                      ? `部分可用 · ${probeData.latency_ms}ms · ${probeData.detail}`
+                      : `连接可用 · ${probeData.latency_ms}ms`}
+                  </>
+                ) : (
+                  <>
+                    <AppIcon name="circle-x" size={14} aria-hidden="true" />
+                    {probeData?.detail || probe.test.error?.message}
+                  </>
+                )}
+              </p>
+              {probeData?.keys && probeData.keys.length > 0 && (
+                <ul
+                  className="stack"
+                  aria-label="逐 Key 检测结果"
+                  style={{ listStyle: 'none', padding: 0, margin: 0, gap: 4 }}
+                >
+                  {probeData.keys.map((item: ModelKeyProbeResult) => {
+                    const meta = KEY_STATUS_META[item.status] ?? KEY_STATUS_META.error
+                    return (
+                      <li key={item.slot} className="muted small row gap-sm" style={{ alignItems: 'center' }}>
+                        <AppIcon
+                          name={item.ok ? 'check-circle' : 'circle-x'}
+                          size={13}
+                          aria-hidden="true"
+                        />
+                        <span>Key #{item.slot}</span>
+                        <code>{item.hint || '—'}</code>
+                        <span>{meta.label}</span>
+                        {item.detail ? <span>· {item.detail}</span> : null}
+                      </li>
+                    )
+                  })}
+                </ul>
+              )}
+            </div>
           )}
 
           <div className="row between" style={{ marginTop: 8 }}>

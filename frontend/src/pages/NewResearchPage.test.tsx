@@ -71,7 +71,7 @@ describe('NewResearchPage composer', () => {
   })
 
   it('keeps the composer body free of nested panel shells', () => {
-    const { container, unmount } = render(
+    const { container } = render(
       <MemoryRouter initialEntries={['/']}>
         <NewResearchPage />
       </MemoryRouter>,
@@ -80,8 +80,6 @@ describe('NewResearchPage composer', () => {
     expect(container.querySelector('.research-composer-body')).not.toBeNull()
     expect(container.querySelector('.composer-monolith')).not.toBeNull()
     expect(container.querySelector('.research-composer-body .panel')).toBeNull()
-    expect(document.documentElement.dataset.researchMode).toBe('autoResearch')
-    unmount()
     expect(document.documentElement.dataset.researchMode).toBeUndefined()
   })
 
@@ -135,7 +133,7 @@ describe('NewResearchPage composer', () => {
     expect(body).not.toHaveProperty('workflow')
   })
 
-  it('默认不预填高光谱题目且不展示硬编码高光谱学科提示；点击参考命题仅填入草稿不自动提交', () => {
+  it('默认不预填高光谱题目，但在课题调研下说明高光谱领域档案口径；点击参考命题仅填入草稿不自动提交', () => {
     render(
       <MemoryRouter initialEntries={['/']}>
         <NewResearchPage />
@@ -144,7 +142,7 @@ describe('NewResearchPage composer', () => {
 
     const input = screen.getByLabelText(/研究问题/)
     expect(input).toHaveValue('')
-    expect(screen.queryByText(/会自动按该学科口径取证/)).not.toBeInTheDocument()
+    expect(screen.getByText(/会自动按该学科口径取证/)).toBeInTheDocument()
 
     const sampleButtons = within(screen.getByLabelText('示例输入')).getAllByRole('button')
     expect(sampleButtons.length).toBeGreaterThanOrEqual(3)

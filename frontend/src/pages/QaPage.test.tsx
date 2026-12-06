@@ -209,7 +209,7 @@ describe('QaPage', () => {
     const answer = screen.getByRole('article', { name: '第 1 轮问答' })
     expect(
       within(answer).getByRole('link', { name: '查看引用 1：Wagadarikar 2008' }),
-    ).toHaveAttribute('href', 'https://a.com')
+    ).toHaveAttribute('href', 'https://a.com/')
     // 右侧面板把本会话引用汇总一次（去重）
     const panel = screen.getByRole('complementary', { name: '问答说明与引用' })
     expect(within(panel).getAllByRole('link', { name: 'Wagadarikar 2008' })).toHaveLength(1)
@@ -634,5 +634,60 @@ describe('QaPage', () => {
     expect(screen.getByRole('button', { name: /新会话/ })).toBeEnabled()
     const secondConvBtn = screen.getByRole('button', { name: /^第二卷/ })
     expect(secondConvBtn).toBeEnabled()
+  })
+
+  it('closes narrow sidebar drawer on Escape with focus return and auto-closes when viewport widens', async () => {
+    const listeners = new Set<(event: MediaQueryListEvent) => void>()
+    const originalMatchMedia = window.matchMedia
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      writable: true,
+      value: (query: string) =>
+        ({
+          matches: query.includes('760px'),
+          media: query,
+          onchange: null,
+          addListener: () => {},
+          removeListener: () => {},
+          addEventListener: (_type: string, cb: (event: MediaQueryListEvent) => void) => {
+            listeners.add(cb)
+          },
+          removeEventListener: (_type: string, cb: (event: MediaQueryListEvent) => void) => {
+            listeners.delete(cb)
+          },
+          dispatchEvent: () => false,
+        }) as unknown as MediaQueryList,
+    })
+    try {
+      const { container } = renderAt('/qa')
+      const toggleBtn = container.querySelector<HTMLButtonElement>('.qa-sidebar-toggle')!
+      expect(toggleBtn).not.toBeNull()
+      // jsdom 不评估 CSS @media (max-width: 760px)，显式呈现窄屏按钮以验证焦点回归
+      toggleBtn.style.display = 'inline-flex'
+      expect(toggleBtn).toHaveTextContent('会话目录')
+      expect(toggleBtn).toHaveAttribute('aria-expanded', 'false')
+
+      toggleBtn.focus()
+      fireEvent.click(toggleBtn)
+      expect(toggleBtn).toHaveAttribute('aria-expanded', 'true')
+
+      fireEvent.keyDown(document, { key: 'Escape' })
+      expect(toggleBtn).toHaveAttribute('aria-expanded', 'false')
+      expect(toggleBtn).toHaveFocus()
+
+      // 再次打开抽屉后视口拉宽，自动关闭抽屉
+      fireEvent.click(toggleBtn)
+      expect(toggleBtn).toHaveAttribute('aria-expanded', 'true')
+      act(() => {
+        for (const cb of listeners) cb({ matches: false } as MediaQueryListEvent)
+      })
+      expect(toggleBtn).toHaveAttribute('aria-expanded', 'false')
+    } finally {
+      Object.defineProperty(window, 'matchMedia', {
+        configurable: true,
+        writable: true,
+        value: originalMatchMedia,
+      })
+    }
   })
 })
