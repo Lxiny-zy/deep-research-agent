@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { mergeDatasetTables } from '../api/client'
 import type { DatasetJoinStep, DatasetMergeRequest } from '../types'
 import type { DatasetChoice } from '../lib/datasetChoice'
+import { Select } from './Select'
 
 const emptyStep = (): DatasetJoinStep => ({
   sheet: '', left_keys: [], right_keys: [], how: 'inner', relationship: 'one_to_one',
@@ -69,10 +70,10 @@ export default function DatasetMergePicker({ value, onChange, disabled }: {
     step.left_keys.every(Boolean) && step.right_keys.length && step.right_keys.every(Boolean))
   return <div className="home-dataset-merge">
     <label>主表
-      <select className="input" aria-label="合并主表" value={base} disabled={locked}
+      <Select aria-label="合并主表" value={base} disabled={locked}
         onChange={(event) => change(event.target.value, [emptyStep()])}>
         {value.parsed.sheets.map((sheet) => <option key={sheet.name} value={sheet.name}>{sheet.name}</option>)}
-      </select>
+      </Select>
     </label>
     {steps.map((step, index) => {
       const used = new Set([base, ...steps.filter((_, at) => at !== index).map((item) => item.sheet)])
@@ -87,29 +88,29 @@ export default function DatasetMergePicker({ value, onChange, disabled }: {
       return <fieldset key={index} disabled={locked}>
         <legend>第 {index + 1} 步连接</legend>
         <label>连接表
-          <select className="input" aria-label={`连接表 第${index + 1}步`} value={step.sheet}
+          <Select aria-label={`连接表 第${index + 1}步`} value={step.sheet} disabled={locked}
             onChange={(event) => edit(index, { sheet: event.target.value, right_keys: [] })}>
             <option value="">请选择</option>
             {value.parsed.sheets.filter((sheet) => !used.has(sheet.name)).map((sheet) =>
               <option key={sheet.name} value={sheet.name}>{sheet.name}</option>)}
-          </select>
+          </Select>
         </label>
         {Array.from({ length: Math.max(1, step.left_keys.length) }, (_, position) => {
           const suffix = position ? ` 第${position + 1}键` : ''
           return <div key={position}>
             <label>主表连接键 {position + 1}
-              <select className="input" aria-label={`主表连接键 第${index + 1}步${suffix}`} value={step.left_keys[position] ?? ''}
+              <Select aria-label={`主表连接键 第${index + 1}步${suffix}`} value={step.left_keys[position] ?? ''} disabled={locked}
                 onChange={(event) => editKey(index, position, 'left_keys', event.target.value)}>
                 <option value="">请选择</option>
                 {leftColumns.map((column) => <option key={column} value={column}>{column}</option>)}
-              </select>
+              </Select>
             </label>
             <label>对应的右表键 {position + 1}
-              <select className="input" aria-label={`右表连接键 第${index + 1}步${suffix}`} value={step.right_keys[position] ?? ''}
+              <Select aria-label={`右表连接键 第${index + 1}步${suffix}`} value={step.right_keys[position] ?? ''} disabled={locked}
                 onChange={(event) => editKey(index, position, 'right_keys', event.target.value)}>
                 <option value="">请选择</option>
                 {rightColumns.map((column) => <option key={column.name} value={column.name}>{column.name}</option>)}
-              </select>
+              </Select>
             </label>
             {position > 0 && <button type="button" className="btn btn-ghost btn-xs danger" onClick={() => edit(index, {
               left_keys: step.left_keys.filter((_, at) => at !== position),
@@ -122,17 +123,17 @@ export default function DatasetMergePicker({ value, onChange, disabled }: {
           添加复合键
         </button>}
         <label>保留范围
-          <select className="input" aria-label={`保留范围 第${index + 1}步`} value={step.how}
+          <Select aria-label={`保留范围 第${index + 1}步`} value={step.how} disabled={locked}
             onChange={(event) => edit(index, { how: event.target.value as DatasetJoinStep['how'] })}>
             <option value="inner">只保留匹配行</option><option value="left">保留主表全部行</option>
-          </select>
+          </Select>
         </label>
         <label>连接键唯一性
-          <select className="input" aria-label={`连接关系 第${index + 1}步`} value={step.relationship}
+          <Select aria-label={`连接关系 第${index + 1}步`} value={step.relationship} disabled={locked}
             onChange={(event) => edit(index, { relationship: event.target.value as DatasetJoinStep['relationship'] })}>
             <option value="one_to_one">两表的键均唯一</option>
             <option value="many_to_one">右表键唯一，主表可重复</option>
-          </select>
+          </Select>
         </label>
         {steps.length > 1 && <button type="button" className="btn btn-ghost btn-sm"
           onClick={() => change(base, steps.filter((_, at) => at !== index))}>移除此步</button>}

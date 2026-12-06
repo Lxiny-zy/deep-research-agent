@@ -6,6 +6,7 @@ import '../styles/views/dialogue.css'
 import '../styles/views/reader-focus.css'
 import { getConversation, getReader } from '../api/client'
 import { AppIcon } from '../components/AppIcon'
+import { Select } from '../components/Select'
 import { OpticalMark } from '../components/OpticalMark'
 import QaMessageView from '../components/QaMessage'
 import QaStreamingAnswer from '../components/QaStreamingAnswer'
@@ -797,8 +798,9 @@ function ReaderWorkspace({ id }: { id: string }) {
             </button>
           )}
           {pane === 'pdf' && documents.length > 1 && (
-            <select
-              className="reader-doc-select input"
+            <Select
+              className="reader-doc-select"
+              size="sm"
               aria-label="选择论文"
               value={current?.id ?? ''}
               onChange={(event) => {
@@ -812,7 +814,7 @@ function ReaderWorkspace({ id }: { id: string }) {
                   {item.title}
                 </option>
               ))}
-            </select>
+            </Select>
           )}
           {showBilingualPane && (
             <button
@@ -1131,9 +1133,9 @@ function ReaderWorkspace({ id }: { id: string }) {
 
         <div className="reader-conversations" hidden={pdfFocus && !optionsOpen}>
           <label htmlFor="reader-conversation">论文对话</label>
-          <select
+          <Select
             id="reader-conversation"
-            className="input"
+            size="sm"
             value={conversationId ?? ''}
             disabled={ask.isPending || conversations.isLoading}
             onChange={(event) => {
@@ -1150,7 +1152,7 @@ function ReaderWorkspace({ id }: { id: string }) {
                 {item.title || '未命名对话'} · {item.message_count} 轮
               </option>
             ))}
-          </select>
+          </Select>
           {conversations.hasNextPage && (
             <button
               type="button"
@@ -1379,8 +1381,9 @@ function ReaderWorkspace({ id }: { id: string }) {
                     </button>
                   </span>
                 ) : (
-                  <select
-                    className="reader-scope-project input"
+                  <Select
+                    className="reader-scope-project"
+                    size="sm"
                     aria-label="选择资料库项目"
                     value={projectId}
                     disabled={!canAsk || ask.isPending || projects.isLoading}
@@ -1398,7 +1401,7 @@ function ReaderWorkspace({ id }: { id: string }) {
                         {project.name}
                       </option>
                     ))}
-                  </select>
+                  </Select>
                 ))}
               <label className={`reader-scope-item${withWeb ? ' is-checked' : ''}`}>
                 <input

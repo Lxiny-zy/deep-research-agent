@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useConfirm } from './ConfirmDialog'
+import { Select } from './Select'
 import { useToast } from './ToastProvider'
 import { useSearchProfileMutations, useSearchProfiles } from '../hooks/useSearchProfiles'
 import { smoothScrollBehavior } from '../lib/motion'
@@ -226,7 +227,7 @@ export default function SearchProfilesManager({
               </label>
             <label className="field-label">
               检索协议
-              <select
+              <Select
                 className="input"
                 value={form.provider}
                 onChange={(e) =>
@@ -243,7 +244,7 @@ export default function SearchProfilesManager({
                     {name}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
             {['responses', 'chat_search', 'grok'].includes(form.provider) && (
               <>

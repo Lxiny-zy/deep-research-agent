@@ -17,6 +17,7 @@ import {
   type FirstAttemptStatus,
   type IssueCategory,
 } from '../api/acceptance'
+import { Select } from './Select'
 
 const conclusions = {
   pending: '待人工确认',
@@ -312,19 +313,17 @@ export default function AcceptancePanel({
                   <div className="acceptance-grid">
                     <label className="field-label">
                       本次性质
-                      <select
-                        className="input"
+                      <Select
                         value={phase}
                         onChange={(event) => setPhase(event.target.value as typeof phase)}
                       >
                         <option value="initial">首次登记</option>
                         <option value="recovery">恢复观察（保留原记录）</option>
-                      </select>
+                      </Select>
                     </label>
                     <label className="field-label">
                       首次实际结果
-                      <select
-                        className="input"
+                      <Select
                         value={firstStatus}
                         disabled={phase === 'recovery'}
                         onChange={(event) =>
@@ -340,17 +339,13 @@ export default function AcceptancePanel({
                               {label}
                             </option>
                           ))}
-                      </select>
+                      </Select>
                     </label>
                   </div>
                   {phase === 'recovery' && (
                     <label className="field-label">
                       先前验收记录
-                      <select
-                        className="input"
-                        value={parent}
-                        onChange={(event) => setParent(event.target.value)}
-                      >
+                      <Select value={parent} onChange={(event) => setParent(event.target.value)}>
                         <option value="">请选择</option>
                         {history.map((item) => (
                           <option key={item.id} value={item.id}>
@@ -358,7 +353,7 @@ export default function AcceptancePanel({
                             {item.document_version.slice(0, 12)}
                           </option>
                         ))}
-                      </select>
+                      </Select>
                     </label>
                   )}
                   {deliveryVersion && (
@@ -376,8 +371,7 @@ export default function AcceptancePanel({
                     <div className="stack">
                       <label className="field-label">
                         正文或图表位置
-                        <select
-                          className="input"
+                        <Select
                           value={locationId}
                           onChange={(event) => {
                             setLocationId(event.target.value)
@@ -392,7 +386,7 @@ export default function AcceptancePanel({
                               {index + 1}. {item.preview?.slice(0, 80) || item.kind}
                             </option>
                           ))}
-                        </select>
+                        </Select>
                       </label>
                       {location.data && (
                         <div className="stack">
@@ -447,8 +441,7 @@ export default function AcceptancePanel({
                       )}
                       <label className="field-label">
                         对应任务要求
-                        <select
-                          className="input"
+                        <Select
                           value={requirementId}
                           onChange={(event) => setRequirementId(event.target.value)}
                         >
@@ -458,12 +451,11 @@ export default function AcceptancePanel({
                               {item.label} · {statusText(item.status)}
                             </option>
                           ))}
-                        </select>
+                        </Select>
                       </label>
                       <label className="field-label">
                         来源标识
-                        <select
-                          className="input"
+                        <Select
                           value={sourceId}
                           onChange={(event) => setSourceId(event.target.value)}
                         >
@@ -473,12 +465,11 @@ export default function AcceptancePanel({
                               {index + 1}. {item.locator || item.section || item.id.slice(0, 20)}
                             </option>
                           ))}
-                        </select>
+                        </Select>
                       </label>
                       <label className="field-label">
                         查看原文依据
-                        <select
-                          className="input"
+                        <Select
                           value={evidenceId}
                           onChange={(event) => {
                             setEvidenceId(event.target.value)
@@ -492,7 +483,7 @@ export default function AcceptancePanel({
                               依据 {index + 1} · {statusText(item.semantic_status)}
                             </option>
                           ))}
-                        </select>
+                        </Select>
                       </label>
                       {evidence.data && (
                         <>
@@ -532,8 +523,7 @@ export default function AcceptancePanel({
                       <div className="acceptance-grid">
                         <label className="field-label">
                           问题类别
-                          <select
-                            className="input"
+                          <Select
                             value={category}
                             onChange={(event) => setCategory(event.target.value as IssueCategory)}
                           >
@@ -542,12 +532,11 @@ export default function AcceptancePanel({
                                 {label}
                               </option>
                             ))}
-                          </select>
+                          </Select>
                         </label>
                         <label className="field-label">
                           该问题结论
-                          <select
-                            className="input"
+                          <Select
                             value={issueConclusion}
                             onChange={(event) =>
                               setIssueConclusion(event.target.value as typeof issueConclusion)
@@ -560,7 +549,7 @@ export default function AcceptancePanel({
                                   {label}
                                 </option>
                               ))}
-                          </select>
+                          </Select>
                         </label>
                       </div>
                       <label className="field-label">
@@ -609,8 +598,7 @@ export default function AcceptancePanel({
                   )}
                   <label className="field-label">
                     总体人工结论
-                    <select
-                      className="input"
+                    <Select
                       value={conclusion}
                       onChange={(event) =>
                         setConclusion(event.target.value as AcceptanceConclusion)
@@ -621,7 +609,7 @@ export default function AcceptancePanel({
                           {label}
                         </option>
                       ))}
-                    </select>
+                    </Select>
                   </label>
                   <label className="field-label">
                     补充说明

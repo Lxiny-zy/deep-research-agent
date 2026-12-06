@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { getOperations } from '../api/operations'
 import { AppIcon } from './AppIcon'
+import { Select } from './Select'
 import { GATE_LABEL } from '../lib/gateLabels'
 
 const SCENARIOS: Record<string, string> = {
@@ -31,14 +32,14 @@ function OperationsContent({ allowWorkspace }: { allowWorkspace: boolean }) {
     <div className="operations-body stack">
       <div className="operations-controls">
         <label>时间范围
-          <select className="input" value={days} onChange={(event) => setDays(Number(event.target.value))}>
+          <Select size="sm" value={days} onChange={(event) => setDays(Number(event.target.value))}>
             <option value={1}>最近 24 小时</option><option value={7}>最近 7 天</option><option value={30}>最近 30 天</option>
-          </select>
+          </Select>
         </label>
         {allowWorkspace && <label>统计对象
-          <select className="input" value={scope} onChange={(event) => setScope(event.target.value as 'mine' | 'workspace')}>
+          <Select size="sm" value={scope} onChange={(event) => setScope(event.target.value as 'mine' | 'workspace')}>
             <option value="mine">当前身份</option><option value="workspace">整个工作区</option>
-          </select>
+          </Select>
         </label>}
         <button className="btn btn-secondary btn-sm" type="button" disabled={query.isFetching} onClick={() => void query.refetch()}>刷新统计</button>
       </div>

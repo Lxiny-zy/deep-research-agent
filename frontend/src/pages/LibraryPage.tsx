@@ -1,6 +1,7 @@
 import '../styles/views/archive.css'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { AppIcon, type AppIconName } from '../components/AppIcon'
+import { Select } from '../components/Select'
 import { useConfirm } from '../components/ConfirmDialog'
 import EmptyState from '../components/EmptyState'
 import OpticalMark from '../components/OpticalMark'
@@ -521,38 +522,35 @@ export default function LibraryPage() {
                 {corpora.isError && <LoadError subject="文献分组" fetching={corpora.isFetching} retry={() => void corpora.refetch()} />}
                 <label className="field-label library-corpus-select" htmlFor="corpus-select">
                   当前文献分组
-                  <span className="select-with-icon">
-                    <AppIcon name="database" size={15} aria-hidden="true" />
-                    <select
-                      id="corpus-select"
-                      disabled={importing || corpora.isLoading || !corpora.data?.length}
-                      className="input"
-                      value={activeCorpusId}
-                      onChange={(event) => {
-                        setCorpusId(event.target.value)
-                        setSelectedSourceId('')
-                        setChunkQuery('')
-                        setError('')
-                        setImportError('')
-                        setImportProgress('')
-                        setSourceActionError(null)
-                      }}
-                    >
-                      {corpora.isLoading && !corpora.data ? (
-                        <option value="">正在加载分组…</option>
-                      ) : corpora.isError ? (
-                        <option value="">文献分组加载失败</option>
-                      ) : !corpora.data?.length ? (
-                        <option value="">暂无文献分组</option>
-                      ) : (
-                        corpora.data.map((corpus) => (
-                          <option key={corpus.id} value={corpus.id}>
-                            {formatCorpusLabel(corpus)}
-                          </option>
-                        ))
-                      )}
-                    </select>
-                  </span>
+                  <Select
+                    id="corpus-select"
+                    leadingIcon={<AppIcon name="database" size={14} />}
+                    disabled={importing || corpora.isLoading || !corpora.data?.length}
+                    value={activeCorpusId}
+                    onChange={(event) => {
+                      setCorpusId(event.target.value)
+                      setSelectedSourceId('')
+                      setChunkQuery('')
+                      setError('')
+                      setImportError('')
+                      setImportProgress('')
+                      setSourceActionError(null)
+                    }}
+                  >
+                    {corpora.isLoading && !corpora.data ? (
+                      <option value="">正在加载分组…</option>
+                    ) : corpora.isError ? (
+                      <option value="">文献分组加载失败</option>
+                    ) : !corpora.data?.length ? (
+                      <option value="">暂无文献分组</option>
+                    ) : (
+                      corpora.data.map((corpus) => (
+                        <option key={corpus.id} value={corpus.id}>
+                          {formatCorpusLabel(corpus)}
+                        </option>
+                      ))
+                    )}
+                  </Select>
                 </label>
                 {canEdit && (
                   <form

@@ -6,6 +6,7 @@ import { withResponse } from '../api/transport'
 import { useModelProbe } from '../hooks/useCatalog'
 import type { ModelProfile, ModelProfileInput } from '../types'
 import { AppIcon, type AppIconName } from './AppIcon'
+import { Select } from './Select'
 import { useFocusTrap } from '../hooks/useFocusTrap'
 
 type ModelKeyHealthView = components['schemas']['ModelKeyHealthView']
@@ -575,7 +576,7 @@ export default function ModelProfileEditor({ initial, onSubmit, onCancel, pendin
                 placeholder="输入供应商提供的模型 ID，例如 deepseek-v4-pro"
               />
             ) : (
-              <select
+              <Select
                 className="input model-select"
                 aria-label="模型列表"
                 value={model}
@@ -593,7 +594,7 @@ export default function ModelProfileEditor({ initial, onSubmit, onCancel, pendin
                     {item}
                   </option>
                 ))}
-              </select>
+              </Select>
             )}
             {probe.discover.data && (
               <span className="test-result test-ok" role="status">
@@ -643,7 +644,7 @@ export default function ModelProfileEditor({ initial, onSubmit, onCancel, pendin
             ) : (
               <label className="field-label" style={{ flex: 1 }}>
                 推理深度（低 / 中 / 高）
-                <select
+                <Select
                   className="input"
                   value={reasoningEffort}
                   onChange={(e) => setReasoningEffort(e.target.value as 'low' | 'medium' | 'high')}
@@ -651,7 +652,7 @@ export default function ModelProfileEditor({ initial, onSubmit, onCancel, pendin
                   <option value="low">低 · 更快响应、节省耗时</option>
                   <option value="medium">中 · 均衡推理</option>
                   <option value="high">高 · 深度推演与复杂核验</option>
-                </select>
+                </Select>
               </label>
             )}
             <label className="row gap-sm" style={{ alignItems: 'center' }}>

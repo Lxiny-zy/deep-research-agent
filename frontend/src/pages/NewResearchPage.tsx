@@ -3,6 +3,7 @@ import { lazy, Suspense, useContext, useEffect, useMemo, useRef, useState } from
 import { QueryClient, QueryClientContext, useQuery } from '@tanstack/react-query'
 import { Link, useNavigate, useOutletContext, useSearchParams } from 'react-router-dom'
 import { AppIcon } from '../components/AppIcon'
+import { Select } from '../components/Select'
 import ClarifyDialog from '../components/ClarifyDialog'
 import SettingsPanel from '../components/SettingsPanel'
 import ResourcePreflightPanel from '../components/ResourcePreflightPanel'
@@ -1024,35 +1025,29 @@ function ResearchComposer() {
                 )}
 
                 {supportsLibrary && projects.data && (projects.data.length > 0 || projectId) && (
-                  <label className="monolith-select-pill" htmlFor="research-project">
-                    <span className="visually-hidden">资料库项目</span>
-                    <AppIcon name="library" size={14} aria-hidden="true" />
-                    <select
-                      id="research-project"
-                      value={projectId}
-                      disabled={busy}
-                      onChange={(event) => {
-                        setProjectNotice('')
-                        draft.update({ project_id: event.target.value })
-                      }}
-                    >
-                      <option value="">不使用项目资料库</option>
-                      {projectId && !projects.data.some((project) => project.id === projectId) && (
-                        <option value={projectId}>原资料库项目暂不可用，请重新选择</option>
-                      )}
-                      {projects.data.map((project) => (
-                        <option key={project.id} value={project.id}>
-                          {project.name}（{project.included_source_count} 个来源）
-                        </option>
-                      ))}
-                    </select>
-                    <AppIcon
-                      name="chevron-down"
-                      size={13}
-                      className="monolith-select-chevron"
-                      aria-hidden="true"
-                    />
-                  </label>
+                  <Select
+                    id="research-project"
+                    aria-label="资料库项目"
+                    className="composer-project-select"
+                    leadingIcon={<AppIcon name="library" size={14} />}
+                    menuMinWidth={240}
+                    value={projectId}
+                    disabled={busy}
+                    onChange={(event) => {
+                      setProjectNotice('')
+                      draft.update({ project_id: event.target.value })
+                    }}
+                  >
+                    <option value="">不使用项目资料库</option>
+                    {projectId && !projects.data.some((project) => project.id === projectId) && (
+                      <option value={projectId}>原资料库项目暂不可用，请重新选择</option>
+                    )}
+                    {projects.data.map((project) => (
+                      <option key={project.id} value={project.id}>
+                        {project.name}（{project.included_source_count} 个来源）
+                      </option>
+                    ))}
+                  </Select>
                 )}
 
                 <div

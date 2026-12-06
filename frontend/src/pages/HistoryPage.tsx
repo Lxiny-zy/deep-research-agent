@@ -2,6 +2,7 @@ import '../styles/views/archive.css'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useLocation, useNavigate, useOutletContext, useSearchParams } from 'react-router-dom'
 import { AppIcon } from '../components/AppIcon'
+import { Select } from '../components/Select'
 import { useConfirm } from '../components/ConfirmDialog'
 import StatusBadge from '../components/StatusBadge'
 import EmptyState from '../components/EmptyState'
@@ -270,25 +271,23 @@ export default function HistoryPage() {
                 onChange={(event) => setQInput(event.target.value)}
               />
             </label>
-            <label className="select-with-icon history-status" htmlFor="status-select">
-              <AppIcon name="filter" size={15} aria-hidden="true" />
-              <span className="visually-hidden">状态筛选</span>
-              <select
-                id="status-select"
-                className="input"
-                value={status}
-                onChange={(event) => {
-                  setSelected(new Set())
-                  updateQuery({ status: event.target.value, offset: 0 })
-                }}
-              >
-                {STATUS_OPTIONS.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <Select
+              id="status-select"
+              className="history-status"
+              aria-label="状态筛选"
+              leadingIcon={<AppIcon name="filter" size={14} />}
+              value={status}
+              onChange={(event) => {
+                setSelected(new Set())
+                updateQuery({ status: event.target.value, offset: 0 })
+              }}
+            >
+              {STATUS_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </Select>
             {filtersActive && (
               <button className="btn btn-ghost btn-sm" onClick={clearFilters} type="button">
                 <AppIcon name="x" size={14} aria-hidden="true" /> 清除筛选

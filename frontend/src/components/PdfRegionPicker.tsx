@@ -10,6 +10,7 @@ import {
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { useDialogFocus } from '../hooks/useDialogFocus'
 import { regionBounds, regionFigureKey, type PdfImageRegion } from '../lib/pdfRegions'
+import { Select } from './Select'
 
 GlobalWorkerOptions.workerSrc = workerUrl
 const ASSET_BASE = import.meta.env.DEV ? '/node_modules/pdfjs-dist/' : '/assets/pdfjs/'
@@ -252,8 +253,9 @@ export default function PdfRegionPicker({
             <div className="row pdf-region-toolbar">
               <label>
                 页码{' '}
-                <select
-                  className="input"
+                <Select
+                  size="sm"
+                  menuMinWidth={96}
                   aria-label="预览页码"
                   disabled={!document || rendering}
                   value={page}
@@ -269,7 +271,7 @@ export default function PdfRegionPicker({
                       {index + 1}
                     </option>
                   ))}
-                </select>
+                </Select>
               </label>
               <span className="hint">共 {document?.numPages ?? '…'} 页</span>
               <button

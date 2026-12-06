@@ -8,12 +8,12 @@ import RouteProgress from './components/RouteProgress'
 import { lazyPage } from './lib/routeModules'
 import './styles/index.css'
 
-// 思源宋体的分片索引不进首屏样式：单独成块，首屏空闲后再取
+// 思源宋体的分片索引独立成块以保持首屏 CSS 体积受控，并在模块就绪后立即异步挂载，消除衬线回退跳变
 const loadCjkFonts = () => {
   void import('./styles/fonts-cjk.css')
 }
-if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
-  window.requestIdleCallback(loadCjkFonts, { timeout: 1500 })
+if (typeof queueMicrotask === 'function') {
+  queueMicrotask(loadCjkFonts)
 } else {
   setTimeout(loadCjkFonts, 0)
 }

@@ -1,8 +1,8 @@
-import { useState } from 'react'
 import { agentIconName } from '../lib/agentIcons'
 import { BUILTIN_BEHAVIORS } from '../lib/behaviors'
 import type { AgentCard, ModelProfile, RoleInfo, TestResult } from '../types'
 import { AppIcon, type AppIconName } from './AppIcon'
+import { Select, type SelectOptionItem } from './Select'
 
 /**
  * V2 富交互一屏式编排角色与模型分配矩阵（Booktabs Role-Model Assignment Matrix）。
@@ -67,7 +67,6 @@ export default function BuiltinRoleGallery({
   probeState?: Record<string, { pending?: boolean; result?: TestResult; error?: string }>
   onConfigure?: (role: RoleInfo) => void
 }) {
-  const [openPickerRole, setOpenPickerRole] = useState<string | null>(null)
   const builtins = roles.filter((role) => role.builtin)
   if (!builtins.length) return null
 
@@ -142,7 +141,6 @@ export default function BuiltinRoleGallery({
               const keyCount = effectiveProfile?.api_key_set
                 ? (effectiveProfile.api_key_count ?? 1)
                 : 0
-              const pickerOpen = openPickerRole === role.name
               const selectedOptionTitle = effectiveProfileId
                 ? (() => {
                     const matched = profileById.get(effectiveProfileId)
@@ -153,6 +151,42 @@ export default function BuiltinRoleGallery({
                 : defaultProfile
                   ? `全局默认（${defaultProfile.name} · ${defaultProfile.model}）`
                   : '继承全局默认模型'
+              const roleOptions: SelectOptionItem[] = [
+                {
+                  value: '',
+                  label: defaultProfile
+                    ? `全局默认（${defaultProfile.name} · ${defaultProfile.model}）`
+                    : '继承全局默认模型',
+                  shortLabel: defaultProfile
+                    ? `全局默认 · ${defaultProfile.name}`
+                    : '继承全局默认',
+                  meta: defaultProfile
+                    ? formatContextWindow(defaultProfile.context_window_tokens)
+                    : undefined,
+                  tone: 'ready',
+                },
+                ...profiles.map((p): SelectOptionItem => {
+                  const pKeys = p.api_key_set ? (p.api_key_count ?? 1) : 0
+                  const slow = isSlowThinkingProfile(p)
+                  return {
+                    value: p.id,
+                    label: `${p.name} · ${p.model}`,
+                    meta: pKeys > 0 ? `${pKeys} Key` : '未配密钥',
+                    tone: pKeys > 0 ? 'ready' : 'warn',
+                    tags: [
+                      formatContextWindow(p.context_window_tokens),
+                      'JSON / 工具',
+                      p.parameter_mode === 'reasoning'
+                        ? `推理：${EFFORT_LABEL[p.reasoning_effort] ?? p.reasoning_effort}`
+                        : `temp ${p.temperature}`,
+                    ],
+                    warning:
+                      (isTranslation || isHighConcurrencyRetriever) && slow
+                        ? '防呆提示：长思考模型在实时翻译或高并发取证中耗时偏高，更适合规划与核验'
+                        : undefined,
+                  }
+                }),
+              ]
 
               return (
                 <tr
@@ -216,120 +250,17 @@ export default function BuiltinRoleGallery({
 
                   <td className="role-matrix-binding">
                     {onSelectModel && BUILTIN_BEHAVIORS[role.name] && profiles.length > 0 ? (
-                      <div className="role-picker-cell">
-                        <select
-                          className="input input-sm role-model-select"
-                          aria-label={`${label}绑定模型档案`}
-                          title={selectedOptionTitle}
-                          value={effectiveProfileId ?? ''}
-                          onChange={(event) =>
-                            onSelectModel(role, event.target.value || null)
-                          }
-                        >
-                          <option value="">
-                            {defaultProfile
-                              ? `全局默认（${defaultProfile.name} · ${defaultProfile.model}）`
-                              : '继承全局默认模型'}
-                          </option>
-                          {profiles.map((p) => (
-                            <option key={p.id} value={p.id}>
-                              {p.name} · {p.model}（{formatContextWindow(p.context_window_tokens)} ·{' '}
-                              {p.api_key_set ? `${p.api_key_count ?? 1} Key` : '未配密钥'}）
-                            </option>
-                          ))}
-                        </select>
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-sm role-capability-trigger"
-                          aria-expanded={pickerOpen}
-                          onClick={() =>
-                            setOpenPickerRole((cur) => (cur === role.name ? null : role.name))
-                          }
-                        >
-                          指标选型
-                        </button>
-                        {pickerOpen && (
-                          <div
-                            className="role-capability-popover"
-                            role="region"
-                            aria-label={`${label}候选模型能力指标`}
-                          >
-                            <div className="role-capability-head">
-                              <span>为「{pos} {label}」核对档案能力与多 Key 池</span>
-                              <button
-                                type="button"
-                                className="btn btn-ghost btn-sm"
-                                onClick={() => setOpenPickerRole(null)}
-                              >
-                                关闭
-                              </button>
-                            </div>
-                            <ul className="role-capability-list">
-                              {profiles.map((p) => {
-                                const selected =
-                                  (effectiveProfileId ?? defaultProfile?.id ?? '') === p.id
-                                const slow = isSlowThinkingProfile(p)
-                                const pKeys = p.api_key_set ? (p.api_key_count ?? 1) : 0
-                                return (
-                                  <li key={p.id} className={selected ? 'is-selected' : ''}>
-                                    <div
-                                      className="role-capability-option"
-                                      role="option"
-                                      aria-selected={selected}
-                                      tabIndex={0}
-                                      onClick={() => {
-                                        onSelectModel(role, p.id)
-                                        setOpenPickerRole(null)
-                                      }}
-                                      onKeyDown={(event) => {
-                                        if (event.key === 'Enter' || event.key === ' ') {
-                                          event.preventDefault()
-                                          onSelectModel(role, p.id)
-                                          setOpenPickerRole(null)
-                                        }
-                                      }}
-                                    >
-                                      <div className="role-capability-top">
-                                        <strong>
-                                          {p.name} · {p.model}
-                                          {selected && (
-                                            <>
-                                              {' '}
-                                              <AppIcon name="check" size={12} aria-hidden="true" />
-                                            </>
-                                          )}
-                                        </strong>
-                                        <span className="role-capability-pool">
-                                          <AppIcon
-                                            name={pKeys > 0 ? 'check-circle' : 'circle-dashed'}
-                                            size={12}
-                                            aria-hidden="true"
-                                          />
-                                          {pKeys > 0 ? ` ${pKeys} 个 Key 轮询` : ' 未设 Key'}
-                                        </span>
-                                      </div>
-                                      <div className="role-capability-tags">
-                                        <span>{formatContextWindow(p.context_window_tokens)}</span>
-                                        <span>JSON / 工具支持</span>
-                                        <span>
-                                          {p.parameter_mode === 'reasoning'
-                                            ? `推理深度：${EFFORT_LABEL[p.reasoning_effort] ?? p.reasoning_effort}`
-                                            : `温度 ${p.temperature}`}
-                                        </span>
-                                      </div>
-                                      {(isTranslation || isHighConcurrencyRetriever) && slow && (
-                                        <small className="role-capability-warn">
-                                          防呆提示：长思考链在实时翻译或高并发取证中延迟较高，更适合规划与逐句核验
-                                        </small>
-                                      )}
-                                    </div>
-                                  </li>
-                                )
-                              })}
-                            </ul>
-                          </div>
-                        )}
-                      </div>
+                      <Select
+                        className="input-sm role-model-select"
+                        aria-label={`${label}绑定模型档案`}
+                        title={selectedOptionTitle}
+                        value={effectiveProfileId ?? ''}
+                        options={roleOptions}
+                        menuMinWidth={360}
+                        menuMaxWidth={430}
+                        popoverHeader={<span>为「{pos} {label}」选择模型档案</span>}
+                        onChange={(event) => onSelectModel(role, event.target.value || null)}
+                      />
                     ) : (
                       <span className="builtin-badge model">
                         {override?.enabled && override.model_profile_name
@@ -385,7 +316,7 @@ export default function BuiltinRoleGallery({
                         {onProbeModel && (
                           <button
                             type="button"
-                            className="btn btn-secondary btn-sm role-probe-btn"
+                            className="btn btn-ghost btn-sm role-probe-btn"
                             disabled={Boolean(probeInfo?.pending)}
                             onClick={() => onProbeModel(effectiveProfile.id)}
                           >
@@ -402,7 +333,7 @@ export default function BuiltinRoleGallery({
                     {onConfigure && BUILTIN_BEHAVIORS[role.name] && (
                       <button
                         type="button"
-                        className="btn btn-secondary btn-sm"
+                        className="btn btn-ghost btn-sm role-action-btn"
                         onClick={() => onConfigure(role)}
                         aria-label={`配置${role.label}`}
                       >

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
 import { AppIcon } from './AppIcon'
+import { Select } from './Select'
 import { useReaderOptics, type ReaderOpticsState } from '../hooks/useReaderOptics'
 import PdfViewer, {
   type PdfInteractiveBlock,
@@ -283,8 +284,9 @@ export default function UploadedPdfReader({
           PDF 阅读器
         </h1>
         {unique.length > 1 ? (
-          <select
-            className="input"
+          <Select
+            className="upload-reader-doc-select"
+            size="sm"
             aria-label="选择对照阅读的 PDF"
             value={documentId}
             onChange={(event) => onSelect(event.target.value)}
@@ -294,7 +296,7 @@ export default function UploadedPdfReader({
                 {doc.filename}
               </option>
             ))}
-          </select>
+          </Select>
         ) : (
           name && <span className="hint">{name}</span>
         )}

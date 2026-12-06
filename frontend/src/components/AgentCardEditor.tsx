@@ -14,6 +14,7 @@ import type {
 import { previewRolePrompt } from '../api/client'
 import { searchSelectionNames } from '../lib/searchProfiles'
 import { AgentGlyph, AppIcon } from './AppIcon'
+import { Select } from './Select'
 
 const BEHAVIORS = Object.keys(BEHAVIOR_LABELS) as Behavior[]
 
@@ -173,7 +174,7 @@ export default function AgentCardEditor({
 
           <label className="field-label">
             行为模板
-            <select
+            <Select
               className="input"
               value={behavior}
               onChange={(event) => setBehavior(event.target.value as Behavior)}
@@ -184,7 +185,7 @@ export default function AgentCardEditor({
                   {BEHAVIOR_LABELS[item]}
                 </option>
               ))}
-            </select>
+            </Select>
             <span className="hint">{BEHAVIOR_HINTS[behavior]}</span>
           </label>
           <p className="hint">
@@ -195,7 +196,7 @@ export default function AgentCardEditor({
 
           <label className="field-label">
             绑定模型档案（留空＝用全局默认档案）
-            <select
+            <Select
               className="input"
               value={profileId}
               onChange={(event) => setProfileId(event.target.value)}
@@ -207,7 +208,7 @@ export default function AgentCardEditor({
                   {profile.is_default ? '（默认）' : ''}
                 </option>
               ))}
-            </select>
+            </Select>
           </label>
 
           {behavior === 'research' && (
@@ -268,14 +269,14 @@ export default function AgentCardEditor({
 
           <label className="field-label">
             提示词模式
-            <select
+            <Select
               className="input"
               value={promptMode}
               onChange={(e) => setPromptMode(e.target.value as 'append' | 'replace')}
             >
               <option value="append">补充内置提示词（推荐）</option>
               <option value="replace">替换角色提示词（高级）</option>
-            </select>
+            </Select>
           </label>
           <label className="field-label">
             角色指令（留空使用内置默认）

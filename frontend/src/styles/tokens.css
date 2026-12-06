@@ -11,31 +11,29 @@
 :root[data-theme='light'] {
   color-scheme: light;
 
-  /* ---- 人文与学术三字体栈 ---- */
+  /* ---- 人文专著与精密仪器双轨字体栈（严禁在非阅读区乱插小字号衬线） ---- */
   --font-sans:
-    'Inter Variable', 'Inter', 'HarmonyOS Sans SC', 'PingFang SC', 'Microsoft YaHei UI',
-    'Microsoft YaHei', 'Source Han Sans SC', 'Noto Sans SC', system-ui, -apple-system, 'Segoe UI',
+    'Inter Variable', 'Inter', -apple-system, BlinkMacSystemFont, 'PingFang SC',
+    'HarmonyOS Sans SC', 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', system-ui,
     sans-serif;
   --font-serif:
-    'Source Serif 4 Variable', 'Noto Serif SC', 'Source Han Serif SC', 'HarmonyOS Sans SC',
-    'PingFang SC', 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif;
+    'Source Serif 4 Variable', 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', serif;
   --font-display:
-    'Source Serif 4 Variable', 'Noto Serif SC', 'Source Han Serif SC', 'HarmonyOS Sans SC',
-    'PingFang SC', 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif;
-  --font-editorial: var(--font-serif);
+    'Source Serif 4 Variable', 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', serif;
+  --font-editorial: var(--font-sans);
   --font-mono:
     'JetBrains Mono', 'SFMono-Regular', ui-monospace, 'Cascadia Code', Consolas, 'PingFang SC',
-    'HarmonyOS Sans SC', 'Noto Sans SC', 'Microsoft YaHei', monospace;
+    'HarmonyOS Sans SC', 'Microsoft YaHei UI', monospace;
 
-  /* ---- 屏幕友好字号阶梯（12px 索引 ↔ 29px 标题，消灭 11px 微字） ---- */
+  /* ---- 严格 7 级字号标尺（消除 10/10.5/11/11.5/12.5/13.5/14.5px 碎片） ---- */
   --text-2xs: 12px;
-  --text-xs: 13px;
-  --text-sm: 14px;
-  --text-base: 15px;
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-base: 14px;
   --text-md: 16px;
-  --text-lg: 19px;
-  --text-xl: 23px;
-  --text-2xl: 29px;
+  --text-lg: 18px;
+  --text-xl: 22px;
+  --text-2xl: 28px;
 
   /* ---- 阅读字号行距密度默认值（standard） ---- */
   --reading-font-size: 16px;
@@ -100,27 +98,26 @@
   --z-skip: 200;
 
   /* ---- Light · 亮色宣石（Archival Light） ---- */
-  --z0-desk: #f0eee8;
+  --z0-desk: #f4f2ec;
 
   /* Z1: 仪器实色内凹槽（零毛玻璃） */
-  --z1-well: #e6e3da;
-  --z1-well-deep: #dcd8ce;
-  --z1-shadow-inset: inset 0 1px 2px rgba(18, 24, 38, 0.06);
+  --z1-well: #ebe8e0;
+  --z1-well-deep: #e2ded4;
+  --z1-shadow-inset: inset 0 1px 2px rgba(18, 24, 38, 0.05);
 
   /* Z2: 纯净实纸面与专著手稿（100% 不透明，零毛玻璃） */
   --z2-sheet: #ffffff;
   --z2-sheet-2: #faf9f6;
-  --z2-sheet-deckle: #e4e0d5;
+  --z2-sheet-deckle: #e6e2d8;
   --z2-shadow:
-    0 12px 30px -10px rgba(18, 24, 38, 0.11),
-    0 2px 6px rgba(18, 24, 38, 0.05),
-    inset 0 1px 0 #ffffff;
+    0 1px 3px rgba(18, 24, 38, 0.05),
+    0 10px 28px -10px rgba(18, 24, 38, 0.09);
 
   /* Z3: 浮层面板与菜单（实底高锐度） */
   --z3-loupe: #ffffff;
   --shadow-popover:
-    0 12px 32px -8px rgba(18, 24, 38, 0.16),
-    0 2px 6px rgba(18, 24, 38, 0.07);
+    0 4px 12px rgba(18, 24, 38, 0.08),
+    0 20px 44px -10px rgba(18, 24, 38, 0.16);
   --z3-shadow: var(--shadow-popover);
 
   /* 通用表面映射 */
@@ -129,18 +126,18 @@
   --surface-2: #faf9f6;
   --surface-solid: #ffffff;
   --surface-2-solid: #f7f5ee;
-  --surface-3: #e8e4da;
-  --surface-hover: #f2efe7;
-  --surface-light-table: #e6e2d8;
+  --surface-3: #ece9e0;
+  --surface-hover: #f3f1ea;
+  --surface-light-table: #ebe7de;
   --paper-white: #ffffff;
   --pdf-page-filter: none;
-  --backdrop-scrim: rgba(15, 20, 30, 0.46);
+  --backdrop-scrim: rgba(15, 20, 30, 0.44);
 
-  /* 1px 精密结构刻线与 1.5px 三线表重墨线 */
-  --hairline: rgba(18, 22, 31, 0.09);
-  --border: rgba(18, 22, 31, 0.14);
-  --border-strong: rgba(18, 22, 31, 0.48);
-  --control-border: var(--border-strong);
+  /* 1px 精密克制刻线与表单无障碍强边（区分柔和卡片边与输入框强边，杜绝满屏黑框） */
+  --hairline: rgba(18, 22, 31, 0.075);
+  --border: rgba(18, 22, 31, 0.12);
+  --border-strong: rgba(18, 22, 31, 0.46);
+  --control-border: rgba(18, 22, 31, 0.18);
   --rule-heavy: #14171f;
 
   /* ---- 铅字级高锐度墨色（--text-muted / --ink-muted 在 --z1-well-deep 上 ≥ 4.8:1） ---- */
@@ -255,41 +252,41 @@
 :root[data-theme='sepia'] {
   color-scheme: light;
 
-  --z0-desk: #e7dfcc;
+  --z0-desk: #efe9da;
 
-  --z1-well: #ddd4bf;
-  --z1-well-deep: #d2c8b0;
-  --z1-shadow-inset: inset 0 1px 2px rgba(42, 34, 22, 0.07);
+  --z1-well: #e6dfce;
+  --z1-well-deep: #dcd3be;
+  --z1-shadow-inset: inset 0 1px 2px rgba(42, 34, 22, 0.055);
 
-  --z2-sheet: #fbf8f0;
-  --z2-sheet-2: #f4efe2;
-  --z2-sheet-deckle: #dcd3be;
+  --z2-sheet: #fcfaf4;
+  --z2-sheet-2: #f6f2e7;
+  --z2-sheet-deckle: #dfd7c4;
   --z2-shadow:
-    0 12px 30px -10px rgba(42, 34, 22, 0.13),
-    0 2px 6px rgba(42, 34, 22, 0.06),
-    inset 0 1px 0 rgba(255, 253, 248, 0.9);
+    0 1px 3px rgba(42, 34, 22, 0.06),
+    0 10px 28px -10px rgba(42, 34, 22, 0.11);
 
-  --z3-loupe: #fdfbf5;
+  --z3-loupe: #fdfcf7;
   --shadow-popover:
-    0 12px 32px -8px rgba(42, 34, 22, 0.18),
-    0 2px 6px rgba(42, 34, 22, 0.08);
+    0 4px 12px rgba(42, 34, 22, 0.09),
+    0 20px 44px -10px rgba(42, 34, 22, 0.18);
   --z3-shadow: var(--shadow-popover);
 
   --bg: var(--z0-desk);
-  --surface: #fbf8f0;
-  --surface-2: #f4efe2;
-  --surface-solid: #fbf8f0;
-  --surface-2-solid: #f2ecdd;
-  --surface-3: #e3dccb;
-  --surface-hover: #ece5d5;
-  --surface-light-table: #dfd7c3;
-  --paper-white: #f6f0e2;
+  --surface: #fcfaf4;
+  --surface-2: #f6f2e7;
+  --surface-solid: #fcfaf4;
+  --surface-2-solid: #f4efe2;
+  --surface-3: #e8e1d0;
+  --surface-hover: #efe8d8;
+  --surface-light-table: #e4dcc9;
+  --paper-white: #f8f3e6;
   --pdf-page-filter: sepia(0.16) brightness(0.97) contrast(0.96);
-  --backdrop-scrim: rgba(28, 24, 18, 0.48);
+  --backdrop-scrim: rgba(28, 24, 18, 0.46);
 
-  --hairline: rgba(42, 36, 26, 0.1);
-  --border: rgba(42, 36, 26, 0.16);
-  --border-strong: rgba(42, 36, 26, 0.53);
+  --hairline: rgba(42, 36, 26, 0.085);
+  --border: rgba(42, 36, 26, 0.13);
+  --border-strong: rgba(42, 36, 26, 0.5);
+  --control-border: rgba(42, 36, 26, 0.21);
   --rule-heavy: #221f1a;
 
   --text: #221f1a;
@@ -419,9 +416,10 @@
   --pdf-page-filter: brightness(0.92) contrast(0.96);
   --backdrop-scrim: rgba(3, 5, 10, 0.72);
 
-  --hairline: rgba(218, 229, 255, 0.1);
-  --border: rgba(218, 229, 255, 0.16);
+  --hairline: rgba(218, 229, 255, 0.08);
+  --border: rgba(218, 229, 255, 0.12);
   --border-strong: rgba(218, 229, 255, 0.44);
+  --control-border: rgba(218, 229, 255, 0.18);
   --rule-heavy: #e2e8f5;
 
   /* --text-muted / --ink-muted 在 --surface-3 (#24314a) 与 --z3-loupe (#202b40) 上均 ≥ 4.8:1 */

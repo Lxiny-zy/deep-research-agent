@@ -2,6 +2,7 @@ import '../styles/views/run-stage.css'
 import { useState } from 'react'
 import ReportView from '../components/ReportView'
 import ReportActions from '../components/ReportActions'
+import { Select } from '../components/Select'
 import type { ChartBlock, Finding, ReportDocument, TableBlock } from '../types'
 
 const markdown =
@@ -156,7 +157,7 @@ export default function ScientificDocumentPreviewPage() {
         </div>
         <label className="scientific-preview-control">
           <span>图形类型</span>
-          <select
+          <Select
             className="input"
             value={form}
             onChange={(event) => setForm(event.target.value as ChartBlock['form'])}
@@ -164,7 +165,7 @@ export default function ScientificDocumentPreviewPage() {
             {['bar', 'dot', 'grouped_bar', 'scatter', 'line'].map((value) => (
               <option key={value}>{value}</option>
             ))}
-          </select>
+          </Select>
         </label>
       </header>
       <section className="panel run-report-card">

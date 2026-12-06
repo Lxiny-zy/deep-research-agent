@@ -133,6 +133,7 @@
     display: flex;
     flex: none;
     flex-wrap: wrap;
+    font-family: var(--font-sans);
     gap: 6px 10px;
     justify-content: space-between;
     padding: 8px 14px;
@@ -150,14 +151,14 @@
   .bilingual-bar-actions .bilingual-tool-btn,
   .bilingual-bar-actions > .btn-secondary {
     background: var(--surface);
-    border-color: color-mix(in srgb, var(--border-strong) 72%, var(--border));
+    border-color: var(--border);
     color: var(--text);
   }
 
   .bilingual-bar-actions .bilingual-tool-btn:hover:not(:disabled),
   .bilingual-bar-actions > .btn-secondary:hover:not(:disabled) {
     background: var(--surface-hover);
-    border-color: var(--border-strong);
+    border-color: var(--control-border);
   }
 
   .bilingual-bar-actions .bilingual-tool-btn[aria-pressed='true'],
@@ -186,8 +187,8 @@
     border: 1px solid var(--border);
     border-radius: var(--radius-xs);
     color: var(--text-2);
-    font-family: var(--font-mono);
-    font-size: 11px;
+    font-family: var(--font-sans);
+    font-size: var(--text-xs);
     font-variant-numeric: tabular-nums;
     font-weight: 600;
     padding: 2px 8px;
@@ -198,7 +199,8 @@
     border: 1px solid var(--border);
     border-radius: var(--radius-xs);
     color: var(--primary-text);
-    font-size: 11px;
+    font-family: var(--font-sans);
+    font-size: var(--text-xs);
     font-weight: 500;
     padding: 2px 7px;
   }
@@ -269,9 +271,10 @@
     right: 0;
     width: min(332px, calc(100vw - 32px));
     background: var(--surface-solid);
-    border: 1px solid var(--border-strong);
+    border: 1px solid var(--border);
     border-radius: var(--radius-md);
     box-shadow: var(--z3-shadow);
+    font-family: var(--font-sans);
     padding: 12px 14px;
     display: flex;
     flex-direction: column;
@@ -285,14 +288,15 @@
     justify-content: space-between;
     padding-bottom: 7px;
     border-bottom: 1px solid var(--hairline);
-    font-size: 11.5px;
+    font-size: var(--text-xs);
     font-weight: 600;
     color: var(--text);
   }
 
   .bilingual-optics-meta {
-    font-family: var(--font-mono);
-    font-size: 10.5px;
+    font-family: var(--font-sans);
+    font-size: var(--text-xs);
+    font-variant-numeric: tabular-nums;
     font-weight: 500;
     color: var(--brass);
   }
@@ -304,7 +308,7 @@
   }
 
   .bilingual-optics-label {
-    font-size: 10.5px;
+    font-size: var(--text-xs);
     font-weight: 600;
     color: var(--text-3);
     letter-spacing: 0.02em;
@@ -349,14 +353,14 @@
 
   .bilingual-optics-switch-row strong {
     display: block;
-    font-size: 11.5px;
+    font-size: var(--text-xs);
     font-weight: 600;
     color: var(--text);
   }
 
   .bilingual-optics-switch-row small {
     display: block;
-    font-size: 10.5px;
+    font-size: var(--text-xs);
     color: var(--text-3);
     margin-top: 1px;
   }
@@ -635,10 +639,10 @@
     align-items: center;
     color: var(--text-3);
     display: flex;
-    font-family: var(--font-mono);
-    font-size: 10.5px;
+    font-family: var(--font-sans);
+    font-size: var(--text-xs);
     gap: 10px;
-    letter-spacing: 0.08em;
+    letter-spacing: 0.06em;
     margin: 10px 0 4px;
   }
 
@@ -709,10 +713,10 @@
   .bilingual-heading {
     color: var(--text);
     font-family: var(--font-serif);
-    font-size: 16.5px;
+    font-size: calc(var(--reading-font-size) + 2px);
     font-weight: 600;
     letter-spacing: 0.01em;
-    line-height: 1.42;
+    line-height: 1.44;
     margin: 0;
   }
 
@@ -720,10 +724,10 @@
   .bilingual-zh {
     color: var(--text);
     font-family: var(--font-serif);
-    font-size: 15.5px;
+    font-size: var(--reading-font-size);
     font-weight: 400;
-    letter-spacing: 0.01em;
-    line-height: 1.82;
+    letter-spacing: var(--reading-letter-spacing);
+    line-height: var(--reading-line-height);
     margin: 0;
     overflow-wrap: anywhere;
   }
@@ -731,8 +735,8 @@
   /* Three Reading Density Tiers */
   :is(:root[data-reading-density='compact'], .bilingual-pane[data-reading-density='compact'])
     .bilingual-zh {
-    font-size: 14px;
-    line-height: 1.68;
+    font-size: var(--text-base);
+    line-height: 1.7;
   }
 
   :is(:root[data-reading-density='relaxed'], .bilingual-pane[data-reading-density='relaxed'])
@@ -743,15 +747,15 @@
 
   :is(:root[data-reading-density='relaxed'], .bilingual-pane[data-reading-density='relaxed'])
     .bilingual-heading {
-    font-size: 18px;
+    font-size: var(--text-lg);
     line-height: 1.5;
   }
 
   .bilingual-original {
-    border-top: 1px dashed var(--hairline);
+    border-top: 1px solid var(--hairline);
     color: var(--text-3);
     font-family: var(--font-serif);
-    font-size: 13px;
+    font-size: var(--text-sm);
     line-height: 1.64;
     margin: 8px 0 0;
     overflow-wrap: anywhere;
@@ -770,7 +774,7 @@
   .bilingual-caption {
     color: var(--text-2);
     font-family: var(--font-serif);
-    font-size: 13.5px;
+    font-size: var(--text-base);
     line-height: 1.7;
     margin: 0;
   }
@@ -787,17 +791,17 @@
     border-radius: var(--radius-xs);
     color: var(--text-3);
     flex: none;
-    font-family: var(--font-mono);
-    font-size: 9.5px;
+    font-family: var(--font-sans);
+    font-size: var(--text-xs);
     font-weight: 600;
-    letter-spacing: 0.06em;
+    letter-spacing: 0.04em;
     padding: 1px 5px;
   }
 
   .bilingual-reference-text {
     color: var(--text-3);
     font-family: var(--font-serif);
-    font-size: 12.5px;
+    font-size: var(--text-sm);
     line-height: 1.58;
     margin: 0;
     overflow-wrap: anywhere;
@@ -866,6 +870,7 @@
     background: var(--z1-well);
     border-bottom: 1px solid var(--hairline);
     display: flex;
+    font-family: var(--font-sans);
     gap: 8px;
     min-height: 28px;
     padding: 3px 8px 3px 10px;
@@ -880,15 +885,15 @@
 
   .bilingual-plate-badge {
     color: var(--brass);
-    font-family: var(--font-mono);
-    font-size: 10.5px;
+    font-family: var(--font-sans);
+    font-size: var(--text-xs);
     font-weight: 600;
     letter-spacing: 0.04em;
   }
 
   .bilingual-plate-note {
     color: var(--text-3);
-    font-size: 11px;
+    font-size: var(--text-xs);
   }
 
   .bilingual-plate-actions {
@@ -946,7 +951,7 @@
     align-items: center;
     color: var(--text-3);
     display: inline-flex;
-    font-size: 11.5px;
+    font-size: var(--text-xs);
     gap: 6px;
     position: absolute;
   }

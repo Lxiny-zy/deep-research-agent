@@ -4,6 +4,7 @@ import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'reac
 import '../styles/views/dialogue.css'
 import { groupSources } from '../lib/sourceLabel'
 import { AppIcon } from '../components/AppIcon'
+import { Select } from '../components/Select'
 import { useConfirm } from '../components/ConfirmDialog'
 import { OpticalMark } from '../components/OpticalMark'
 import QaMessageView from '../components/QaMessage'
@@ -930,9 +931,9 @@ function QaWorkspace({ id, requestedRunId, fresh }: { id?: string; requestedRunI
               {withLibrary && !(projects.isError && !projects.data) && (
                 <div className="qa-scope-project">
                   <label htmlFor="qa-scope-project">资料库项目</label>
-                  <select
+                  <Select
                     id="qa-scope-project"
-                    className="input input-sm"
+                    size="sm"
                     disabled={ask.isPending || !projects.data}
                     aria-label="选择资料库项目"
                     value={projectId}
@@ -950,7 +951,7 @@ function QaWorkspace({ id, requestedRunId, fresh }: { id?: string; requestedRunI
                         {project.name}
                       </option>
                     ))}
-                  </select>
+                  </Select>
                 </div>
               )}
               <p id="qa-scope-hint" className="qa-scope-hint">

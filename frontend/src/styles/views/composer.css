@@ -45,9 +45,9 @@ html:has(.home-page) {
   align-items: center;
   color: var(--text-3);
   display: inline-flex;
-  font-size: 11px;
+  font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
-  font-weight: 600;
+  font-weight: 500;
   gap: 10px;
   letter-spacing: 0.14em;
   line-height: 1;
@@ -70,7 +70,7 @@ html:has(.home-page) {
 .home-hero-verse {
   color: var(--text);
   display: block;
-  font-family: var(--font-serif);
+  font-family: var(--font-display);
   font-size: clamp(26px, 3vw, 32px);
   font-weight: 600;
   letter-spacing: 0.015em;
@@ -80,7 +80,7 @@ html:has(.home-page) {
 
 .home-page .home-hero-sub {
   color: var(--text-3);
-  font-size: 13.5px;
+  font-size: var(--text-base);
   line-height: 1.62;
   margin: 2px auto 0;
   max-width: 64ch;
@@ -182,7 +182,7 @@ html:has(.home-page) {
 
 .task-grid-indicator {
   background: var(--surface);
-  border: 1px solid var(--control-border);
+  border: 1px solid var(--border);
   border-radius: var(--radius-md);
   bottom: 6px;
   box-shadow: var(--shadow-sm);
@@ -225,7 +225,7 @@ html:has(.home-page) {
 
 .task-grid:not(.has-indicator) .task-card.is-selected {
   background: var(--surface);
-  border-color: var(--control-border);
+  border-color: var(--border);
   box-shadow: var(--shadow-sm);
 }
 
@@ -259,11 +259,11 @@ html:has(.home-page) {
 
 .vernier-idx {
   color: var(--brass);
-  font-family: var(--font-serif);
-  font-size: 11.5px;
-  font-style: italic;
+  font-family: var(--font-sans);
+  font-size: var(--text-xs);
+  font-style: normal;
   font-variant-numeric: tabular-nums;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .task-card-icon {
@@ -280,8 +280,8 @@ html:has(.home-page) {
 
 .task-card-title {
   color: var(--text-2);
-  font-family: var(--font-serif);
-  font-size: 14.5px;
+  font-family: var(--font-sans);
+  font-size: var(--text-base);
   font-weight: 600;
   white-space: nowrap;
 }
@@ -292,7 +292,7 @@ html:has(.home-page) {
 
 .vernier-desc {
   color: var(--text-3);
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   line-height: 1.45;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -337,7 +337,7 @@ html:has(.home-page) {
   border: 1px solid var(--border);
   border-radius: var(--radius-xs);
   color: var(--text-2);
-  font-size: 11px;
+  font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
   font-weight: 500;
   line-height: 1;
@@ -346,38 +346,23 @@ html:has(.home-page) {
 
 /* ---- 4. 高海拔立体焦点手稿舱（Archival Manuscript Monolith） ---- */
 .composer-monolith {
-  background: var(--surface);
-  border: 1px solid var(--control-border);
+  background: var(--z2-sheet);
+  border: 1px solid var(--border);
   border-radius: var(--radius-lg);
-  box-shadow: var(--z3-shadow);
+  box-shadow: var(--z2-shadow);
   display: flex;
   flex-direction: column;
   gap: 12px;
   margin: 0 auto;
   max-width: 100%;
   min-width: 0;
-  padding: 22px 24px 0;
+  padding: 20px 20px 0;
   position: relative;
   transition:
     border-color var(--dur-normal) var(--ease),
-    box-shadow var(--dur-normal) var(--ease),
-    transform var(--dur-normal) var(--ease);
+    box-shadow var(--dur-normal) var(--ease);
   width: 100%;
   z-index: var(--z-sticky);
-}
-
-.composer-monolith::before {
-  background: var(--primary);
-  border-radius: 0 0 2px 2px;
-  content: '';
-  height: 2px;
-  left: 20px;
-  opacity: 0;
-  pointer-events: none;
-  position: absolute;
-  right: 20px;
-  top: 0;
-  transition: opacity var(--dur-normal) var(--ease);
 }
 
 .composer-monolith:has(.home-config-drawer.is-open, .home-config-drawer[open]) {
@@ -385,21 +370,16 @@ html:has(.home-page) {
 }
 
 .composer-monolith:focus-within {
-  border-color: color-mix(in srgb, var(--primary) 54%, var(--control-border));
+  border-color: color-mix(in srgb, var(--primary) 42%, var(--border));
   box-shadow:
-    var(--z3-shadow),
-    0 0 0 1px color-mix(in srgb, var(--primary) 24%, transparent);
-  transform: translateY(-1px);
-}
-
-.composer-monolith:focus-within::before {
-  opacity: 1;
+    var(--z2-shadow),
+    0 0 0 3px var(--primary-soft);
 }
 
 .composer-monolith.is-dragging {
   border-color: var(--primary);
   box-shadow:
-    var(--z3-shadow),
+    var(--z2-shadow),
     0 0 0 3px var(--primary-soft);
 }
 
@@ -429,7 +409,7 @@ html:has(.home-page) {
   color: var(--text);
   display: inline-flex;
   font-size: var(--text-sm);
-  font-weight: 600;
+  font-weight: 500;
   gap: 6px;
 }
 
@@ -460,10 +440,11 @@ html:has(.home-page) {
   color: var(--primary-text);
   display: inline-flex;
   flex-shrink: 0;
-  font-family: var(--font-serif);
-  font-size: 11px;
+  font-family: var(--font-sans);
+  font-size: var(--text-xs);
+  font-style: normal;
   font-variant-numeric: tabular-nums;
-  font-weight: 600;
+  font-weight: 500;
   height: 19px;
   justify-content: center;
   width: 19px;
@@ -490,8 +471,10 @@ html:has(.home-page) {
   align-items: baseline;
   color: var(--text-3);
   display: inline-flex;
-  font-size: 11.5px;
-  font-weight: 600;
+  font-family: var(--font-sans);
+  font-size: var(--text-xs);
+  font-style: normal;
+  font-weight: 500;
   gap: 6px;
   letter-spacing: 0.04em;
 }
@@ -499,8 +482,8 @@ html:has(.home-page) {
 .composer-query-label::before {
   color: var(--brass);
   content: '§';
-  font-family: var(--font-serif);
-  font-style: italic;
+  font-family: var(--font-sans);
+  font-style: normal;
 }
 
 .home-draft {
@@ -517,7 +500,7 @@ html:has(.home-page) {
   color: var(--warning-text);
 }
 
-/* 无边框纯净衬线书写纸面（#query） */
+/* 无边框纯净书写纸面（#query） */
 .composer-query {
   appearance: none;
   background: transparent;
@@ -525,8 +508,8 @@ html:has(.home-page) {
   box-shadow: none;
   color: var(--text);
   display: block;
-  font-family: var(--font-serif);
-  font-size: 16px;
+  font-family: var(--font-sans);
+  font-size: var(--text-md);
   line-height: 1.76;
   min-height: 84px;
   outline: none;
@@ -540,7 +523,7 @@ html:has(.home-page) {
 }
 
 .composer-query.is-dataset {
-  font-size: 14.5px;
+  font-size: var(--text-base);
   font-variant-numeric: tabular-nums;
   line-height: 1.6;
   min-height: 112px;
@@ -593,7 +576,7 @@ html:has(.home-page) {
   color: var(--text-2);
   cursor: pointer;
   font-size: var(--text-xs);
-  font-weight: 600;
+  font-weight: 500;
   padding: 2px 0 6px;
 }
 
@@ -601,7 +584,7 @@ html:has(.home-page) {
   background: var(--surface-2);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  font-size: 14px;
+  font-size: var(--text-base);
   margin-top: 4px;
   padding: 8px 10px;
 }
@@ -713,7 +696,7 @@ html:has(.home-page) {
   color: var(--text);
   font-family: var(--font-mono);
   font-size: var(--text-xs);
-  font-weight: 600;
+  font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -724,7 +707,7 @@ html:has(.home-page) {
   color: var(--text-3);
   display: inline-flex;
   flex-wrap: wrap;
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
   gap: 5px;
   line-height: 1.35;
@@ -732,7 +715,7 @@ html:has(.home-page) {
 }
 
 .attach-item-kind {
-  font-size: 10.5px;
+  font-size: var(--text-xs);
   height: 18px;
   padding: 0 5px;
 }
@@ -754,7 +737,7 @@ html:has(.home-page) {
   align-items: flex-start;
   color: var(--warning-text);
   display: flex;
-  font-size: 11px;
+  font-size: var(--text-xs);
   gap: 4px;
   line-height: 1.4;
   overflow-wrap: anywhere;
@@ -910,7 +893,7 @@ html:has(.home-page) {
 .home-dataset-merge legend {
   color: var(--text);
   font-size: var(--text-xs);
-  font-weight: 600;
+  font-weight: 500;
   padding: 0 4px;
 }
 
@@ -980,15 +963,15 @@ html:has(.home-page) {
 
 .clarify-history-idx {
   color: var(--brass);
-  font-family: var(--font-serif);
-  font-size: 11px;
-  font-style: italic;
-  font-weight: 600;
+  font-family: var(--font-sans);
+  font-size: var(--text-xs);
+  font-style: normal;
+  font-weight: 500;
 }
 
 .clarify-question {
   color: var(--text);
-  font-family: var(--font-serif);
+  font-family: var(--font-sans);
   font-size: var(--text-lg);
   font-weight: 600;
   line-height: 1.4;
@@ -1033,15 +1016,16 @@ html:has(.home-page) {
 /* ---- 6. 底部柔和底色控制标尺与启动快门（.monolith-footer） ---- */
 .monolith-footer {
   align-items: center;
-  background: color-mix(in srgb, var(--z1-well) 55%, var(--surface));
+  background: var(--z2-sheet-2);
   border-radius: 0 0 calc(var(--radius-lg) - 1px) calc(var(--radius-lg) - 1px);
+  border-top: 1px solid var(--hairline);
   display: flex;
   flex-wrap: wrap;
   gap: 10px 12px;
   justify-content: space-between;
-  margin: 4px -24px 0;
+  margin: 4px -20px 0;
   min-width: 0;
-  padding: 12px 24px 16px;
+  padding: 12px 20px;
   position: relative;
 }
 
@@ -1074,9 +1058,10 @@ html:has(.home-page) {
   color: var(--text-3);
   cursor: default;
   display: inline-flex;
-  font-size: var(--text-xs);
+  font-size: var(--text-sm);
   font-weight: 500;
-  height: 30px;
+  height: 34px;
+  min-height: 34px;
   padding: 0 10px;
   user-select: none;
   white-space: nowrap;
@@ -1092,6 +1077,7 @@ html:has(.home-page) {
   flex-wrap: wrap;
   gap: 2px;
   max-width: 100%;
+  min-height: 34px;
   min-width: 0;
   padding: 2.5px;
 }
@@ -1104,8 +1090,8 @@ html:has(.home-page) {
   color: var(--text-3);
   cursor: pointer;
   display: inline-flex;
-  font-size: var(--text-xs);
-  font-weight: 500;
+  font-size: var(--text-sm);
+  font-weight: 400;
   height: 27px;
   justify-content: center;
   min-width: 0;
@@ -1116,8 +1102,9 @@ html:has(.home-page) {
 .monolith-segmented > label.is-selected {
   background: var(--surface-solid);
   border-color: var(--border);
+  box-shadow: var(--shadow-xs);
   color: var(--text);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .monolith-segmented > label:has(input:focus-visible) {
@@ -1138,10 +1125,12 @@ html:has(.home-page) {
   border-radius: var(--radius-xs);
   color: var(--text-3);
   display: inline-flex;
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
-  height: 28px;
-  padding: 0 9px;
+  font-weight: 500;
+  height: 34px;
+  min-height: 34px;
+  padding: 0 10px;
   white-space: nowrap;
 }
 
@@ -1151,78 +1140,15 @@ html:has(.home-page) {
   color: var(--danger-text);
 }
 
-/* 资料库项目内联键帽选择器（#research-project · 严格单箭头防重叠） */
-.monolith-select-pill {
-  align-items: center;
-  background: var(--surface-2);
-  border: 1px solid var(--control-border);
-  border-radius: var(--radius-sm);
-  color: var(--text-2);
-  display: inline-flex;
-  gap: 6px;
-  height: 32px;
-  max-width: 100%;
-  min-width: 0;
-  padding: 0 10px;
-  position: relative;
-  transition:
-    background-color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
+/* 资料库项目选择器（<Select className="composer-project-select" />） */
+.composer-project-select {
+  max-width: 240px;
+  min-width: 188px;
+  width: auto;
 }
 
-.monolith-select-pill:hover {
-  background: var(--surface-hover);
-}
-
-.monolith-select-pill:focus-within {
-  border-color: var(--primary);
-  outline: 2px solid color-mix(in srgb, var(--primary) 24%, transparent);
-}
-
-.monolith-select-pill .app-icon {
-  color: var(--primary-text);
-  flex-shrink: 0;
-}
-
-.monolith-select-pill .monolith-select-chevron {
-  color: var(--text-3);
-  pointer-events: none;
-  position: absolute;
-  right: 9px;
-  top: 50%;
-  transform: translateY(-50%);
-}
-
-.monolith-select-pill select {
-  -moz-appearance: none;
-  -webkit-appearance: none;
-  appearance: none;
-  background: transparent;
-  background-image: none;
-  border: 0;
-  border-radius: var(--radius-xs);
-  box-shadow: none;
-  color: var(--text);
-  cursor: pointer;
-  font-family: var(--font-sans);
-  font-size: var(--text-xs);
-  font-weight: 500;
-  height: 30px;
-  max-width: 192px;
-  min-width: 0;
-  outline: none;
-  overflow: hidden;
-  padding: 0 22px 0 0;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.monolith-select-pill select::-ms-expand {
-  display: none;
-}
-
-.monolith-select-pill select option {
-  background: var(--surface-solid);
-  color: var(--text);
+.composer-project-select .ui-select-trigger {
+  min-height: 34px;
 }
 
 /* 「契约调校」实纸弹出面板（零 backdrop-filter，平铺单层表单） */
@@ -1236,12 +1162,19 @@ html:has(.home-page) {
   list-style: none;
 }
 
+.monolith-footer .home-config-trigger {
+  font-size: var(--text-sm);
+  height: 34px;
+  min-height: 34px;
+  padding: 0 12px;
+}
+
 .home-config-trigger::-webkit-details-marker {
   display: none;
 }
 
 .home-config-count {
-  font-size: 10.5px;
+  font-size: var(--text-xs);
   height: 18px;
   margin-left: 2px;
   padding: 0 5px;
@@ -1304,7 +1237,7 @@ html:has(.home-page) {
 .run-params-toggle-label {
   color: var(--text);
   font-size: var(--text-sm);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .run-params-toggle .hint {
@@ -1361,7 +1294,7 @@ html:has(.home-page) {
 .run-params-switch-copy strong {
   color: var(--text);
   font-size: var(--text-sm);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .run-params-switch-copy small {
@@ -1404,7 +1337,7 @@ html:has(.home-page) {
   align-items: center;
   display: flex;
   font-size: var(--text-sm);
-  font-weight: 600;
+  font-weight: 500;
   gap: 6px;
   margin: 0;
 }
@@ -1534,7 +1467,7 @@ html:has(.home-page) {
   color: var(--text-3);
   display: flex;
   font-size: var(--text-xs);
-  font-weight: 600;
+  font-weight: 500;
   justify-content: space-between;
   letter-spacing: 0.04em;
   padding: 0 4px;
@@ -1593,11 +1526,11 @@ html:has(.home-page) {
 
 .home-example-idx {
   color: var(--brass);
-  font-family: var(--font-serif);
+  font-family: var(--font-sans);
   font-size: var(--text-xs);
-  font-style: italic;
+  font-style: normal;
   font-variant-numeric: tabular-nums;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .home-example-text {
@@ -1611,7 +1544,7 @@ html:has(.home-page) {
 }
 
 .home-example-tag {
-  font-size: 11px;
+  font-size: var(--text-xs);
   height: 22px;
   padding: 0 7px;
 }
@@ -1677,7 +1610,7 @@ html:has(.home-page) {
   align-items: center;
   color: var(--text);
   display: inline-flex;
-  font-family: var(--font-serif);
+  font-family: var(--font-sans);
   font-size: var(--text-base);
   font-weight: 600;
   gap: 6px;
@@ -1695,7 +1628,7 @@ html:has(.home-page) {
 
 .contract-kicker {
   color: var(--text-muted);
-  font-family: var(--font-serif);
+  font-family: var(--font-sans);
   font-size: var(--text-xs);
   font-weight: 500;
   letter-spacing: 0.04em;
@@ -1718,7 +1651,7 @@ html:has(.home-page) {
 .contract-row dt {
   color: var(--text-3);
   font-size: var(--text-xs);
-  font-weight: 600;
+  font-weight: 500;
   padding-top: 1px;
 }
 
@@ -1777,7 +1710,7 @@ html:has(.home-page) {
   border: 1px solid var(--border);
   border-radius: var(--radius-xs);
   color: var(--text-2);
-  font-size: 11px;
+  font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
   font-weight: 500;
   line-height: 1;
@@ -1813,7 +1746,7 @@ html:has(.home-page) {
 }
 
 .pdf-region-dialog > header h2 {
-  font-family: var(--font-serif);
+  font-family: var(--font-sans);
   font-size: var(--text-xl);
   font-weight: 600;
 }
@@ -1898,9 +1831,9 @@ html:has(.home-page) {
   border-right: 1px solid var(--border);
   border-radius: 0 0 var(--radius-xs) 0;
   color: var(--text);
-  font-size: 11px;
+  font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
-  font-weight: 600;
+  font-weight: 500;
   left: 0;
   padding: 2px 6px;
   position: absolute;
@@ -1920,7 +1853,7 @@ html:has(.home-page) {
 }
 
 .pdf-region-controls h3 {
-  font-family: var(--font-serif);
+  font-family: var(--font-sans);
   font-size: var(--text-md);
   font-weight: 600;
 }
@@ -1979,11 +1912,11 @@ html:has(.home-page) {
 
   .monolith-footer {
     margin: 4px -16px 0;
-    padding: 12px 16px 14px;
+    padding: 12px 16px;
   }
 
   .composer-query {
-    font-size: 15.5px;
+    font-size: var(--text-md);
     min-height: 80px;
   }
 
@@ -2055,12 +1988,9 @@ html:has(.home-page) {
     width: 100%;
   }
 
-  .monolith-select-pill {
+  .composer-project-select {
     max-width: 100%;
-  }
-
-  .monolith-select-pill select {
-    max-width: 100%;
+    min-width: 0;
     width: 100%;
   }
 }
@@ -2073,7 +2003,6 @@ html:has(.home-page) {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .composer-monolith:focus-within,
   .home-actionbar .btn-primary:hover:not(:disabled) .app-icon {
     transform: none;
   }

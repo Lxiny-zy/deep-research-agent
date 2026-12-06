@@ -10,6 +10,7 @@ import ModelProfileCard from '../components/ModelProfileCard'
 import ModelProfileEditor from '../components/ModelProfileEditor'
 import SearchKeyCard from '../components/SearchKeyCard'
 import SearchProfilesManager from '../components/SearchProfilesManager'
+import { Select } from '../components/Select'
 import { useToast } from '../components/ToastProvider'
 import { useSearchProfiles, useSearchResourceImpact } from '../hooks/useSearchProfiles'
 import { useUnsavedChangesGuard } from '../hooks/useUnsavedChangesGuard'
@@ -553,10 +554,10 @@ export default function AgentSquarePage() {
               <div className="catalog-panel-body">
                 {profiles.length > 0 && (
                   <div className="matrix-batch-bar" role="region" aria-label="按职能组批量套用">
-                    <label className="matrix-batch-target">
+                    <div className="matrix-batch-target">
                       <span>批量职能套用：</span>
-                      <select
-                        className="input input-sm"
+                      <Select
+                        className="input-sm matrix-batch-select"
                         aria-label="批量套用目标模型档案"
                         title={
                           selectedBatchProfile
@@ -564,15 +565,19 @@ export default function AgentSquarePage() {
                             : undefined
                         }
                         value={effectiveBatchProfileId}
+                        menuMinWidth={260}
+                        options={profiles.map((p) => {
+                          const pKeys = p.api_key_set ? (p.api_key_count ?? 1) : 0
+                          return {
+                            value: p.id,
+                            label: `${p.name} · ${p.model}`,
+                            meta: pKeys > 0 ? `${pKeys} Key` : '未配密钥',
+                            tone: pKeys > 0 ? 'ready' : 'warn',
+                          }
+                        })}
                         onChange={(event) => setBatchProfileId(event.target.value)}
-                      >
-                        {profiles.map((p) => (
-                          <option key={p.id} value={p.id}>
-                            {p.name} · {p.model}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
+                      />
+                    </div>
                     <div className="matrix-batch-groups">
                       {ROLE_GROUPS.map((group) => (
                         <button
@@ -967,7 +972,7 @@ export default function AgentSquarePage() {
                   >
                     <label className="field-label">
                       来源渠道
-                      <select
+                      <Select
                         className="input"
                         value={newKey.provider}
                         onChange={(e) =>
@@ -984,7 +989,7 @@ export default function AgentSquarePage() {
                               {name}
                             </option>
                           ))}
-                      </select>
+                      </Select>
                     </label>
                     <label className="field-label">
                       备注

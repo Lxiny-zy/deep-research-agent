@@ -6,6 +6,7 @@ import { safeHref } from '../lib/safeHref'
 import { verificationText } from '../lib/verificationText'
 import type { Finding } from '../types'
 import { AppIcon } from './AppIcon'
+import { Select } from './Select'
 
 // 证据侧栏：正文引用只展示核验绑定记录；读者可主动切换到来源记录浏览。
 // 论断 → 逐字 quote（高亮）→ 程序验证徽章 → 内容哈希缩写；
@@ -433,7 +434,23 @@ export default function EvidencePanel({
   portalTarget?: HTMLElement | null
 }) {
   const bodyRef = useRef<HTMLDivElement>(null)
-  const dialogRef = useEvidenceFocus(onClose, returnFocus)
+  const ignoreCloseForPopoverRef = useRef(false)
+  useEffect(() => {
+    const markPopoverClick = (event: MouseEvent) => {
+      if (event.target instanceof Element && event.target.closest('.ui-select-popover')) {
+        ignoreCloseForPopoverRef.current = true
+        queueMicrotask(() => {
+          ignoreCloseForPopoverRef.current = false
+        })
+      }
+    }
+    document.addEventListener('click', markPopoverClick, true)
+    return () => document.removeEventListener('click', markPopoverClick, true)
+  }, [])
+  const dialogRef = useEvidenceFocus(() => {
+    if (ignoreCloseForPopoverRef.current) return
+    onClose()
+  }, returnFocus)
   const sourceIndex = sources.findIndex((source) => source.n === citation)
   const sourceTitle = findings.find((finding) => finding.verification.source_title)?.verification
     .source_title
@@ -474,27 +491,41 @@ export default function EvidencePanel({
     >
       <div className="evidence-drawer-inner">
         <div className="evidence-drawer-head" aria-live="polite">
-          <div className="evidence-drawer-title">
-            <span className="cite-ref inert">[{displayCitation ?? citation}]</span>
-            <div className="evidence-source-meta">
-              {sourceTitle && <strong title={sourceTitle}>{sourceTitle}</strong>}
+          <div className="evidence-head-top">
+            <div className="evidence-drawer-title">
+              <span className="cite-ref inert">[{displayCitation ?? citation}]</span>
               {safeHref(referenceUrl || url) ? (
                 <a
-                  className="evidence-source"
+                  className="evidence-source evidence-head-domain"
                   href={safeHref(referenceUrl || url)!}
                   target="_blank"
                   rel="noreferrer"
                   title={safeHref(referenceUrl || url)!}
                 >
-                  {hostOf(referenceUrl || url)}
+                  <span className="evidence-source-host">{hostOf(referenceUrl || url)}</span>
                   <AppIcon name="external" size={12} aria-hidden="true" />
                 </a>
               ) : (
-                <span className="muted small">本地文档</span>
+                <span className="evidence-head-domain muted small">本地文档</span>
               )}
             </div>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm icon-button"
+              onClick={onClose}
+              aria-label="关闭证据侧栏"
+              title="关闭证据侧栏"
+            >
+              <AppIcon name="x" size={14} aria-hidden="true" />
+            </button>
           </div>
-          <div className="evidence-head-actions">
+          {sourceTitle && (
+            <strong className="evidence-source-title" title={sourceTitle}>
+              {sourceTitle}
+            </strong>
+          )}
+          <div className="evidence-head-sub">
+            <p className="evidence-verse muted small">不独知其然，亦问其所据。</p>
             {returnFocus && (
               <button
                 type="button"
@@ -506,18 +537,8 @@ export default function EvidencePanel({
                 定位正文引用
               </button>
             )}
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm icon-button"
-              onClick={onClose}
-              aria-label="关闭证据侧栏"
-              title="关闭证据侧栏"
-            >
-              <AppIcon name="x" size={14} aria-hidden="true" />
-            </button>
           </div>
         </div>
-        <p className="evidence-verse muted small">不独知其然，亦问其所据。</p>
         <div className="evidence-navigation">
           <button
             type="button"
@@ -529,9 +550,12 @@ export default function EvidencePanel({
           >
             <AppIcon name="arrow-left" size={15} aria-hidden="true" />
           </button>
-          <select
-            className="input"
+          <Select
+            size="sm"
+            className="evidence-source-select"
             aria-label="引用来源"
+            menuMinWidth={280}
+            align="end"
             value={citation}
             onChange={(event) => onSelect(Number(event.target.value))}
           >
@@ -540,7 +564,7 @@ export default function EvidencePanel({
                 {source.label || `[${source.n}] ${hostOf(source.url)}`}
               </option>
             ))}
-          </select>
+          </Select>
           <button
             type="button"
             className="btn btn-ghost btn-sm icon-button"

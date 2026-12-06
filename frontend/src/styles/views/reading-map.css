@@ -9,6 +9,7 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-sm);
+  font-family: var(--font-sans);
 }
 
 .reading-map > summary {
@@ -133,6 +134,7 @@
   background: var(--surface-solid);
   border-left: 3px solid var(--mark);
   border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  font-family: var(--font-serif);
   font-size: var(--text-sm);
   line-height: 1.75;
   margin: 0;
@@ -198,6 +200,7 @@
 .reading-fulltext-passage blockquote {
   background: var(--surface-solid);
   border-left: 2px solid var(--border-strong);
+  font-family: var(--font-serif);
   font-size: var(--text-sm);
   line-height: 1.74;
   margin: 8px 0;

@@ -11,6 +11,7 @@ import { downloadBlob, downloadText, slugify } from '../lib/download'
 import { formatLabel } from '../lib/workbench'
 import type { DeliverableItem, DeliverableRegistry } from '../types'
 import { AppIcon } from './AppIcon'
+import { Select } from './Select'
 import { useToast } from './ToastProvider'
 import { useRenderOperation } from '../hooks/useRenderOperation'
 import { offlineReport } from '../lib/offlineReport'
@@ -85,7 +86,9 @@ function ReportActions({
   useEffect(() => {
     const onPointerDown = (event: PointerEvent) => {
       const menu = menuRef.current
-      if (menu?.open && !menu.contains(event.target as Node)) menu.open = false
+      const target = event.target as Element | null
+      if (target?.closest?.('.ui-select-popover')) return
+      if (menu?.open && !menu.contains(target)) menu.open = false
     }
     const onKeyDown = (event: KeyboardEvent) => {
       const menu = menuRef.current
@@ -351,9 +354,11 @@ function ReportActions({
           })}
           <span className="run-export-group">表格</span>
           {tableOptions.length > 1 && (
-            <select
-              className="input run-export-select"
+            <Select
+              size="sm"
+              className="run-export-select"
               aria-label="导出表格"
+              align="end"
               value={selectedTableId}
               onChange={(event) => setSelectedTableId(event.target.value)}
               disabled={exporting}
@@ -363,7 +368,7 @@ function ReportActions({
                   {table.label || table.id}
                 </option>
               ))}
-            </select>
+            </Select>
           )}
           {exportItem('csv', '下载 CSV', { disabled: tableExportDisabled, title: tableExportHint })}
           {exportItem('xlsx', '下载 XLSX', {
@@ -373,8 +378,10 @@ function ReportActions({
           <span className="run-export-group">科研交付</span>
           <label className="run-export-template">
             <span>论文模板</span>
-            <select
-              className="input run-export-select"
+            <Select
+              size="sm"
+              className="run-export-select"
+              align="end"
               value={latexTemplate}
               onChange={(event) => setLatexTemplate(event.target.value as LatexTemplateName)}
               disabled={exporting}
@@ -383,7 +390,7 @@ function ReportActions({
               <option value="ctexrep">中文长文 · ctexrep</option>
               <option value="ieeetran">IEEE · 单栏审稿稿</option>
               <option value="acmart">ACM · manuscript</option>
-            </select>
+            </Select>
           </label>
           {exportItem('paper_pdf', '学术排版 PDF', {
             disabled: exportDisabled || available?.paper_pdf !== true,

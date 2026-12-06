@@ -2,6 +2,7 @@ import { useRef, useState } from 'react'
 import { parseDatasetFile } from '../api/client'
 import { toBase64 } from '../hooks/useAttachments'
 import { AppIcon } from './AppIcon'
+import { Select } from './Select'
 import { DATASET_MAX_BYTES, chosenSheet, type DatasetChoice } from '../lib/datasetChoice'
 import DatasetMergePicker from './DatasetMergePicker'
 
@@ -121,8 +122,7 @@ export default function DatasetPicker({
       {value && multiple && value.mode !== 'merge' && (
         <label className="home-dataset-sheet">
           <span>分析哪张工作表</span>
-          <select
-            className="input"
+          <Select
             value={value.sheet ?? ''}
             onChange={(event) => onChange({ ...value, sheet: event.target.value || null })}
             disabled={disabled}
@@ -133,7 +133,7 @@ export default function DatasetPicker({
                 {item.name}（{item.rows} 行 × {item.columns.length} 列）
               </option>
             ))}
-          </select>
+          </Select>
         </label>
       )}
       {value && multiple && value.mode === 'merge' && (
