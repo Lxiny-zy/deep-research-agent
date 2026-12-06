@@ -15,15 +15,15 @@ N0–N11 此前已完成下述范围的工程实现与部署，真实内容和�
 
 ## 当前状态
 
-### Gemini 大版本改动审查修复与实站立体层级重塑（2026-12-06，A–D 全部 46 批及实站 UI 重塑已提交 `bd17783` 并上线 Aliyun `snapshot-4a7d8567c9b8`）
+### Gemini 大版本改动审查修复与实站设计系统彻底重塑（2026-12-07，A–D 全部 46 批及 V6 自定义浮层下拉/双轨排版/引文栏修复已提交 `131ffff` 并上线 Aliyun `snapshot-7c8e327f8458`）
 
-**目标**：修复下一节「全栈深度优化与 Atelier Monolith V2」改动中审查确认的问题（七路并行审查共确认 116 条：P0 5、P1 24、P2 52、P3 35；修复前全量 pytest 有 10 个失败，其中 9 个是回归），并在首轮上线后针对实站真实数据与暗色高分屏巡检暴露的视觉层级、无衬线排版、键帽边界及宽表/粘性栏缺陷完成全站重塑与复测上线。
+**目标**：修复下一节「全栈深度优化与 Atelier Monolith V2」改动中审查确认的问题（七路并行审查共确认 116 条：P0 5、P1 24、P2 52、P3 35；修复前全量 pytest 有 10 个失败，其中 9 个是回归），并在上线后针对用户实站截图暴露的 Windows 原生 `<select>` 灰白直角弹窗、报告右栏域名 14 行单字母竖裂、暖色纸面暗沉重框及字重杂乱问题完成全站统一重塑与复测上线。
 
 - **审查来源与批次方案**：[审查修复总执行计划](review/gemini-overhaul-2026-12-06/00-EXECUTION-PLAN.md)。批次卡、允许改动的文件清单、完成判据与 7 份分领域审查报告保留在该目录。
-- **进度**：A 止血 **15/15（全部完成）**，B 补齐 **20/20（全部完成）**，C 打磨 **7/7（全部完成）**，D 收尾 **4/4（全部完成）**（`D3` 按路径入库提交 `a164477` 并经干净 worktree 校验；`D4` 首轮上线后按用户实站反馈追加 5 路 Neon 前端立体层级与排版修复提交 `bd17783`，已部署上线 `snapshot-4a7d8567c9b8`，详见 [`docs/RELEASE.md`](RELEASE.md)）。
-- **最终联合门禁与实站复检实测**：
+- **进度**：A 止血 **15/15（全部完成）**，B 补齐 **20/20（全部完成）**，C 打磨 **7/7（全部完成）**，D 收尾 **4/4（全部完成）**（`D3` 提交 `a164477`；随后经 `bd17783` 与 V6 全站控件/排版/引文栏彻底重塑提交 `131ffff`，已上线 `snapshot-7c8e327f8458`，详见 [`docs/RELEASE.md`](RELEASE.md)）。
+- **最终联合门禁与实站展开态复检实测**：
   - **后端（`D1`）**：首轮 `python -m pytest -q -p no:cacheprovider -m "not pg"` 为 **4,948 passed / 1 failed / 2 skipped / 84 deselected**（`1919.57s`；唯一失败是未跟随 `BE-PROMPT-07` 短代号的旧测试断言 `tests/test_workbench_tables.py:238`），同步该测试断言为 `['F1']/['F2']` 后 `test_workbench_tables.py` + `test_wave2b_writing_triangle_and_qa.py` **41 passed**（`deep_research/` 运行代码零改动）；`mypy deep_research` 299 文件 **0 问题**；`ruff check deep_research tests` **0 错误**；`probe_page_blocks_compat.py` **11/11 SAME**。
-  - **前端（`D1` + `bd17783` 实站重塑）**：建立 Z0–Z3 四级明度与阴影立体海拔、移除 Windows 发虚 `STSong` 衬线回退并切换报告/问答正文为高可读无衬线排版（`12–29px` 字阶）、统一实体键帽按钮与凹槽分段器、清除四角装饰刻线与 `<select>` `:read-only` 虚线框/双箭头，并修复 `/qa` 粘性 `Q·01` 切字、`/history` 8 列表头错位、`/runs/:id` 多列宽表挤碎与 `[n]` 断行、`/agents` 6 列截断、`/library` 空白分组选择框与残余英文眉题。`tsc --noEmit`、`npm run lint`、`npm run api:check` 均 **0 错误**；`fevis_tokens` 163 令牌 `unused: 0`、`fevis_contrast` 100% 通过；Vitest 全量 **104 文件 / 878 passed**；Playwright 受控套 `D1` **45/45 passed**、`bd17783` 布局与暖色复测 **28/28 passed**；`check:bundle` 通过（`initialGzipBytes=126,068 B`、`initialCssGzipBytes=15,172 B`、`cssGzipBytes=69,064 B = 67.44 KiB ≤ 68 KiB` 门禁上限，低于审查基线 `69,762 B`）；线上 `https://search.lxinyer.com` 9/9 核心静态产物 SHA-256 逐字节一致且 8 大核心路由实站 Chromium 画面复核通过。
+  - **前端（`D1` + `131ffff` V6 重塑）**：新增无障碍 Portal 浮层 `<Select>` 清零全站 36 处原生 `<select>`（并在角色矩阵合一为富能力选型浮层）；重构 `EvidencePanel` 头部纵向布局根治 `[1] opg.optica.org` 14 行竖裂；净化宣石亮色（`#f4f2ec/#ffffff`）、暖羊皮（`#efe9da/#fcfaf4`）与黑曜暗室表面及轻重分级边框，清退创作舱顶部深蓝切条与满屏重框按钮；立即挂载自托管 `Noto Serif SC`（400/600）+ `Source Serif 4 Variable` 用于专著/问答/精读长文，界面控件统一 `--font-sans` 并严格收敛至 `400/500/600` 三档字重。`tsc --noEmit`、`npm run lint`、`npm run api:check` 均 **0 错误**；Vitest 全量 **105 文件 / 880 passed**；Playwright 受控套 **34/34 passed**；`check:bundle` 通过（`initialGzipBytes=126,084 B`、`cssGzipBytes=68,874 B ≤ 68 KiB`，低于审查基线 `69,762 B`）；线上 `https://search.lxinyer.com` 7/7 核心产物 SHA-256 匹配且亮/暖/暗展开态下拉与右栏引文对勘实站截图全部复核通过。
 - **用户决策状态**：D-01 至 D-14 及 `A11`/`C1` 文案对照表已于 2026-12-06 全部由用户确认落定（D-06 选 B 保留 52px 通栏顶栏并修复 961–1000px 重叠与 24px 触控目标；D-07 确认采用 4 页新题句样稿；D-10 设总 CSS gzip ≤66 KiB；D-11 归档 `FRONTEND_UPGRADE_PLAN.md`；D-12 选方案 B 一键带上传 PDF 新建 `paperRead` 任务；D-04/D-05/D-13 均选 A；其余按审查 ★ 建议执行；基线树已 `pin` 至 `refs/review/gemini-baseline`）。
 - **接力须知**：撤销改动只能用 `scope_check.py restore`，禁止 `git checkout -- / restore / stash / reset`，否则会抹掉未提交改动（见计划铁律 11）。
 

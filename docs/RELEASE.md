@@ -11,7 +11,16 @@
 - **写作进度身份版本门控**：新任务在 `create_initial_execution` 冻结 `_writing_identity_version = 2`，将 `base_url` 纳入写作草稿身份；升级前未携带该字段的历史任务按 v1 口径（忽略 `base_url`）复用已保存草稿与核验记录。
 - **多实例配置同步**：所有经 `require_api_key` 鉴权的端点（含 `/api/qa/*`、`/api/reader/*`、`/api/runs*`、`/api/config`）在检测到共享 `ConfigStore` 版本推进时，统一刷新 `app.state.settings` 与 `inline_worker.settings`；未变化时跳过重复解密加载。
 
-最新发布：**2026-12-06（Claude 审查 116 项问题全量修复 + 实站四级立体海拔、屏幕无衬线高可读排版与实体键帽重塑）**。入口：<https://search.lxinyer.com/>。
+最新发布：**2026-12-07（全站无障碍浮层下拉器 `<Select>`、宣石/暖羊皮/黑曜克制界面与双轨排版纪律重构）**。入口：<https://search.lxinyer.com/>。
+
+- **上线内容（`131ffff`，针对用户暖色实站截图暴露的三大体验硬伤）**：
+  1. **清零全站 36 处原生 `<select>`，统一升级为 Portal 浮层下拉器 `<Select>`（[`Select.tsx`](../frontend/src/components/Select.tsx)）**：彻底淘汰 Windows 浏览器原生直角灰白 `<option>` 系统弹窗；支持自动上下翻转防溢出、键盘方向键/回车/Esc 与内嵌原生隐藏代理兼容；在「角色与模型」矩阵将原拥挤的「原生下拉框 + 指标选型双控件」合并为单一富能力指标浮层触发器（直接展示 Key 数量、上下文窗口、推理/采样标签与慢思考防呆提示），严格还原 V2 设计样片。
+  2. **修复研究报告页右栏原位引文对勘域名 14 行逐字母竖裂（[`EvidencePanel.tsx`](../frontend/src/components/EvidencePanel.tsx) / [`run-stage.css`](../frontend/src/styles/views/run-stage.css)）**：将 `.evidence-drawer-head` 重构为纵向分层，顶栏仅放置 `[n]` + 单行省略域名链接（`opg.optica.org`）+ 关闭钮，来源标题与「定位正文引用」独立成行，引用跳转框升级为 `280px` 宽浮层 `<Select>`。
+  3. **三色温表面净化、克制边框与双轨三档字重纪律（[`tokens.css`](../frontend/src/styles/tokens.css) / [`primitives.css`](../frontend/src/styles/primitives.css)）**：恢复温润羊皮纸暖色（`#efe9da` 案头 + `#fcfaf4` 纸面，消除暗沉黄褐感）；拆分表单强边 `--border-strong`（≥3:1）与常规卡片/控件轻边 `--border`/`--control-border`，清退首页创作舱顶缘深蓝切条与角色矩阵满屏重框；立即异步挂载自托管思源宋体（`Noto Serif SC` 400/600）与 `Source Serif 4 Variable` 专用于专著报告、问答答卷与双栏译文正文，界面控件统一使用无衬线字体并收敛全部零散字重为 `400 / 500 / 600` 三档（消除 Windows `Microsoft YaHei` 小字号粗体发糊）。
+- **快照、部署与回滚**：源快照 `7c8e327f8458d1067a865dfba085378c22dc66ecc85e412553e3f93535369fd1`（上传包 `source.tar.gz` 13,804,059 bytes，SHA-256 `d953d7ddbcb1bf5e56b0f26fed1e26c8cfe2653a6886787151a3b1db4dbf1a1c`），断网构建镜像 `deep-research-agent:snapshot-7c8e327f8458`（Image ID `sha256:e4d37bb5e3051df630569a19203738fdd2182b9f1f04b239120bc7aac772683b`），经断网隔离容器冒烟（`CANDIDATE_SMOKE_OK`）后在发布目录 `/www/wwwroot/deep-research-agent-deploy/no-task-quota-v6-ui-polish-20261207-7c8e327f8458` 激活（切换前后 `active=0`，DB 维持 `0046`，`database-before.sql.gz` 约 363 MiB SHA-256 `e06265e5d193ee64ecd053ce802b0a131a507ce2976abb45188b19a157c876a2`，保留 `deep-research-agent:rollback-7c8e327f8458`）。
+- **门禁与线上实站展开态核验**：`eslint` / `tsc --noEmit` / `api:check` 0 错误；Vitest 全量 **105 文件 / 880 passed**；Playwright 多视口与三色温受控套 **34/34 passed**；包体预算通过（`initialGzipBytes = 126,084 B`、`cssGzipBytes = 68,874 B`）。线上 `deep-research-agent-api-1` `healthy`（`restarts=0`），公网 7 个核心入口产物 SHA-256 100% 匹配，并在真实浏览器实拍核验首页资料库下拉展开态、角色矩阵富能力浮层展开态（暖/亮/暗）、任务记录状态下拉展开态及报告右栏 `[1] opg.optica.org` 引文对勘栏展开态全部达标，页面运行错误 `0`。
+
+前一发布：**2026-12-06（Claude 审查 116 项问题全量修复 + 实站四级立体海拔、屏幕无衬线高可读排版与实体键帽重塑）**。入口：<https://search.lxinyer.com/>。
 
 - **上线内容**：
   1. **七路审查 116 项问题全量修复（`a164477`，`A1`–`D2` 共 44 批）**：恢复无契约自动修订与单步隔离终态、ModelKeyPool 并发分摊/租约/单 Key 停用与非重放安全边界、页译数值保真硬门与 3 并发局部补批调度、`SUPPORT_POLICY_VERSION = 9` 对 `v8` 历史已完成核验记录的兼容放行（`frozenset({8, 9})`）、同源写作—核验—修订契约与 `F1..Fn` 短代号、旋转页与单栏/跨栏版面解析、精读「翻译全文」批处理与一键带上传 PDF 转深度精读、8 页古典骈句题句以及 961–1320px 顶栏响应式防重叠。
