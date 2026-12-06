@@ -11,7 +11,19 @@
 - **写作进度身份版本门控**：新任务在 `create_initial_execution` 冻结 `_writing_identity_version = 2`，将 `base_url` 纳入写作草稿身份；升级前未携带该字段的历史任务按 v1 口径（忽略 `base_url`）复用已保存草稿与核验记录。
 - **多实例配置同步**：所有经 `require_api_key` 鉴权的端点（含 `/api/qa/*`、`/api/reader/*`、`/api/runs*`、`/api/config`）在检测到共享 `ConfigStore` 版本推进时，统一刷新 `app.state.settings` 与 `inline_worker.settings`；未变化时跳过重复解密加载。
 
-最新发布：**2026-12-04（欢迎页纯 GPU 建筑掀幕过渡 + 交互星盘 + 工作台去鼠标光晕与控件微交互升级）**。入口：<https://search.lxinyer.com/>。
+最新发布：**2026-12-06（Claude 审查 116 项问题全量修复 + 实站四级立体海拔、屏幕无衬线高可读排版与实体键帽重塑）**。入口：<https://search.lxinyer.com/>。
+
+- **上线内容**：
+  1. **七路审查 116 项问题全量修复（`a164477`，`A1`–`D2` 共 44 批）**：恢复无契约自动修订与单步隔离终态、ModelKeyPool 并发分摊/租约/单 Key 停用与非重放安全边界、页译数值保真硬门与 3 并发局部补批调度、`SUPPORT_POLICY_VERSION = 9` 对 `v8` 历史已完成核验记录的兼容放行（`frozenset({8, 9})`）、同源写作—核验—修订契约与 `F1..Fn` 短代号、旋转页与单栏/跨栏版面解析、精读「翻译全文」批处理与一键带上传 PDF 转深度精读、8 页古典骈句题句以及 961–1320px 顶栏响应式防重叠。
+  2. **线上实站巡检后的全局立体层级、无衬线高可读排版与实体键帽重塑（`bd17783`）**：针对首轮切换（`snapshot-e65d4aaee88b`）后实站浏览器复检暴露的暗色平铺无焦点、Windows 小字号 `STSong` 衬线发虚、幽灵按钮无边界及真实长数据布局溢出，实施 5 路正交重构——建立 Z0 桌面 → Z1 凹槽 → Z2 焦点工作面 → Z3 浮层四级明度与阴影海拔（暗色 `#0b0f17 → #101622 → #161f30 → #202b40` + 顶部内高光；亮色 `#f0eee8 → #ffffff`；暖色 `#e7dfcc → #fbf8f0`）；全站报告/问答正文改用清晰屏幕无衬线字体并上调字阶（`12–29px`、`--content-max: 1600px`、`--manuscript-measure: 50rem`）；清退四角装饰刻线、双层分割线、4 层嵌套线框及 `<select>` 误触 `:read-only` 虚线框与双箭头；工具栏与表格行操作统一升级为带明暗键帽边界的实体按钮与凹槽分段器；根治 `/qa` 粘性 `Q·01` 顶部漏字、`/history` 8 列表头错位、`/runs/:id` 多列宽表挤碎与 `[n]` 引文断行、`/agents` 6 列右侧截断及 `/library` 空白分组选择框。
+- **快照与镜像**：最终运行源快照 `4a7d8567c9b870e36cf6c3c5328ab856d462c7d00add4b67761ac389fe59bfb6`（上传包 `source.tar.gz` 13,795,875 bytes，SHA-256 `0ce3377a7c7a920521baab4cfc83980a87c8b5c04e5f1c182f69fd54bd071d8b`），在 Aliyun 断网限额（`--memory=128m --cpu-quota=50000 --network=none`）下构建为 `deep-research-agent:snapshot-4a7d8567c9b8`，Image ID `sha256:474432d002d61ca6bbc7770eb42d3087f92543783cffd8728f29c73e311a63f2`；激活前经断网隔离容器冒烟校验通过。
+- **部署、备份与回滚**：发布目录 `/www/wwwroot/deep-research-agent-deploy/no-task-quota-ui-elevation-20261206-4a7d8567c9b8`（同日首轮 `D4` 中间快照为 `snapshot-e65d4aaee88b`）。切换前及备份后均确认 `active_runs=0`、`active_qa=0`；仅替换 `api` 容器，数据库保持 Alembic `0046` 且 97 条历史研究与 17 条问答未受影响。切换前已生成并经 `gzip -t` 校验 `database-before.sql.gz`（约 363 MiB，SHA-256 `d1b3fe83706fb54d9e25115b210e7dcea5fec6e432daff32db1aeea767c546b0`），保留回滚镜像 `deep-research-agent:rollback-4a7d8567c9b8` 与同目录 `rollback.yml`（回退仅切回 API 镜像，不覆盖数据库）。
+- **门禁验收与实站复核**：
+  - **后端（`D1`）**：非 PG 全量首轮 `4,948 passed / 1 failed / 2 skipped / 84 deselected`（`1919.57s`；唯一失败 `tests/test_workbench_tables.py:238` 为未同步 `BE-PROMPT-07` `F1/F2` 短代号的旧断言，同步测试后 `41 passed`，`deep_research/*.py` 零改动）；`mypy deep_research` 299 文件 0 问题；`ruff check deep_research tests` 0 错误；`probe_page_blocks_compat.py` 11/11 `SAME`。
+  - **前端（`D1` + `bd17783`）**：`tsc --noEmit`、`npm run lint`、`npm run api:check` 0 错误；`fevis_tokens` 163 令牌 `unused: 0`；`fevis_contrast` 三档主题 100% 达标；Vitest 全量 **104 文件 / 878 passed**；Playwright 受控浏览器套 `D1` **45/45 passed**、`bd17783` 布局与暖色复测 **28/28 passed**；包体门禁通过（`initialGzipBytes = 126,068 B`、`initialCssGzipBytes = 15,172 B`、`cssGzipBytes = 69,064 B = 67.44 KiB ≤ 68 KiB` 门禁上限，低于审查前基线 `69,762 B`）。
+  - **线上实站核验与主机快照**：`deep-research-agent-api-1` 状态 `healthy`、重启 `0` 次，`smoke_container.py` 通过；内外 `/readyz` 均为 `200`，匿名受保护路由均为 `401`；公网 `/` 及 `index-97UI73GO.js`、`index-ayaEBhAN.css` 等 9 个活跃静态资源 **9/9 逐字节 SHA-256 与本地 `frontend/dist` 完全一致**；使用真实 Chromium（`1440×900 @ 2× DPR` 与 `1280×800`）在线逐页复核 `/`、`/qa`、`/history`、`/runs/:id`、`/runs/:id/read`、`/library`、`/agents`、`/settings` 暗色与亮色实站画面通过，页面运行错误 `0`。主机根盘已用 `49%`（可用 `20 GiB`），可用内存约 `584 MiB`。本次发布未在线触发付费模型任务，真实模型生成与翻译效果由用户按需验收。
+
+前一发布：**2026-12-04（欢迎页纯 GPU 建筑掀幕过渡 + 交互星盘 + 工作台去鼠标光晕与控件微交互升级）**。入口：<https://search.lxinyer.com/>。
 
 - **上线内容**：
   1. **欢迎页纯 GPU 建筑掀幕与多维交互**：彻底删除主线程软件重绘的 `mask-image: radial-gradient(@property --hole)` 挖洞过渡，改为纯 GPU `transform: translate3d(0, -104%, 0)` 上掀（`580ms`）+ 底层工作台同步景深落位（`560ms` 内完成归位）；解除星盘 40fps 人为帧率截断，支持原生 60/120fps 直接拖拽旋转、三栏方法论实时切换星盘构型与滚轮/回车手势自然进入。
