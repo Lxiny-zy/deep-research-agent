@@ -917,7 +917,7 @@ export default function ReaderTranslationPane({
           {canTranslate && (
             <button
               type="button"
-              className="btn btn-ghost btn-sm"
+              className="btn btn-secondary btn-sm bilingual-tool-btn"
               aria-pressed={autoFollow}
               disabled={!pageLocation || wholePaper.running}
               title="开启后翻页停留约 1.5 秒将自动翻译当前页（默认关闭，仅在需要时触发模型调用）"
@@ -978,7 +978,7 @@ export default function ReaderTranslationPane({
           <div className="bilingual-optics-anchor" ref={opticsWrapRef}>
             <button
               type="button"
-              className={`btn btn-ghost btn-sm${opticsOpen || paperTheme === 'sepia' || focusSpotlight ? ' is-active' : ''}`}
+              className={`btn btn-secondary btn-sm bilingual-tool-btn${opticsOpen || paperTheme === 'sepia' || focusSpotlight ? ' is-active' : ''}`}
               aria-expanded={opticsOpen}
               aria-haspopup="dialog"
               title="阅读设置：界面主题、字号行距、PDF 柔光与段落聚焦"
@@ -1289,7 +1289,7 @@ export default function ReaderTranslationPane({
                   <OpticalMark variant="glyph" size={24} />
                 </div>
                 <span className="bilingual-empty-kicker">
-                  PAGE {String(pageLocation.page).padStart(2, '0')} · VISUAL FIDELITY
+                  第 {pageLocation.page} 页 · 版面对照
                 </span>
                 <h2 className="bilingual-empty-title">
                   第 {pageLocation.page} 页 · 版面保真对照译文

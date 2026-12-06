@@ -11,10 +11,14 @@
   background: var(--z2-sheet);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  box-shadow: none;
+  box-shadow: var(--shadow-sm);
   min-width: 0;
   padding: var(--space-5);
   position: relative;
+}
+
+.atelier-sheet {
+  box-shadow: var(--z2-shadow);
 }
 
 .panel-header {
@@ -51,28 +55,6 @@
   font-weight: 400;
 }
 
-/* 学术出版物四隅制版对位角标（零额外 DOM，8px 微刻折线） */
-.has-crop-marks {
-  position: relative;
-}
-
-.has-crop-marks::before {
-  background:
-    linear-gradient(var(--brass-border), var(--brass-border)) top 8px left 8px / 8px 1px no-repeat,
-    linear-gradient(var(--brass-border), var(--brass-border)) top 8px left 8px / 1px 8px no-repeat,
-    linear-gradient(var(--brass-border), var(--brass-border)) top 8px right 8px / 8px 1px no-repeat,
-    linear-gradient(var(--brass-border), var(--brass-border)) top 8px right 8px / 1px 8px no-repeat,
-    linear-gradient(var(--brass-border), var(--brass-border)) bottom 8px left 8px / 8px 1px no-repeat,
-    linear-gradient(var(--brass-border), var(--brass-border)) bottom 8px left 8px / 1px 8px no-repeat,
-    linear-gradient(var(--brass-border), var(--brass-border)) bottom 8px right 8px / 8px 1px no-repeat,
-    linear-gradient(var(--brass-border), var(--brass-border)) bottom 8px right 8px / 1px 8px no-repeat;
-  content: '';
-  inset: 0;
-  opacity: 0.72;
-  pointer-events: none;
-  position: absolute;
-}
-
 /* ---- 专著实体稿纸（叠纸微厚边，仅保留通用原语，避免跨层覆盖冲突） ---- */
 .manuscript-folio {
   background: var(--surface-solid);
@@ -80,7 +62,8 @@
   border-radius: var(--radius-md);
   box-shadow:
     0 3px 0 -1px var(--z2-sheet-deckle),
-    0 3px 0 0 var(--border);
+    0 3px 0 0 var(--border),
+    var(--shadow-sm);
   position: relative;
 }
 

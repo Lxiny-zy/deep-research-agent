@@ -1116,7 +1116,7 @@ function RunWorkspace({ id }: { id?: string }) {
           className={`report-panel run-report-column${liveActive ? ' is-streaming' : ''}${printPreview ? ' is-print-preview' : ''}`}
         >
           <section
-            className="panel manuscript-folio has-crop-marks run-report-card"
+            className="panel manuscript-folio run-report-card"
             tabIndex={-1}
             aria-labelledby="run-report-title"
           >

@@ -637,12 +637,13 @@ function QaWorkspace({ id, requestedRunId, fresh }: { id?: string; requestedRunI
           )}
         </header>
 
-        <div
-          className={'qa-thread' + (empty ? ' is-empty' : '')}
-          ref={thread.threadRef}
-          onScroll={thread.onScroll}
-        >
-          <div className="thread-content" ref={thread.contentRef}>
+        <div className="qa-thread-stage">
+          <div
+            className={'qa-thread' + (empty ? ' is-empty' : '')}
+            ref={thread.threadRef}
+            onScroll={thread.onScroll}
+          >
+            <div className="thread-content" ref={thread.contentRef}>
             {id && conversation.isLoading && <p role="status">正在加载对话…</p>}
             {id && conversation.isError && (
               <div className="alert error" role="alert">
@@ -769,16 +770,17 @@ function QaWorkspace({ id, requestedRunId, fresh }: { id?: string; requestedRunI
               </div>
             )}
           </div>
+          </div>
+          {thread.showLatest && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm thread-latest"
+              onClick={thread.jumpToLatest}
+            >
+              回到最新回答
+            </button>
+          )}
         </div>
-        {thread.showLatest && (
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm thread-latest"
-            onClick={thread.jumpToLatest}
-          >
-            回到最新回答
-          </button>
-        )}
 
         <form
           className="qa-composer"

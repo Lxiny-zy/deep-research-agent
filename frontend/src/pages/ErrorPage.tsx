@@ -4,7 +4,7 @@ import OpticalMark from '../components/OpticalMark'
 
 export function NotFoundPage() {
   return (
-    <section className="route-state atelier-sheet has-crop-marks" role="status">
+    <section className="route-state atelier-sheet" role="status">
       <span className="route-state-emblem" aria-hidden="true">
         <OpticalMark size={36} variant="glyph" />
       </span>
@@ -45,7 +45,7 @@ function isStaleChunkError(error: unknown) {
 function StaleVersionPage() {
   return (
     <main className="route-state-page">
-      <section className="route-state atelier-sheet has-crop-marks" role="alert">
+      <section className="route-state atelier-sheet" role="alert">
         <span className="route-state-emblem" aria-hidden="true">
           <OpticalMark size={36} variant="glyph" />
         </span>
@@ -84,7 +84,7 @@ export default function ErrorPage() {
   const statusCode = isRouteErrorResponse(error) ? String(error.status) : '500'
   return (
     <main className="route-state-page">
-      <section className="route-state atelier-sheet has-crop-marks is-fault" role="alert">
+      <section className="route-state atelier-sheet is-fault" role="alert">
         <span className="route-state-emblem is-fault" aria-hidden="true">
           <OpticalMark size={36} variant="glyph" />
         </span>

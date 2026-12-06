@@ -231,41 +231,6 @@
   letter-spacing: 0.02em;
 }
 
-.intro-icon-button {
-  align-items: center;
-  background: transparent;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-full);
-  color: var(--text-2);
-  cursor: pointer;
-  display: inline-flex;
-  flex-shrink: 0;
-  height: 36px;
-  justify-content: center;
-  padding: 0;
-  transition:
-    background-color var(--dur-fast) var(--ease),
-    border-color var(--dur-fast) var(--ease),
-    color var(--dur-fast) var(--ease),
-    transform var(--dur-instant) var(--ease);
-  width: 36px;
-}
-
-.intro-icon-button:hover {
-  background: color-mix(in srgb, var(--text) 5%, transparent);
-  border-color: var(--border-strong);
-  color: var(--text);
-}
-
-.intro-icon-button:focus-visible {
-  box-shadow: var(--focus-ring);
-  outline: none;
-}
-
-.intro-icon-button:active {
-  transform: scale(0.96);
-}
-
 /* ---- 2. 中央舞台（左社论主体 + 右侧三维光学留白与图注） ---- */
 .intro-stage {
   align-items: center;
@@ -616,15 +581,6 @@
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.08em;
-}
-
-.intro-figure-ratio {
-  color: var(--brass);
-  font-family: var(--font-editorial);
-  font-size: 12px;
-  font-style: italic;
-  font-variant-numeric: tabular-nums;
-  font-weight: 600;
 }
 
 .intro-figure-sub {

@@ -731,7 +731,7 @@ function ResearchComposer() {
           )}
 
           <div
-            className={`composer-monolith crop-sheet${monolithDrag ? ' is-dragging' : ''}`}
+            className={`composer-monolith${monolithDrag ? ' is-dragging' : ''}`}
             onDragOver={(event) => {
               if (isDataTask || busy || attachments.full) return
               if (event.dataTransfer.types.includes('Files')) {
@@ -751,11 +751,6 @@ function ResearchComposer() {
               if (!busy && !attachments.full) attachments.add(event.dataTransfer.files)
             }}
           >
-            <span className="composer-crop tl" aria-hidden="true" />
-            <span className="composer-crop tr" aria-hidden="true" />
-            <span className="composer-crop bl" aria-hidden="true" />
-            <span className="composer-crop br" aria-hidden="true" />
-
             {thread.length > 0 && (
               <section className="monolith-thread" data-testid="thread-context">
                 <div className="monolith-thread-head">
@@ -1051,6 +1046,12 @@ function ResearchComposer() {
                         </option>
                       ))}
                     </select>
+                    <AppIcon
+                      name="chevron-down"
+                      size={13}
+                      className="monolith-select-chevron"
+                      aria-hidden="true"
+                    />
                   </label>
                 )}
 

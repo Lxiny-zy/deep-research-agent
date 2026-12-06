@@ -13,33 +13,33 @@
 
   /* ---- 人文与学术三字体栈 ---- */
   --font-sans:
-    'Inter Variable', 'Inter', 'PingFang SC', 'HarmonyOS Sans SC', 'Source Han Sans SC',
-    'Noto Sans SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, -apple-system, 'Segoe UI',
+    'Inter Variable', 'Inter', 'HarmonyOS Sans SC', 'PingFang SC', 'Microsoft YaHei UI',
+    'Microsoft YaHei', 'Source Han Sans SC', 'Noto Sans SC', system-ui, -apple-system, 'Segoe UI',
     sans-serif;
   --font-serif:
-    'Source Serif 4 Variable', 'Noto Serif SC', 'Source Han Serif SC', 'STSong', 'Songti SC',
-    Georgia, 'Times New Roman', serif;
+    'Source Serif 4 Variable', 'Noto Serif SC', 'Source Han Serif SC', 'HarmonyOS Sans SC',
+    'PingFang SC', 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif;
   --font-display:
-    'Source Serif 4 Variable', 'Noto Serif SC', 'Source Han Serif SC', 'STSong', 'Songti SC',
-    Georgia, 'Times New Roman', serif;
+    'Source Serif 4 Variable', 'Noto Serif SC', 'Source Han Serif SC', 'HarmonyOS Sans SC',
+    'PingFang SC', 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif;
   --font-editorial: var(--font-serif);
   --font-mono:
     'JetBrains Mono', 'SFMono-Regular', ui-monospace, 'Cascadia Code', Consolas, 'PingFang SC',
     'HarmonyOS Sans SC', 'Noto Sans SC', 'Microsoft YaHei', monospace;
 
-  /* ---- 清晰收敛的字号阶梯（11.5px 微刻索引 ↔ 28px 标题） ---- */
-  --text-2xs: 11.5px;
-  --text-xs: 12px;
-  --text-sm: 13px;
-  --text-base: 14px;
-  --text-md: 15.5px;
-  --text-lg: 18px;
-  --text-xl: 22px;
-  --text-2xl: 28px;
+  /* ---- 屏幕友好字号阶梯（12px 索引 ↔ 29px 标题，消灭 11px 微字） ---- */
+  --text-2xs: 12px;
+  --text-xs: 13px;
+  --text-sm: 14px;
+  --text-base: 15px;
+  --text-md: 16px;
+  --text-lg: 19px;
+  --text-xl: 23px;
+  --text-2xl: 29px;
 
   /* ---- 阅读字号行距密度默认值（standard） ---- */
   --reading-font-size: 16px;
-  --reading-line-height: 1.85;
+  --reading-line-height: 1.8;
   --reading-para-gap: 0.96em;
   --reading-letter-spacing: 0.008em;
 
@@ -63,8 +63,8 @@
   /* ---- 52px 精密通栏顶栏与版心标尺 ---- */
   --masthead-height: 52px;
   --topbar-height: 52px;
-  --content-max: 1440px;
-  --manuscript-measure: 42rem;
+  --content-max: 1600px;
+  --manuscript-measure: 50rem;
 
   /* ---- 统一微动效令牌（光学仪器阻尼） ---- */
   --dur-instant: 80ms;
@@ -100,51 +100,54 @@
   --z-skip: 200;
 
   /* ---- Light · 亮色宣石（Archival Light） ---- */
-  --z0-desk: #f7f6f2;
+  --z0-desk: #f0eee8;
 
   /* Z1: 仪器实色内凹槽（零毛玻璃） */
-  --z1-well: #efece4;
-  --z1-well-deep: #e5e1d7;
-  --z1-shadow-inset: inset 0 1px 2px rgba(18, 22, 31, 0.04);
+  --z1-well: #e6e3da;
+  --z1-well-deep: #dcd8ce;
+  --z1-shadow-inset: inset 0 1px 2px rgba(18, 24, 38, 0.06);
 
   /* Z2: 纯净实纸面与专著手稿（100% 不透明，零毛玻璃） */
   --z2-sheet: #ffffff;
-  --z2-sheet-2: #faf9f5;
-  --z2-sheet-deckle: #eae6dc;
-  --z2-shadow: 0 1px 2px rgba(18, 22, 31, 0.04);
+  --z2-sheet-2: #faf9f6;
+  --z2-sheet-deckle: #e4e0d5;
+  --z2-shadow:
+    0 12px 30px -10px rgba(18, 24, 38, 0.11),
+    0 2px 6px rgba(18, 24, 38, 0.05),
+    inset 0 1px 0 #ffffff;
 
   /* Z3: 浮层面板与菜单（实底高锐度） */
   --z3-loupe: #ffffff;
   --shadow-popover:
-    0 10px 28px -8px rgba(18, 22, 31, 0.14),
-    0 2px 6px rgba(18, 22, 31, 0.06);
+    0 12px 32px -8px rgba(18, 24, 38, 0.16),
+    0 2px 6px rgba(18, 24, 38, 0.07);
   --z3-shadow: var(--shadow-popover);
 
   /* 通用表面映射 */
   --bg: var(--z0-desk);
   --surface: #ffffff;
-  --surface-2: #faf9f5;
+  --surface-2: #faf9f6;
   --surface-solid: #ffffff;
   --surface-2-solid: #f7f5ee;
-  --surface-3: #ece8de;
+  --surface-3: #e8e4da;
   --surface-hover: #f2efe7;
-  --surface-light-table: #eae6dc;
+  --surface-light-table: #e6e2d8;
   --paper-white: #ffffff;
   --pdf-page-filter: none;
   --backdrop-scrim: rgba(15, 20, 30, 0.46);
 
   /* 1px 精密结构刻线与 1.5px 三线表重墨线 */
-  --hairline: rgba(18, 22, 31, 0.08);
-  --border: rgba(18, 22, 31, 0.12);
+  --hairline: rgba(18, 22, 31, 0.09);
+  --border: rgba(18, 22, 31, 0.14);
   --border-strong: rgba(18, 22, 31, 0.48);
   --control-border: var(--border-strong);
   --rule-heavy: #14171f;
 
-  /* ---- 铅字级高锐度墨色（--text-muted / --ink-muted 在 --z1-well-deep 上 ≥ 4.9:1） ---- */
+  /* ---- 铅字级高锐度墨色（--text-muted / --ink-muted 在 --z1-well-deep 上 ≥ 4.8:1） ---- */
   --text: #14171f;
   --text-2: #2f3644;
-  --text-3: #4b5466;
-  --text-muted: #555e6e;
+  --text-3: #495264;
+  --text-muted: #4f5868;
   --on-primary: #ffffff;
   --on-danger: #ffffff;
 
@@ -174,7 +177,7 @@
 
   --ink: #14171f;
   --ink-text: #faf9f5;
-  --ink-muted: #555e6e;
+  --ink-muted: #4f5868;
 
   /* ---- 循证语义四色 ---- */
   --success: #126e50;
@@ -228,17 +231,19 @@
   --orbit-secondary: 138, 98, 32;
   --orbit-accent: 166, 43, 34;
   --orbit-ink: 20, 23, 31;
-  --orbit-surface: 247, 246, 242;
+  --orbit-surface: 240, 238, 232;
 
   --masthead-rule: var(--rule-heavy);
   --knob: #ffffff;
 
   --tooltip-bg: #161a24;
   --tooltip-text: #f7f8fb;
-  --flow-edge: #555e6e;
+  --flow-edge: #4f5868;
 
-  --shadow-xs: 0 1px 2px rgba(18, 22, 31, 0.04);
-  --shadow-sm: 0 1px 2px rgba(18, 22, 31, 0.05);
+  --shadow-xs: 0 1px 2px rgba(18, 24, 38, 0.05);
+  --shadow-sm:
+    0 2px 8px -2px rgba(18, 24, 38, 0.07),
+    0 1px 2px rgba(18, 24, 38, 0.04);
   --shadow-md: var(--z2-shadow);
   --shadow-lg: var(--shadow-popover);
 }
@@ -250,51 +255,54 @@
 :root[data-theme='sepia'] {
   color-scheme: light;
 
-  --z0-desk: #efe9da;
+  --z0-desk: #e7dfcc;
 
-  --z1-well: #e6dfce;
-  --z1-well-deep: #ddd5c1;
-  --z1-shadow-inset: inset 0 1px 2px rgba(42, 36, 26, 0.055);
+  --z1-well: #ddd4bf;
+  --z1-well-deep: #d2c8b0;
+  --z1-shadow-inset: inset 0 1px 2px rgba(42, 34, 22, 0.07);
 
-  --z2-sheet: #faf6ec;
+  --z2-sheet: #fbf8f0;
   --z2-sheet-2: #f4efe2;
-  --z2-sheet-deckle: #e2dac7;
-  --z2-shadow: 0 1px 2px rgba(42, 36, 26, 0.05);
+  --z2-sheet-deckle: #dcd3be;
+  --z2-shadow:
+    0 12px 30px -10px rgba(42, 34, 22, 0.13),
+    0 2px 6px rgba(42, 34, 22, 0.06),
+    inset 0 1px 0 rgba(255, 253, 248, 0.9);
 
-  --z3-loupe: #fcf9f2;
+  --z3-loupe: #fdfbf5;
   --shadow-popover:
-    0 10px 28px -8px rgba(34, 31, 26, 0.16),
-    0 2px 6px rgba(34, 31, 26, 0.08);
+    0 12px 32px -8px rgba(42, 34, 22, 0.18),
+    0 2px 6px rgba(42, 34, 22, 0.08);
   --z3-shadow: var(--shadow-popover);
 
   --bg: var(--z0-desk);
-  --surface: #faf6ec;
+  --surface: #fbf8f0;
   --surface-2: #f4efe2;
-  --surface-solid: #faf6ec;
+  --surface-solid: #fbf8f0;
   --surface-2-solid: #f2ecdd;
   --surface-3: #e3dccb;
   --surface-hover: #ece5d5;
-  --surface-light-table: #e4dec9;
+  --surface-light-table: #dfd7c3;
   --paper-white: #f6f0e2;
   --pdf-page-filter: sepia(0.16) brightness(0.97) contrast(0.96);
   --backdrop-scrim: rgba(28, 24, 18, 0.48);
 
-  --hairline: rgba(42, 36, 26, 0.09);
-  --border: rgba(42, 36, 26, 0.14);
+  --hairline: rgba(42, 36, 26, 0.1);
+  --border: rgba(42, 36, 26, 0.16);
   --border-strong: rgba(42, 36, 26, 0.53);
   --rule-heavy: #221f1a;
 
   --text: #221f1a;
   --text-2: #3d3830;
-  --text-3: #524b40;
-  --text-muted: #5c5549;
-  --on-primary: #faf6ec;
-  --on-danger: #faf6ec;
+  --text-3: #4c453a;
+  --text-muted: #524b3f;
+  --on-primary: #fbf8f0;
+  --on-danger: #fbf8f0;
 
   --cta-bg: #221f1a;
   --cta-hover: #332e26;
   --cta-active: #151310;
-  --cta-fg: #faf6ec;
+  --cta-fg: #fbf8f0;
 
   --primary: #1e3d6b;
   --primary-soft: rgba(30, 61, 107, 0.09);
@@ -306,13 +314,13 @@
   --mark-text: #822119;
   --mark-soft: rgba(153, 42, 33, 0.095);
 
-  --brass: #755014;
+  --brass: #6c4911;
   --brass-soft: rgba(117, 80, 20, 0.11);
   --brass-border: rgba(117, 80, 20, 0.32);
 
   --ink: #221f1a;
-  --ink-text: #faf6ec;
-  --ink-muted: #5c5549;
+  --ink-text: #fbf8f0;
+  --ink-muted: #524b3f;
 
   --success: #146347;
   --success-soft: #dfefe6;
@@ -336,84 +344,91 @@
 
   --thinking-bg: #f3ede0;
   --thinking-surface: #ebe3d2;
-  --thinking-card: #faf6ec;
+  --thinking-card: #fbf8f0;
   --thinking-border: rgba(42, 36, 26, 0.13);
   --thinking-text: #2a2620;
-  --thinking-muted: #5c5549;
+  --thinking-muted: #524b3f;
   --thinking-accent: #1e3d6b;
 
-  --sidebar-bg: #faf6ec;
-  --sidebar-border: rgba(42, 36, 26, 0.14);
+  --sidebar-bg: #fbf8f0;
+  --sidebar-border: rgba(42, 36, 26, 0.15);
   --sidebar-text: #3d3830;
   --sidebar-text-strong: #221f1a;
   --sidebar-hover: #ece5d5;
-  --sidebar-active: #e6dfce;
-  --sidebar-muted: #5c5549;
+  --sidebar-active: #e3dac6;
+  --sidebar-muted: #524b3f;
 
   --orbit-primary: 30, 61, 107;
   --orbit-secondary: 117, 80, 20;
   --orbit-accent: 153, 42, 33;
   --orbit-ink: 34, 31, 26;
-  --orbit-surface: 239, 233, 218;
+  --orbit-surface: 231, 223, 204;
 
   --masthead-rule: var(--rule-heavy);
-  --knob: #faf6ec;
+  --knob: #fbf8f0;
 
   --tooltip-bg: #26221c;
-  --tooltip-text: #faf6ec;
-  --flow-edge: #5c5549;
+  --tooltip-text: #fbf8f0;
+  --flow-edge: #524b3f;
+
+  --shadow-xs: 0 1px 2px rgba(42, 34, 22, 0.06);
+  --shadow-sm:
+    0 2px 8px -2px rgba(42, 34, 22, 0.08),
+    0 1px 2px rgba(42, 34, 22, 0.05);
+  --shadow-md: var(--z2-shadow);
+  --shadow-lg: var(--shadow-popover);
 }
 
 /* ============================================================================
-   Dark · 黑曜暗室（Obsidian Darkroom · 严格单调递增 Z1 < Z0 < Z2 < Z3 光学海拔）
+   Dark · 黑曜暗室（Obsidian Darkroom · 鲜明四级午夜石板光学海拔）
    ========================================================================== */
 
 :root[data-theme='dark'] {
   color-scheme: dark;
 
-  --z0-desk: #0a0c10;
+  --z0-desk: #0b0f17;
 
-  --z1-well: #07090c;
-  --z1-well-deep: #050608;
-  --z1-shadow-inset: inset 0 1px 2px rgba(0, 0, 0, 0.55);
+  --z1-well: #101622;
+  --z1-well-deep: #080c13;
+  --z1-shadow-inset: inset 0 1px 3px rgba(0, 0, 0, 0.58);
 
-  --z2-sheet: #11141b;
-  --z2-sheet-2: #141821;
-  --z2-sheet-deckle: #0c0e14;
+  --z2-sheet: #161f30;
+  --z2-sheet-2: #1c273b;
+  --z2-sheet-deckle: #101725;
   --z2-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.05),
-    0 2px 6px rgba(0, 0, 0, 0.42);
+    inset 0 1px 0 rgba(255, 255, 255, 0.09),
+    0 14px 34px -8px rgba(0, 0, 0, 0.65),
+    0 4px 10px rgba(0, 0, 0, 0.42);
 
-  /* Z3 严格亮于 --surface-3 (#161a24)，根治海拔倒挂 */
-  --z3-loupe: #191e2a;
+  --z3-loupe: #202b40;
   --shadow-popover:
-    inset 0 1px 0 rgba(255, 255, 255, 0.08),
-    0 14px 36px -8px rgba(0, 0, 0, 0.72),
-    0 3px 10px rgba(0, 0, 0, 0.48);
+    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    0 18px 42px -8px rgba(0, 0, 0, 0.74),
+    0 4px 12px rgba(0, 0, 0, 0.5);
   --z3-shadow: var(--shadow-popover);
 
   --bg: var(--z0-desk);
-  --surface: #11141b;
-  --surface-2: #141821;
-  --surface-solid: #11141b;
-  --surface-2-solid: #141821;
-  --surface-3: #161a24;
-  --surface-hover: #181d28;
-  --surface-light-table: #0c0f15;
+  --surface: #161f30;
+  --surface-2: #1c273b;
+  --surface-solid: #161f30;
+  --surface-2-solid: #1c273b;
+  --surface-3: #24314a;
+  --surface-hover: #212d44;
+  --surface-light-table: #0e1420;
   --paper-white: #f3f1ea;
   --pdf-page-filter: brightness(0.92) contrast(0.96);
   --backdrop-scrim: rgba(3, 5, 10, 0.72);
 
-  --hairline: rgba(226, 234, 255, 0.08);
-  --border: rgba(226, 234, 255, 0.13);
-  --border-strong: rgba(226, 234, 255, 0.38);
-  --rule-heavy: #dce2ee;
+  --hairline: rgba(218, 229, 255, 0.1);
+  --border: rgba(218, 229, 255, 0.16);
+  --border-strong: rgba(218, 229, 255, 0.44);
+  --rule-heavy: #e2e8f5;
 
-  /* --text-muted / --ink-muted 在 --z3-loupe (#191e2a) 上 ≥ 5.5:1 */
-  --text: #eef1f6;
-  --text-2: #c5ccd8;
-  --text-3: #9ba4b5;
-  --text-muted: #8e98a8;
+  /* --text-muted / --ink-muted 在 --surface-3 (#24314a) 与 --z3-loupe (#202b40) 上均 ≥ 4.8:1 */
+  --text: #f0f4fa;
+  --text-2: #cdd6e6;
+  --text-3: #abb7cc;
+  --text-muted: #9faec4;
   --on-primary: #09101d;
   --on-danger: #ffffff;
 
@@ -424,84 +439,84 @@
   --cta-fg: #0b0e14;
 
   --primary: #82a8ff;
-  --primary-soft: rgba(130, 168, 255, 0.13);
-  --primary-soft-2: rgba(130, 168, 255, 0.2);
-  --primary-text: #9dbdff;
-  --focus-ring: 0 0 0 2px rgba(130, 168, 255, 0.55);
+  --primary-soft: rgba(130, 168, 255, 0.15);
+  --primary-soft-2: rgba(130, 168, 255, 0.22);
+  --primary-text: #a5c3ff;
+  --focus-ring: 0 0 0 2px rgba(130, 168, 255, 0.65);
 
-  --mark: #e27868;
-  --mark-text: #f09586;
-  --mark-soft: rgba(226, 120, 104, 0.14);
+  --mark: #ec8474;
+  --mark-text: #f59c8e;
+  --mark-soft: rgba(236, 132, 116, 0.15);
 
-  --brass: #d9b06a;
-  --brass-soft: rgba(217, 176, 106, 0.13);
-  --brass-border: rgba(217, 176, 106, 0.32);
+  --brass: #e0b975;
+  --brass-soft: rgba(224, 185, 117, 0.14);
+  --brass-border: rgba(224, 185, 117, 0.34);
 
-  --ink: #eef1f6;
+  --ink: #f0f4fa;
   --ink-text: #0b0e14;
-  --ink-muted: #8e98a8;
+  --ink-muted: #9faec4;
 
   --success: #3dd69c;
-  --success-soft: rgba(61, 214, 156, 0.13);
+  --success-soft: rgba(61, 214, 156, 0.14);
   --success-text: #7ce8bc;
 
   --warning: #f0ad4e;
-  --warning-soft: rgba(240, 173, 78, 0.14);
+  --warning-soft: rgba(240, 173, 78, 0.15);
   --warning-text: #f7ca83;
 
   --danger: #f87171;
   --danger-solid: #dc2626;
-  --danger-soft: rgba(248, 113, 113, 0.15);
+  --danger-soft: rgba(248, 113, 113, 0.16);
   --danger-text: #fca5a5;
 
   --info: #60a5fa;
-  --info-soft: rgba(96, 165, 250, 0.14);
+  --info-soft: rgba(96, 165, 250, 0.15);
   --info-text: #93c5fd;
 
   --pdf-highlight-bg: rgba(235, 179, 54, 0.32);
-  --pdf-highlight-border: rgba(226, 120, 104, 0.56);
+  --pdf-highlight-border: rgba(236, 132, 116, 0.56);
 
-  /* 深色图表六色板（暗底 #11141b 上均 ≥ 5.2:1） */
-  --chart-1: #6fb3f2;
-  --chart-2: #ef9265;
-  --chart-3: #59d2a1;
-  --chart-4: #b999f7;
-  --chart-5: #eb84b4;
-  --chart-6: #e2bd70;
+  /* 深色图表六色板（暗底 #161f30 上均 ≥ 4.8:1） */
+  --chart-1: #74b7f5;
+  --chart-2: #f2976b;
+  --chart-3: #5dd6a5;
+  --chart-4: #be9ff9;
+  --chart-5: #ee89b8;
+  --chart-6: #e6c276;
 
-  --thinking-bg: #131720;
-  --thinking-surface: #0e1118;
-  --thinking-card: #161b26;
-  --thinking-border: rgba(226, 234, 255, 0.11);
-  --thinking-text: #dce4f5;
-  --thinking-muted: #939eb8;
-  --thinking-accent: #9dbdff;
+  --thinking-bg: #141c2b;
+  --thinking-surface: #0f1623;
+  --thinking-card: #1a2438;
+  --thinking-border: rgba(218, 229, 255, 0.14);
+  --thinking-text: #e0e8f7;
+  --thinking-muted: #9fadc4;
+  --thinking-accent: #a5c3ff;
 
-  --sidebar-bg: #11141b;
-  --sidebar-border: rgba(226, 234, 255, 0.13);
-  --sidebar-text: #bcc5da;
+  --sidebar-bg: #111827;
+  --sidebar-border: rgba(218, 229, 255, 0.14);
+  --sidebar-text: #c4cee2;
   --sidebar-text-strong: #f5f8ff;
-  --sidebar-hover: #181d28;
-  --sidebar-active: #161a24;
-  --sidebar-muted: #8e98a8;
+  --sidebar-hover: #1d283d;
+  --sidebar-active: #1a2437;
+  --sidebar-muted: #9aa7bd;
 
   --orbit-primary: 130, 168, 255;
-  --orbit-secondary: 217, 176, 106;
-  --orbit-accent: 226, 120, 104;
-  --orbit-ink: 236, 240, 248;
-  --orbit-surface: 10, 12, 16;
+  --orbit-secondary: 224, 185, 117;
+  --orbit-accent: 236, 132, 116;
+  --orbit-ink: 240, 244, 250;
+  --orbit-surface: 11, 15, 23;
 
   --masthead-rule: var(--rule-heavy);
   --knob: #f5f8ff;
 
-  --tooltip-bg: #1e2433;
+  --tooltip-bg: #233048;
   --tooltip-text: #f5f8ff;
-  --flow-edge: #8e98a8;
+  --flow-edge: #9faec4;
 
   --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.45);
   --shadow-sm:
     inset 0 1px 0 rgba(255, 255, 255, 0.06),
-    0 2px 6px rgba(0, 0, 0, 0.45);
+    0 4px 12px -2px rgba(0, 0, 0, 0.46);
   --shadow-md: var(--z2-shadow);
   --shadow-lg: var(--shadow-popover);
 }
@@ -535,7 +550,7 @@
 
 :root[data-reading-density='standard'] {
   --reading-font-size: 16px;
-  --reading-line-height: 1.85;
+  --reading-line-height: 1.8;
   --reading-para-gap: 0.96em;
   --reading-letter-spacing: 0.008em;
 }

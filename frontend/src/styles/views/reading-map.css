@@ -5,6 +5,8 @@
 
 @layer views {
 .reading-map:not(.embedded) {
+  background: var(--surface);
+  border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-sm);
 }
@@ -101,9 +103,9 @@
 
 .reading-unit-detail h3,
 .reading-peer-summary h3 {
-  font-family: var(--font-editorial);
+  font-family: var(--font-sans);
   font-weight: 600;
-  letter-spacing: 0.015em;
+  letter-spacing: 0.01em;
 }
 
 .reading-peer-item {
@@ -131,9 +133,8 @@
   background: var(--surface-solid);
   border-left: 3px solid var(--mark);
   border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
-  font-family: var(--font-editorial);
-  letter-spacing: 0.008em;
-  line-height: 1.76;
+  font-size: var(--text-sm);
+  line-height: 1.75;
   margin: 0;
   padding: 10px 12px;
   white-space: pre-wrap;
@@ -143,7 +144,7 @@
 .reading-map span,
 .reading-map small,
 .reading-map blockquote {
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 
 .reading-focus li + li {
@@ -197,7 +198,8 @@
 .reading-fulltext-passage blockquote {
   background: var(--surface-solid);
   border-left: 2px solid var(--border-strong);
-  font-family: var(--font-serif);
+  font-size: var(--text-sm);
+  line-height: 1.74;
   margin: 8px 0;
   padding: 8px 12px;
   white-space: pre-wrap;

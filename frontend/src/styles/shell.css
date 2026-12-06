@@ -84,7 +84,7 @@
   background: var(--sidebar-bg);
   border-bottom: 1px solid var(--sidebar-border);
   border-radius: 0;
-  box-shadow: none;
+  box-shadow: var(--shadow-xs);
   color: var(--sidebar-text);
   display: flex;
   gap: 10px;
@@ -303,9 +303,10 @@
 /* 三色温快捷切换器（亮色 / 暖色 / 暗色） */
 .masthead-theme-switch {
   align-items: center;
-  background: var(--z1-well);
+  background: var(--z1-well-deep);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
+  box-shadow: var(--z1-shadow-inset);
   display: inline-flex;
   gap: 1px;
   height: 30px;
@@ -341,32 +342,36 @@
 
 .masthead-theme-btn[aria-pressed='true'] {
   background: var(--surface);
-  border-color: var(--border-strong);
+  border-color: var(--control-border);
   box-shadow: var(--shadow-xs);
   color: var(--text);
   font-weight: 600;
 }
 
+:where([data-theme='dark']) .masthead-theme-btn[aria-pressed='true'] {
+  background: var(--surface-3);
+}
+
 .masthead-theme-swatch {
-  border: 1px solid var(--border-strong);
-  border-radius: 1px;
+  border: 1px solid rgba(128, 128, 128, 0.45);
+  border-radius: 2px;
   display: inline-block;
   flex-shrink: 0;
-  height: 7px;
-  width: 7px;
+  height: 8px;
+  width: 8px;
 }
 
 /* 色块表示目标主题的纸面本色，不能随当前主题令牌变化 */
 .masthead-theme-swatch[data-swatch='light'] {
-  background: #f7f6f2;
+  background: #f0eee8;
 }
 
 .masthead-theme-swatch[data-swatch='sepia'] {
-  background: #e6dfce;
+  background: #e7dfcc;
 }
 
 .masthead-theme-swatch[data-swatch='dark'] {
-  background: #141821;
+  background: #0b0f17;
 }
 
 .masthead-theme-cycle {
@@ -665,7 +670,7 @@
 }
 
 .content-area.is-wide {
-  max-width: 1560px;
+  max-width: 1680px;
 }
 
 /* ---- 二级页面刊头细节（PageHeader） ---- */
@@ -696,11 +701,12 @@
 }
 
 .page-header .page-verse {
-  border-left: 2px solid var(--primary);
+  border-left: 1px solid var(--border);
   color: var(--text-2);
-  font-family: var(--font-editorial);
+  font-family: var(--font-display);
   font-size: var(--text-md);
   font-style: normal;
+  font-weight: 600;
   letter-spacing: 0.02em;
   line-height: 1.58;
   margin: 6px 0 2px;
@@ -860,7 +866,7 @@
   background: var(--z2-sheet);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-md);
-  box-shadow: none;
+  box-shadow: var(--z2-shadow);
   display: flex;
   flex-direction: column;
   gap: var(--space-3);

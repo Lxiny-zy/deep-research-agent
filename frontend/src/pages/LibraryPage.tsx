@@ -42,6 +42,11 @@ function formatSize(chars: number) {
   return chars >= 10_000 ? `${(chars / 10_000).toFixed(1)} 万字` : `${chars.toLocaleString()} 字符`
 }
 
+function formatCorpusLabel(corpus: { name?: string | null; source_count?: number }) {
+  const name = typeof corpus.name === 'string' && corpus.name.trim() ? corpus.name.trim() : '默认分组'
+  return `${name} (${corpus.source_count ?? 0})`
+}
+
 /**
  * 解析说明（如超长 PDF 只读了前若干页）在 metadata.parse_notice 里；后端为了让检索与引用
  * 也带上它，把同一句拼在了标题末尾。列表里单独显示说明，标题去掉这段重复后缀。
@@ -111,16 +116,23 @@ export default function LibraryPage() {
   }, [projectId, projects.data])
 
   const corpora = useCorpora(projectId || undefined)
+  const activeCorpusId =
+    corpusId && corpora.data?.some((item) => item.id === corpusId)
+      ? corpusId
+      : (corpora.data?.[0]?.id ?? '')
+
   useEffect(() => {
-    if (!corpusId && corpora.data?.length) setCorpusId(corpora.data[0].id)
-    if (corpusId && corpora.data && !corpora.data.some((item) => item.id === corpusId)) {
-      setCorpusId(corpora.data[0]?.id ?? '')
+    if (activeCorpusId !== corpusId) {
+      setCorpusId(activeCorpusId)
     }
-  }, [corpusId, corpora.data])
+  }, [activeCorpusId, corpusId])
 
   // No selected corpus (including a failed corpus-list request) is not an instruction
   // to display every source in the project under the current-corpus heading.
-  const sources = useLibrarySources(corpusId ? projectId || undefined : undefined, corpusId || undefined)
+  const sources = useLibrarySources(
+    activeCorpusId ? projectId || undefined : undefined,
+    activeCorpusId || undefined,
+  )
   const chunks = useSourceChunks(projectId || undefined, selectedSourceId || undefined)
   const createCorpus = useCreateCorpus(projectId || undefined)
   const importSource = useImportSource(projectId || undefined)
@@ -225,7 +237,7 @@ export default function LibraryPage() {
   }
 
   async function importCurrentSource() {
-    if (!projectId || !corpusId || importing) return
+    if (!projectId || !activeCorpusId || importing) return
     stopRequestedRef.current = false
     setStoppingImport(false)
     setImportError('')
@@ -248,7 +260,7 @@ export default function LibraryPage() {
               throw new Error(`文件超过 ${DOCUMENT_LIMIT_LABEL} 限制`)
             const bytes = await file.arrayBuffer()
             const created = await importSource.mutateAsync({
-              corpus_id: corpusId,
+              corpus_id: activeCorpusId,
               kind: 'pdf',
               title:
                 files.length === 1 && sourceTitle.trim()
@@ -282,7 +294,7 @@ export default function LibraryPage() {
         return
       }
       const body: ImportSourceInput = {
-        corpus_id: corpusId,
+        corpus_id: activeCorpusId,
         kind: mode,
         title: sourceTitle.trim(),
       }
@@ -424,7 +436,7 @@ export default function LibraryPage() {
             <div className="library-projects-head">
               <div>
                 <span className="atelier-kicker" aria-hidden="true">
-                  PROJECTS · 项目目录
+                  项目目录
                 </span>
                 <h2 className="panel-title">
                   研究项目 <small>{projects.data?.length ?? 0}</small>
@@ -433,7 +445,7 @@ export default function LibraryPage() {
               {canEdit && (
                 <button
                   type="button"
-                  className="btn btn-ghost btn-sm icon-button"
+                  className="btn btn-secondary btn-sm icon-button"
                   title="新建项目"
                   aria-label="新建项目"
                   aria-expanded={showProjectForm}
@@ -478,11 +490,11 @@ export default function LibraryPage() {
           </aside>
 
           <div className="library-main">
-            <section className="panel library-summary">
+            <section className="library-summary">
               <div className="library-summary-head">
                 <div>
                   <span className="atelier-kicker" aria-hidden="true">
-                    § 研究项目概览
+                    研究项目概览
                   </span>
                   <h2>{activeProject.name}</h2>
                   <p className="hint">{activeProject.description || '尚未填写项目说明'}</p>
@@ -513,9 +525,9 @@ export default function LibraryPage() {
                     <AppIcon name="database" size={15} aria-hidden="true" />
                     <select
                       id="corpus-select"
-                      disabled={importing}
+                      disabled={importing || corpora.isLoading || !corpora.data?.length}
                       className="input"
-                      value={corpusId}
+                      value={activeCorpusId}
                       onChange={(event) => {
                         setCorpusId(event.target.value)
                         setSelectedSourceId('')
@@ -526,11 +538,19 @@ export default function LibraryPage() {
                         setSourceActionError(null)
                       }}
                     >
-                      {corpora.data?.map((corpus) => (
-                        <option key={corpus.id} value={corpus.id}>
-                          {corpus.name} ({corpus.source_count})
-                        </option>
-                      ))}
+                      {corpora.isLoading && !corpora.data ? (
+                        <option value="">正在加载分组…</option>
+                      ) : corpora.isError ? (
+                        <option value="">文献分组加载失败</option>
+                      ) : !corpora.data?.length ? (
+                        <option value="">暂无文献分组</option>
+                      ) : (
+                        corpora.data.map((corpus) => (
+                          <option key={corpus.id} value={corpus.id}>
+                            {formatCorpusLabel(corpus)}
+                          </option>
+                        ))
+                      )}
                     </select>
                   </span>
                 </label>
@@ -564,12 +584,12 @@ export default function LibraryPage() {
               </div>
             </section>
 
-            {canEdit && corpusId && (
-              <section className="panel library-importer" aria-labelledby="library-import-title">
+            {canEdit && activeCorpusId && (
+              <section className="library-importer" aria-labelledby="library-import-title">
                 <div className="panel-header">
                   <div>
                     <span className="atelier-kicker" aria-hidden="true">
-                      § 文献资料导入
+                      文献资料导入
                     </span>
                     <h2 className="panel-title" id="library-import-title">
                       导入文献资料
@@ -791,11 +811,11 @@ export default function LibraryPage() {
               </section>
             )}
 
-            <section className="panel library-sources" aria-labelledby="library-sources-title">
+            <section className="library-sources" aria-labelledby="library-sources-title">
               <div className="panel-header">
                 <div>
                   <span className="atelier-kicker" aria-hidden="true">
-                    § 文献资料列表
+                    文献资料列表
                   </span>
                   <h2 className="panel-title" id="library-sources-title">
                     文献资料 <small>{sources.data?.length ?? 0}</small>
@@ -880,7 +900,7 @@ export default function LibraryPage() {
                             <div className="library-source-actions">
                               <button
                                 type="button"
-                                className="btn btn-ghost btn-sm"
+                                className="btn btn-secondary btn-sm"
                                 disabled={busy}
                                 aria-busy={setStatus.isPending && setStatus.variables?.sourceId === source.id}
                                 onClick={() => toggleSourceStatus(source)}

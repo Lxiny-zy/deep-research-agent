@@ -163,6 +163,7 @@ export default function AgentSquarePage() {
   )
 
   const effectiveBatchProfileId = batchProfileId || profiles[0]?.id || ''
+  const selectedBatchProfile = profiles.find((p) => p.id === effectiveBatchProfileId)
 
   const dirtyEntries = useMemo(() => {
     const entries: Array<{ role: RoleInfo; nextProfileId: string | null }> = []
@@ -557,6 +558,11 @@ export default function AgentSquarePage() {
                       <select
                         className="input input-sm"
                         aria-label="批量套用目标模型档案"
+                        title={
+                          selectedBatchProfile
+                            ? `${selectedBatchProfile.name} · ${selectedBatchProfile.model}`
+                            : undefined
+                        }
                         value={effectiveBatchProfileId}
                         onChange={(event) => setBatchProfileId(event.target.value)}
                       >
@@ -803,7 +809,7 @@ export default function AgentSquarePage() {
                             </button>
                             <button
                               type="button"
-                              className="btn btn-outline btn-sm"
+                              className="btn btn-secondary btn-sm"
                               onClick={() => openAgentEditor(a)}
                             >
                               <AppIcon name="edit" size={13} aria-hidden="true" /> 编辑

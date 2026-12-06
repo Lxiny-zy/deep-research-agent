@@ -78,11 +78,19 @@ export default function BuiltinRoleGallery({
     <section className="builtin-rail" aria-label="内置角色">
       <div className="role-matrix-wrap">
         <table className="booktabs role-matrix-table" aria-label="阶段角色模型分配矩阵">
+          <colgroup>
+            <col className="role-col-identity" />
+            <col className="role-col-duty" />
+            <col className="role-col-binding" />
+            <col className="role-col-spec" />
+            <col className="role-col-health" />
+            <col className="role-col-action" />
+          </colgroup>
           <thead>
             <tr>
               <th scope="col">编排阶段与角色</th>
-              <th scope="col">职责边界与实时防呆提示</th>
-              <th scope="col">绑定模型档案与多 Key 池</th>
+              <th scope="col">职责说明</th>
+              <th scope="col">绑定模型档案</th>
               <th scope="col">能力 / 策略</th>
               <th scope="col">连通性状态</th>
               <th scope="col" className="role-matrix-col-action">
@@ -135,6 +143,16 @@ export default function BuiltinRoleGallery({
                 ? (effectiveProfile.api_key_count ?? 1)
                 : 0
               const pickerOpen = openPickerRole === role.name
+              const selectedOptionTitle = effectiveProfileId
+                ? (() => {
+                    const matched = profileById.get(effectiveProfileId)
+                    return matched
+                      ? `${matched.name} · ${matched.model}（${formatContextWindow(matched.context_window_tokens)} · ${matched.api_key_set ? `${matched.api_key_count ?? 1} Key` : '未配密钥'}）`
+                      : nextModelLabel
+                  })()
+                : defaultProfile
+                  ? `全局默认（${defaultProfile.name} · ${defaultProfile.model}）`
+                  : '继承全局默认模型'
 
               return (
                 <tr
@@ -202,6 +220,7 @@ export default function BuiltinRoleGallery({
                         <select
                           className="input input-sm role-model-select"
                           aria-label={`${label}绑定模型档案`}
+                          title={selectedOptionTitle}
                           value={effectiveProfileId ?? ''}
                           onChange={(event) =>
                             onSelectModel(role, event.target.value || null)
@@ -221,7 +240,7 @@ export default function BuiltinRoleGallery({
                         </select>
                         <button
                           type="button"
-                          className="btn btn-ghost btn-sm role-capability-trigger"
+                          className="btn btn-secondary btn-sm role-capability-trigger"
                           aria-expanded={pickerOpen}
                           onClick={() =>
                             setOpenPickerRole((cur) => (cur === role.name ? null : role.name))
@@ -364,20 +383,14 @@ export default function BuiltinRoleGallery({
                                   : '待配密钥'}
                         </span>
                         {onProbeModel && (
-                          <span
-                            role="link"
-                            tabIndex={0}
-                            className="role-probe-link"
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm role-probe-btn"
+                            disabled={Boolean(probeInfo?.pending)}
                             onClick={() => onProbeModel(effectiveProfile.id)}
-                            onKeyDown={(event) => {
-                              if (event.key === 'Enter' || event.key === ' ') {
-                                event.preventDefault()
-                                onProbeModel(effectiveProfile.id)
-                              }
-                            }}
                           >
                             探测
-                          </span>
+                          </button>
                         )}
                       </div>
                     ) : (

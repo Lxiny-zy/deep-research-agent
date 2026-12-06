@@ -10,20 +10,19 @@
 @layer views {
 .run-page,
 .run-workbench {
-  --run-nav-height: 42px;
+  --run-nav-height: 44px;
   background: transparent;
   display: flex;
   flex-direction: column;
-  gap: var(--space-6);
+  gap: var(--space-5);
   margin: 0 auto;
-  max-width: 1480px;
+  max-width: var(--content-max, 1600px);
   min-width: 0;
   width: 100%;
 }
 
 /* ============================================================================
-   1. 无界期刊封面刊头（Frameless Magazine-Cover Hero · .run-head）
-      彻底褪去套娃方框，大尺度人文衬线标题直接悬浮于天穹星轨画布之上。
+   1. 精简期刊刊头（.run-head）与单行审定摘要条（.run-verdict-ruler）
    ========================================================================== */
 
 .run-head {
@@ -35,30 +34,15 @@
   box-shadow: none;
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-5) var(--space-8);
+  gap: var(--space-4) var(--space-6);
   justify-content: space-between;
-  padding: var(--space-4) 0 var(--space-5);
+  padding: var(--space-3) 0 var(--space-4);
   position: relative;
-}
-
-.run-head::after {
-  background: var(--masthead-rule);
-  border-radius: var(--radius-full);
-  bottom: -1px;
-  content: '';
-  height: 2px;
-  left: 0;
-  position: absolute;
-  width: 72px;
 }
 
 @media (max-width: 760px) {
   .run-head {
-    padding: var(--space-3) 0 var(--space-4);
-  }
-
-  .run-head::after {
-    left: 0;
+    padding: var(--space-2) 0 var(--space-3);
   }
 }
 
@@ -194,33 +178,15 @@
 /* 单行精密状态标尺与可收起遥测谱系抽屉 */
 .run-verdict-ruler {
   align-items: center;
-  background: var(--surface-solid);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
+  background: var(--z1-well);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
   display: flex;
   flex-wrap: wrap;
   gap: 8px 14px;
   justify-content: space-between;
-  min-height: 40px;
-  padding: 6px 12px;
-}
-
-.run-verdict-ruler.is-done {
-  border-left: 2.5px solid var(--success);
-}
-
-.run-verdict-ruler.is-needs_review {
-  border-left: 2.5px solid var(--warning);
-}
-
-.run-verdict-ruler.is-error,
-.run-verdict-ruler.is-cancelled {
-  border-left: 2.5px solid var(--danger);
-}
-
-.run-verdict-ruler.is-running,
-.run-verdict-ruler.is-pending {
-  border-left: 2.5px solid var(--primary);
+  min-height: 42px;
+  padding: 6px 14px;
 }
 
 .run-verdict-metrics {
@@ -231,7 +197,7 @@
   flex-wrap: wrap;
   font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
-  gap: 6px 10px;
+  gap: 6px 12px;
   min-width: 0;
 }
 
@@ -245,25 +211,31 @@
 
 .run-verdict-dot {
   background: var(--text-muted);
-  border-radius: 1px;
+  border-radius: 50%;
   flex-shrink: 0;
-  height: 6px;
-  width: 6px;
+  height: 7px;
+  width: 7px;
 }
 
+.run-verdict-state.is-done .run-verdict-dot,
 .run-verdict-ruler.is-done .run-verdict-dot {
   background: var(--success);
 }
 
+.run-verdict-state.is-needs_review .run-verdict-dot,
 .run-verdict-ruler.is-needs_review .run-verdict-dot {
   background: var(--warning);
 }
 
+.run-verdict-state.is-error .run-verdict-dot,
+.run-verdict-state.is-cancelled .run-verdict-dot,
 .run-verdict-ruler.is-error .run-verdict-dot,
 .run-verdict-ruler.is-cancelled .run-verdict-dot {
   background: var(--danger);
 }
 
+.run-verdict-state.is-running .run-verdict-dot,
+.run-verdict-state.is-pending .run-verdict-dot,
 .run-verdict-ruler.is-running .run-verdict-dot,
 .run-verdict-ruler.is-pending .run-verdict-dot {
   animation: atelier-pulse-dot 1.4s ease-in-out infinite;
@@ -271,8 +243,13 @@
 }
 
 .run-verdict-sep {
-  color: var(--border-strong);
+  background: var(--border);
+  border-radius: 50%;
+  display: inline-block;
+  flex-shrink: 0;
+  height: 3px;
   user-select: none;
+  width: 3px;
 }
 
 .run-verdict-cell strong {
@@ -423,46 +400,46 @@
 }
 
 /* ============================================================================
-   2. 居中精密章节导航尺（Section Ruler Nav · .run-section-nav）
+   2. 贴合顶栏下缘的粘性章节导航带（Sticky Subnav Band · .run-section-nav）
    ========================================================================== */
 
 .run-section-nav {
   align-items: center;
-  align-self: center;
-  background: var(--surface-solid);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  box-shadow: var(--shadow-sm);
+  align-self: stretch;
+  background: color-mix(in srgb, var(--bg) 95%, var(--surface));
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  box-shadow: var(--shadow-xs);
   display: flex;
-  gap: var(--space-2);
+  gap: var(--space-3);
   height: var(--run-nav-height);
-  margin: 0 auto;
+  margin: calc(-1 * var(--space-2)) 0 0;
   max-width: 100%;
   min-width: 0;
-  padding: 0 6px 0 14px;
+  padding: 0 4px;
   position: sticky;
-  top: calc(var(--topbar-height) + 8px);
-  width: fit-content;
-  z-index: calc(var(--z-sticky) + 10);
+  top: var(--masthead-height, 52px);
+  width: 100%;
+  z-index: var(--z-sticky);
 }
 
 .run-section-nav-label {
   align-items: center;
   border-right: 1px solid var(--hairline);
-  color: var(--mark-text);
+  color: var(--text-2);
   display: inline-flex;
   flex: none;
-  font-family: var(--font-editorial);
   font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
   font-weight: 600;
   gap: 6px;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.02em;
   padding-right: var(--space-3);
 }
 
 .run-section-nav-pin {
-  background: var(--mark);
+  background: var(--primary);
   border-radius: 50%;
   display: inline-block;
   height: 6px;
@@ -473,7 +450,7 @@
   align-items: center;
   display: flex;
   flex: 1;
-  gap: 4px;
+  gap: 6px;
   list-style: none;
   margin: 0;
   min-width: 0;
@@ -494,24 +471,25 @@
   align-items: center;
   background: transparent;
   border: 1px solid transparent;
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-sm);
   color: var(--text-2);
   cursor: pointer;
   display: inline-flex;
   font-size: var(--text-xs);
   font-weight: 500;
-  height: 28px;
-  padding: 0 11px;
+  height: 30px;
+  padding: 0 12px;
   position: relative;
   transition:
-    background var(--duration) var(--ease),
-    border-color var(--duration) var(--ease),
-    color var(--duration) var(--ease);
+    background var(--dur-fast) var(--ease),
+    border-color var(--dur-fast) var(--ease),
+    color var(--dur-fast) var(--ease);
   white-space: nowrap;
 }
 
 .run-section-nav button:hover {
-  background: color-mix(in srgb, var(--text) 6%, transparent);
+  background: var(--surface-hover);
+  border-color: var(--hairline);
   color: var(--text);
 }
 
@@ -522,22 +500,11 @@
 }
 
 .run-section-nav button[aria-current] {
-  background: var(--primary-soft);
-  border-color: color-mix(in srgb, var(--primary) 28%, transparent);
+  background: var(--surface);
+  border-color: var(--border);
   box-shadow: var(--shadow-xs);
   color: var(--primary-text);
   font-weight: 600;
-}
-
-.run-section-nav button[aria-current]::after {
-  background: var(--primary);
-  border-radius: var(--radius-full);
-  bottom: 3px;
-  content: '';
-  height: 2px;
-  left: 13px;
-  position: absolute;
-  right: 13px;
 }
 
 /* 跳转锚点留出顶栏与本页目录高度 */
@@ -552,7 +519,7 @@
     .run-deliverables,
     .file-tree
   ) {
-  scroll-margin-top: calc(var(--topbar-height) + var(--run-nav-height) + 20px);
+  scroll-margin-top: calc(var(--masthead-height, 52px) + var(--run-nav-height) + 18px);
 }
 
 .run-workbench
@@ -578,8 +545,8 @@
 .run-next {
   background: var(--surface-solid);
   border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  box-shadow: var(--z2-shadow);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
   box-sizing: border-box;
   margin: 0;
   max-width: 100%;
@@ -1085,8 +1052,8 @@
 .run-telemetry-bay {
   background: var(--surface-solid);
   border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  box-shadow: var(--z2-shadow);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -1096,7 +1063,7 @@
 
 .run-telemetry-bay:hover,
 .run-telemetry-bay:focus-within {
-  z-index: var(--z-sticky);
+  z-index: var(--z-frame);
 }
 
 .run-telemetry-bay:empty {
@@ -2156,10 +2123,9 @@
 .run-dossier > .panel {
   background: transparent;
   border: 0;
-  border-bottom: 1px solid var(--hairline);
   border-radius: 0;
   box-shadow: none;
-  padding: var(--space-3) 2px;
+  padding: var(--space-2) 0;
 }
 
 /* 任务契约卡（RunTaskSummary） */
@@ -2268,96 +2234,80 @@
 }
 
 .workflow-state-head h2 {
-  font-family: var(--font-display);
+  font-family: var(--font-sans);
   font-size: var(--text-md);
   font-weight: 600;
-  letter-spacing: 0.015em;
+  letter-spacing: 0.01em;
   margin: 2px 0 0;
 }
 
 .workflow-next-action {
-  background: var(--z2-sheet);
+  background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-sm);
   color: var(--primary-text);
-  font-size: var(--text-2xs);
+  font-size: var(--text-xs);
   font-weight: 600;
-  padding: 2px 8px;
+  padding: 3px 10px;
 }
 
 .workflow-phase-track {
   display: grid;
-  gap: 6px;
-  grid-template-columns: repeat(auto-fit, minmax(min(118px, 100%), 1fr));
-  margin-top: 10px;
+  gap: 8px;
+  grid-template-columns: repeat(auto-fit, minmax(min(132px, 100%), 1fr));
+  margin-top: 12px;
 }
 
 .workflow-phase {
+  background: var(--z1-well);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
   color: var(--text-3);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
   min-width: 0;
-  padding: 8px 6px 4px;
+  padding: 10px 12px;
   position: relative;
+  transition: background var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
 }
 
-.workflow-phase::before {
-  background: var(--border-strong);
-  border-radius: 2px;
-  content: '';
-  height: 2px;
-  left: 0;
-  opacity: 0.55;
-  position: absolute;
-  right: 0;
-  top: 0;
+.workflow-phase.done {
+  border-color: color-mix(in srgb, var(--success) 24%, var(--hairline));
+  color: var(--text);
 }
 
-.workflow-phase.done::before {
-  background: var(--success);
-  opacity: 1;
-}
-
-.workflow-phase.active::before {
-  background: var(--primary);
-  opacity: 1;
-}
-
-.workflow-phase.needs_review::before {
-  background: var(--warning);
-  opacity: 1;
-}
-
-.workflow-phase.blocked::before {
-  background: var(--danger);
-  height: 2.5px;
-  opacity: 1;
-}
-
-.workflow-phase.skipped::before {
-  opacity: 0.25;
-}
-
-.workflow-phase.done,
 .workflow-phase.active {
+  background: var(--surface);
+  border-color: var(--primary);
+  box-shadow: var(--shadow-sm);
   color: var(--text);
 }
 
 .workflow-phase.needs_review {
-  color: var(--warning-text);
+  background: color-mix(in srgb, var(--warning-soft) 50%, var(--z1-well));
+  border-color: color-mix(in srgb, var(--warning) 30%, var(--hairline));
+  color: var(--text);
 }
 
 .workflow-phase.blocked {
+  background: color-mix(in srgb, var(--danger-soft) 50%, var(--z1-well));
+  border-color: color-mix(in srgb, var(--danger) 36%, var(--hairline));
   color: var(--danger-text);
+}
+
+.workflow-phase.skipped {
+  opacity: 0.62;
 }
 
 .workflow-phase-dot {
   align-items: center;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border);
   border-radius: 50%;
   color: var(--text-3);
   display: inline-flex;
   height: 18px;
   justify-content: center;
-  margin-bottom: 4px;
   width: 18px;
 }
 
@@ -2373,7 +2323,14 @@
   color: var(--primary-text);
 }
 
+.workflow-phase.needs_review .workflow-phase-dot {
+  background: var(--warning-soft);
+  border-color: var(--warning);
+  color: var(--warning-text);
+}
+
 .workflow-phase.blocked .workflow-phase-dot {
+  background: var(--danger-soft);
   border-color: var(--danger);
   color: var(--danger-text);
 }
@@ -2388,57 +2345,61 @@
 
 .workflow-phase strong {
   font-size: var(--text-xs);
+  font-weight: 600;
 }
 
 .workflow-phase small {
   color: var(--text-3);
   font-size: var(--text-2xs);
-  margin-top: 1px;
+  margin-top: 2px;
 }
 
 .workflow-phase em {
   background: var(--warning-soft);
   border-radius: var(--radius-full);
   color: var(--warning-text);
-  font-size: 10px;
+  font-size: 11px;
   font-style: normal;
   font-variant-numeric: tabular-nums;
   font-weight: 600;
-  min-width: 18px;
-  padding: 1px 5px;
+  min-width: 20px;
+  padding: 1px 6px;
   position: absolute;
-  right: 4px;
+  right: 8px;
   text-align: center;
-  top: 6px;
+  top: 8px;
 }
 
 /* 模型调用、角色绑定与思维链矩阵样式已收敛至 primitives.css 唯一权威定义 */
 
 /* ============================================================================
-   6. 三栏学术专著舞台：左栏章节纲要（220px）| 中央专著手稿 | 右栏原位引文对勘（316px）
+   6. 三栏学术专著舞台：左栏章节纲要（204px）| 中央专著手稿 | 右栏原位引文对勘（276px）
    ========================================================================== */
 
 .run-workbench-grid {
   align-items: start;
   display: grid;
-  gap: var(--space-6);
-  grid-template-columns: 220px minmax(0, 1fr) 316px;
+  gap: 20px;
+  grid-template-columns: 204px minmax(0, 1fr) 276px;
   min-width: 0;
 }
 
 .run-left-pane,
 .run-right-pane {
-  background: transparent;
+  background: var(--z1-well);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-lg);
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
-  max-height: calc(100vh - var(--topbar-height) - var(--run-nav-height, 42px) - 28px);
-  max-height: calc(100dvh - var(--topbar-height) - var(--run-nav-height, 42px) - 28px);
+  max-height: calc(100vh - var(--masthead-height, 52px) - var(--run-nav-height, 44px) - 24px);
+  max-height: calc(100dvh - var(--masthead-height, 52px) - var(--run-nav-height, 44px) - 24px);
   min-width: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+  padding: var(--space-4);
   position: sticky;
-  top: calc(var(--topbar-height) + var(--run-nav-height, 42px) + 16px);
+  top: calc(var(--masthead-height, 52px) + var(--run-nav-height, 44px) + 14px);
 }
 
 /* 左右边注去框化 */
@@ -2555,8 +2516,8 @@
 
 .run-right-pane .run-collapsible-head {
   border-radius: var(--radius-xs);
-  margin: -4px -8px 0;
-  padding: 5px 8px;
+  margin: -2px -4px 0;
+  padding: 5px 6px;
   transition: background var(--duration) var(--ease);
 }
 
@@ -2613,19 +2574,17 @@
 /* 守住 1280px（1080p@150% 笔记本）三栏完整不塌陷，仅 < 1180px 降级为双栏 */
 @media (max-width: 1179px) {
   .run-workbench-grid {
-    gap: var(--space-5);
-    grid-template-columns: 208px minmax(0, 1fr);
+    gap: 18px;
+    grid-template-columns: 200px minmax(0, 1fr);
   }
 
   .run-right-pane {
-    border-top: 1px solid var(--hairline);
     display: grid;
     gap: var(--space-5);
     grid-column: 1 / -1;
     grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
     max-height: none;
     overflow-y: visible;
-    padding-top: var(--space-5);
     position: static;
   }
 
@@ -2677,8 +2636,8 @@
   display: grid;
   gap: 8px;
   grid-template-columns: 16px minmax(0, 1fr);
-  margin: 0 -8px;
-  padding: 6px 8px;
+  margin: 0 -4px;
+  padding: 6px;
   transition: background var(--duration) var(--ease);
 }
 
@@ -2866,39 +2825,47 @@
 }
 
 /* ============================================================================
-   7. 中央实底学术专著手稿（Atelier Monolith Center Manuscript · .run-report-card）
-      10px 精密方切角 + 舒适阅读行宽（--manuscript-measure: 42rem）+ 纯净实底纸面。
+   7. 中央实底学术专著手稿（Z2 立体纸张焦点 · .run-report-card）
    ========================================================================== */
 
 .run-report-card {
-  background: var(--surface-solid);
+  background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   box-shadow: var(--z2-shadow);
   min-width: 0;
   padding: 0;
+}
+
+.run-report-card::before,
+.run-report-card::after {
+  content: none;
 }
 
 .run-report-card h1,
 .run-report-card h2,
 .run-report-card h3 {
   font-weight: 600;
-  letter-spacing: 0.015em;
-  scroll-margin-top: calc(var(--topbar-height) + var(--run-nav-height, 42px) + 24px);
+  letter-spacing: 0.01em;
+  scroll-margin-top: calc(var(--masthead-height, 52px) + var(--run-nav-height, 44px) + 20px);
 }
 
 .run-report-toolbar {
   align-items: center;
   background: transparent;
   border-bottom: 1px solid var(--hairline);
-  border-radius: var(--radius-md) var(--radius-md) 0 0;
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-3);
   justify-content: space-between;
-  padding: 16px 40px;
+  padding: 14px clamp(20px, 2.6vw, 36px);
   position: relative;
-  z-index: var(--z-sticky);
+  z-index: var(--z-frame);
+}
+
+.run-report-toolbar:has(.run-export-menu[open]) {
+  z-index: var(--z-popover);
 }
 
 .run-report-toolbar .panel-title .badge {
@@ -2916,10 +2883,36 @@
   align-items: center;
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px;
   justify-content: flex-end;
   max-width: 100%;
   position: relative;
+}
+
+.report-actions > .btn,
+.report-actions > .run-export-menu > summary.btn {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-xs);
+  color: var(--text);
+  font-weight: 500;
+  height: 30px;
+  padding: 0 11px;
+}
+
+.report-actions > .btn:hover:not(:disabled),
+.report-actions > .run-export-menu > summary.btn:hover,
+.report-actions > .run-export-menu[open] > summary.btn {
+  background: var(--surface-hover);
+  border-color: var(--control-border);
+  color: var(--text);
+}
+
+.report-actions > .btn[aria-pressed='true'] {
+  background: var(--primary-soft);
+  border-color: color-mix(in srgb, var(--primary) 36%, var(--border));
+  color: var(--primary-text);
+  font-weight: 600;
 }
 
 .report-export-error {
@@ -3136,7 +3129,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  padding: 11px 40px;
+  padding: 11px clamp(20px, 2.6vw, 36px);
 }
 
 .evidence-stat {
@@ -3178,7 +3171,7 @@
 
 .evidence-toolbar {
   align-items: center;
-  border-bottom: 1px dashed var(--hairline);
+  border-bottom: 1px solid var(--hairline);
   color: var(--text-3);
   display: flex;
   flex-wrap: wrap;
@@ -3186,14 +3179,14 @@
   font-variant-numeric: tabular-nums;
   gap: var(--space-2);
   justify-content: space-between;
-  padding: 10px 40px;
+  padding: 10px clamp(20px, 2.6vw, 36px);
 }
 
 .report-view-body {
   display: flex;
   justify-content: center;
   min-width: 0;
-  padding: 36px 40px 52px;
+  padding: 28px clamp(20px, 2.6vw, 36px) 48px;
 }
 
 @media (max-width: 760px) {
@@ -3216,12 +3209,12 @@
 
 .report.markdown-content {
   color: var(--text);
-  font-family: var(--font-serif);
+  font-family: var(--font-sans);
   font-size: 16px;
-  line-height: 1.86;
+  line-height: 1.82;
   max-width: var(--manuscript-measure);
   min-width: 0;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
   width: 100%;
 }
 
@@ -3230,34 +3223,40 @@
 }
 
 .report.markdown-content h1 {
-  font-size: clamp(23px, 2.2vw, 30px);
+  font-family: var(--font-sans);
+  font-size: clamp(23px, 2.1vw, 28px);
   font-weight: 600;
-  letter-spacing: 0.015em;
+  letter-spacing: 0.01em;
   line-height: 1.32;
   margin: 0 0 0.85em;
 }
 
 .report.markdown-content h2 {
-  border-bottom: 1px solid var(--border);
-  font-size: var(--text-xl);
+  border-bottom: 1px solid var(--hairline);
+  font-family: var(--font-sans);
+  font-size: 21px;
   font-weight: 600;
-  letter-spacing: 0.015em;
+  letter-spacing: 0.01em;
+  line-height: 1.38;
   margin: 1.85em 0 0.72em;
   padding-bottom: 8px;
 }
 
 .report.markdown-content h3 {
-  font-size: var(--text-lg);
+  font-family: var(--font-sans);
+  font-size: 17px;
   font-weight: 600;
-  letter-spacing: 0.015em;
-  margin: 1.5em 0 0.52em;
+  letter-spacing: 0.008em;
+  line-height: 1.44;
+  margin: 1.45em 0 0.52em;
 }
 
 .report.markdown-content h4 {
-  font-size: var(--text-md);
+  font-family: var(--font-sans);
+  font-size: 15.5px;
   font-weight: 600;
-  letter-spacing: 0.01em;
-  margin: 1.3em 0 0.42em;
+  letter-spacing: 0.005em;
+  margin: 1.25em 0 0.42em;
 }
 
 .report.markdown-content code,
@@ -3282,15 +3281,26 @@
   width: 2px;
 }
 
-/* 报告内引文角标微调（基础形态由 primitives.css .cite-ref 统一定义） */
-.report-view .cite-ref {
+/* 报告与表格内引文角标：强制永不断行，杜绝 [17] 竖裂成三行 */
+:is(.report-view, .structured-document-preview) :is(.cite-ref, button.cite-ref, a.cite-ref) {
+  align-items: center;
   border-radius: var(--radius-xs);
-  font-family: var(--font-editorial);
-  font-size: 0.75em;
-  height: 1.56em;
-  letter-spacing: 0.02em;
+  display: inline-flex;
+  flex-shrink: 0;
+  font-family: var(--font-sans);
+  font-size: 0.78em;
+  height: 1.6em;
+  letter-spacing: 0.01em;
   padding: 0 5px;
-  top: -0.32em;
+  top: -0.22em;
+  white-space: nowrap !important;
+  word-break: keep-all !important;
+}
+
+:is(.report-view, .structured-document-preview) :is(th, td) .cite-ref {
+  margin: 0 2px;
+  top: 0;
+  vertical-align: middle;
 }
 
 .report-view .cite-ref.inert {
@@ -3421,63 +3431,87 @@
   min-width: 0;
 }
 
-/* Markdown 与结构化宽表：纯 CSS 左右溢出阴影暗示 + 首列 sticky + 行钉选标尺 */
+/* Markdown 与结构化宽表：容器内平滑横滚 + 合理最小列宽 + 首列 sticky + 行钉选标尺 */
 .markdown-table-scroll,
 .structured-document-table-scroll {
   background:
-    linear-gradient(to right, var(--surface-solid) 28%, transparent),
-    linear-gradient(to left, var(--surface-solid) 28%, transparent),
+    linear-gradient(to right, var(--surface) 28%, transparent),
+    linear-gradient(to left, var(--surface) 28%, transparent),
     radial-gradient(farthest-side at 0 50%, rgba(18, 22, 31, 0.12), transparent),
     radial-gradient(farthest-side at 100% 50%, rgba(18, 22, 31, 0.12), transparent);
   background-attachment: local, local, scroll, scroll;
-  background-color: var(--surface-solid);
+  background-color: var(--surface);
   background-position: 0 0, 100% 0, 0 0, 100% 0;
   background-repeat: no-repeat;
   background-size: 36px 100%, 36px 100%, 12px 100%, 12px 100%;
-  border-bottom: 1.5px solid var(--text-2);
-  border-top: 1.5px solid var(--text-2);
+  border-bottom: 1.5px solid var(--border-strong);
+  border-top: 1.5px solid var(--border-strong);
   margin: 1.3em 0;
   max-width: 100%;
   overflow-x: auto;
+  overflow-y: visible;
+  -webkit-overflow-scrolling: touch;
 }
 
 .structured-document-table-scroll {
   margin: 0;
 }
 
-.markdown-table-scroll > table {
+:is(.markdown-table-scroll, .structured-document-table-scroll) > table {
   border: 0;
   border-collapse: collapse;
+  display: table;
   font-family: var(--font-sans);
-  font-size: var(--text-sm);
+  font-size: 14px;
   font-variant-numeric: tabular-nums;
   margin: 0;
+  max-width: none;
   min-width: 100%;
+  overflow: visible;
+  width: 100%;
 }
 
-.markdown-table-scroll th,
-.markdown-table-scroll td {
+:is(.markdown-table-scroll, .structured-document-table-scroll) > table:has(tr > :nth-child(5)) {
+  min-width: 680px;
+}
+
+:is(.markdown-table-scroll, .structured-document-table-scroll) > table:has(tr > :nth-child(7)) {
+  min-width: 780px;
+}
+
+:is(.report-view, .structured-document-table-scroll) :is(th, td) {
   border: 0;
   border-bottom: 1px solid var(--hairline);
-  padding: 8px 12px;
+  font-size: 14px;
+  line-height: 1.65;
+  min-width: 78px;
+  overflow-wrap: break-word;
+  padding: 10px 12px;
   text-align: left;
+  vertical-align: top;
+  word-break: normal;
 }
 
-.markdown-table-scroll thead th {
+:is(.report-view, .structured-document-table-scroll) thead th {
   background: var(--z1-well);
-  border-bottom: 1px solid var(--border-strong);
+  border-bottom: 1px solid var(--border);
   color: var(--text);
   font-weight: 600;
 }
 
-.markdown-table-scroll tbody tr:last-child td,
-.markdown-table-scroll tbody tr:last-child th {
+:is(.report-view, .structured-document-table-scroll) tbody tr:last-child :is(td, th) {
   border-bottom: 0;
+}
+
+:is(.report-view, .structured-document-table-scroll)
+  :is(th:first-child, td:first-child, .table-stub-col) {
+  font-weight: 600;
+  min-width: 108px;
 }
 
 :is(.markdown-table-scroll, .structured-document-table-scroll)
   :is(th:first-child, td:first-child, .table-stub-col) {
-  background: var(--surface-solid);
+  background: var(--surface);
   border-right: 1px solid var(--hairline);
   left: 0;
   position: sticky;
@@ -3496,13 +3530,11 @@
   transition: background var(--dur-fast) var(--ease);
 }
 
-:is(.markdown-table-scroll, .structured-document-table-scroll) tbody tr:hover td,
-:is(.markdown-table-scroll, .structured-document-table-scroll) tbody tr:hover th {
+:is(.markdown-table-scroll, .structured-document-table-scroll) tbody tr:hover :is(td, th) {
   background: var(--surface-hover);
 }
 
-:is(.markdown-table-scroll, .structured-document-table-scroll) tbody tr.is-pinned-row td,
-:is(.markdown-table-scroll, .structured-document-table-scroll) tbody tr.is-pinned-row th {
+:is(.markdown-table-scroll, .structured-document-table-scroll) tbody tr.is-pinned-row :is(td, th) {
   background: var(--brass-soft);
 }
 
@@ -3511,38 +3543,6 @@
   tr.is-pinned-row
   :is(td:first-child, th:first-child) {
   box-shadow: inset 2.5px 0 0 var(--brass);
-}
-
-.structured-document-preview .structured-document-table-scroll table {
-  border: 0;
-  display: table;
-  font-size: var(--text-sm);
-  font-variant-numeric: tabular-nums;
-  margin: 0;
-  max-width: none;
-  min-width: 100%;
-  overflow: visible;
-}
-
-.structured-document-table-scroll th,
-.structured-document-table-scroll td {
-  border: 0;
-  border-bottom: 1px solid var(--hairline);
-  padding: 9px 12px;
-  text-align: left;
-  white-space: nowrap;
-}
-
-.structured-document-table-scroll thead th {
-  background: var(--z2-sheet-2);
-  border-bottom: 1px solid var(--border-strong);
-  color: var(--text);
-  font-weight: 600;
-}
-
-.structured-document-table-scroll tbody tr:last-child td,
-.structured-document-table-scroll tbody tr:last-child th {
-  border-bottom: 0;
 }
 
 .structured-document-table-scroll .numeric {
@@ -3565,6 +3565,7 @@
 .structured-document-citations {
   color: var(--primary-text);
   margin-left: 3px;
+  white-space: nowrap;
 }
 
 .structured-document-notes {
@@ -4158,8 +4159,8 @@ details[open] > .run-collapsible-head > .app-icon {
   font-size: var(--text-xs);
   font-weight: 560;
   gap: 5px;
-  margin: 0 -8px;
-  padding: 5px 10px;
+  margin: 0 -4px;
+  padding: 5px 8px;
   transition: background var(--duration) var(--ease);
 }
 
@@ -4447,10 +4448,15 @@ details[open] > .run-collapsible-head > .app-icon {
 }
 
 .evidence-drawer-title .cite-ref {
+  align-items: center;
+  display: inline-flex;
+  flex-shrink: 0;
   font-size: var(--text-sm);
   height: 24px;
   padding: 0 7px;
   top: 0;
+  white-space: nowrap !important;
+  word-break: keep-all !important;
 }
 
 .evidence-source-meta {

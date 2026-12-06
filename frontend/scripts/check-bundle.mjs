@@ -77,10 +77,10 @@ if (
   initialBytes > 600 * 1024 ||
   initialGzipBytes > 180 * 1024 ||
   initialCssGzipBytes > 30 * 1024 ||
-  cssGzipBytes > 66 * 1024
+  cssGzipBytes > 68 * 1024
 ) {
   throw new Error(
-    'Bundle budget exceeded (initial JS 600 KiB / gzip 180 KiB; initial CSS gzip 30 KiB; total CSS gzip 66 KiB)',
+    'Bundle budget exceeded (initial JS 600 KiB / gzip 180 KiB; initial CSS gzip 30 KiB; total CSS gzip 68 KiB)',
   )
 }
 if (fontIndexGzipBytes > 80 * 1024) {

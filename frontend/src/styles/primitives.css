@@ -76,34 +76,16 @@
   letter-spacing: 0.05em;
 }
 
-.atelier-index {
-  color: var(--text-muted);
-  font-family: var(--font-editorial);
-  font-size: var(--text-xs);
-  font-variant-numeric: tabular-nums;
-  letter-spacing: 0.04em;
-}
-
 /* ---- 学术出版物刊头（Editorial Masthead Header） ---- */
 .page-header {
   align-items: flex-end;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--hairline);
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-4);
   justify-content: space-between;
   padding: var(--space-2) 0 var(--space-4);
   position: relative;
-}
-
-.page-header::after {
-  background: var(--rule-heavy);
-  bottom: -1px;
-  content: '';
-  height: 1.5px;
-  left: 0;
-  position: absolute;
-  width: 64px;
 }
 
 .page-header-main {
@@ -154,22 +136,24 @@
 }
 
 /* ============================================================================
-   1. 全站唯一按钮构造体系（6px 精密倒角 × 28/34/40px 三级高度栅格 × 零外发光）
+   1. 全站唯一实体键帽按钮体系（6px 倒角 × 30/36/40px 三级高度 × 明确边界）
    ========================================================================== */
 
 .btn {
   align-items: center;
-  background: var(--surface);
-  border: 1px solid var(--border-strong);
+  background: color-mix(in srgb, var(--surface-2) 65%, var(--surface));
+  border: 1px solid var(--control-border);
   border-radius: var(--radius-sm);
-  box-shadow: none;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    0 1px 2px rgba(0, 0, 0, 0.14);
   color: var(--text);
   display: inline-flex;
   flex-shrink: 0;
   font-size: var(--text-sm);
   font-weight: 500;
   gap: 6px;
-  height: 34px;
+  height: 36px;
   justify-content: center;
   line-height: 1;
   padding: 0 14px;
@@ -178,16 +162,29 @@
   transition:
     background var(--dur-fast) var(--ease),
     border-color var(--dur-fast) var(--ease),
+    box-shadow var(--dur-fast) var(--ease),
     color var(--dur-fast) var(--ease),
     transform var(--dur-instant) var(--ease);
   user-select: none;
   white-space: nowrap;
 }
 
+:where([data-theme='dark']) .btn {
+  background: color-mix(in srgb, var(--surface-3) 72%, var(--surface));
+}
+
 .btn:hover:not(:disabled):not([aria-disabled='true']) {
   background: var(--surface-hover);
-  border-color: var(--text-3);
+  border-color: var(--text-2);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 2px 5px rgba(0, 0, 0, 0.18);
   text-decoration: none;
+}
+
+:where([data-theme='dark']) .btn:hover:not(:disabled):not([aria-disabled='true']) {
+  background: color-mix(in srgb, var(--surface-3) 86%, var(--text) 14%);
+  border-color: var(--text-2);
 }
 
 .btn:active:not(:disabled):not([aria-disabled='true']) {
@@ -201,10 +198,15 @@
 
 .btn[aria-pressed='true']:not(.btn-primary),
 .btn.is-active:not(.btn-primary) {
-  background: var(--z1-well);
-  border-color: var(--border-strong);
+  background: var(--surface);
+  border-color: var(--control-border);
+  box-shadow: var(--shadow-sm);
   color: var(--text);
   font-weight: 600;
+}
+
+:where([data-theme='dark']) :is(.btn[aria-pressed='true'], .btn.is-active):not(.btn-primary) {
+  background: var(--surface-3);
 }
 
 .btn[aria-busy='true'] {
@@ -215,7 +217,7 @@
 .btn:disabled,
 .btn[aria-disabled='true'] {
   cursor: not-allowed;
-  opacity: 0.46;
+  opacity: 0.52;
   transform: none;
 }
 
@@ -223,11 +225,13 @@ a.btn[aria-disabled='true'] {
   pointer-events: none;
 }
 
-/* 主按钮：曜石墨黑 / 温润象牙白高定快门印章（顶缘微高光，零廉价蓝光投影） */
+/* 主按钮：曜石墨黑 / 温润象牙白高定立体快门印章 */
 .btn-primary {
   background: var(--cta-bg);
   border-color: var(--cta-bg);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 2px 6px rgba(0, 0, 0, 0.25);
   color: var(--cta-fg);
   font-weight: 600;
 }
@@ -235,7 +239,9 @@ a.btn[aria-disabled='true'] {
 .btn-primary:hover:not(:disabled):not([aria-disabled='true']) {
   background: var(--cta-hover);
   border-color: var(--cta-hover);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    0 4px 10px rgba(0, 0, 0, 0.3);
   color: var(--cta-fg);
 }
 
@@ -245,22 +251,40 @@ a.btn[aria-disabled='true'] {
   box-shadow: none;
 }
 
-/* 次按钮：细线实纸（.btn-outline 同构兼容收口） */
+.btn-primary:disabled,
+.btn-primary[aria-disabled='true'] {
+  border-color: var(--control-border);
+  box-shadow: none;
+  opacity: 0.52;
+}
+
+/* 次按钮：实体键帽（.btn-outline 同构兼容收口） */
 .btn-secondary,
 .btn-outline {
-  background: var(--surface);
-  border-color: var(--border-strong);
-  box-shadow: none;
+  background: color-mix(in srgb, var(--surface-2) 65%, var(--surface));
+  border-color: var(--control-border);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    0 1px 2px rgba(0, 0, 0, 0.14);
   color: var(--text);
+}
+
+:where([data-theme='dark']) :is(.btn-secondary, .btn-outline) {
+  background: color-mix(in srgb, var(--surface-3) 72%, var(--surface));
 }
 
 .btn-secondary:hover:not(:disabled):not([aria-disabled='true']),
 .btn-outline:hover:not(:disabled):not([aria-disabled='true']) {
   background: var(--surface-hover);
-  border-color: var(--text-3);
+  border-color: var(--text-2);
 }
 
-/* 静默工具按钮 */
+:where([data-theme='dark']) :is(.btn-secondary, .btn-outline):hover:not(:disabled):not([aria-disabled='true']) {
+  background: color-mix(in srgb, var(--surface-3) 86%, var(--text) 14%);
+  border-color: var(--text-2);
+}
+
+/* 工具按钮：图标钮保持静态透明，文字工具钮升级为半实底轻键帽 */
 .btn-ghost,
 .btn.ghost {
   background: transparent;
@@ -269,10 +293,18 @@ a.btn[aria-disabled='true'] {
   color: var(--text-2);
 }
 
+.btn-ghost:not(.icon-button),
+.btn.ghost:not(.icon-button) {
+  background: color-mix(in srgb, var(--surface-3) 46%, transparent);
+  border: 1px solid var(--border);
+  color: var(--text);
+}
+
 .btn-ghost:hover:not(:disabled):not([aria-disabled='true']),
 .btn.ghost:hover:not(:disabled):not([aria-disabled='true']) {
-  background: var(--z1-well);
-  border-color: transparent;
+  background: var(--surface-hover);
+  border-color: var(--control-border);
+  box-shadow: none;
   color: var(--text);
 }
 
@@ -284,9 +316,9 @@ a.btn[aria-disabled='true'] {
   color: var(--danger-text);
 }
 
-.btn-ghost.danger,
-.btn-ghost.btn-danger,
-.btn.ghost.danger {
+.btn-ghost.danger.icon-button,
+.btn-ghost.btn-danger.icon-button,
+.btn.ghost.danger.icon-button {
   border-color: transparent;
 }
 
@@ -311,7 +343,7 @@ a.btn[aria-disabled='true'] {
   color: var(--on-danger);
 }
 
-/* 严格三级尺寸标尺：28px (.btn-sm / .btn-xs 兼容) · 34px (.btn 默认) · 40px (.btn-lg) */
+/* 严格三级尺寸标尺：30px (.btn-sm / .btn-xs 兼容) · 36px (.btn 默认) · 40px (.btn-lg) */
 .btn-sm,
 .btn-xs,
 .btn.small,
@@ -319,8 +351,8 @@ a.btn[aria-disabled='true'] {
   border-radius: var(--radius-sm);
   font-size: var(--text-xs);
   gap: 5px;
-  height: 28px;
-  padding: 0 10px;
+  height: 30px;
+  padding: 0 11px;
 }
 
 .btn-lg {
@@ -333,12 +365,12 @@ a.btn[aria-disabled='true'] {
 
 .icon-button {
   padding: 0;
-  width: 34px;
+  width: 36px;
 }
 
 .btn-sm.icon-button,
 .btn-xs.icon-button {
-  width: 28px;
+  width: 30px;
 }
 
 .btn-lg.icon-button {
@@ -390,10 +422,11 @@ a.btn[aria-disabled='true'] {
   background: var(--surface);
   border: 1px solid var(--control-border);
   border-radius: var(--radius-sm);
+  border-style: solid;
   box-shadow: none;
   color: var(--text);
   font-size: var(--text-sm);
-  min-height: 34px;
+  min-height: 36px;
   padding: 5px 11px;
   transition:
     background var(--duration) var(--ease), border-color var(--duration) var(--ease), box-shadow var(--duration) var(--ease);
@@ -403,8 +436,8 @@ a.btn[aria-disabled='true'] {
 .input-sm,
 select.input.input-sm {
   font-size: var(--text-xs);
-  height: 28px;
-  min-height: 28px;
+  height: 30px;
+  min-height: 30px;
   padding: 2px 9px;
 }
 
@@ -442,10 +475,9 @@ textarea:is(.input, .textarea) {
   cursor: not-allowed;
 }
 
-.input:read-only:not(:disabled),
-.textarea:read-only:not(:disabled) {
+:is(input, textarea):is(.input, .textarea):read-only:not(:disabled) {
   background: var(--surface-2);
-  border-style: dashed;
+  border-style: solid;
   color: var(--text-2);
 }
 
@@ -454,8 +486,10 @@ textarea:is(.input, .textarea) {
   border-color: var(--danger);
 }
 
+select:not([multiple]),
 select.input {
   appearance: none;
+  -webkit-appearance: none;
   background-image:
     linear-gradient(45deg, transparent 50%, var(--text-2) 50%),
     linear-gradient(135deg, var(--text-2) 50%, transparent 50%);
@@ -466,7 +500,13 @@ select.input {
   background-size:
     5px 5px,
     5px 5px;
+  border-style: solid;
   padding-right: 28px;
+}
+
+select option {
+  background: var(--surface-solid);
+  color: var(--text);
 }
 
 .select-with-icon,
@@ -568,24 +608,26 @@ input[type='radio'] {
 .segmented,
 .segmented-control {
   align-items: center;
-  background: var(--z1-well);
+  background: var(--z1-well-deep);
   border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
+  border-radius: 8px;
+  box-shadow: var(--z1-shadow-inset);
   display: inline-flex;
   gap: 2px;
-  min-height: 34px;
-  padding: 2px;
+  min-height: 36px;
+  padding: 3px;
 }
 
 .segmented.segmented-sm {
-  min-height: 28px;
+  min-height: 30px;
 }
 
-:is(.segmented, .segmented-control) > :is(button, label) {
+:is(.segmented, .segmented-control) > :is(button, label, .btn) {
   align-items: center;
   background: transparent;
   border: 1px solid transparent;
-  border-radius: 5px;
+  border-radius: 6px;
+  box-shadow: none;
   color: var(--text-2);
   cursor: pointer;
   display: inline-flex;
@@ -598,29 +640,39 @@ input[type='radio'] {
   transition:
     background var(--duration) var(--ease),
     border-color var(--duration) var(--ease),
+    box-shadow var(--duration) var(--ease),
     color var(--duration) var(--ease);
   user-select: none;
   white-space: nowrap;
 }
 
-.segmented.segmented-sm > :is(button, label) {
-  border-radius: 4px;
+.segmented.segmented-sm > :is(button, label, .btn) {
+  border-radius: 5px;
   font-size: var(--text-2xs);
   height: 22px;
   padding: 0 8px;
 }
 
-:is(.segmented, .segmented-control) > :is(button, label):hover {
+:is(.segmented, .segmented-control) > :is(button, label, .btn):hover {
+  background: color-mix(in srgb, var(--surface-hover) 55%, transparent);
+  border-color: transparent;
+  box-shadow: none;
   color: var(--text);
 }
 
 :is(.segmented, .segmented-control)
-  > :is(.is-selected, .is-active, .active, [aria-pressed='true'], [aria-selected='true']) {
+  > :is(button, label, .btn):is(.is-selected, .is-active, .active, [aria-pressed='true'], [aria-selected='true']) {
   background: var(--surface);
-  border-color: var(--border-strong);
-  box-shadow: var(--shadow-xs);
+  border: 1px solid var(--control-border);
+  box-shadow: var(--shadow-sm);
   color: var(--text);
   font-weight: 600;
+}
+
+:where([data-theme='dark'])
+  :is(.segmented, .segmented-control)
+  > :is(button, label, .btn):is(.is-selected, .is-active, .active, [aria-pressed='true'], [aria-selected='true']) {
+  background: var(--surface-3);
 }
 
 /* 底墨线瑞士游标页签（.rule-tabs 唯一标准，兼容 .tabs / .agent-tabs） */
@@ -878,7 +930,7 @@ div.badge.error {
 .markdown-body,
 .markdown-content {
   color: var(--text);
-  font-family: var(--font-serif);
+  font-family: var(--font-sans);
   font-size: var(--reading-font-size);
   letter-spacing: var(--reading-letter-spacing);
   line-height: var(--reading-line-height);
@@ -891,9 +943,9 @@ div.badge.error {
 }
 
 :is(.markdown-body, .markdown-content) :is(h1, h2, h3, h4) {
-  font-family: var(--font-display);
+  font-family: var(--font-sans);
   font-weight: 600;
-  letter-spacing: 0.012em;
+  letter-spacing: 0.01em;
   margin: 1.5em 0 0.6em;
 }
 
@@ -938,7 +990,7 @@ div.badge.error {
   color: var(--primary-text);
   cursor: pointer;
   display: inline-flex;
-  font-family: var(--font-serif);
+  font-family: var(--font-sans);
   font-size: 0.78em;
   font-variant-numeric: tabular-nums;
   font-weight: 600;

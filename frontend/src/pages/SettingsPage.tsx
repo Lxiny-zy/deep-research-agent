@@ -366,7 +366,7 @@ export default function SettingsPage() {
       </PageHeader>
 
       <div className="settings-layout">
-        <nav className="atelier-loupe settings-nav" aria-label="设置分区">
+        <nav className="settings-nav" aria-label="设置分区">
           <div className="settings-nav-head" aria-hidden="true">
             <span>§ 配置目录</span>
           </div>
@@ -421,7 +421,7 @@ export default function SettingsPage() {
             >
               <fieldset className="settings-fields" disabled={update.isPending}>
                 <section
-                  className="panel settings-card has-crop-marks"
+                  className="panel settings-card"
                   id="settings-model"
                   aria-labelledby="settings-model-title"
                 >
@@ -482,7 +482,7 @@ export default function SettingsPage() {
                       </div>
                       <button
                         type="button"
-                        className="btn btn-sm"
+                        className="btn btn-secondary btn-sm"
                         onClick={() => setEditingGlobalKey(true)}
                       >
                         <AppIcon name="key" size={14} aria-hidden="true" />
@@ -518,7 +518,7 @@ export default function SettingsPage() {
                 </section>
 
                 <section
-                  className="panel settings-card has-crop-marks"
+                  className="panel settings-card"
                   id="settings-search"
                   aria-labelledby="search-backend-title"
                 >
@@ -594,7 +594,7 @@ export default function SettingsPage() {
                 </section>
 
                 <section
-                  className="panel settings-card has-crop-marks"
+                  className="panel settings-card"
                   id="settings-research"
                   aria-labelledby="settings-research-title"
                 >
@@ -610,7 +610,7 @@ export default function SettingsPage() {
                     </div>
                   </div>
                   <div className="settings-well">
-                    <div className="settings-grid settings-grid-3">
+                    <div className="settings-grid">
                       {NUM_FIELDS.map((f) => (
                         <label key={f.key} className="settings-item" title={SETTINGS_HELP[f.key]}>
                           <FieldLabel
@@ -680,7 +680,7 @@ export default function SettingsPage() {
               </fieldset>
 
               <section
-                className="panel settings-card settings-quality has-crop-marks"
+                className="panel settings-card settings-quality"
                 id="settings-quality"
                 aria-labelledby="settings-quality-title"
               >
@@ -699,7 +699,7 @@ export default function SettingsPage() {
                   </div>
                   <button
                     type="button"
-                    className="btn btn-sm"
+                    className="btn btn-secondary btn-sm"
                     disabled={!qualitySchema.data || update.isPending}
                     onClick={() =>
                       setForm({
@@ -790,7 +790,7 @@ export default function SettingsPage() {
           )}
 
           <section
-            className="panel settings-card settings-advanced has-crop-marks"
+            className="panel settings-card settings-advanced"
             id="settings-advanced"
             aria-labelledby="settings-advanced-title"
           >

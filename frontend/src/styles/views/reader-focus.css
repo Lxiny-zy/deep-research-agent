@@ -150,7 +150,7 @@
   .reader-layout[data-pdf-focus] .reader-ai-dock {
     flex: 0 0 auto;
     border-top: 1px solid var(--border);
-    background: var(--surface-2-solid));
+    background: var(--surface-2-solid);
   }
 
   .reader-layout[data-dock-open] .reader-ai-dock {
@@ -190,8 +190,25 @@
   .reader-dock-tools {
     align-items: center;
     display: flex;
-    gap: var(--space-2);
+    gap: 6px;
     margin-left: auto;
+  }
+
+  .reader-dock-tools .btn-ghost {
+    background: var(--surface);
+    border-color: var(--border);
+  }
+
+  .reader-dock-tools .btn-ghost:hover:not(:disabled) {
+    background: var(--surface-hover);
+    border-color: var(--border-strong);
+  }
+
+  .reader-dock-tools .btn-secondary {
+    background: var(--surface);
+    border-color: var(--border-strong);
+    color: var(--text);
+    font-weight: 500;
   }
 
   .reader-dock-reference {
