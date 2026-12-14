@@ -14,8 +14,9 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, SerializerFunctionWrapHandler, model_serializer
 
+from .body_length import BodyLengthRule, resolve_body_length
 from .requested_content import (
     RequestedItem,
     extract_requested_items,
@@ -73,6 +74,15 @@ class TaskContract(BaseModel):
     requested_items: list[RequestedItem] = Field(default_factory=list)
     requested_input_hash: str = ""
     request_instructions: str = ""
+    length_rule: BodyLengthRule | None = None
+
+    @model_serializer(mode="wrap")
+    def serialize(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        # Historical coverage hashes use the serialized contract. Never add a null field.
+        data: dict[str, Any] = handler(self)
+        if self.length_rule is None:
+            data.pop("length_rule", None)
+        return data
 
     def render(self, *, compact_for_writer: bool = False) -> str:
         """渲染为给模型阅读的 Markdown 任务说明。
@@ -207,6 +217,7 @@ def build_contract(
     quality: dict[str, Any] | None = None,
     request_is_document: bool | None = None,
     paper_text: str | None = "",
+    frozen_length: BodyLengthRule | None = None,
 ) -> TaskContract:
     """确定性地构建任务契约：同样的输入永远得到同样的契约（便于回放与审计）。"""
     if template.input_kind != "paper":
@@ -245,27 +256,6 @@ def build_contract(
         )
     if min_citations:
         constraints.append(f"至少引用 {min_citations} 个不同的已核验来源，不得用无关文献凑数。")
-    if template.min_length:
-        constraints.append(f"正文不少于约 {template.min_length} 字。")
-    if template.writer_brief:
-        constraints.append(template.writer_brief)
-    if policy.forbid_abstract_citations and template.key in {
-        "litReview",
-        "autoResearch",
-        "paperRead",
-    }:
-        constraints.append("摘要 / 一句话总结部分不带引用角标，来源归属写在正文。")
-    if policy.require_limitations and template.key in {
-        "litReview",
-        "autoResearch",
-        "paperRead",
-        "peerReview",
-    }:
-        constraints.append("明确写出结论的局限、不确定性或尚未解决的问题。")
-    if min_citations:
-        constraints.append(
-            f"同一处最多并列 {policy.max_citation_cluster} 个引用角标；每个来源要说明它支撑了什么。"
-        )
     first_line = next((line.strip() for line in query.splitlines() if line.strip()), query)
     title = re.sub(r"\s+", " ", first_line)[:60]
     original_request = query.strip()[:20_000]
@@ -287,6 +277,30 @@ def build_contract(
         focus if template.input_kind == "dataset" else original_request,
         document=request_is_document,
     )
+    length_rule = None
+    if template.key not in {"slides", "mindmap"}:
+        length_rule = frozen_length or resolve_body_length(instructions, template.min_length)
+        if length_instruction := length_rule.instruction():
+            constraints.append(length_instruction)
+    if template.writer_brief:
+        constraints.append(template.writer_brief)
+    if policy.forbid_abstract_citations and template.key in {
+        "litReview",
+        "autoResearch",
+        "paperRead",
+    }:
+        constraints.append("摘要 / 一句话总结部分不带引用角标，来源归属写在正文。")
+    if policy.require_limitations and template.key in {
+        "litReview",
+        "autoResearch",
+        "paperRead",
+        "peerReview",
+    }:
+        constraints.append("明确写出结论的局限、不确定性或尚未解决的问题。")
+    if min_citations:
+        constraints.append(
+            f"同一处最多并列 {policy.max_citation_cluster} 个引用角标；每个来源要说明它支撑了什么。"
+        )
     requested = extract_requested_items(instructions, confirmed_choices)
     return TaskContract(
         template=template.key,
@@ -314,6 +328,7 @@ def build_contract(
             original_request, confirmed_choices, requested, instructions
         ),
         request_instructions=instructions,
+        length_rule=length_rule,
     )
 
 

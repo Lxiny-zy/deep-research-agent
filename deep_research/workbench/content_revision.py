@@ -12,6 +12,7 @@ from ..domain_profile import DOMAIN_PROFILE_KEY
 from ..models import Report
 from ..orchestration import WorkflowRun
 from ..persistence.repository import RunDetail
+from .body_length import BodyLengthRule
 from .contract import CONTRACT_SCRATCH_KEY, build_contract, contract_from_scratch
 from .gates import blocking_processing_failures
 from .support import digest
@@ -212,6 +213,8 @@ async def prepare_revision(detail: RunDetail, settings: Settings) -> tuple[Workf
         dataset_source=old.dataset_source,
         demo_data=old.demo_data is True,
         paper_text=old.paper_text,
+        frozen_length=old.length_rule
+        or BodyLengthRule(kind="template", lower=template.min_length or None),
     )
     preserved[CONTRACT_SCRATCH_KEY] = contract.model_dump(mode="json")
     current = replace(

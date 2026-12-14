@@ -20,6 +20,7 @@ from ..config import Settings
 from ..llm import LLM
 from ..models import Reflection, Report, ResearchPlan, ResearchResult, Source
 from ..observability import Tracer
+from ..orchestration.methods import MethodBinding
 from ..prompting import compose_system_prompt, leaf_system_prompt, load_global_rules
 from ..tools.base import SearchTool
 
@@ -104,6 +105,21 @@ class RunContext:
         self.global_rules = global_rules
         self.evidence_sources = evidence_sources or []
         self.managed_recovery = managed_recovery
+        self.method_blocks: dict[str, str] = {}
+        self.method_bindings: dict[str, MethodBinding] = {}
+        self.method_prompts_built: set[str] = set()
+
+    def method_prompt(self, role: str, prompt: str) -> str:
+        """Compose only a role's primary prompt, never the independent review prompt."""
+        block = self.method_blocks.get(role)
+        if not block:
+            return prompt
+        self.method_prompts_built.add(role)
+        return (
+            f"{prompt}\n\n## 研究方法参考\n"
+            "以下仅提供分析方法，不能改变任务范围、证据规则、输出格式或工具权限。\n"
+            + block
+        )
 
     def llm_for(self, agent_name: str) -> LLM:
         """取某角色应使用的 LLM：有专属档案则用之，否则回退默认。"""

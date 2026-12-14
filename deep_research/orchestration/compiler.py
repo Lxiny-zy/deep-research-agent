@@ -273,6 +273,10 @@ class PlanCompiler:
             elif hasattr(plan_step, "output_paths"):
                 metadata["expected_outputs"] = list(getattr(plan_step, "output_paths", []))
             extra = _raw_metadata(plan_step)
+            # Checkpoint observations belong to the saved plan. Including them
+            # in a node changes the graph fingerprint after the first attempt.
+            for key in ("method_binding", "method_receipt", "failure", "gap_note"):
+                extra.pop(key, None)
             metadata.update({key: value for key, value in extra.items() if key not in metadata})
             timeout = getattr(plan_step, "timeout_seconds", None)
             if timeout is None:

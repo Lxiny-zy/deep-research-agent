@@ -31,6 +31,7 @@ from ..prompting import (
     structured_system_prompt,
 )
 from .evidence_context import measurement_context
+from .numeric_attribution import measurement_candidates
 from .research_scope import field_absence_issue
 from .support_alignment import (
     MISSING_ANCHOR,
@@ -655,6 +656,13 @@ class SupportReviewer:
             return str(diagnostics.get("message") or "所选摘录缺少对应句中的数值或专名")
         parts = []
         names: list[str] = []
+        candidates: list[str] = []
+        # Repairs may consult another citation in the same paragraph. A
+        # restricted unit must never receive hints from outside its whitelist.
+        evidence = self.evidence
+        if self.evidence_scopes is not None:
+            allowed = self.evidence_scopes.get(unit.id, frozenset())
+            evidence = [record for record in evidence if record["id"] in allowed]
         for entry in sentences:
             anchors = "、".join(entry["anchors"])
             cited = "".join(f"[{number}]" for number in entry["citations"])
@@ -662,7 +670,15 @@ class SupportReviewer:
                 f"「{entry['excerpt']}」一句的 {anchors} 没有出现在所引 {cited} 的摘录原文里"
             )
             names.extend(entry["names"])
-        elsewhere = names_elsewhere(list(dict.fromkeys(names)), self.evidence, unit.citations)
+            if unit.kind != "translation" and entry["measurements"]:
+                matches = measurement_candidates(
+                    entry["measurements"], evidence, entry["citations"]
+                )
+                candidates.extend(
+                    f"{label} 也见于 {''.join(f'[{n}]' for n in numbers)} 的摘录"
+                    for label, numbers in matches.items()
+                )
+        elsewhere = names_elsewhere(list(dict.fromkeys(names)), evidence, unit.citations)
         hints = "；".join(
             f"{name} 见于 {''.join(f'[{number}]' for number in numbers[:4])} 的摘录"
             for name, numbers in elsewhere.items()
@@ -676,6 +692,11 @@ class SupportReviewer:
             + "；".join(parts)
             + "。"
             + (f"{hints}，可改引或补引。" if hints else "")
+            + (
+                "；".join(candidates) + "。仅供回查，请核实对象、指标和条件后再改引或补引。"
+                if candidates
+                else ""
+            )
             + "请改引原文含有这些专名或数值的素材，或删去、改写它们"
         )
 

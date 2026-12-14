@@ -15,6 +15,9 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from urllib.parse import urlsplit, urlunsplit
 
 from ..models import Source
@@ -23,6 +26,20 @@ from ..persistence.repository import LeaseLostError
 from .base import SearchTool
 
 logger = logging.getLogger(__name__)
+
+_PARTIAL: ContextVar[asyncio.Event | None] = ContextVar("partial_search", default=None)
+
+
+@contextmanager
+def partial_search_scope() -> Iterator[asyncio.Event]:
+    """Nested backends share this request's signal, including across gather()."""
+    partial = asyncio.Event()
+    token = _PARTIAL.set(partial)
+    try:
+        yield partial
+    finally:
+        _PARTIAL.reset(token)
+
 
 # 不影响定位、只影响去重的查询参数（跟踪码）。剥掉它们能让同一页面的不同
 # 来路链接归并成一条，否则会凭空多出「独立来源」。
@@ -102,6 +119,8 @@ class MultiBackendSearch(SearchTool):
             if isinstance(result, BaseException):
                 if isinstance(result, asyncio.CancelledError | LeaseLostError):
                     raise result
+                if (partial := _PARTIAL.get()) is not None:
+                    partial.set()
                 failures.append(backend.backend_name)
                 # Upstream exceptions may contain credentials or request URLs.
                 logger.warning(

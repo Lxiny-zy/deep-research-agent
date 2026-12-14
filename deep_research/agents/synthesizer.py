@@ -54,6 +54,7 @@ class Synthesizer:
             bb.query,
             bb.results,
             require_corroboration=effective_require_corroboration(bb, ctx.settings),
+            system=ctx.method_prompt(self.name, self.system),
         )
         if self.last_validation is not None:
             bb.scratch["_synthesis_validation"] = dict(self.last_validation)

@@ -8,7 +8,7 @@
 * ``markdown``   —— 交付 Markdown 不含裸 HTML 标签、页内锚点链接与未闭合代码块；
                     没有数学标记的公式写法只标注待核（排版问题，交付出口已规整）；
 * ``structure``  —— 模板承诺的章节都在（按标题或别名匹配），导图结构完整且不重复；
-* ``length``     —— 正文不短于模板下限；
+* ``length``     —— 按任务冻结的正文篇幅检查，历史任务沿用模板下限；
 * ``consistency``—— 同源多格式交叉计数：DOCX 内嵌图 = HTML 内联图 = Markdown 图数，
                     PDF 可抽出正文且末段不缺失；PDF 缺字形、压字与窄列逐字换行只作建议；
 * ``slides``     —— PPTX 页数、备注覆盖率与版面溢出估算；
@@ -21,6 +21,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+from .body_length import BodyLengthRule
 from .delivery.markdown import parse_blocks, plain
 from .delivery.math_markdown import citation_text
 from .issue_tiers import MATH_MARKUP, MATH_RESIDUAL
@@ -204,16 +205,26 @@ def body_length(markdown: str) -> int:
     return cjk + words
 
 
-def length_gate(markdown: str, template: TaskTemplate) -> GateResult:
+def length_gate(
+    markdown: str, template: TaskTemplate, *, rule: BodyLengthRule | None = None
+) -> GateResult:
     length = body_length(markdown)
-    if template.min_length and length < template.min_length:
-        return GateResult(
-            "length",
-            "warn",
-            [f"正文约 {length} 字，少于模板下限 {template.min_length} 字"],
-            {"length": length, "minimum": template.min_length},
-        )
-    return GateResult("length", "pass", [], {"length": length})
+    rule = rule or BodyLengthRule(kind="template", lower=template.min_length or None)
+    metrics: dict[str, Any] = {"length": length, "kind": rule.kind}
+    if rule.lower is not None:
+        metrics["minimum"] = rule.lower
+    if rule.upper is not None:
+        metrics["maximum"] = rule.upper
+    if rule.kind == "target" and length != rule.lower:
+        issue = f"正文约 {length} {rule.unit}，用户目标约 {rule.lower} {rule.unit}"
+    elif rule.lower and length < rule.lower:
+        origin = "模板" if rule.kind == "template" else "用户要求的"
+        issue = f"正文约 {length} {rule.unit}，少于{origin}下限 {rule.lower} {rule.unit}"
+    elif rule.upper and length > rule.upper:
+        issue = f"正文约 {length} {rule.unit}，超过用户要求的上限 {rule.upper} {rule.unit}"
+    else:
+        return GateResult("length", "pass", [], metrics)
+    return GateResult("length", "warn", [issue], metrics)
 
 
 def review_gate(extras: dict[str, Any]) -> GateResult:

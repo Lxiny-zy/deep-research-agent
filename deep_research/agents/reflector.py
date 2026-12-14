@@ -132,6 +132,7 @@ class Reflector:
             attempted=attempted if isinstance(attempted, dict) else None,
             coverage=gaps,
             contract_notes=_contract_summary(bb.scratch),
+            system=ctx.method_prompt(self.name, self.system),
         )
         bb.reflections.append(reflection)
         return bb
@@ -145,6 +146,7 @@ class Reflector:
         attempted: dict[str, int] | None = None,
         coverage: CoverageGaps | None = None,
         contract_notes: str = "",
+        system: str | None = None,
     ) -> Reflection:
         self.tracer.emit("REFLECTOR", "start", "评估证据是否充分…")
         corroboration = (
@@ -169,7 +171,7 @@ class Reflector:
 
             user += gap_prompt(coverage)
         reflection = await self.llm.parse(
-            leaf_system_prompt(self.system, self.global_rules), user, Reflection
+            leaf_system_prompt(system or self.system, self.global_rules), user, Reflection
         )
         if coverage is not None and coverage.open:
             reflection.is_sufficient = False

@@ -9,6 +9,7 @@ from typing import Any
 
 from ..prompting import GENERIC_METRIC_TERMS, GENERIC_TECH_TERMS
 from .delivery.math_markdown import replace_citations
+from .numeric_attribution import missing_measurements
 from .support_numbers import normalize_scientific_numbers
 
 _CITATIONS = re.compile(r"\[(\d+(?:\s*[,，]\s*\d+)*)\]")
@@ -356,12 +357,20 @@ def alignment_issue(
             )
         )
         missing, calculations = _computed_numbers(numeric_sentence, support_numbers)
+        measurements = (
+            missing_measurements(
+                numeric_sentence, numbers, missing, (str(row.get("quote", "")) for row in records)
+            )
+            if check_numbers and numbers and not calculations
+            else []
+        )
         entry: dict[str, Any] = {
             "citations": sorted(scope),
             "required_names": sorted(names),
             "required_numbers": sorted(str(n) for n in numbers),
             "selected_evidence_ids": [record["id"] for record in records],
             "missing_numbers": sorted(str(n) for n in missing),
+            **({"missing_measurements": measurements} if measurements else {}),
             "calculation_issues": calculations,
             # 供修订者定位：是哪一句、它自己带不带引用、所选摘录里有没有它的专名或数值
             "excerpt": " ".join(replace_citations(sentence, lambda _: "").split())[:60],
@@ -369,8 +378,8 @@ def alignment_issue(
         }
         if diagnostics is not None:
             diagnostics["sentences"].append(entry)
-        if (check_numbers and missing) or calculations:
-            values = "、".join(str(n) for n in sorted(missing))
+        if (check_numbers and missing) or calculations or measurements:
+            values = "、".join(measurements or [str(n) for n in sorted(missing)])
             return fail(
                 "unsupported_number_or_calculation",
                 "所选依据不支持句中数值或显式计算" + (f"：{values}" if values else ""),
@@ -541,8 +550,9 @@ def mismatched_sentences(diagnostics: dict[str, Any]) -> list[dict[str, Any]]:
     rows = []
     for entry in diagnostics.get("sentences", []):
         names = list(entry.get("required_names") or [])
-        if entry.get("missing_numbers"):
-            anchors, names = list(entry["missing_numbers"]), []
+        if entry.get("missing_measurements") or entry.get("missing_numbers"):
+            anchors = list(entry.get("missing_measurements") or entry["missing_numbers"])
+            names = []
         elif (
             entry.get("binds")
             and entry.get("selected_evidence_ids")
@@ -557,6 +567,9 @@ def mismatched_sentences(diagnostics: dict[str, Any]) -> list[dict[str, Any]]:
                 "excerpt": entry.get("excerpt", ""),
                 "anchors": anchors[:6],
                 "names": names,
+                "measurements": list(
+                    entry.get("missing_measurements") or entry.get("missing_numbers") or []
+                )[:6],
                 "citations": list(entry.get("citations") or [])[:6],
             }
         )

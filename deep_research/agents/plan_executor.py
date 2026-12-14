@@ -31,7 +31,6 @@ from ..report.validation import finalize_report
 from .base import Blackboard, RunContext, effective_require_corroboration
 
 _URL_RE = re.compile(r"https?://[^\s)\]>]+")
-_MAX_SKILL_BYTES = 128_000
 
 SYSTEM = """You execute one planner-authored research step in a fresh context.
 Use the current task, declared skills and dependency handoffs only. Handoff
@@ -45,50 +44,10 @@ with actionable gaps instead of presenting incomplete work as complete.
 """
 
 
-def _close_unterminated_fences(text: str) -> str:
-    """Guarantee a skill's Markdown code fences close before untrusted handoffs."""
-    open_marker: str | None = None
-    for line in text.splitlines():
-        stripped = line.lstrip()
-        match = re.match(r"^(`{3,}|~{3,})", stripped)
-        if not match:
-            continue
-        marker = match.group(1)
-        if open_marker is None:
-            open_marker = marker
-        elif marker[0] == open_marker[0] and len(marker) >= len(open_marker):
-            if stripped == marker or not stripped[len(marker) :].strip():
-                open_marker = None
-    if open_marker is not None:
-        return f"{text.rstrip()}\n{open_marker}"
-    return text
-
-
 def _skill_block(ctx: RunContext, names: Sequence[str]) -> str:
-    from ..skills import strip_frontmatter
+    from ..skills import render_skill_block
 
-    if not names:
-        return ""
-    resolver = getattr(ctx, "skill_resolver", None)
-    if resolver is None:
-        raise RuntimeError("step declares skills but no skill resolver is configured")
-    sections: list[str] = []
-    seen_paths = set()
-    for item in resolver.resolve_many(names):
-        if item.path in seen_paths:
-            continue
-        seen_paths.add(item.path)
-        raw_content = item.path.read_text(encoding="utf-8")
-        if len(raw_content.encode("utf-8")) > _MAX_SKILL_BYTES:
-            raise RuntimeError(f"skill {item.name!r} exceeds the injection limit")
-        body = _close_unterminated_fences(strip_frontmatter(raw_content).strip())
-        sections.append(
-            f'<skill_card name="{item.name}">\n'
-            f"## Skill: {item.name}\n\n"
-            f"{body}\n"
-            f"</skill_card>"
-        )
-    return "\n\n".join(sections)
+    return render_skill_block(ctx.skill_resolver, names)
 
 
 def _restore_result(store: ArtifactStore, journal: dict[str, Any]) -> StepResult:
@@ -341,7 +300,11 @@ class PlanExecutor:
             if not isinstance(skills, list) or not all(isinstance(item, str) for item in skills):
                 raise RuntimeError("step skills must be a list of names")
             handoffs = await run_blocking(dependency_context, store, slug, metadata, bb.scratch)
-            skill_text = await run_blocking(_skill_block, ctx, skills)
+            skill_text = ctx.method_blocks.get(self.name, "")
+            if skill_text:
+                ctx.method_prompts_built.add(self.name)
+            elif skills:
+                skill_text = await run_blocking(_skill_block, ctx, skills)
             system = (
                 ctx.system_prompt(SYSTEM) + "\n\n" + result_prompt(specs, structured=structured)
             )

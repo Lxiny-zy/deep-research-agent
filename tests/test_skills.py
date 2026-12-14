@@ -109,6 +109,18 @@ def test_render_contract_is_deterministic_and_preserves_declaration_order(tmp_pa
     ]
 
 
+def test_each_directory_skill_requires_an_unambiguous_reference(tmp_path: Path) -> None:
+    for key in ("read", "deep-read"):
+        _write_skill(tmp_path / key / "SKILL.md", name=key)
+    resolver = SkillResolver((tmp_path,))
+    for prompt in ("Read SKILL.md", "Read deep-read/SKILL.md", "Read deep-read.md"):
+        with pytest.raises(SkillContractError):
+            resolver.require_explicit_references(prompt, ["read", "deep-read"])
+    resolver.require_explicit_references(
+        "Read `read/SKILL.md` and `deep-read/SKILL.md`.", ["read", "deep-read"]
+    )
+
+
 def test_invalid_files_are_ignored_and_default_resolver_uses_project_roots(tmp_path: Path) -> None:
     root = tmp_path / "skills"
     _write_skill(root / "skill_valid.md")

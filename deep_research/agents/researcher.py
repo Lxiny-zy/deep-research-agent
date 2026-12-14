@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import json
 from collections.abc import Callable
+from copy import copy
 from typing import Any, cast
 
 from ..config import Settings
@@ -25,12 +26,14 @@ from ..models import (
     Finding,
     ResearchResult,
     Source,
+    SourceSelection,
     SubQuestion,
 )
 from ..observability import Tracer
 from ..persistence.repository import LeaseLostError
 from ..prompting import MEASUREMENT_SCOPE_RULES, PrefixPrompt, leaf_system_prompt
 from ..registry import register
+from ..research_progress import QueryProgress, ResearchProgressError
 from ..scheduler import planned_search_queries, research_dag
 from ..tools.base import SearchTool, reading_question_scope
 from ..workflow import ATTEMPTED_SCRATCH_KEY
@@ -127,6 +130,7 @@ class Researcher:
         self.source_context: Callable[[list[Source]], str] | None = None
         self.question_context: Callable[[list[Source]], str] | None = None
         self.raise_extraction_errors = False
+        self._query_progress: QueryProgress | None = None
 
     def extraction_system(self) -> str:
         """The extractor returns evidence; scheduling and file work belong to the runtime."""
@@ -182,17 +186,23 @@ class Researcher:
         from ..blocking import run_blocking
         from ..research_progress import (
             ResearchProgress,
-            ResearchProgressError,
             extraction_progress_scope,
         )
 
+        # Bind the extraction prompt once for this DAG. Keep the role card on
+        # self unchanged for quote recovery and later steps sharing the role.
+        method_system = ctx.method_prompt(self.name, self.system)
+        extractor = self
+        if method_system != self.system:
+            extractor = copy(self)
+            extractor.system = method_system
         progress = (
             ResearchProgress(
                 ctx.artifact_store,
                 {
                     "run_id": ctx.run_id,
                     "role": self.name,
-                    "system": self.system,
+                    "system": extractor.system,
                     "global_rules": self.global_rules,
                     "pending": [item.model_dump(mode="json") for item in pending],
                     "previous_results": [result.material_data() for result in bb.results],
@@ -233,7 +243,24 @@ class Researcher:
                 if progress_failed.is_set():
                     raise ResearchProgressError("子问题进度不可用，已停止后续研究")
                 key = progress.key(question, context_findings) if progress is not None else ""
+                queries = planned_search_queries(pending, question)
+                role = extractor
+                query_progress = None
+                legacy_key = key
+                if progress is not None and len(queries) > 1:
+                    backend = getattr(self.search, "backend_name", "")
+                    key = progress.retrieval_key(key, bb.query, backend, self.settings)
+                    # Project overlays read a mutable corpus without a frozen index id.
+                    if backend and "ProjectCorpus" not in backend.split("+"):
+                        query_progress = QueryProgress(progress, key, ctx.search_tool, ctx.tracer)
+                        role = copy(extractor)
+                        role._query_progress = query_progress
                 saved = await progress_io(progress.load, key, question) if progress else None
+                if saved is None and progress is not None and key != legacy_key:
+                    # Older checkpoints only have the audited whole-question result.
+                    saved = await progress_io(progress.load, legacy_key, question)
+                    if saved is not None:
+                        key = legacy_key
                 if saved is not None:
                     from ..workbench.quote_recovery import repair_long_quotes
 
@@ -255,20 +282,25 @@ class Researcher:
                         data={"category": "research_progress", "reused": True},
                     )
                     return saved
-                with extraction_progress_scope(progress, key):
-                    result = await self.run(
-                        question,
-                        context_findings=context_findings,
-                        require_corroboration=require_corroboration,
-                        **(
-                            {"search_queries": queries}
-                            if (queries := planned_search_queries(pending, question))
-                            else {}
-                        ),
-                    )
+                try:
+                    # Extraction batches already bind their exact sources and prompt.
+                    with extraction_progress_scope(progress, legacy_key):
+                        result = await role.run(
+                            question,
+                            context_findings=context_findings,
+                            require_corroboration=require_corroboration,
+                            **({"search_queries": queries} if queries else {}),
+                        )
+                except (ResearchProgressError, LeaseLostError):
+                    progress_failed.set()
+                    raise
                 from ..workbench.extraction_progress import checkpointable
 
-                can_commit = result is not None and checkpointable(result)
+                can_commit = (
+                    result is not None
+                    and checkpointable(result)
+                    and (query_progress is None or query_progress.complete)
+                )
                 if progress is not None and result is not None and can_commit:
                     if await progress_io(progress.save, key, result):
                         mark_committed(key, result)
@@ -321,6 +353,7 @@ class Researcher:
             result = await self._run(
                 sub_question,
                 context_findings,
+                selections=selector.records,
                 require_corroboration=require_corroboration,
                 search_queries=search_queries,
             )
@@ -343,6 +376,7 @@ class Researcher:
         sub_question: str,
         context_findings: list[Finding] | None = None,
         *,
+        selections: list[SourceSelection],
         require_corroboration: bool | None = None,  # 保留签名兼容；背景过滤不再依赖印证
         search_queries: list[str] | None = None,
     ) -> ResearchResult | None:
@@ -367,11 +401,15 @@ class Researcher:
         for query in queries or [sub_question]:
             try:
                 with reading_question_scope(sub_question):
-                    batch = await self.search.search(
-                        query, max_results=self.settings.results_per_search
-                    )
+                    limit = self.settings.results_per_search
+                    if self._query_progress is not None:
+                        batch = await self._query_progress.search(
+                            self.search, sub_question, query, limit, selections
+                        )
+                    else:
+                        batch = await self.search.search(query, max_results=limit)
                 successful += 1
-            except LeaseLostError:
+            except (LeaseLostError, ResearchProgressError):
                 raise
             except Exception as exc:  # 一个检索式失败，不丢弃其他检索式取得的来源。
                 if resource_busy(exc) is not None:

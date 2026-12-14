@@ -176,7 +176,9 @@ class SkillResolver:
 
         if not isinstance(prompt, str) or not prompt.strip():
             raise SkillContractError("step prompt must be non-empty")
-        prompt_lower = prompt.casefold()
+        prompt_lower = prompt.casefold().replace("\\", "/")
+        names = tuple(names)
+        single = len(self.validate_references(names)) == 1
         seen_paths: set[Path] = set()
         for raw_name in names:
             requested = _safe_name(raw_name)
@@ -195,9 +197,17 @@ class SkillResolver:
                     f"{key}.md",
                 )
             )
-            if not any(pattern in prompt_lower for pattern in patterns):
-                if allow_basename and metadata.path.name.casefold() in prompt_lower:
-                    continue
+            if allow_basename and single:
+                patterns += (metadata.path.name.casefold(),)
+            if not any(
+                re.search(
+                    (r"(?<![a-z0-9_/-])" if pattern == "skill.md" else r"(?<![a-z0-9_-])")
+                    + re.escape(pattern)
+                    + r"(?![a-z0-9_/-]|\.[a-z0-9])",
+                    prompt_lower,
+                )
+                for pattern in patterns
+            ):
                 raise SkillContractError(
                     f"step prompt must explicitly reference skill {metadata.name!r}"
                 )
@@ -209,12 +219,70 @@ class SkillResolver:
         return "\n".join(f"- {item.name}: read `{item.reference}`" for item in metadata)
 
 
+_MAX_SKILL_BYTES = 128_000
+
+
+def _close_unterminated_fences(text: str) -> str:
+    """Guarantee a skill's Markdown code fences close before untrusted handoffs."""
+    open_marker: str | None = None
+    for line in text.splitlines():
+        stripped = line.lstrip()
+        match = re.match(r"^(`{3,}|~{3,})", stripped)
+        if not match:
+            continue
+        marker = match.group(1)
+        if open_marker is None:
+            open_marker = marker
+        elif marker[0] == open_marker[0] and len(marker) >= len(open_marker):
+            if stripped == marker or not stripped[len(marker) :].strip():
+                open_marker = None
+    if open_marker is not None:
+        return f"{text.rstrip()}\n{open_marker}"
+    return text
+
+
+def render_skill_block(
+    resolver: SkillResolver | None, names: Iterable[str], resources: Iterable[str] = ()
+) -> str:
+    if not names:
+        return ""
+    if resolver is None:
+        raise RuntimeError("step declares skills but no skill resolver is configured")
+    sections: list[str] = []
+    seen_paths = set()
+    for item in resolver.resolve_many(names):
+        if item.path in seen_paths:
+            continue
+        seen_paths.add(item.path)
+        raw_content = item.path.read_text(encoding="utf-8")
+        if item.name == "research-methods":
+            for resource in resources:
+                if not re.fullmatch(r"[a-z][a-z0-9-]*", resource):
+                    raise SkillContractError("invalid research method resource")
+                path = (item.path.parent / "references" / f"{resource}.md").resolve()
+                if not path.is_relative_to(item.path.parent.resolve()):
+                    raise SkillContractError("method resource outside skill directory")
+                section = path.read_text(encoding="utf-8").strip()
+                if not section:
+                    raise SkillContractError(f"empty method resource: {resource}")
+                raw_content += "\n\n" + section
+        if len(raw_content.encode("utf-8")) > _MAX_SKILL_BYTES:
+            raise RuntimeError(f"skill {item.name!r} exceeds the injection limit")
+        body = _close_unterminated_fences(strip_frontmatter(raw_content).strip())
+        sections.append(
+            f'<skill_card name="{item.name}">\n## Skill: {item.name}\n\n{body}\n</skill_card>'
+        )
+    return "\n\n".join(sections)
+
+
 def _installed_skill_roots() -> tuple[Path, ...]:
     """Return trusted skill roots for normal and user-site wheel installs."""
 
-    roots: list[Path] = [
-        Path(sys.prefix) / "share" / "deep-research-agent" / "framework" / "skills"
-    ]
+    base = Path(__file__).resolve().parents[1]
+    share = Path("share/deep-research-agent/framework/skills")
+    roots = [base / "framework" / "skills", base / share, Path(sys.prefix) / share]
+    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+        roots.insert(0, Path(sys._MEIPASS) / "framework" / "skills")
     try:
         installed = distribution("deep-research-agent")
     except PackageNotFoundError:
@@ -224,7 +292,10 @@ def _installed_skill_roots() -> tuple[Path, ...]:
             path = entry.as_posix()
             if "/share/deep-research-agent/framework/skills/" not in f"/{path}":
                 continue
-            roots.append(Path(str(installed.locate_file(entry))).parent)
+            relative = path.split(f"{share.as_posix()}/", 1)[1]
+            roots.append(
+                Path(str(installed.locate_file(entry))).parents[len(Path(relative).parts) - 1]
+            )
             break
     return tuple(dict.fromkeys(roots))
 

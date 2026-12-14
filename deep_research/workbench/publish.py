@@ -256,8 +256,8 @@ def delivery_fingerprint(detail: RunDetail) -> str:
     from .support import SUPPORT_POLICY_VERSION
 
     payload = {
-        # 75：F32 交付门只把可入报告的发现算作「其余子问题有素材」
-        "format_version": 75,
+        # 76：按冻结篇幅与数值单位重新检查当前交付，按版本下载的历史文件不变。
+        "format_version": 76,
         "support_policy": SUPPORT_POLICY_VERSION,
         "mindmap_policy": MINDMAP_POLICY_VERSION,
         "query": detail.query,
@@ -723,7 +723,7 @@ def build_bundle(detail: RunDetail) -> DeliveryBundle:
     gates: list[GateResult] = [
         *input_gates,
         markdown_check,
-        length_gate(markdown, template),
+        length_gate(markdown, template, rule=contract.length_rule if contract else None),
     ]
     if scratch.get("task_contract") is not None and contract is None:
         gates.append(

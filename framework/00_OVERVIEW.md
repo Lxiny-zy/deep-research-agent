@@ -11,12 +11,12 @@ CLI 支持 `python -m deep_research.cli "研究问题" --plan framework/10_resea
 
 ## 当前资源与历史资料的边界（Active Runtime vs Static Reference）
 
-> **边界提示**：本目录分为**活跃运行时加载资产**与**静态设计参考模板**两类。内置工作台任务（`autoResearch`、`litReview`、`paperRead`、`peerReview`、`slides`、`mindmap`、`dataAnalysis`）的提示词由 `deep_research/workbench/` 组装；`skills/*.md` 仅在外部 `ExecutionPlan` 步骤显式声明 `skills` 时由 `PlanExecutor` 作为纯认知方法论卡片注入（不授予隐式宿主机工具权限）。
+> **边界提示**：本目录分为**活跃运行时加载资产**与**静态设计参考模板**两类。内置工作台任务（`autoResearch`、`litReview`、`paperRead`、`peerReview`、`slides`、`mindmap`、`dataAnalysis`）的基础提示词由 `deep_research/workbench/` 组装；规划器投影会按角色和用户要求选择 `skills/research-methods/` 下的分层方法资源，并把绑定身份随计划和恢复检查点保存。外部 `ExecutionPlan` 仍须在步骤中显式声明 `skills`，由对应角色或 `PlanExecutor` 作为纯认知方法论卡片注入（不授予隐式宿主机工具权限）。
 
 | 文件 | 运行时状态 | 当前用途与加载入口 |
 | --- | --- | --- |
 | [06_global_rules.md](06_global_rules.md) | **活跃运行时（执行器层）** | 执行器共享规则，由 [prompting.py](../deep_research/prompting.py) 读取并仅用于执行器级角色（叶子抽取/核验角色改走 `leaf_system_prompt`）；Docker 与 wheel 均包含它 |
-| [skills/](skills/) | **活跃运行时（按需显式注入）** | 纯认知方法论卡片，由 [skills.py](../deep_research/skills.py) 发现（支持文件名 stem 与 `aliases` 映射，如 `deep-read` → `skill_deep-read.md`），经 `PlanExecutor._skill_block` 剥离 frontmatter 并闭合包裹后注入；Docker 与 wheel 均包含它们 |
+| [skills/](skills/) | **活跃运行时（按需注入）** | 纯认知方法论卡片，由 [skills.py](../deep_research/skills.py) 发现（支持文件名 stem 与 `aliases` 映射，如 `deep-read` → `skill_deep-read.md`）。外部计划保持显式引用；内置工作台通过 [methods.py](../deep_research/orchestration/methods.py) 按角色选择 `research-methods/SKILL.md` 与受限 references，并由角色主请求消费；`PlanExecutor` 继续处理通用外部步骤。方法绑定、摘要和结构观察随计划保存，但不替代证据核验；Docker 与 wheel 均包含它们 |
 | [09_long_research.md](09_long_research.md)、[10_research_plan.json](10_research_plan.json) | **文档与可运行计划示例** | 当前长研究说明与计划示例；示例被 README、CLI 用法和研究步骤契约测试引用，并随 wheel 打包 |
 | [01_planner_system_prompt.md](01_planner_system_prompt.md)、[04_executor_prompt.md](04_executor_prompt.md)、[05_aggregator_prompt.md](05_aggregator_prompt.md) | **静态参考模板（非运行时加载）** | 历史架构参考提示模板，仍列入 wheel 数据文件供打包兼容，但生产运行时不读取拼装，修改它们不会改变线上行为 |
 | [02_plan_schema.md](02_plan_schema.md)、[03_skill_router.md](03_skill_router.md)、[07_example_plan.md](07_example_plan.md) | **静态参考模板（非运行时加载）** | 原始设计的协议、路由与示例参考，实际校验及执行以 `deep_research/planning.py` 与 `skills.py` 为准 |

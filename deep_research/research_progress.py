@@ -10,7 +10,11 @@ from contextvars import ContextVar
 from typing import Any
 
 from .artifacts import ArtifactStore
-from .models import Finding, ResearchResult
+from .config import Settings
+from .models import Finding, ResearchResult, Source, SourceSelection
+from .observability import Tracer
+from .persistence.repository import LeaseLostError
+from .tools.base import SearchTool
 
 
 class ResearchProgressError(RuntimeError):
@@ -43,6 +47,31 @@ class ResearchProgress:
                 "scope": self.scope,
                 "question": question,
                 "context": [finding.model_dump(mode="json") for finding in context or []],
+            }
+        )
+
+    def retrieval_key(self, parent: str, request: str, backend: str, settings: Settings) -> str:
+        """Include the resolved role's index and the frozen, non-secret catalog identity."""
+        from .reproducibility import RUN_MANIFEST_CHECKPOINT_KEY
+
+        scratch = self.scratch or {}
+        manifest = scratch.get(RUN_MANIFEST_CHECKPOINT_KEY) or {}
+        return _digest(
+            {
+                "version": 1,
+                "parent": parent,
+                "backend": backend,
+                "providers": settings.search_backends,
+                "profiles": settings.search_profile_ids,
+                "catalog": manifest.get("catalog_snapshot_hash"),
+                "request": request,
+                "project": scratch.get("project_id"),
+                "owner": scratch.get("project_owner_id"),
+                "model": settings.llm_model,
+                "screening": settings.intent_source_screening,
+                "max_results": settings.results_per_search,
+                "fulltext": settings.fulltext_enabled,
+                "fulltext_chars": settings.fulltext_max_chars,
             }
         )
 
@@ -88,6 +117,105 @@ class ResearchProgress:
         except Exception as exc:
             raise ResearchProgressError("子问题进度保存失败，已停止继续消耗模型调用") from exc
         return True
+
+
+class QueryProgress:
+    """Private snapshots for an unfinished multi-query question, before source policy."""
+
+    def __init__(
+        self, progress: ResearchProgress, key: str, recorder: SearchTool, tracer: Tracer
+    ) -> None:
+        self.progress = progress
+        self.key = key
+        self.recorder = recorder
+        self.tracer = tracer
+        self.complete = True
+
+    def _load(
+        self, key: str, question: str, query: str
+    ) -> tuple[list[Source], list[SourceSelection]] | None:
+        try:
+            text = self.progress.store.read_control_text(f"research-queries/{key}.json")
+        except FileNotFoundError:
+            return None
+        except LeaseLostError:
+            raise
+        except Exception as exc:
+            raise ResearchProgressError("检索进度读取失败，未重新调用检索服务") from exc
+        try:
+            saved = json.loads(text)
+            data = saved["result"]
+            if saved["key"] != key or saved["digest"] != _digest(data):
+                raise ValueError("query progress binding mismatch")
+            sources = [Source.model_validate(item) for item in data["sources"]]
+            records = [SourceSelection.model_validate(item) for item in data["selections"]]
+            if not sources or any(
+                r.question != question or r.search_query != query for r in records
+            ):
+                raise ValueError("incomplete or unrelated query progress")
+            return sources, records
+        except Exception as exc:
+            raise ResearchProgressError("检索进度校验失败，不能复用或静默覆盖") from exc
+
+    def _save(self, key: str, sources: list[Source], records: list[SourceSelection]) -> None:
+        try:
+            data = {
+                "sources": [s.model_dump(mode="json", exclude_defaults=True) for s in sources],
+                "selections": [r.model_dump(mode="json", exclude_defaults=True) for r in records],
+            }
+            self.progress.store.write_control_json(
+                f"research-queries/{key}.json",
+                {"key": key, "digest": _digest(data), "result": data},
+                indent=0,
+            )
+        except LeaseLostError:
+            raise
+        except Exception as exc:
+            raise ResearchProgressError("检索进度保存失败，已停止继续检索") from exc
+
+    async def search(
+        self,
+        tool: SearchTool,
+        question: str,
+        query: str,
+        limit: int,
+        records: list[SourceSelection],
+    ) -> list[Source]:
+        from .blocking import run_blocking
+        from .execution_policy import automatic_retry_blocked
+        from .reproducibility import RecordingSearchTool
+        from .tools.composite import partial_search_scope
+
+        key = _digest({"retrieval": self.key, "query": query})
+        saved = await run_blocking(self._load, key, question, query)
+        if saved is not None:
+            sources, selections = saved
+            if isinstance(self.recorder, RecordingSearchTool):
+                await self.recorder.record(sources)
+            records.extend(selections)
+            self.tracer.emit(
+                "RESEARCHER",
+                "info",
+                f"复用同一子问题已完成的检索，恢复 {len(sources)} 条来源",
+                data={"category": "query_progress", "reused": True, "source_count": len(sources)},
+            )
+            return sources
+        start = len(records)
+        with partial_search_scope() as partial:
+            try:
+                sources = await tool.search(query, max_results=limit)
+            except Exception as exc:
+                # Preserve the existing terminal handling of interrupted model output.
+                if not automatic_retry_blocked(exc):
+                    self.complete = False
+                raise
+        # A provider can turn an outage into an empty list. Never freeze that
+        # or a partial multi-backend response as a completed question.
+        if sources and not partial.is_set():
+            await run_blocking(self._save, key, sources, records[start:])
+        else:
+            self.complete = False
+        return sources
 
 
 current_extraction_progress: ContextVar[tuple[ResearchProgress, str] | None] = ContextVar(

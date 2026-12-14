@@ -219,6 +219,7 @@ class Planner:
             policy_notes=policy_notes,
             evidence_needs=self._evidence_needs(bb),
             genre_hint=self._genre_hint(bb),
+            system=ctx.method_prompt(self.name, self.system),
         )
         return bb
 
@@ -296,6 +297,7 @@ class Planner:
         policy_notes: str = "",
         evidence_needs: str = "",
         genre_hint: str = "",
+        system: str | None = None,
     ) -> ResearchPlan:
         limit = max_sub_questions or self.settings.max_sub_questions
         self.tracer.emit("PLANNER", "start", "拆解研究问题…")
@@ -314,7 +316,9 @@ class Planner:
             if evidence_needs
             else ""
         )
-        base_system = f"{self.system}\n{genre_hint}" if genre_hint else self.system
+        base_system = system or self.system
+        if genre_hint:
+            base_system += f"\n{genre_hint}"
         plan = await self.llm.parse(
             leaf_system_prompt(base_system, self.global_rules),
             (

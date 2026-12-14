@@ -487,6 +487,12 @@ class TemplateWriter:
             )
         return "\n\n".join(part for part in parts if part)
 
+    def _writing_prompt(
+        self, ctx: RunContext, template: TaskTemplate, contract: TaskContract | None
+    ) -> str:
+        """Use the same method-bound role contract for drafts and their recovery key."""
+        return ctx.method_prompt(self.name, self.system_prompt(template, contract))
+
     def user_prompt(
         self,
         bb: Blackboard,
@@ -578,7 +584,7 @@ class TemplateWriter:
         if self._step_accept_analysis is None:
             self._step_accept_analysis = _accept_analysis_for(contract, ctx.settings.quality)
         try:
-            system = ctx.content_prompt(self.system_prompt(template, contract))
+            system = ctx.content_prompt(self._writing_prompt(ctx, template, contract))
         finally:
             self._step_accept_analysis = previous_accept_analysis
         coverage = _coverage_note(bb.results)
@@ -954,6 +960,10 @@ class TemplateWriter:
             current_body = body
             return body
 
+        from .gate_classification import classified_length
+
+        length_rule = contract.length_rule if contract else None
+
         async def assess(body: str) -> Assessment:
             nonlocal last_body, last_audit, local_revision, local_problems, current_body
             nonlocal cells_pending
@@ -973,6 +983,12 @@ class TemplateWriter:
                 if template.key == "paperRead"
                 else None,
             )
+            if length_rule and length_rule.kind != "template":
+                length = classified_length(body, template, length_rule)
+                if length.blocking_issues:
+                    assessment.hard.extend(length.blocking_issues)
+                    assessment.local_problems = None
+                assessment.soft.extend(length.advisories)
             local_revision = assessment.local_problems is not None and template.key != "mindmap"
             if template.key == "slides":
                 from .slide_content import compile_deck, slide_quality_issues
@@ -1159,8 +1175,6 @@ class TemplateWriter:
             章节或任务要求出现新缺口）就保留原稿，剩余问题交给交付前修复。每一轮都严格
             减少问题数，所以一定会停下。
             """
-            from .gate_classification import ADVISORY_LENGTH_RATIO
-            from .gates import body_length
             from .prose_edit import withdraw_units
 
             def evidence_problems(text: str) -> list[tuple[str, str]]:
@@ -1186,8 +1200,11 @@ class TemplateWriter:
                 ]
 
             def too_short(text: str) -> bool:
-                # 篇幅只在交付检查里判，写作者的检查看不到：撤回不能把正文删到篇幅硬门以下。
-                return body_length(text) < template.min_length * ADVISORY_LENGTH_RATIO
+                # Withdrawal may fix an upper bound but must not cross the effective floor.
+                gate = classified_length(text, template, length_rule)
+                return bool(gate.blocking_issues) and gate.metrics["length"] < gate.metrics.get(
+                    "minimum", 0
+                )
 
             assert isinstance(reviewer, ProseReviewer)
             while log.remaining:
@@ -1329,7 +1346,7 @@ class TemplateWriter:
                 bb,
                 ctx,
                 self.name,
-                self.system_prompt(template, contract),
+                self._writing_prompt(ctx, template, contract),
                 inputs={"material": material, "citations": url_to_idx},
             )
             if await restore_finished(progress, bb, policy.max_revisions):
@@ -2089,7 +2106,7 @@ class SlideWriter(TemplateWriter):
         if self._step_accept_analysis is None:
             self._step_accept_analysis = _accept_analysis_for(contract, ctx.settings.quality)
         try:
-            system = ctx.content_prompt(self.system_prompt(template, contract))
+            system = ctx.content_prompt(self._writing_prompt(ctx, template, contract))
         finally:
             self._step_accept_analysis = previous_accept_analysis
         from .slide_images import freeze_selected_images, source_image_catalog
@@ -2280,7 +2297,7 @@ class MindmapWriter(TemplateWriter):
         if self._step_accept_analysis is None:
             self._step_accept_analysis = _accept_analysis_for(contract, ctx.settings.quality)
         try:
-            system = ctx.content_prompt(self.system_prompt(template, contract))
+            system = ctx.content_prompt(self._writing_prompt(ctx, template, contract))
         finally:
             self._step_accept_analysis = previous_accept_analysis
         user = self.user_prompt(bb, template, contract, material) + (revision or "")
@@ -2331,7 +2348,7 @@ class MindmapWriter(TemplateWriter):
             bb,
             ctx,
             self.name,
-            self.system_prompt(template, contract),
+            self._writing_prompt(ctx, template, contract),
             inputs={"material": material, "citations": url_to_idx},
         )
         if await restore_finished(progress, bb, policy.max_revisions):

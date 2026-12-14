@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from .gates import GateResult
+from .body_length import BodyLengthRule
+from .gates import GateResult, length_gate
 from .issue_tiers import hard_issues, split_blocked, split_revision
 from .scholarly import ADVISORY_CODES
+from .templates import TaskTemplate
 
 # 3：剩余问题分为硬门 / 可修订 / 建议，可修订问题不再阻断完成。
 COMPLETION_POLICY_VERSION = 3
@@ -106,11 +108,18 @@ def classify_gates(
                 blocked.extend(fallback)
         elif gate.name == "length" and gate.status == "warn":
             length = gate.metrics.get("length")
+            # Render retries may only have the saved gates. Historical entries without
+            # a rule retain the caller's template threshold.
+            kind = gate.metrics.get("kind")
+            minimum = gate.metrics.get("minimum") if kind else minimum_length
             if (
-                isinstance(length, int)
+                kind in (None, "template", "target")
+                and isinstance(length, int)
                 and not isinstance(length, bool)
-                and minimum_length > 0
-                and length >= minimum_length * ADVISORY_LENGTH_RATIO
+                and isinstance(minimum, int)
+                and not isinstance(minimum, bool)
+                and minimum > 0
+                and length >= minimum * ADVISORY_LENGTH_RATIO
             ):
                 advice.extend(fallback)
             else:
@@ -160,6 +169,15 @@ def classify_gates(
         settle(gate, hard, revisable)
         if gate.status == "warn" and not gate.blocking_issues and not gate.flagged:
             gate.status = "pass"
+
+
+def classified_length(
+    markdown: str, template: TaskTemplate, rule: BodyLengthRule | None
+) -> GateResult:
+    """Use the same severity for revision and delivery, including the legacy floor."""
+    gate = length_gate(markdown, template, rule=rule)
+    classify_gates([gate], minimum_length=template.min_length)
+    return gate
 
 
 def blocking_status(gates: list[GateResult]) -> str:

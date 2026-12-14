@@ -1130,7 +1130,10 @@ class DataAnalyst:
             bb,
             ctx,
             self.name,
-            _ANALYSIS_SYSTEM + _skeleton(template) + self._card_rules(),
+            # Preserve the historical progress key for runs without methods.
+            ctx.method_prompt(
+                self.name, _ANALYSIS_SYSTEM + _skeleton(template) + self._card_rules()
+            ),
             inputs={
                 "csv": csv_text,
                 "question": question,
@@ -1185,7 +1188,7 @@ class DataAnalyst:
             data={"category": "analysis", "rows": result.rows, "tests": len(result.tests)},
         )
         system = ctx.content_prompt(
-            self.system_prompt(template, contract)
+            ctx.method_prompt(self.name, self.system_prompt(template, contract))
             + "\n\n你只负责解释下面【统计台账】里的数字，不得计算、改写或编造任何数字；"
             "引用数字时原样照抄台账写法。用中文写作。"
             "每条统计数值写明原始变量名；分组统计同时写明分组列与组名。"
@@ -1202,6 +1205,9 @@ class DataAnalyst:
             "分组与背景构成按该列本身计数，不能替代删除测量缺失值后的分组有效样本量。"
             "明确区分所选测量、比较分组和仅作背景的列；未参与检验不表示原始数据未提供。"
         )
+        length_rule = contract.length_rule if contract else None
+        if length_rule and length_rule.kind != "template":
+            system += "\n" + length_rule.instruction()
         user = f"分析问题：{question or '对数据做探索性分析'}\n\n## 统计台账\n{facts}\n"
         from .tables import TABLES_KEY, ledger_paths, render_specs, review_tables, table_preview
 
@@ -1373,6 +1379,14 @@ class DataAnalyst:
                 ]
             else:
                 soft = []
+            if length_rule and length_rule.kind != "template":
+                from .gate_classification import classified_length
+
+                length = classified_length(draft, template, length_rule)
+                if length.blocking_issues:
+                    hard.extend(length.blocking_issues)
+                    local_problems = None
+                soft.extend(length.advisories)
             audit = await reviewer.review(draft)
             last_body, last_audit = draft, audit
             if progress:
