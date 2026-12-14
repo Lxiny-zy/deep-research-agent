@@ -1,4 +1,9 @@
-"""Prepare or activate an authorized Aliyun source snapshot, retaining rollback inputs."""
+"""Prepare or activate an authorized Aliyun source snapshot.
+
+Activation checks Compose wait support, backs up the database and replaces the API.
+After readiness and the synthetic smoke test, remove only the previous unused
+snapshot tag. Verify the shell offline with tests/test_deploy_snapshot_aliyun.py.
+"""
 
 from __future__ import annotations
 
@@ -12,9 +17,22 @@ from pathlib import Path
 
 def ssh(alias: str, script: str) -> None:
     subprocess.run(
-        ["ssh", "-T", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
-         "-o", "ConnectTimeout=15", alias, "bash", "-s"],
-        input=script.encode(), check=True, timeout=600,
+        [
+            "ssh",
+            "-T",
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "StrictHostKeyChecking=yes",
+            "-o",
+            "ConnectTimeout=15",
+            alias,
+            "bash",
+            "-s",
+        ],
+        input=script.encode(),
+        check=True,
+        timeout=600,
     )
 
 
@@ -28,7 +46,8 @@ def main() -> None:
     if args.authorized_ssh != "Aliyun":
         raise ValueError("This release procedure is scoped to the Aliyun SSH alias")
     if not re.fullmatch(
-        r"/www/wwwroot/deep-research-agent-deploy/no-task-quota-[A-Za-z0-9-]+", args.staging,
+        r"/www/wwwroot/deep-research-agent-deploy/no-task-quota-[A-Za-z0-9-]+",
+        args.staging,
     ):
         raise ValueError("Staging path is outside the authorized project release directory")
     snapshot = args.snapshot.resolve()
@@ -40,15 +59,26 @@ def main() -> None:
     image = f"deep-research-agent:snapshot-{identity[:12]}"
     if args.phase == "prepare":
         ssh(args.authorized_ssh, f"set -euo pipefail\numask 077\nmkdir {staging}\n")
-        subprocess.run([
-            "scp", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
-            str(snapshot / "source.tar.gz"), f"{args.authorized_ssh}:{args.staging}/source.tar.gz",
-        ], check=True, timeout=300)
+        subprocess.run(
+            [
+                "scp",
+                "-o",
+                "BatchMode=yes",
+                "-o",
+                "StrictHostKeyChecking=yes",
+                str(snapshot / "source.tar.gz"),
+                f"{args.authorized_ssh}:{args.staging}/source.tar.gz",
+            ],
+            check=True,
+            timeout=300,
+        )
     if args.phase in {"prepare", "build"}:
-        ssh(args.authorized_ssh, f"""set -euo pipefail
+        ssh(
+            args.authorized_ssh,
+            f"""set -euo pipefail
 umask 077
 cd {staging}
-printf '%s  source.tar.gz\\n' '{archive['archive_sha256']}' | sha256sum -c -
+printf '%s  source.tar.gz\\n' '{archive["archive_sha256"]}' | sha256sum -c -
 python3 - <<'PY'
 import hashlib,json,pathlib,tarfile
 root=pathlib.Path.cwd()
@@ -71,11 +101,22 @@ printf 'services:\\n  api:\\n    image: {image}\\n' > image.yml
 docker inspect deep-research-agent-api-1 \\
     --format '{{{{index .Config.Labels "com.docker.compose.project.config_files"}}}}' \\
     > previous-compose.txt
-""")
+""",
+        )
         return
-    ssh(args.authorized_ssh, f"""set -euo pipefail
+    smoke = Path(__file__).with_name("smoke_container.py").read_text(encoding="utf-8")
+    ssh(
+        args.authorized_ssh,
+        f"""set -euo pipefail
 umask 077
 cd {staging}
+up_help=$(docker compose up --help < /dev/null)
+for option in --wait --wait-timeout; do
+    if ! grep -Eq "^[[:space:]]*$option([[:space:]]|$)" <<< "$up_help"; then
+        printf 'Docker Compose up does not advertise %s. Activation stopped.\\n' "$option" >&2
+        exit 14
+    fi
+done
 previous=$(cat previous-compose.txt)
 IFS=',' read -r -a previous_files <<< "$previous"
 compose_files=()
@@ -91,14 +132,18 @@ done
 actual=$(docker image inspect {image} \\
     --format '{{{{index .Config.Labels "org.science-research.snapshot"}}}}')
 test "$actual" = '{identity}'
+api=deep-research-agent-api-1
+expected=$(docker image inspect {image} --format '{{{{.Id}}}}')
+[[ "$expected" =~ ^sha256:[0-9a-f]{{64}}$ ]]
 active=$(docker exec deep-research-agent-db-1 psql -U dr -d deep_research -At -c \\
     "select (select count(*) from research_run \\
         where status not in ('done','needs_review','error','cancelled')) \\
         + (select count(*) from qa_message \\
         where status not in ('done','fallback','cancelled','error'));" < /dev/null)
 test "$active" = 0 || {{ printf 'Active work detected: %s\\n' "$active"; exit 12; }}
-docker inspect deep-research-agent-api-1 --format '{{{{.Image}}}}' > previous-image.txt
-docker tag "$(cat previous-image.txt)" deep-research-agent:rollback-{identity[:12]}
+old_id=$(docker inspect "$api" --format '{{{{.Image}}}}')
+old_tag=$(docker inspect "$api" --format '{{{{.Config.Image}}}}')
+printf '%s\\n' "$old_id" > previous-image.txt
 docker exec deep-research-agent-db-1 pg_dump -U dr deep_research < /dev/null \\
     | gzip -1 > database-before.sql.gz
 gzip -t database-before.sql.gz
@@ -109,9 +154,44 @@ active=$(docker exec deep-research-agent-db-1 psql -U dr -d deep_research -At -c
         where status not in ('done','fallback','cancelled','error'));" < /dev/null)
 test "$active" = 0 || {{ printf 'Active work appeared: %s\\n' "$active"; exit 12; }}
 docker compose -p deep-research-agent "${{compose_files[@]}}" -f image.yml up \\
-    -d --no-deps --force-recreate api < /dev/null
-docker inspect deep-research-agent-api-1 --format '{{{{.Image}}}}'
-""")
+    -d --no-deps --force-recreate --wait --wait-timeout 120 api < /dev/null
+check_live() {{
+    test "$(docker inspect "$api" --format '{{{{.Image}}}}')" = "$expected"
+    test "$(docker inspect "$api" --format '{{{{.Config.Image}}}}')" = '{image}'
+    status=$(docker inspect "$api" --format '{{{{.State.Health.Status}}}} {{{{.RestartCount}}}}')
+    test "$status" = 'healthy 0'
+    test "$(docker image inspect {image} --format '{{{{.Id}}}}')" = "$expected"
+}}
+check_live
+docker exec -i "$api" python -B - <<'PY_SMOKE'
+{smoke}
+PY_SMOKE
+printf '%s\\n' "$expected"
+if [[ "$old_tag" =~ ^deep-research-agent:snapshot-[0-9a-f]{{12}}$ &&
+      "$old_id" =~ ^sha256:[0-9a-f]{{64}}$ &&
+      "$old_id" != "$expected" && "$old_tag" != '{image}' ]]; then
+    containers=$(docker ps -aq --no-trunc)
+    test -n "$containers"
+    mapfile -t ids <<< "$containers"
+    used=$(docker inspect --type container --format '{{{{.Image}}}}' "${{ids[@]}}")
+    mapfile -t images <<< "$used"
+    test "${{#images[@]}}" = "${{#ids[@]}}"
+    for id in "${{images[@]}}"; do
+        [[ "$id" =~ ^sha256:[0-9a-f]{{64}}$ ]]
+        if [[ "$id" == "$old_id" ]]; then
+            echo 'Previous snapshot still referenced by a container; keeping it.'
+            exit 0
+        fi
+    done
+    if [[ $(docker image inspect "$old_tag" --format '{{{{.Id}}}}') == "$old_id" ]]; then
+        check_live
+        docker image rm "$old_tag"
+    else
+        echo 'Previous snapshot tag changed or absent; skipped removal.'
+    fi
+fi
+""",
+    )
 
 
 if __name__ == "__main__":
