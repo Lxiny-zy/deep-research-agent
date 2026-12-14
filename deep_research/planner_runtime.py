@@ -15,20 +15,23 @@ from pathlib import Path
 from typing import Any
 
 from .artifacts import ArtifactManifest, ArtifactStore, ManifestError
+from .orchestration.projection import (
+    ARTIFACT_MANIFEST_SCRATCH_KEY,
+    ARTIFACT_SLUG_SCRATCH_KEY,
+    PLAN_SCRATCH_KEY,
+    plan_step_for_runtime,
+    sync_plan_from_workflow,
+)
 from .planning import (
     ArtifactSpec,
     ExecutionPlan,
     ExecutionStep,
     OperationSpec,
     PlanStatus,
-    StepStatus,
     stable_slug,
 )
 from .workflow import Step, Workflow
 
-PLAN_SCRATCH_KEY = "_execution_plan"
-ARTIFACT_SLUG_SCRATCH_KEY = "_artifact_slug"
-ARTIFACT_MANIFEST_SCRATCH_KEY = "_artifact_manifest"
 PLAN_CONTROL_DIR = "plans"
 
 
@@ -63,6 +66,27 @@ def coerce_execution_plan(
         # explicit plan itself is the authoritative execution contract.
         plan.metadata["source"] = "external"
     return plan
+
+
+def plan_for_graph_compile(plan: ExecutionPlan, checkpoint: Mapping[str, Any]) -> ExecutionPlan:
+    """Keep observed output paths in the plan without turning them into declarations."""
+    journal = checkpoint.get("_graph_state")
+    if not isinstance(journal, dict):
+        return plan
+    raw = journal["baseline"]["scratch"][PLAN_SCRATCH_KEY]
+    original = coerce_execution_plan(raw, initial=False)
+    if original.slug != plan.slug or [s.id for s in original.steps] != [s.id for s in plan.steps]:
+        raise ValueError("graph checkpoint does not match the execution plan")
+    compiled_input = plan.model_copy(deep=True)
+    for step, initial in zip(compiled_input.steps, original.steps, strict=True):
+        # sync_plan_from_workflow only appends optional outputs after the declared ones.
+        count = len(initial.artifacts)
+        if step.artifacts[:count] != initial.artifacts or any(
+            artifact.required for artifact in step.artifacts[count:]
+        ):
+            raise ValueError(f"step {step.id}: output contract changed during recovery")
+        step.artifacts = initial.artifacts
+    return compiled_input
 
 
 def _safe_step_id(index: int, step: Step) -> str:
@@ -230,107 +254,6 @@ def load_persisted_plan(store: ArtifactStore, slug: str) -> ExecutionPlan | None
         return None
 
 
-def sync_plan_from_workflow(
-    plan: ExecutionPlan,
-    workflow_run: Any | None,
-    *,
-    output_paths_by_step: Mapping[str, Iterable[str]] | None = None,
-    step_mapping: Mapping[str, str] | None = None,
-    partial_step_ids: Iterable[str] = (),
-) -> ExecutionPlan:
-    """Project runtime step statuses into planner statuses without guessing."""
-
-    if workflow_run is None:
-        return plan
-    status_map = {
-        "succeeded": StepStatus.DONE,
-        "failed": StepStatus.FAILED,
-        "skipped": StepStatus.SKIPPED,
-        "cancelled": StepStatus.FAILED,
-        "running": StepStatus.RUNNING,
-        "retrying": StepStatus.RUNNING,
-    }
-    runtime_steps = list(getattr(workflow_run, "steps", []))
-    by_node = {
-        str(getattr(item, "node_id", "")): item
-        for item in runtime_steps
-        if getattr(item, "node_id", None)
-    }
-    by_index = {index: item for index, item in enumerate(runtime_steps)}
-    partial_ids = set(partial_step_ids)
-    for index, plan_step in enumerate(plan.steps):
-        runtime_step = None
-        if step_mapping:
-            runtime_step = by_node.get(step_mapping.get(plan_step.id, ""))
-        if runtime_step is None:
-            source_node = plan_step.metadata.get("source_node_id")
-            if isinstance(source_node, str):
-                runtime_step = by_node.get(source_node)
-        if runtime_step is None:
-            runtime_step = by_index.get(index)
-        if runtime_step is None:
-            continue
-        target = status_map.get(getattr(runtime_step.status, "value", runtime_step.status))
-        if target is None:
-            continue
-        if target in {StepStatus.FAILED, StepStatus.DONE} and plan_step.id in partial_ids:
-            target = StepStatus.PARTIAL
-        # Direct assignment is intentional here: the runtime may recover from
-        # a prior ``partial``/``running`` snapshot, while transition rules are
-        # enforced at plan authoring and worker boundaries.
-        plan_step.status = target
-        if target == StepStatus.FAILED:
-            plan_step.metadata["failure"] = runtime_step.error or "workflow step failed"
-        elif target == StepStatus.PARTIAL:
-            plan_step.metadata["gap_note"] = (
-                runtime_step.error or plan_step.metadata.get("gap_note") or "incomplete output"
-            )
-            plan_step.metadata.pop("failure", None)
-        elif target == StepStatus.DONE:
-            plan_step.metadata.pop("failure", None)
-            plan_step.metadata.pop("gap_note", None)
-        if output_paths_by_step and plan_step.id in output_paths_by_step:
-            existing = {artifact.path for artifact in plan_step.artifacts}
-            for path in output_paths_by_step[plan_step.id]:
-                artifact = ArtifactSpec(path=path, required=False)
-                if artifact.path not in existing:
-                    plan_step.artifacts.append(artifact)
-                    existing.add(artifact.path)
-    plan.status = (
-        PlanStatus.DONE
-        if all(step.status in {StepStatus.DONE, StepStatus.SKIPPED} for step in plan.steps)
-        else PlanStatus.FAILED
-        if any(step.status == StepStatus.FAILED for step in plan.steps)
-        else PlanStatus.PARTIAL
-        if any(step.status == StepStatus.PARTIAL for step in plan.steps)
-        else PlanStatus.RUNNING
-    )
-    return plan
-
-
-def plan_step_for_runtime(
-    plan: ExecutionPlan,
-    workflow: Workflow,
-    runtime_step: Any,
-    *,
-    index: int | None = None,
-) -> Any | None:
-    """Resolve a plan step from a runtime ``StepRun`` without relying on IDs.
-
-    Existing workflows use authored node IDs while planner-generated plans use
-    their own stable step IDs.  The source-node metadata and authored index
-    provide deterministic fallbacks across both forms and during recovery.
-    """
-
-    node_id = str(getattr(runtime_step, "node_id", ""))
-    for step in plan.steps:
-        if step.metadata.get("source_node_id") == node_id:
-            return step
-    if index is not None and 0 <= index < len(plan.steps):
-        return plan.steps[index]
-    return None
-
-
 def _json_artifact_payload(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, sort_keys=True, indent=2, default=str) + "\n"
 
@@ -454,6 +377,7 @@ __all__ = [
     "persist_manifest_snapshot",
     "persist_blackboard_artifacts",
     "persist_plan",
+    "plan_for_graph_compile",
     "plan_json",
     "project_blackboard",
     "stable_slug",

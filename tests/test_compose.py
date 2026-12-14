@@ -8,11 +8,15 @@ from __future__ import annotations
 
 import pytest
 
-from deep_research.models import Report
+from deep_research.agents.base import Blackboard
+from deep_research.execution_policy import TaskYield
+from deep_research.models import Report, ResearchResult
+from deep_research.orchestration import WorkflowRun
 from deep_research.orchestrator import DeepResearchAgent
 from deep_research.persistence.memory_repository import InMemoryRepository
-from deep_research.workflow import GeneratedWorkflow, Step
+from deep_research.workflow import GeneratedWorkflow, Step, Workflow
 from tests.fakes import FakeLLM, FakeSearch
+from tests.test_graph_ready_scheduling import engine_for
 
 
 class AutoLLM(FakeLLM):
@@ -148,3 +152,262 @@ async def test_auto_workflow_replans_on_zero_findings(settings) -> None:
     assert any(
         e.stage == "COORDINATOR" and e.type == "round" for e in agent.tracer.events
     )  # 重规划事件已透出
+
+
+async def test_composed_workflow_resume_does_not_repeat_completed_inner_step(settings) -> None:
+    calls: list[str] = []
+    second_attempts = 0
+
+    async def action(name, bb):
+        nonlocal second_attempts
+        calls.append(name)
+        if name == "coordinator":
+            bb.scratch["composed_workflow"] = {
+                "description": "resume probe",
+                "steps": [
+                    {"agent": "planner"},
+                    {"agent": "researcher"},
+                    {"agent": "synthesizer"},
+                ],
+            }
+        elif name == "planner":
+            bb.scratch["inner_planner_runs"] = bb.scratch.get("inner_planner_runs", 0) + 1
+            bb.results.append(ResearchResult(sub_question="inner"))
+        elif name == "researcher":
+            second_attempts += 1
+            if second_attempts == 1:
+                raise TaskYield("inner stage checkpoint")
+            bb.scratch["inner_research_done"] = True
+
+    parent = Workflow(name="dynamic-parent", steps=[Step(kind="compose", agent="coordinator")])
+    first = engine_for(settings, action)
+    with pytest.raises(TaskYield, match="inner stage checkpoint"):
+        await first.run(parent, Blackboard(query="q"))
+    saved = WorkflowRun.model_validate_json(first.runtime.run.model_dump_json())
+    assert saved.checkpoint["scratch"].get("_composed_workflow_ready")
+    assert saved.checkpoint["scratch"].get("_compose_progress", {}).get("next_step") == 1
+
+    resumed = engine_for(settings, action, resume_run=saved)
+    result = await resumed.run(parent, Blackboard.model_validate(saved.checkpoint))
+
+    assert calls.count("coordinator") == 1
+    assert calls.count("planner") == 1
+    assert calls.count("researcher") == 2
+    assert result.scratch["inner_planner_runs"] == 1
+    assert result.scratch["inner_research_done"] is True
+    assert "_composed_workflow_ready" not in result.scratch
+    assert "_compose_progress" not in result.scratch
+
+
+async def test_separate_compose_steps_generate_separate_workflows(settings) -> None:
+    calls: list[str] = []
+
+    async def action(name, bb):
+        calls.append(name)
+        if name == "coordinator":
+            bb.scratch["composed_workflow"] = {
+                "steps": [{"agent": "planner"}, {"agent": "synthesizer"}]
+            }
+        elif name == "planner":
+            bb.results.append(ResearchResult(sub_question=f"inner-{len(bb.results)}"))
+
+    parent = Workflow(
+        name="two-dynamic-steps",
+        steps=[
+            Step(kind="compose", agent="coordinator"),
+            Step(kind="compose", agent="coordinator"),
+        ],
+    )
+    engine = engine_for(settings, action)
+    result = await engine.run(parent, Blackboard(query="q"))
+
+    assert calls.count("coordinator") == 2
+    assert calls.count("planner") == 2
+    assert len(result.results) == 2
+
+
+async def test_graph_compose_resume_keeps_inner_prefix_and_definition(settings) -> None:
+    """A yielded graph compose node must not regenerate its coordinator prefix."""
+    calls: list[str] = []
+    researcher_attempts = 0
+
+    async def action(name, bb):
+        nonlocal researcher_attempts
+        calls.append(name)
+        if name == "coordinator":
+            bb.scratch["composed_workflow"] = {
+                "steps": [
+                    {"agent": "planner"},
+                    {"agent": "researcher"},
+                    {"agent": "synthesizer"},
+                ]
+            }
+        elif name == "planner":
+            bb.results.append(ResearchResult(sub_question="inner"))
+        elif name == "researcher":
+            researcher_attempts += 1
+            if researcher_attempts == 1:
+                raise TaskYield("inner graph checkpoint")
+            bb.scratch["inner_research_done"] = True
+        elif name == "synthesizer":
+            bb.report = Report(query=bb.query, markdown="done")
+        elif name == "after":
+            assert bb.report is not None
+
+    parent = Workflow(
+        name="graph-dynamic-parent",
+        nodes=[
+            {"id": "compose", "step": {"kind": "compose", "agent": "coordinator"}},
+            {"id": "after", "step": {"agent": "after"}},
+        ],
+        edges=[{"id": "compose-after", "source": "compose", "target": "after"}],
+    )
+    first = engine_for(settings, action)
+    with pytest.raises(TaskYield, match="inner graph checkpoint"):
+        await first.run(parent, Blackboard(query="q"))
+
+    saved = WorkflowRun.model_validate_json(first.runtime.run.model_dump_json())
+    pending = saved.checkpoint["_graph_state"]["pending_compose"]["compose"]
+    pending_scratch = pending["changes"]["scratch"][1]
+    assert pending_scratch["_composed_workflow_ready"]
+    assert pending_scratch["_compose_progress"]["next_step"] == 1
+    assert pending["changes"]["results"][1][0]["sub_question"] == "inner"
+    assert "composed_workflow" not in saved.checkpoint["scratch"]
+
+    resumed = engine_for(settings, action, resume_run=saved)
+    result = await resumed.run(parent, Blackboard.model_validate(saved.checkpoint))
+
+    assert calls == [
+        "coordinator",
+        "planner",
+        "researcher",
+        "researcher",
+        "synthesizer",
+        "after",
+    ]
+    assert len(result.results) == 1
+    assert result.scratch["inner_research_done"] is True
+
+
+async def test_graph_compose_consecutive_yields_keep_original_prefix(settings) -> None:
+    """A second interruption extends, rather than replaces, the first envelope."""
+    calls: list[str] = []
+    researcher_attempts = 0
+
+    async def action(name, bb):
+        nonlocal researcher_attempts
+        calls.append(name)
+        if name == "coordinator":
+            bb.scratch["composed_workflow"] = {
+                "steps": [{"agent": "planner"}, {"agent": "researcher"}, {"agent": "synthesizer"}]
+            }
+        elif name == "planner":
+            bb.results.append(ResearchResult(sub_question="inner"))
+        elif name == "researcher":
+            researcher_attempts += 1
+            if researcher_attempts < 3:
+                raise TaskYield(f"inner graph checkpoint {researcher_attempts}")
+            bb.scratch["inner_research_done"] = True
+        elif name == "synthesizer":
+            bb.report = Report(query=bb.query, markdown="done")
+
+    parent = Workflow(
+        name="graph-dynamic-parent-twice",
+        nodes=[
+            {"id": "compose", "step": {"kind": "compose", "agent": "coordinator"}},
+            {"id": "after", "step": {"agent": "after"}},
+        ],
+        edges=[{"id": "compose-after", "source": "compose", "target": "after"}],
+    )
+
+    first = engine_for(settings, action)
+    with pytest.raises(TaskYield):
+        await first.run(parent, Blackboard(query="q"))
+    saved = WorkflowRun.model_validate_json(first.runtime.run.model_dump_json())
+
+    second = engine_for(settings, action, resume_run=saved)
+    with pytest.raises(TaskYield):
+        await second.run(parent, Blackboard.model_validate(saved.checkpoint))
+    saved_again = WorkflowRun.model_validate_json(second.runtime.run.model_dump_json())
+    pending = saved_again.checkpoint["_graph_state"]["pending_compose"]["compose"]
+    assert pending["changes"]["results"][1][0]["sub_question"] == "inner"
+
+    third = engine_for(settings, action, resume_run=saved_again)
+    result = await third.run(parent, Blackboard.model_validate(saved_again.checkpoint))
+
+    assert calls == [
+        "coordinator",
+        "planner",
+        "researcher",
+        "researcher",
+        "researcher",
+        "synthesizer",
+        "after",
+    ]
+    assert len(result.results) == 1
+
+
+async def test_parallel_graph_compose_progress_is_node_local(settings) -> None:
+    """One yielded compose branch cannot resume another branch's definition."""
+    settings.workflow_max_concurrency = 2
+    calls: list[str] = []
+    coordinator_calls = 0
+    first_research_attempts = 0
+
+    async def action(name, bb):
+        nonlocal coordinator_calls, first_research_attempts
+        calls.append(name)
+        if name == "coordinator":
+            coordinator_calls += 1
+            branch = f"branch-{coordinator_calls}"
+            bb.scratch["branch"] = branch
+            bb.scratch["composed_workflow"] = {
+                "steps": [
+                    {"agent": "planner"},
+                    {"agent": "researcher"},
+                    {"agent": "synthesizer"},
+                ]
+            }
+        elif name == "planner":
+            bb.results.append(ResearchResult(sub_question=bb.scratch["branch"]))
+        elif name == "researcher":
+            if bb.scratch["branch"] == "branch-1":
+                first_research_attempts += 1
+                if first_research_attempts == 1:
+                    raise TaskYield("first branch checkpoint")
+        elif name == "synthesizer":
+            bb.scratch["inner_done"] = bb.scratch["branch"]
+        elif name == "join":
+            bb.report = Report(
+                query=bb.query,
+                markdown=",".join(sorted(result.sub_question for result in bb.results)),
+            )
+
+    parent = Workflow(
+        name="parallel-dynamic-parent",
+        nodes=[
+            {"id": "compose-a", "step": {"kind": "compose", "agent": "coordinator"}},
+            {"id": "compose-b", "step": {"kind": "compose", "agent": "coordinator"}},
+            {"id": "join", "step": {"agent": "join"}},
+        ],
+        edges=[
+            {"id": "a-join", "source": "compose-a", "target": "join"},
+            {"id": "b-join", "source": "compose-b", "target": "join"},
+        ],
+    )
+
+    first = engine_for(settings, action)
+    with pytest.raises(TaskYield, match="first branch checkpoint"):
+        await first.run(parent, Blackboard(query="q"))
+    saved = WorkflowRun.model_validate_json(first.runtime.run.model_dump_json())
+    pending = saved.checkpoint["_graph_state"]["pending_compose"]
+    assert set(pending) == {"compose-a"}
+
+    resumed = engine_for(settings, action, resume_run=saved)
+    result = await resumed.run(parent, Blackboard.model_validate(saved.checkpoint))
+
+    assert coordinator_calls == 2
+    assert calls.count("planner") == 2
+    assert calls.count("researcher") == 3
+    assert result.report is not None
+    assert result.report.markdown == "branch-1,branch-2"

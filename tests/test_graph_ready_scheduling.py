@@ -7,9 +7,11 @@ import asyncio
 import pytest
 
 from deep_research.agents.base import Blackboard, RunContext
+from deep_research.execution_policy import TaskYield, resource_wait_checkpoint
 from deep_research.models import Finding, Report, ResearchResult
 from deep_research.observability import Tracer
 from deep_research.orchestration import StepStatus
+from deep_research.persistence.repository import LeaseLostError
 from deep_research.workflow import Workflow, WorkflowEngine
 from tests.fakes import FakeLLM, FakeSearch
 
@@ -232,3 +234,121 @@ async def test_checkpoint_statuses_are_frozen_with_their_committed_outputs(setti
     assert replayed == ["right", "join"]
     assert result.scratch["left_value"] == "saved"
     assert result.scratch["right_value"] == "recovered"
+
+
+@pytest.mark.parametrize("in_flight", [False, True])
+async def test_node_yield_saves_finished_siblings_before_resuming(settings, in_flight):
+    settings.workflow_max_concurrency = 2
+    workflow = graph(
+        ["left", "pause", "next", "join"],
+        [("left", "join"), ("pause", "join"), ("next", "join")],
+    )
+    calls, saved = [], []
+    yielding, release_left = asyncio.Event(), asyncio.Event()
+
+    async def action(name, bb):
+        calls.append(name)
+        if name == "left":
+            if in_flight:
+                await release_left.wait()
+            bb.scratch["left"] = "committed"
+        if name == "pause" and calls.count(name) == 1:
+            bb.scratch["draft"] = "uncommitted"
+            yielding.set()
+            raise TaskYield("round saved")
+        if name == "join":
+            bb.scratch["joined"] = bb.scratch["left"]
+
+    async def save(run):
+        saved.append(run.model_copy(deep=True))
+
+    first = engine_for(settings, action, checkpoint_sink=save, recover_transient=True)
+    task = asyncio.create_task(first.run(workflow, Blackboard(query="q")))
+    try:
+        await asyncio.wait_for(yielding.wait(), 2)
+        await asyncio.sleep(0)  # Let the dispatcher observe the yield before the sibling returns.
+    finally:
+        release_left.set()
+    with pytest.raises(TaskYield, match="round saved"):
+        await asyncio.wait_for(task, 3)
+    assert calls == ["left", "pause"]
+    assert saved and saved[-1].status == "running"
+    assert {s.node_id: s.status for s in saved[-1].steps} == {
+        "left": StepStatus.SUCCEEDED,
+        "pause": StepStatus.RETRYING,
+    }
+    state = saved[-1].checkpoint
+    assert set(state["_graph_state"]["deltas"]) == {"left"}
+    assert state["scratch"]["left"] == "committed" and "draft" not in state["scratch"]
+
+    queued, reason = resource_wait_checkpoint(
+        saved[-1], settings, retry_after=1, elapsed=1, reason="stage_yield"
+    )
+    assert reason == "scheduled" and "_recovery" not in queued.checkpoint["scratch"]
+    resumed = engine_for(settings, action, resume_run=queued, recover_transient=True)
+    result = await resumed.run(workflow, Blackboard.model_validate(queued.checkpoint))
+    assert calls == ["left", "pause", "pause", "next", "join"]
+    assert result.scratch["joined"] == "committed" and "draft" not in result.scratch
+
+
+@pytest.mark.parametrize("error", [LeaseLostError, asyncio.CancelledError])
+async def test_graph_yield_does_not_mask_sibling_interruption(settings, error):
+    settings.workflow_max_concurrency = 2
+    workflow = graph(["pause", "other", "join"], [("pause", "join"), ("other", "join")])
+
+    async def action(name, bb):
+        if name == "pause":
+            raise TaskYield("round saved")
+        raise error("interrupted")
+
+    engine = engine_for(settings, action, recover_transient=True)
+    with pytest.raises(error):
+        await engine.run(workflow, Blackboard(query="q"))
+
+
+async def test_yield_during_checkpoint_stops_dispatch_before_next_ready_node(settings):
+    settings.workflow_max_concurrency = 2
+    workflow = graph(
+        ["fast", "pause", "waiting", "join"],
+        [("fast", "join"), ("pause", "join"), ("waiting", "join")],
+    )
+    writing, yielded = asyncio.Event(), asyncio.Event()
+    calls = []
+
+    async def action(name, bb):
+        calls.append(name)
+        if name == "pause":
+            await writing.wait()
+            yielded.set()
+            raise TaskYield("during checkpoint")
+
+    async def save(run):
+        writing.set()
+        await yielded.wait()
+
+    engine = engine_for(settings, action, checkpoint_sink=save, recover_transient=True)
+    with pytest.raises(TaskYield, match="during checkpoint"):
+        await asyncio.wait_for(engine.run(workflow, Blackboard(query="q")), 3)
+    assert calls == ["fast", "pause"]
+
+
+async def test_linear_yield_preserves_a_resumable_attempt_without_marking_failure(settings):
+    workflow = Workflow(name="linear", steps=[{"agent": "pause"}, {"agent": "final"}])
+    saved, calls = [], []
+
+    async def action(name, bb):
+        calls.append(name)
+        if len(calls) == 1:
+            raise TaskYield("round saved")
+
+    async def save(run):
+        saved.append(run.model_copy(deep=True))
+
+    engine = engine_for(settings, action, checkpoint_sink=save, recover_transient=True)
+    with pytest.raises(TaskYield, match="round saved"):
+        await engine.run(workflow, Blackboard(query="q"))
+    assert [s.status for s in saved[-1].steps] == [StepStatus.RETRYING]
+    resumed = engine_for(settings, action, resume_run=saved[-1], recover_transient=True)
+    await resumed.run(workflow, Blackboard.model_validate(saved[-1].checkpoint))
+    assert calls == ["pause", "pause", "final"]
+    assert not resumed.runtime.run.output["degraded"]

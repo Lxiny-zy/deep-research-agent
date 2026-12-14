@@ -88,13 +88,16 @@ class OrchestrationRuntime:
         self._publish(f"workflow.{status.value}", {"workflow": self.run.workflow_name})
         return self.run
 
-    def save_checkpoint(self, checkpoint: dict, definition: dict | None = None) -> WorkflowRun:
+    def save_checkpoint(
+        self, checkpoint: dict, definition: dict | None = None, *, publish_event: bool = True
+    ) -> WorkflowRun:
         if self.run is None:
             raise RuntimeError("workflow run has not started")
         self.run.checkpoint = checkpoint
         if definition is not None:
             self.run.definition = definition
-        self._publish("checkpoint.saved", {"step_count": len(self.run.steps)})
+        if publish_event:
+            self._publish("checkpoint.saved", {"step_count": len(self.run.steps)})
         return self.run
 
     def _publish(self, name: str, data: dict) -> None:

@@ -37,6 +37,7 @@ from .llm import LLM, VerificationGenerationOptions
 from .models import Finding, Report, ResearchResult, SubQuestion
 from .observability import Event, Tracer
 from .orchestration import OrchestrationRuntime, WorkflowRun
+from .orchestration.projection import project_checkpoint
 from .persistence.repository import LeaseLostError, ResearchRepository, RunDetail
 from .planner_runtime import (
     ARTIFACT_MANIFEST_SCRATCH_KEY,
@@ -47,10 +48,10 @@ from .planner_runtime import (
     load_persisted_plan,
     persist_blackboard_artifacts,
     persist_plan,
+    plan_for_graph_compile,
     plan_json,
     project_blackboard,
     store_plan_in_blackboard,
-    sync_plan_from_workflow,
 )
 from .planning import stable_slug
 from .prompting import load_global_rules
@@ -80,35 +81,6 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 ModelT = TypeVar("ModelT", bound=BaseModel)
-
-# Generic planner steps can produce a useful overall report even when a model
-# refuses or times out on one intermediate step.  Those task-level gaps map to
-# Vela's ``partial`` state.  Failures that clearly belong to the execution
-# substrate (storage, authorization, leasing, or command dispatch) remain
-# ``failed`` so they can trigger retry/alert handling.
-_INFRA_FAILURE_MARKERS = (
-    "artifact",
-    "storage",
-    "permission",
-    "unauthorized",
-    "authentication",
-    "forbidden",
-    "lease",
-    "scheduling",
-    "scheduler",
-    "command runner",
-    "operation runner",
-    "required operation output",
-    "path escapes",
-    "control file",
-    "control json",
-)
-
-
-def _is_infrastructure_step_failure(error: object) -> bool:
-    message = str(error or "").casefold()
-    return any(marker in message for marker in _INFRA_FAILURE_MARKERS)
-
 
 RUN_METRICS_CHECKPOINT_KEY = "_runtime_metrics"
 RUN_CATALOG_CHECKPOINT_KEY = "_catalog_runtime"
@@ -1017,6 +989,10 @@ class DeepResearchAgent:
         runtime_plan_step_mapping: dict[str, str] = {}
         if planner_mode:
             assert artifact_slug is not None
+            from .orchestration.methods import bind_methods, select_methods
+            from .workbench.contract import contract_from_scratch
+            from .workbench.requested_content import instruction_text
+            from .workflows import WORKBENCH_WORKFLOWS
             # A supplied plan is authoritative for a fresh run.  On recovery,
             # prefer the fenced checkpoint snapshot so a caller cannot mutate
             # the plan halfway through execution.
@@ -1039,6 +1015,19 @@ class DeepResearchAgent:
                     title=wf.description or wf.name,
                 )
                 runtime_plan.metadata["source"] = "workflow_projection"
+                if self._resume_execution is None and wf in WORKBENCH_WORKFLOWS:
+                    contract = contract_from_scratch(bb.scratch)
+                    instructions = (
+                        contract.request_instructions if contract else instruction_text(query)
+                    )
+                    select_methods(
+                        runtime_plan,
+                        instructions,
+                        confirmed_comparison=contract is not None and any(
+                            item.kind == "comparison" and item.origin == "confirmed_choice"
+                            for item in contract.requested_items
+                        ),
+                    )
             else:
                 if provided_plan is not None:
                     runtime_plan.metadata.setdefault("source", "external")
@@ -1048,17 +1037,29 @@ class DeepResearchAgent:
             # source.  Shadow plans produced by this migration carry the
             # ``workflow_projection`` marker and intentionally keep the
             # authored legacy workflow (including reflect/team control steps).
+            method_roles: dict[str, str] = {}
             if runtime_plan.metadata.get("source") not in {None, "workflow_projection"}:
                 from .orchestration import compile_plan
                 from .registry import available
 
                 compiled = compile_plan(
-                    runtime_plan,
+                    plan_for_graph_compile(runtime_plan, self._resume_execution.checkpoint)
+                    if self._resume_execution is not None
+                    else runtime_plan,
                     available_agents=set(available()),
                     skill_resolver=self._skill_resolver,
                 )
                 wf = compiled.workflow
                 runtime_plan_step_mapping = dict(compiled.step_mapping)
+                method_roles = {s.metadata["plan_step_id"]: s.agent for s in wf.steps}
+            ctx.method_bindings = await run_blocking(
+                bind_methods,
+                runtime_plan,
+                method_roles,
+                self._skill_resolver,
+                resume=self._resume_execution is not None,
+                store=self._artifact_store,
+            )
             store_plan_in_blackboard(bb, runtime_plan)
             assert self._artifact_store is not None
             persist_plan(self._artifact_store, runtime_plan)
@@ -1143,13 +1144,16 @@ class DeepResearchAgent:
 
             self.search_tool.set_error_sink(record_snapshot_error)
 
-        async def save_checkpoint(execution):  # type: ignore[no-untyped-def]
+        async def save_checkpoint(execution: WorkflowRun) -> dict[str, Any] | None:
+            nonlocal runtime_plan
+            projection = None
+            candidate = None
             if planner_mode and runtime_plan is not None:
                 # Mirror in-memory role outputs before persisting the fenced
                 # checkpoint.  A storage error intentionally escapes here and
                 # is classified as infrastructure failure by the outer run.
-                assert self._artifact_store is not None
-                attempt = getattr(execution, "attempt", None)
+                assert self._artifact_store is not None and artifact_slug is not None
+                attempt = execution.attempt
                 output_paths = await run_blocking(
                     persist_blackboard_artifacts,
                     self._artifact_store,
@@ -1157,75 +1161,20 @@ class DeepResearchAgent:
                     bb,
                     attempt=attempt,
                 )
-                partial_ids: set[str] = set()
-                runtime_steps = list(getattr(execution, "steps", []))
-                node_to_plan = {
-                    node_id: plan_id for plan_id, node_id in runtime_plan_step_mapping.items()
-                }
-                last_index = {
-                    str(getattr(step, "node_id", "")): index
-                    for index, step in enumerate(runtime_steps)
-                }
-                for runtime_index, runtime_step in enumerate(runtime_steps):
-                    status = getattr(runtime_step.status, "value", runtime_step.status)
-                    if status != "failed":
-                        continue
-                    if last_index.get(str(getattr(runtime_step, "node_id", ""))) != runtime_index:
-                        continue  # 同一节点之后已重跑：过时的失败记录不降级计划步骤
-                    # Research/reflect stages (and generic external-plan
-                    # executors) can yield useful evidence even when one
-                    # provider/model call is incomplete.  Keep that truthful
-                    # distinction in the planner state; operation, storage,
-                    # auth and scheduling errors remain failed.
-                    role = str(getattr(runtime_step, "agent", ""))
-                    useful_output = bool(
-                        bb.results or bb.plan is not None or bb.report is not None or output_paths
-                    )
-                    if (
-                        role in {"researcher", "reflector", "planner", "plan_executor"}
-                        and useful_output
-                        and not _is_infrastructure_step_failure(runtime_step.error)
-                    ):
-                        plan_id = node_to_plan.get(str(getattr(runtime_step, "node_id", "")))
-                        if plan_id is None and runtime_index < len(runtime_plan.steps):
-                            # Legacy/projection workflows do not have a
-                            # compiler mapping; retain the authored-index
-                            # fallback for those checkpoints.
-                            plan_id = runtime_plan.steps[runtime_index].id
-                        if plan_id is not None:
-                            partial_ids.add(plan_id)
-                output_by_step: dict[str, list[str]] = {}
-                raw_step_results = bb.scratch.get("plan_step_results", {})
-                step_results = raw_step_results if isinstance(raw_step_results, dict) else {}
-                for plan_step in runtime_plan.steps:
-                    result = step_results.get(plan_step.id, {})
-                    if result.get("status") == "partial":
-                        partial_ids.add(plan_step.id)
-                        plan_step.metadata["gap_note"] = "; ".join(result.get("gaps", []))
-                    if result:
-                        output_by_step[plan_step.id] = list(result.get("paths", []))
-                    stage = (
-                        str(
-                            plan_step.metadata.get("workflow_agent")
-                            or plan_step.metadata.get("workflow_kind")
-                            or ""
-                        )
-                        .lower()
-                        .replace(" ", "-")
-                    )
-                    if stage:
-                        output_by_step.setdefault(plan_step.id, []).extend(
-                            [path for path in output_paths if f"/{stage}/" in path]
-                        )
-                sync_plan_from_workflow(
-                    runtime_plan,
+                # A rejected write must leave the last confirmed plan in memory.
+                candidate = runtime_plan.model_copy(deep=True)
+                project_checkpoint(
+                    candidate,
                     execution,
-                    step_mapping=runtime_plan_step_mapping or None,
-                    output_paths_by_step=output_by_step,
-                    partial_step_ids={item for item in partial_ids if item},
+                    step_mapping=runtime_plan_step_mapping,
+                    scratch=bb.scratch,
+                    output_paths=output_paths,
+                    has_useful_output=bool(
+                        bb.results or bb.plan is not None or bb.report is not None or output_paths
+                    ),
                 )
-                store_plan_in_blackboard(bb, runtime_plan)
-                await run_blocking(persist_plan, self._artifact_store, runtime_plan)
+                await run_blocking(persist_plan, self._artifact_store, candidate)
+                payload = plan_json(candidate)
                 # Keep a user-readable copy of the execution contract in the
                 # work tree as well as the private control file.
                 await run_blocking(
@@ -1233,7 +1182,7 @@ class DeepResearchAgent:
                     artifact_slug,
                     "planner",
                     "execution-plan.json",
-                    plan_json(runtime_plan),
+                    payload,
                     mime_type="application/json",
                     attempt=attempt,
                 )
@@ -1247,14 +1196,19 @@ class DeepResearchAgent:
                     report_markdown=bb.report.markdown if bb.report is not None else None,
                     attempt=attempt,
                 )
-                bb.scratch[ARTIFACT_MANIFEST_SCRATCH_KEY] = snapshot.model_dump(mode="json")
-                # ``execution.checkpoint`` was built before this sink ran;
-                # replace it with the enriched scratch snapshot so the plan
-                # and manifest survive a process restart.
-                execution.checkpoint = bb.model_dump(mode="json")
+                # Project just these two fields onto the captured stage. The
+                # rest of the blackboard and both journals already belong to it.
+                projection = {
+                    PLAN_SCRATCH_KEY: payload,
+                    ARTIFACT_MANIFEST_SCRATCH_KEY: snapshot.model_dump(mode="json"),
+                }
+                execution.checkpoint["scratch"].update(projection)
             if self.repo is not None and run_id is not None:
                 await self.repo.save_orchestration(run_id, execution, lease_owner=self._lease_owner)
                 await self._flush_events(run_id)
+            if candidate is not None:
+                runtime_plan = candidate
+            return projection
 
         runtime_terminal_roles: set[str] | None = set(cr.terminal_roles) if cr is not None else None
         if (
@@ -1336,8 +1290,7 @@ class DeepResearchAgent:
                         data={"report_validation": validation},
                     )
                     if engine.runtime.run is not None:
-                        engine.runtime.run.checkpoint = bb.model_dump(mode="json")
-                        await save_checkpoint(engine.runtime.run)
+                        await engine.save_completed_state(bb)
         from .workbench.prose_review import PROSE_REVIEW_KEY, reviewer_for_report, stored_review
 
         prose_reviewer = reviewer_for_report(
@@ -1447,8 +1400,7 @@ class DeepResearchAgent:
                 data={"report_validation": validation},
             )
             if engine.runtime.run is not None:
-                engine.runtime.run.checkpoint = bb.model_dump(mode="json")
-                await save_checkpoint(engine.runtime.run)
+                await engine.save_completed_state(bb)
         if not reviewed_mindmap:
             # Finalization or a custom terminal role may change the body. Verify
             # the exact final version, never reuse a judgement for an older draft.
@@ -1534,8 +1486,7 @@ class DeepResearchAgent:
                     data={"report_validation": validation},
                 )
                 if engine.runtime.run is not None:
-                    engine.runtime.run.checkpoint = bb.model_dump(mode="json")
-                    await save_checkpoint(engine.runtime.run)
+                    await engine.save_completed_state(bb)
         report = bb.report
         assert report is not None
         self._completion_detail = RunDetail(
@@ -1573,7 +1524,7 @@ class DeepResearchAgent:
         if self.repo is not None and run_id is not None:
             if engine.runtime.run is not None:
                 await self.repo.save_orchestration(
-                    run_id, engine.runtime.run, lease_owner=self._lease_owner
+                    run_id, engine.runtime.run.model_copy(deep=True), lease_owner=self._lease_owner
                 )
             await persist_derived()
 
@@ -1586,15 +1537,20 @@ class DeepResearchAgent:
                 "estimated_tokens": self.tracer.estimated_tokens,
                 "elapsed": self.tracer.elapsed,
             }
-            engine.runtime.run.checkpoint = bb.model_dump(mode="json")
-            engine.runtime.run.output = engine._run_output(bb)
+            output = engine._run_output(bb)
             if changed:
-                await save_checkpoint(engine.runtime.run)
+                await engine.save_completed_state(bb, output=output)
                 await persist_derived()
-            elif self.repo is not None and run_id is not None:
-                await self.repo.save_orchestration(
-                    run_id, engine.runtime.run, lease_owner=self._lease_owner
+            else:
+                execution = engine.runtime.run.model_copy(
+                    update={"checkpoint": bb.model_dump(mode="json"), "output": output}
                 )
+                if self.repo is not None and run_id is not None:
+                    await self.repo.save_orchestration(
+                        run_id, execution.model_copy(deep=True), lease_owner=self._lease_owner
+                    )
+                engine.runtime.save_checkpoint(execution.checkpoint, publish_event=False)
+                engine.runtime.run.output = copy.deepcopy(execution.output)
             working.orchestration = engine.runtime.run.model_copy(deep=True)
             working.report, working.results = bb.report, bb.results
             self._completion_detail = working

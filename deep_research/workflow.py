@@ -14,25 +14,17 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import heapq
 import json
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from copy import deepcopy
-from typing import TYPE_CHECKING, Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal
 from uuid import uuid4
 
-from pydantic import BaseModel, Field, TypeAdapter
+from pydantic import BaseModel, Field
 
-from .execution_policy import (
-    COMMITTED_EXTRACTION_PROGRESS_KEY,
-    COMMITTED_PROGRESS_KEYS,
-    COMMITTED_RESEARCH_PROGRESS_KEY,
-    COMMITTED_WRITING_PROGRESS_KEY,
-    TaskYield,
-    automatic_retry_blocked,
-    committed_research_progress,
-)
+from .execution_policy import TaskYield, automatic_retry_blocked
 from .guardrails import ClaimConsistencyVerifier, report_eligible, verify_claim_consistency
 from .models import ResearchResult, SubQuestion
 from .orchestration import (
@@ -44,6 +36,19 @@ from .orchestration import (
     WorkflowNode,
     WorkflowRun,
 )
+from .orchestration.blackboard import (
+    GraphBlackboard,
+    carry_committed_progress,
+    commit_blackboard,
+    merge_parallel_value,
+    result_fingerprint,
+)
+from .orchestration.dispatch import GraphSchedule, restored_linear_steps
+from .orchestration.graph_checkpoint import GRAPH_STATE_KEY, GraphJournal, read_graph_state
+from .orchestration.graph_execution import GraphExecutor
+from .orchestration.graph_recovery import CONDITIONS_SKIP_REASON, committed_nodes
+from .orchestration.methods import invoke_role
+from .orchestration.team_progress import TeamInput, TeamJournal, TeamSlot
 from .persistence.repository import LeaseLostError
 from .prompting import load_global_rules
 from .registry import available, create
@@ -55,14 +60,6 @@ if TYPE_CHECKING:
     # 放到 TYPE_CHECKING 下可切断 workflow → agents 包 → coordinator → workflow 的运行期循环导入。
     from .agents.base import Agent, Blackboard, RunContext
     from .token_budget import TokenBudget
-
-
-def _carry_committed_research_progress(target: Blackboard, source: Blackboard) -> None:
-    """Preserve durable progress without committing a failed candidate's content."""
-    for key in COMMITTED_PROGRESS_KEYS:
-        if progress := committed_research_progress(source.scratch, key):
-            existing = committed_research_progress(target.scratch, key)
-            target.scratch[key] = {**existing, **progress}
 
 
 class Step(BaseModel):
@@ -121,39 +118,14 @@ INTENT_POLICY_SCRATCH_KEY = "intent_execution_policy"
 # {子问题: 已验证发现数}：本次运行研究过的全部子问题（含零发现），由 Researcher 写入，
 # 供反思循环去重、供 Reflector 看到「试过但无果」的方向。
 ATTEMPTED_SCRATCH_KEY = "attempted_sub_questions"
+# A generated linear subflow is part of the parent run once its coordinator
+# returns a validated definition.  These two markers let a parent checkpoint
+# resume the definition and its committed prefix without re-requesting it.
+COMPOSED_WORKFLOW_READY_KEY = "_composed_workflow_ready"
+COMPOSE_PROGRESS_KEY = "_compose_progress"
 # 子团队默认内部流程：在隔离子黑板上对其 focus 做一次检索（可被 SubTask.steps 覆盖）。
 _DEFAULT_TEAM_STEPS = [Step(kind="agent", agent="researcher")]
-_INCOMING_CONDITIONS_SKIP_REASON = "incoming conditions not matched"
 _MISSING = object()
-_GRAPH_STATE_KEY = "_graph_state"
-_GRAPH_CONTROL_KEYS = frozenset(
-    {
-        "_deadline_at",
-        "_task_deadline_at",
-        "_task_model_call_scope",
-        "_attempt_elapsed_origin",
-        "_recovery",
-        "_resource_wait",
-        "_runtime_metrics",
-        "_orchestration_run",
-        COMMITTED_RESEARCH_PROGRESS_KEY,
-        COMMITTED_EXTRACTION_PROGRESS_KEY,
-        COMMITTED_WRITING_PROGRESS_KEY,
-    }
-)
-_DELTA_ADAPTER = TypeAdapter(dict[str, tuple[Any, Any]])
-
-
-def _graph_control_keys() -> frozenset[str]:
-    from .workbench.contract import CONTRACT_SCRATCH_KEY
-
-    return _GRAPH_CONTROL_KEYS | {CONTRACT_SCRATCH_KEY}
-
-
-def _result_fingerprint(result: ResearchResult) -> str:
-    return hashlib.sha256(
-        json.dumps(result.model_dump(mode="json"), sort_keys=True).encode()
-    ).hexdigest()
 
 
 def _policy_limit(bb: Blackboard, field: str, default: int) -> int:
@@ -168,55 +140,6 @@ def _policy_limit(bb: Blackboard, field: str, default: int) -> int:
     if candidate < 0:
         return default
     return min(default, candidate)
-
-
-def _merge_parallel_value(base: Any, current: Any, branch: Any) -> Any:
-    """Apply one branch's change relative to a shared layer snapshot."""
-    if branch is _MISSING:
-        return _MISSING
-    if base is not _MISSING and branch == base:
-        return current
-
-    if (
-        isinstance(branch, dict)
-        and (base is _MISSING or isinstance(base, dict))
-        and (current is _MISSING or isinstance(current, dict))
-    ):
-        base_dict: dict[Any, Any] = {} if base is _MISSING else cast("dict[Any, Any]", base)
-        merged: dict[Any, Any] = (
-            {} if current is _MISSING else deepcopy(cast("dict[Any, Any]", current))
-        )
-        keys = dict.fromkeys([*base_dict.keys(), *branch.keys()])
-        for key in keys:
-            merged_value = _merge_parallel_value(
-                base_dict.get(key, _MISSING),
-                merged.get(key, _MISSING),
-                branch.get(key, _MISSING),
-            )
-            if merged_value is _MISSING:
-                merged.pop(key, None)
-            else:
-                merged[key] = merged_value
-        return merged
-
-    if isinstance(branch, list) and (base is _MISSING or isinstance(base, list)):
-        base_list: list[Any] = [] if base is _MISSING else cast("list[Any]", base)
-        if len(branch) >= len(base_list) and branch[: len(base_list)] == base_list:
-            additions = branch[len(base_list) :]
-            if current is _MISSING:
-                return deepcopy(branch)
-            if isinstance(current, list):
-                return [*deepcopy(current), *deepcopy(additions)]
-        if (
-            isinstance(current, list)
-            and len(current) >= len(base_list)
-            and current[: len(base_list)] == base_list
-        ):
-            # A destructive edit wins for the baseline portion, but it must
-            # not erase another branch's independent append-only delta.
-            return [*deepcopy(branch), *deepcopy(current[len(base_list) :])]
-
-    return deepcopy(branch)
 
 
 def _merge_parallel_sequence(base: list[Any], current: list[Any], branch: list[Any]) -> list[Any]:
@@ -266,121 +189,7 @@ def _merge_parallel_blackboard(base: Blackboard, current: Blackboard, branch: Bl
     current.reflections = _merge_parallel_sequence(
         base.reflections, current.reflections, branch.reflections
     )
-    merged_scratch = _merge_parallel_value(base.scratch, current.scratch, branch.scratch)
-    current.scratch = {} if merged_scratch is _MISSING else merged_scratch
-
-
-def _scratch_delta(base: dict[str, Any], branch: dict[str, Any]) -> tuple[dict, dict]:
-    """Retain changed leaves instead of keeping whole branch checkpoints alive."""
-    before: dict[str, Any] = {}
-    after: dict[str, Any] = {}
-    for key in dict.fromkeys([*base, *branch]):
-        old, new = base.get(key, _MISSING), branch.get(key, _MISSING)
-        if old == new:
-            continue
-        if new is _MISSING:
-            before[key] = None
-        elif isinstance(old, dict) and isinstance(new, dict):
-            before[key], after[key] = _scratch_delta(old, new)
-        else:
-            if old is not _MISSING:
-                before[key] = old
-            after[key] = new
-    return before, after
-
-
-def _blackboard_delta(base: Blackboard, branch: Blackboard) -> dict[str, tuple[Any, Any]]:
-    delta: dict[str, tuple[Any, Any]] = {}
-    controls = _graph_control_keys()
-    for key in ("query", "plan", "report", "results", "reflections"):
-        old, new = getattr(base, key), getattr(branch, key)
-        if old == new:
-            continue
-        if key in {"results", "reflections"} and new[: len(old)] == old:
-            # Append-only result branches need only their new items.
-            delta[key] = ([], new[len(old) :])
-        else:
-            delta[key] = (old, new)
-    before, after = _scratch_delta(
-        {k: v for k, v in base.scratch.items() if k not in controls},
-        {k: v for k, v in branch.scratch.items() if k not in controls},
-    )
-    if before or after:
-        delta["scratch"] = (before, after)
-    return delta
-
-
-def _merge_graph_sequence(
-    before: list[Any],
-    current: list[Any],
-    after: list[Any],
-    keys: list[str],
-    anchors: list[str],
-    *,
-    node_id: str,
-    field: str,
-) -> tuple[list[Any], list[str]]:
-    """Apply edits to the producer's slots, not positions in an unrelated branch."""
-    if len(anchors) != len(before) or len(keys) != len(current):
-        raise ValueError("invalid graph sequence checkpoint")
-    updates = {
-        key: after[index]
-        for index, key in enumerate(anchors)
-        if index < len(after) and after[index] != before[index]
-    }
-    removed = set(anchors[len(after) :])
-    merged, merged_keys = [], []
-    for key, item in zip(keys, current, strict=True):
-        if key not in removed:
-            merged.append(deepcopy(updates.get(key, item)))
-            merged_keys.append(key)
-    # A later branch may deliberately restore a slot removed by an earlier one.
-    for key, item in updates.items():
-        if key not in merged_keys:
-            merged.append(deepcopy(item))
-            merged_keys.append(key)
-    for index, item in enumerate(after[len(before) :]):
-        merged.append(deepcopy(item))
-        merged_keys.append(json.dumps([node_id, field, index]))
-    return merged, merged_keys
-
-
-def _apply_blackboard_delta(
-    bb: Blackboard,
-    delta: dict[str, tuple[Any, Any]],
-    *,
-    origins: dict[str, list[str]],
-    anchors: dict[str, list[str]],
-    node_id: str,
-) -> None:
-    for key, (before, after) in delta.items():
-        if key in {"results", "reflections"}:
-            values, origins[key] = _merge_graph_sequence(
-                before,
-                getattr(bb, key),
-                after,
-                origins[key],
-                anchors[key],
-                node_id=node_id,
-                field=key,
-            )
-            setattr(bb, key, values)
-        elif key == "scratch":
-            bb.scratch = _merge_parallel_value(before, bb.scratch, after)
-        else:
-            setattr(bb, key, deepcopy(after))
-
-
-def _load_blackboard_delta(raw: dict) -> dict[str, tuple[Any, Any]]:
-    from .agents.base import Blackboard
-
-    delta = _DELTA_ADAPTER.validate_python(raw)
-    for key, pair in delta.items():
-        if key not in Blackboard.model_fields:
-            raise ValueError(f"unknown graph checkpoint field: {key}")
-        adapter: TypeAdapter[Any] = TypeAdapter(Blackboard.model_fields[key].annotation)
-        delta[key] = (adapter.validate_python(pair[0]), adapter.validate_python(pair[1]))
-    return delta
+    current.scratch = merge_parallel_value(base.scratch, current.scratch, branch.scratch)
 
 
 def _eligible_finding_count(bb: Blackboard) -> int:
@@ -431,13 +240,6 @@ def _carry_replan_ledger(target: Blackboard, failed: Blackboard) -> None:
     ledger = failed.scratch.get(REPLAN_SCRATCH_KEY)
     if ledger is not None:
         target.scratch[REPLAN_SCRATCH_KEY] = deepcopy(ledger)
-
-
-def _commit_blackboard(target: Blackboard, source: Blackboard) -> Blackboard:
-    """Commit a successful isolated attempt while preserving target identity."""
-    for field_name in target.__class__.model_fields:
-        setattr(target, field_name, getattr(source, field_name))
-    return target
 
 
 class GeneratedWorkflow(BaseModel):
@@ -582,7 +384,7 @@ def validate_workflow(
 
 
 class WorkflowEngine:
-    """解释执行一份 Workflow。无状态，可复用；所有运行态都在传入的 Blackboard 上。"""
+    """执行一份根工作流及其子流程，由根流程统一投递检查点和终态。"""
 
     def __init__(
         self,
@@ -590,7 +392,7 @@ class WorkflowEngine:
         resolver: Callable[[str], Agent] | None = None,
         *,
         budget: TokenBudget | None = None,
-        checkpoint_sink: Callable[[WorkflowRun], Awaitable[None]] | None = None,
+        checkpoint_sink: Callable[[WorkflowRun], Awaitable[dict[str, Any] | None]] | None = None,
         resume_run: WorkflowRun | None = None,
         initial_run: WorkflowRun | None = None,
         require_report: bool = False,
@@ -601,7 +403,7 @@ class WorkflowEngine:
         self.ctx = ctx
         self._recover_transient = recover_transient
         self._slice_started = time.monotonic()
-        self._yielded = False
+        self._teams = TeamJournal()
         # 时间片到期后是否真的让出：None 保持旧语义（到期即让出）；托管执行注入
         # 「是否有其他任务在等名额」的探针，无人等待时继续跑，省掉一次
         # 重建 agent / 连接池 / 恢复 checkpoint 的完整续跑。
@@ -613,9 +415,9 @@ class WorkflowEngine:
         # token 预算（None＝不限）；以 ctx.tracer.total_tokens 为唯一真相源，避免双重计数。
         self.budget = budget
         self.runtime = OrchestrationRuntime(self._emit_runtime_event)
-        self._run_depth = 0
+        self._root_active = False
         self._checkpoint_sink = checkpoint_sink
-        self._graph_state: dict[str, Any] | None = None
+        self._graph_journal: GraphJournal | None = None
         self._graph_repairs: dict[str, ResearchResult] = {}
         if resume_run is not None and initial_run is not None:
             raise ValueError("resume_run and initial_run are mutually exclusive")
@@ -637,29 +439,41 @@ class WorkflowEngine:
             "estimated_tokens": self.ctx.tracer.estimated_tokens,
             "elapsed": self.ctx.tracer.elapsed,
         }
-        definition = {
-            "name": wf.name,
-            "description": wf.description,
-            "steps": [step.model_dump(mode="json") for step in wf.steps],
-            "nodes": wf.nodes,
-            "edges": wf.edges,
-        }
+        definition = wf.model_dump(mode="json")
+        self._teams.publish_progress(bb)
         checkpoint = bb.model_dump(mode="json")
-        if self._graph_state is not None:
-            checkpoint[_GRAPH_STATE_KEY] = self._graph_state
-        if publish_event:
-            run = self.runtime.save_checkpoint(checkpoint, definition)
-        else:
-            current_run = self.runtime.run
-            assert current_run is not None
-            current_run.checkpoint = checkpoint
-            current_run.definition = definition
-            run = current_run
+        assert self.runtime.run is not None
+        self._teams.save(checkpoint, self.runtime.run, definition)
+        if self._graph_journal is not None:
+            checkpoint[GRAPH_STATE_KEY] = self._graph_journal.snapshot()
+        run = self.runtime.save_checkpoint(checkpoint, definition, publish_event=publish_event)
+        await self._deliver_checkpoint(run, bb)
+
+    async def save_completed_state(
+        self, bb: Blackboard, *, output: dict[str, Any] | None = None
+    ) -> None:
+        """Persist a post-workflow update without announcing another stage."""
+        run = self.runtime.run
+        if self._root_active or run is None or run.status != RunStatus.SUCCEEDED:
+            raise RuntimeError("workflow has not completed successfully")
+        updates: dict[str, Any] = {"checkpoint": bb.model_dump(mode="json")}
+        if output is not None:
+            updates["output"] = deepcopy(output)
+        candidate = run.model_copy(update=updates)
+        await self._deliver_checkpoint(candidate, bb)
+        self.runtime.save_checkpoint(candidate.checkpoint, publish_event=False)
+        if output is not None:
+            assert self.runtime.run is not None
+            self.runtime.run.output = deepcopy(candidate.output)
+
+    async def _deliver_checkpoint(self, run: WorkflowRun, bb: Blackboard) -> None:
         if self._checkpoint_sink is not None:
-            # Other graph nodes may finish while the sink awaits I/O. Freeze
-            # their statuses with the outputs actually included in this checkpoint.
-            snapshot = run.model_copy(deep=True) if self._graph_state is not None else run
-            await self._checkpoint_sink(snapshot)
+            # A sink may retain a stage past the next dispatch or a terminal
+            # snapshot past a repair. Only explicit scratch projections flow back.
+            projection = await self._checkpoint_sink(run.model_copy(deep=True))
+            if projection:
+                run.checkpoint["scratch"].update(deepcopy(projection))
+                bb.scratch.update(deepcopy(projection))
 
     def _emit_runtime_event(self, name: str, data: dict) -> None:
         """把统一运行时生命周期桥接到已有 SSE/持久化事件流。"""
@@ -689,7 +503,7 @@ class WorkflowEngine:
         )
 
     async def _invoke_step(
-        self, step: Step, bb: Blackboard, *, agent_override: str | None = None
+        self, step: Step, bb: Blackboard, node_id: str, *, agent_override: str | None = None
     ) -> Blackboard:
         # A planner-driven operation adapter reads this short-lived envelope
         # from the blackboard.  Keeping it on the candidate blackboard makes
@@ -708,9 +522,12 @@ class WorkflowEngine:
             elif step.kind == "compose":
                 await self._compose(step, bb)
             elif step.kind == "team_fanout":
-                await self._team_fanout(step, bb)
+                await self._team_fanout(step, bb, node_id)
             else:
-                result = await self._resolve(step.agent).step(bb, self.ctx)
+                result = await invoke_role(
+                    self.ctx, bb, step.agent, self._resolve(step.agent),
+                    step.metadata.get("plan_step_id"),
+                )
             return result
         finally:
             # An agent is allowed to return a replacement Blackboard.  Clean
@@ -727,12 +544,12 @@ class WorkflowEngine:
                     result.scratch[metadata_key] = previous_metadata
 
     async def _invoke_with_timeout(
-        self, step: Step, bb: Blackboard, *, agent_override: str | None = None
+        self, step: Step, bb: Blackboard, node_id: str, *, agent_override: str | None = None
     ) -> Blackboard:
         if step.timeout_seconds is None:
-            return await self._invoke_step(step, bb, agent_override=agent_override)
+            return await self._invoke_step(step, bb, node_id, agent_override=agent_override)
         async with asyncio.timeout(step.timeout_seconds):
-            return await self._invoke_step(step, bb, agent_override=agent_override)
+            return await self._invoke_step(step, bb, node_id, agent_override=agent_override)
 
     async def _slice_yield_due(self) -> bool:
         """Yield at a durable boundary only when the slice expired and someone waits."""
@@ -769,18 +586,28 @@ class WorkflowEngine:
                 self.runtime.start_step(step_run)
                 candidate = bb.model_copy(deep=True)
                 try:
-                    candidate = await self._invoke_with_timeout(step, candidate)
+                    candidate = await self._invoke_with_timeout(step, candidate, step_run.node_id)
                 except (LeaseLostError, ResearchProgressError):
                     raise
                 except Exception as exc:
                     last_error = exc
                     _carry_replan_ledger(bb, candidate)
+                    if (
+                        isinstance(exc, TaskYield)
+                        and step.kind == "compose"
+                        and COMPOSE_PROGRESS_KEY in candidate.scratch
+                    ):
+                        # A nested generated step has already committed its
+                        # prefix to this candidate. Preserve that prefix at
+                        # the parent checkpoint, while the failing inner
+                        # attempt itself was discarded by the nested runner.
+                        commit_blackboard(bb, candidate)
                     if automatic_retry_blocked(exc):
                         raise
                     from .execution_policy import resource_busy
 
-                    if self._recover_transient and (
-                        resource_busy(exc) is not None or isinstance(exc, TaskYield)
+                    if isinstance(exc, TaskYield) or (
+                        self._recover_transient and resource_busy(exc) is not None
                     ):
                         raise
                     if attempt + 1 < step.max_attempts:
@@ -791,17 +618,17 @@ class WorkflowEngine:
                         continue
                     break
                 else:
-                    bb = _commit_blackboard(bb, candidate)
+                    bb = commit_blackboard(bb, candidate)
                     self.runtime.complete_step(step_run)
                     return bb
                 finally:
-                    _carry_committed_research_progress(bb, candidate)
+                    carry_committed_progress(bb, candidate)
 
             if step.fallback_agent:
                 candidate = bb.model_copy(deep=True)
                 try:
                     candidate = await self._invoke_with_timeout(
-                        step, candidate, agent_override=step.fallback_agent
+                        step, candidate, step_run.node_id, agent_override=step.fallback_agent
                     )
                 except (LeaseLostError, ResearchProgressError):
                     raise
@@ -810,11 +637,11 @@ class WorkflowEngine:
                         raise
                     last_error = exc
                 else:
-                    bb = _commit_blackboard(bb, candidate)
+                    bb = commit_blackboard(bb, candidate)
                     self.runtime.complete_step(step_run)
                     return bb
                 finally:
-                    _carry_committed_research_progress(bb, candidate)
+                    carry_committed_progress(bb, candidate)
             assert last_error is not None
             raise last_error
         except asyncio.CancelledError:
@@ -826,6 +653,36 @@ class WorkflowEngine:
                 self.runtime.cancel_step(step_run)
             raise
 
+    async def _execute_scheduled_step(
+        self, step: Step, bb: Blackboard, step_run: StepRun
+    ) -> Blackboard:
+        """Apply the same interruption and failure policy to linear and graph steps."""
+        from .execution_policy import transient_failure
+
+        try:
+            result = await self._execute_with_policy(step, bb, step_run)
+        except TaskYield as exc:
+            # The scheduler will resume this step after the durable checkpoint.
+            self.runtime.retry_step(step_run, exc, delay=0)
+            raise
+        except Exception as exc:
+            self.runtime.fail_step(step_run, exc)
+            if (
+                isinstance(exc, (LeaseLostError, ResearchProgressError))
+                or automatic_retry_blocked(exc)
+                or (self._recover_transient and transient_failure(exc))
+            ):
+                raise
+            self.ctx.tracer.emit(
+                self._stage_for(step), "error", f"{self._step_label(step)} 失败，已隔离：{exc}"
+            )
+            if step.failure_policy == "fail_fast":
+                raise
+            result = bb
+        if step.kind == "team_fanout":
+            self._teams.discard(step_run.node_id)
+        return result
+
     def _run_output(self, bb: Blackboard) -> dict[str, Any]:
         """运行终态摘要；有步骤被隔离失败时显式标记 degraded。
 
@@ -834,7 +691,7 @@ class WorkflowEngine:
         正常，所以把失败步骤列进 output，并发一条可检索的告警事件。
         """
         run = self.runtime.run
-        # steps 是只追加的历史：让出 / 瞬时失败重抛前会先记一条 FAILED，恢复后同一
+        # steps 是只追加的历史：瞬时失败重抛前会先记一条 FAILED，恢复后同一
         # node_id 再次成功。只看每个节点的最新记录，避免把已恢复的运行判为降级。
         latest = {step.node_id: step for step in (run.steps if run is not None else [])}
         failed = [
@@ -931,7 +788,17 @@ class WorkflowEngine:
             return "REFLECTOR"
         return "ENGINE"
 
-    async def run(self, wf: Workflow, bb: Blackboard) -> Blackboard:
+    async def run(
+        self,
+        wf: Workflow,
+        bb: Blackboard,
+        *,
+        _team: TeamSlot | None = None,
+        _compose_key: str | None = None,
+    ) -> Blackboard:
+        is_root = not self._root_active
+        if is_root and self._resuming and self.runtime.run is not None:
+            self._teams.restore(self.runtime.run, wf.model_dump(mode="json"))
         # Every engine entry point gets the same Vela-derived rules. The
         # orchestrator supplies this eagerly for normal runs; lazy injection
         # keeps direct WorkflowEngine integrations consistent as well.
@@ -939,11 +806,11 @@ class WorkflowEngine:
             self.ctx.global_rules = load_global_rules()
         from .workbench.quote_recovery import recover_blackboard_quotes
 
-        previous = deepcopy(bb.results) if wf.nodes and self._run_depth == 0 else []
+        previous = deepcopy(bb.results) if wf.nodes and is_root else []
         await recover_blackboard_quotes(bb, self.ctx)
-        if wf.nodes and self._run_depth == 0:
+        if wf.nodes and is_root:
             self._graph_repairs = {
-                _result_fingerprint(old): new.model_copy(deep=True)
+                result_fingerprint(old): new.model_copy(deep=True)
                 for old, new in zip(previous, bb.results, strict=True)
                 if old != new
             }
@@ -972,33 +839,97 @@ class WorkflowEngine:
             )
         if wf.nodes:
             return await self._run_graph(wf, bb)
-        return await self._run_steps(wf, bb)
+        return await self._run_steps(wf, bb, _team, compose_key=_compose_key)
 
-    async def _run_steps(self, wf: Workflow, bb: Blackboard) -> Blackboard:
-        is_root = self._run_depth == 0
-        if is_root:
-            self.runtime.start(wf.name, {"query": bb.query})
-            self._emit_workflow_plan(wf)
-        self._run_depth += 1
-        restored_steps = {
-            step.node_id: step
-            for step in (
-                self.runtime.run.steps
-                if is_root and self._resuming and self.runtime.run is not None
-                else []
-            )
-        }
+    @asynccontextmanager
+    async def _lifecycle(
+        self, wf: Workflow, bb: Blackboard, journal: GraphJournal | None = None
+    ) -> AsyncIterator[bool]:
+        """Only the root owns run transitions, even when several children overlap."""
+        if self._root_active:
+            yield False
+            return
+        self.runtime.start(wf.name, {"query": bb.query})
+        self._emit_workflow_plan(wf)
+        self._root_active = True
+        self._graph_journal = journal
         try:
+            yield True
+            if self._require_report and bb.report is None:
+                raise RuntimeError("工作流结束但未生成报告")
+        except TaskYield:
+            # Schedulers publish their own last settled stage before yielding.
+            raise
+        except (asyncio.CancelledError, Exception) as error:
+            cancelled = isinstance(error, asyncio.CancelledError)
+            self.runtime.finish(RunStatus.CANCELLED if cancelled else RunStatus.FAILED)
+            try:
+                await self._checkpoint(wf, bb)
+            except LeaseLostError:
+                # A successor owns the run. Preserve the original interruption.
+                pass
+            raise
+        else:
+            run = self.runtime.finish(RunStatus.SUCCEEDED, output=self._run_output(bb))
+            bb.scratch["_orchestration_run"] = run.model_dump(
+                mode="json", exclude={"checkpoint", "definition", "steps"}
+            )
+            self._graph_journal = None
+            await self._checkpoint(wf, bb, publish_event=False)
+        finally:
+            self._root_active = False
+            self._resuming = False
+            self._graph_journal = None
+            self._graph_repairs = {}
+            self._teams = TeamJournal()
+
+    async def _run_steps(
+        self,
+        wf: Workflow,
+        bb: Blackboard,
+        team: TeamSlot | None = None,
+        *,
+        compose_key: str | None = None,
+    ) -> Blackboard:
+        async with self._lifecycle(wf, bb) as is_root:
+            restored_steps: set[str] = set()
+            if is_root and self._resuming and self.runtime.run is not None:
+                restored_steps = restored_linear_steps(
+                    len(wf.steps), self.runtime.run.steps, bound_inputs=self._teams.bound_inputs
+                )
+            compose_index = 0
+            if compose_key is not None:
+                raw_progress = bb.scratch.get(COMPOSE_PROGRESS_KEY)
+                if raw_progress is not None:
+                    if not isinstance(raw_progress, dict):
+                        raise ResearchProgressError("动态子流程进度无法恢复")
+                    if (
+                        raw_progress.get("version") != 1
+                        or raw_progress.get("workflow") != compose_key
+                    ):
+                        raise ResearchProgressError("动态子流程定义与进度不一致")
+                    compose_index = raw_progress.get("next_step", -1)
+                    if not isinstance(compose_index, int) or not 0 <= compose_index <= len(
+                        wf.steps
+                    ):
+                        raise ResearchProgressError("动态子流程游标无法恢复")
+                bb.scratch[COMPOSE_PROGRESS_KEY] = {
+                    "version": 1,
+                    "workflow": compose_key,
+                    "next_step": compose_index,
+                }
             for index, step in enumerate(wf.steps):
-                node_id = f"step-{index + 1}"
-                previous = restored_steps.get(node_id)
-                if previous is not None and previous.status in {
-                    StepStatus.SUCCEEDED,
-                    StepStatus.SKIPPED,
-                }:
+                if team is not None and index < team.next_step:
                     continue
+                if compose_key is not None and index < compose_index:
+                    continue
+                node_id = f"step-{index + 1}"
+                if node_id in restored_steps:
+                    continue
+                if not is_root:
+                    node_id = team.step_id(index) if team is not None else f"nested-{uuid4()}"
                 step_run = self.runtime.create_step(
-                    node_id=node_id if is_root else f"nested-{uuid4()}",
+                    node_id=node_id,
                     label=self._step_label(step),
                     kind=step.kind,
                     agent=step.agent,
@@ -1008,6 +939,8 @@ class WorkflowEngine:
                 if self._halted(bb):
                     reason = str(bb.scratch.get(HALT_REASON_KEY) or "halted by agent")
                     self.runtime.skip_step(step_run, reason)
+                    if compose_key is not None:
+                        bb.scratch[COMPOSE_PROGRESS_KEY]["next_step"] = index + 1
                     continue
                 # 预算耗尽：显式记录 skipped，而不是让步骤从运行历史中消失。
                 if self._exhausted() and not self._is_terminal(step):
@@ -1015,252 +948,58 @@ class WorkflowEngine:
                     self.ctx.tracer.emit(
                         "ORCHESTRATOR", "info", f"token 预算耗尽，跳过 {self._step_label(step)}"
                     )
+                    if compose_key is not None:
+                        bb.scratch[COMPOSE_PROGRESS_KEY]["next_step"] = index + 1
                     continue
                 try:
-                    bb = await self._execute_with_policy(step, bb, step_run)
-                except Exception as e:  # 单步失败隔离，但进入明确 FAILED 状态
-                    self.runtime.fail_step(step_run, e)
-                    from .execution_policy import transient_failure
-
-                    if automatic_retry_blocked(e) or (
-                        self._recover_transient and transient_failure(e)
-                    ):
-                        raise
-                    if isinstance(e, (LeaseLostError, ResearchProgressError)):
-                        raise
-                    self.ctx.tracer.emit(
-                        self._stage_for(step),
-                        "error",
-                        f"{self._step_label(step)} 失败，已隔离：{e}",
-                    )
-                    if step.failure_policy == "fail_fast":
-                        raise
+                    bb = await self._execute_scheduled_step(step, bb, step_run)
+                except TaskYield:
+                    if is_root:
+                        await self._checkpoint(wf, bb)
+                    raise
+                if team is not None and index + 1 < len(wf.steps):
+                    team.commit(index, bb)
+                if compose_key is not None:
+                    bb.scratch[COMPOSE_PROGRESS_KEY]["next_step"] = index + 1
                 if is_root:
                     await self._checkpoint(wf, bb)
                     if index + 1 < len(wf.steps) and await self._slice_yield_due():
-                        self._yielded = True
                         raise TaskYield("stage checkpoint saved")
-            if is_root and self._require_report and bb.report is None:
-                raise RuntimeError("工作流结束但未生成报告")
-            return bb
-        except TaskYield:
-            self._yielded = True
-            if is_root:
-                await self._checkpoint(wf, bb)
-            raise
-        except asyncio.CancelledError:
-            if is_root and self.runtime.run is not None:
-                self.runtime.finish(RunStatus.CANCELLED)
-                try:
-                    await self._checkpoint(wf, bb)
-                except LeaseLostError:
-                    pass
-            raise
-        except Exception:
-            if is_root and self.runtime.run is not None:
-                self.runtime.finish(RunStatus.FAILED)
-                try:
-                    await self._checkpoint(wf, bb)
-                except LeaseLostError:
-                    # 租约已被继任者接管：终态 checkpoint 写不进去是预期情况，
-                    # 不得让它掩盖原始失败异常（与上方取消路径的处理一致）。
-                    pass
-            raise
-        finally:
-            self._run_depth -= 1
-            if is_root:
-                self._resuming = False
-            if (
-                is_root
-                and not self._yielded
-                and self.runtime.run is not None
-                and self.runtime.run.status == RunStatus.RUNNING
-            ):
-                run = self.runtime.finish(RunStatus.SUCCEEDED, output=self._run_output(bb))
-                bb.scratch["_orchestration_run"] = run.model_dump(
-                    mode="json", exclude={"checkpoint", "definition", "steps"}
-                )
-                await self._checkpoint(wf, bb, publish_event=False)
+        return bb
 
     async def _run_graph(self, wf: Workflow, bb: Blackboard) -> Blackboard:
         """Run dependency-ready nodes with bounded tasks and deterministic inputs."""
-        from .agents.base import Blackboard
-        from .orchestration import evaluate_condition, graph_topo_layers
+        from .orchestration import evaluate_condition
 
-        nodes = [WorkflowNode.model_validate(raw) for raw in wf.nodes]
-        edges = [WorkflowEdge.model_validate(raw) for raw in wf.edges]
-        layers = graph_topo_layers(nodes, edges)
-        ordered = [node.id for layer in layers for node in layer]
-        order = {node_id: index for index, node_id in enumerate(ordered)}
-        levels = {node.id: index for index, layer in enumerate(layers) for node in layer}
-        by_id = {node.id: node for node in nodes}
-        incoming: dict[str, list[WorkflowEdge]] = {node.id: [] for node in nodes}
-        outgoing: dict[str, set[str]] = {node.id: set() for node in nodes}
-        dependencies: dict[str, set[str]] = {node.id: set() for node in nodes}
-        for edge in edges:
-            incoming[edge.target].append(edge)
-            outgoing[edge.source].add(edge.target)
-            dependencies[edge.target].add(edge.source)
-        ancestors: dict[str, frozenset[str]] = {}
-        for node_id in ordered:
-            parents = dependencies[node_id]
-            ancestors[node_id] = frozenset(parents).union(*(ancestors[p] for p in parents))
-        is_root = self._run_depth == 0
-        restored = {
-            step.node_id: step
-            for step in (
-                self.runtime.run.steps
-                if is_root and self._resuming and self.runtime.run is not None
-                else []
-            )
-        }
-        completed = {
-            node_id
-            for node_id, step in restored.items()
-            if node_id in by_id
-            and (
-                step.status == StepStatus.SUCCEEDED
-                or (
-                    step.status == StepStatus.SKIPPED
-                    and step.error != _INCOMING_CONDITIONS_SKIP_REASON
-                )
-            )
-        }
-        active_nodes = {n for n in completed if restored[n].status == StepStatus.SUCCEEDED}
-        successful_nodes = set(active_nodes)
-        definition_hash = hashlib.sha256(
-            json.dumps([wf.name, wf.nodes, wf.edges], sort_keys=True).encode()
-        ).hexdigest()
-        saved = (
-            self.runtime.run.checkpoint.get(_GRAPH_STATE_KEY)
-            if is_root and self._resuming and self.runtime.run is not None
-            else None
+        is_root = not self._root_active
+        resumed = self.runtime.run if is_root and self._resuming else None
+        history = resumed.steps if resumed is not None else []
+        saved = read_graph_state(resumed.checkpoint) if resumed is not None else None
+        schedule = GraphSchedule(
+            [WorkflowNode.model_validate(raw) for raw in wf.nodes],
+            [WorkflowEdge.model_validate(raw) for raw in wf.edges],
+            history,
+            committed=committed_nodes(saved) if saved is not None else frozenset(),
+            bound_inputs=self._teams.bound_inputs if resumed is not None else frozenset(),
         )
-        deltas: dict[str, dict[str, tuple[Any, Any]]] = {}
-        sequence_inputs: dict[str, dict[str, list[str]]] = {}
-        repairs: dict[str, ResearchResult] = {}
-        if isinstance(saved, dict):
-            if saved.get("version") != 1 or saved.get("definition") != definition_hash:
-                raise ValueError("graph checkpoint does not match the workflow")
-            baseline = Blackboard.model_validate(saved["baseline"])
-            deltas = {
-                node_id: _load_blackboard_delta(raw)
-                for node_id, raw in saved.get("deltas", {}).items()
-                if node_id in active_nodes
-            }
-            sequence_inputs = {
-                node_id: value
-                for node_id, value in saved.get("sequence_inputs", {}).items()
-                if node_id in active_nodes
-            }
-            repairs = {
-                key: ResearchResult.model_validate(value)
-                for key, value in saved.get("repairs", {}).items()
-            }
-        else:
-            # Pre-journal checkpoints already contain their completed nodes'
-            # outputs. Adopt them as the baseline without replaying those nodes.
-            baseline = bb.model_copy(deep=True)
+        journal = GraphJournal(
+            wf.name,
+            wf.nodes,
+            wf.edges,
+            bb,
+            saved=saved,
+            history=history,
+            active={name for name in schedule.completed if schedule.active(name)},
+        )
         if is_root:
-            repairs.update(self._graph_repairs)
-        baseline_payload = baseline.model_dump(mode="json")
-
-        def normalize(state: Blackboard) -> None:
-            if not repairs:
-                return
-            updated = []
-            for result in state.results:
-                seen: set[str] = set()
-                key = _result_fingerprint(result)
-                while key in repairs and key not in seen:
-                    seen.add(key)
-                    result = repairs[key].model_copy(deep=True)
-                    key = _result_fingerprint(result)
-                updated.append(result)
-            state.results = updated
-
-        def compose(
-            scope: set[str] | frozenset[str],
-        ) -> tuple[Blackboard, dict[str, list[str]]]:
-            state = baseline.model_copy(deep=True)
-            origins = {
-                field: [json.dumps([None, field, i]) for i in range(len(getattr(state, field)))]
-                for field in ("results", "reflections")
-            }
-            for node_id in ordered:
-                if node_id in scope and node_id in deltas:
-                    if node_id not in sequence_inputs:
-                        # Upgrade journals written before sequence origins were recorded.
-                        _, inherited = compose(ancestors[node_id])
-                        sequence_inputs[node_id] = {
-                            field: inherited[field] if pair[0] else []
-                            for field, pair in deltas[node_id].items()
-                            if field in {"results", "reflections"}
-                        }
-                    _apply_blackboard_delta(
-                        state,
-                        deltas[node_id],
-                        origins=origins,
-                        anchors=sequence_inputs[node_id],
-                        node_id=node_id,
-                    )
-            # Deadlines, wait counters and durable progress belong to the run,
-            # not to a branch's historical input snapshot.
-            for key in _graph_control_keys():
-                if key in bb.scratch:
-                    state.scratch[key] = deepcopy(bb.scratch[key])
-                else:
-                    state.scratch.pop(key, None)
-            normalize(state)
-            return state, origins
-
-        initial, committed_origins = compose(completed)
-        _commit_blackboard(bb, initial)
-        committed_order = [n for n in ordered if n in completed]
-
-        def synchronize() -> None:
-            nonlocal committed_order, committed_origins
-            current_order = [n for n in ordered if n in completed]
-            if current_order[: len(committed_order)] == committed_order:
-                for node_id in current_order[len(committed_order) :]:
-                    if node_id in deltas:
-                        _apply_blackboard_delta(
-                            bb,
-                            deltas[node_id],
-                            origins=committed_origins,
-                            anchors=sequence_inputs[node_id],
-                            node_id=node_id,
-                        )
-            else:
-                # A slow earlier branch finished after a later branch. Reapply
-                # sparse deltas in topology order so timing cannot choose winners.
-                rebuilt, committed_origins = compose(completed)
-                _commit_blackboard(bb, rebuilt)
-            normalize(bb)
-            committed_order = current_order
-            if is_root:
-                self._graph_state = {
-                    "version": 1,
-                    "definition": definition_hash,
-                    "baseline": baseline_payload,
-                    "sequence_inputs": deepcopy(sequence_inputs),
-                    "repairs": {
-                        key: value.model_dump(mode="json") for key, value in repairs.items()
-                    },
-                    "deltas": {
-                        node_id: _DELTA_ADAPTER.dump_python(delta, mode="json")
-                        for node_id, delta in deltas.items()
-                    },
-                }
+            journal.repairs.update(self._graph_repairs)
+        board = GraphBlackboard(bb, journal, schedule.ordered, schedule.ancestors)
 
         verification_lock = asyncio.Lock()
         verified: dict[str, Any] = {}
 
         async def verify_scope(state: Blackboard, scope: set[str] | frozenset[str]) -> None:
-            writers = [n for n in ordered if n in scope and "results" in deltas.get(n, {})]
-            if not any(
-                a not in ancestors[b] for i, a in enumerate(writers) for b in writers[i + 1 :]
-            ):
+            if not board.has_parallel_results(scope):
                 return
 
             def signature() -> str:
@@ -1289,13 +1028,6 @@ class WorkflowEngine:
                 while len(verified) > 8:
                     verified.pop(next(iter(verified)))
 
-        remaining = {n: len(dependencies[n] - completed) for n in ordered}
-        ready = [(order[n], n) for n in ordered if n not in completed and remaining[n] == 0]
-        heapq.heapify(ready)
-        running: dict[asyncio.Task, str] = {}
-        inputs: dict[str, Blackboard] = {}
-        input_origins: dict[str, dict[str, list[str]]] = {}
-        children: dict[str, Blackboard] = {}
         limit = self.ctx.settings.workflow_max_concurrency
         repair_lock = asyncio.Lock()
 
@@ -1306,7 +1038,7 @@ class WorkflowEngine:
             if not self._resuming:
                 return
             async with repair_lock:
-                normalize(state)
+                board.normalize(state)
                 maximum = policy_from(self.ctx.settings).max_evidence_quote_chars
                 if not any(needs_quote_repair(result, maximum) for result in state.results):
                     return
@@ -1315,11 +1047,9 @@ class WorkflowEngine:
                 await recover_blackboard_quotes(state, self.ctx)
                 for before, after in zip(old, state.results, strict=True):
                     if before != after:
-                        repairs[_result_fingerprint(before)] = after.model_copy(deep=True)
+                        journal.repairs[result_fingerprint(before)] = after.model_copy(deep=True)
 
-        async def execute_node(
-            node: WorkflowNode, child: Blackboard
-        ) -> tuple[Blackboard, bool, bool]:
+        async def execute_node(node: WorkflowNode, child: Blackboard) -> tuple[Blackboard, StepRun]:
             step = Step.model_validate(node.step)
             step_run = self.runtime.create_step(
                 node_id=node.id if is_root else f"nested-{uuid4()}",
@@ -1329,8 +1059,6 @@ class WorkflowEngine:
             )
 
             def edge_active(edge: WorkflowEdge) -> bool:
-                if edge.source not in active_nodes:
-                    return False
                 try:
                     return evaluate_condition(edge.condition, child)
                 except Exception as exc:
@@ -1349,183 +1077,49 @@ class WorkflowEngine:
 
             # Conditions and consumers must see the same verified dependency set.
             await repair_input(child)
-            await verify_scope(child, ancestors[node.id])
-            node_edges = incoming[node.id]
-            active_inputs = [edge_active(edge) for edge in node_edges]
-            if not node_edges:
-                should_run = True
-            elif node.join_mode == "all":
-                should_run = all(active_inputs)
-            elif node.join_mode == "success_all":
-                should_run = all(active_inputs) and all(
-                    e.source in successful_nodes for e in node_edges
-                )
-            else:
-                should_run = any(active_inputs)
-            if not should_run:
-                self.runtime.skip_step(step_run, _INCOMING_CONDITIONS_SKIP_REASON)
-                return child, False, False
+            await verify_scope(child, schedule.ancestors[node.id])
+            if not schedule.should_run(node.id, edge_active):
+                self.runtime.skip_step(step_run, CONDITIONS_SKIP_REASON)
+                return child, step_run
             if self._halted(bb):
                 self.runtime.skip_step(
                     step_run, str(bb.scratch.get(HALT_REASON_KEY) or "halted by agent")
                 )
-                return child, False, False
+                return child, step_run
             if self._exhausted() and not self._is_terminal(step):
                 self.runtime.skip_step(step_run, "token budget exhausted")
-                return child, False, False
-            try:
-                child = await self._execute_with_policy(step, child, step_run)
-            except Exception as exc:
-                self.runtime.fail_step(step_run, exc)
-                from .execution_policy import transient_failure
+                return child, step_run
+            child = await self._execute_scheduled_step(step, child, step_run)
+            return child, step_run
 
-                if automatic_retry_blocked(exc) or (
-                    self._recover_transient and transient_failure(exc)
-                ):
-                    raise
-                if isinstance(exc, (LeaseLostError, ResearchProgressError)):
-                    raise
-                self.ctx.tracer.emit(
-                    self._stage_for(step),
-                    "error",
-                    f"{self._step_label(step)} 失败，已隔离：{exc}",
-                )
-                if step.failure_policy == "fail_fast":
-                    raise
-            return child, True, step_run.status == StepStatus.SUCCEEDED
+        def emit_layer(level: int, nodes: list[str], active: int) -> None:
+            self.ctx.tracer.emit(
+                "ORCHESTRATOR",
+                "info",
+                f"图层 {level + 1} 就绪节点 {len(nodes)} 个",
+                data={
+                    "graph_layer": level,
+                    "nodes": nodes,
+                    "active_nodes": active,
+                    "max_nodes": limit,
+                },
+            )
 
-        def collect_finished() -> BaseException | None:
-            failure: BaseException | None = None
-            for task in sorted((t for t in running if t.done()), key=lambda t: order[running[t]]):
-                node_id = running.pop(task)
-                child, base = children.pop(node_id), inputs.pop(node_id)
-                origins = input_origins.pop(node_id)
-                _carry_committed_research_progress(bb, child)
-                try:
-                    outcome, active, succeeded = task.result()
-                except BaseException as exc:
-                    if failure is None or isinstance(exc, asyncio.CancelledError):
-                        failure = exc
-                    continue
-                completed.add(node_id)
-                if active:
-                    active_nodes.add(node_id)
-                    if succeeded:
-                        successful_nodes.add(node_id)
-                    deltas[node_id] = _blackboard_delta(base, outcome)
-                    sequence_inputs[node_id] = {
-                        field: origins[field] if pair[0] else []
-                        for field, pair in deltas[node_id].items()
-                        if field in {"results", "reflections"}
-                    }
-                for successor in outgoing[node_id]:
-                    if successor not in completed and remaining[successor] > 0:
-                        remaining[successor] -= 1
-                        if remaining[successor] == 0:
-                            heapq.heappush(ready, (order[successor], successor))
-            synchronize()
-            return failure
-
-        if is_root:
-            self.runtime.start(wf.name, {"query": bb.query})
-            self._emit_workflow_plan(wf)
-        synchronize()
-        self._run_depth += 1
-        try:
-            try:
-                while ready or running:
-                    snapshots: dict[frozenset[str], tuple[Blackboard, dict[str, list[str]]]] = {}
-                    dispatched: dict[int, list[str]] = {}
-                    slice_due = bool(completed) and await self._slice_yield_due()
-                    while ready and len(running) < limit and not slice_due:
-                        _, node_id = heapq.heappop(ready)
-                        scope = ancestors[node_id]
-                        if scope not in snapshots:
-                            snapshots[scope] = compose(scope)
-                        base, origins = snapshots[scope]
-                        # Policy execution already copies each mutable attempt;
-                        # only its ledger needs a separate outer scratch mapping.
-                        child = base.model_copy(update={"scratch": dict(base.scratch)})
-                        inputs[node_id], children[node_id] = base, child
-                        input_origins[node_id] = origins
-                        task = asyncio.create_task(execute_node(by_id[node_id], child))
-                        running[task] = node_id
-                        dispatched.setdefault(levels[node_id], []).append(node_id)
-                    snapshots.clear()
-                    for level, dispatched_nodes in dispatched.items():
-                        self.ctx.tracer.emit(
-                            "ORCHESTRATOR",
-                            "info",
-                            f"图层 {level + 1} 就绪节点 {len(dispatched_nodes)} 个",
-                            data={
-                                "graph_layer": level,
-                                "nodes": dispatched_nodes,
-                                "active_nodes": len(running),
-                                "max_nodes": limit,
-                            },
-                        )
-                    if not running and ready:
-                        await self._checkpoint(wf, bb)
-                        self._yielded = True
-                        raise TaskYield("graph stage checkpoint saved")
-                    await asyncio.wait(running, return_when=asyncio.FIRST_COMPLETED)
-                    failure = collect_finished()
-                    if failure is not None:
-                        raise failure
-                    if is_root:
-                        await self._checkpoint(wf, bb)
-                await verify_scope(bb, completed)
-            except BaseException:
-                for task in running:
-                    task.cancel()
-                await asyncio.gather(*running, return_exceptions=True)
-                # Include completed siblings and verified progress before the
-                # failure checkpoint; never persist a successful step alone.
-                collect_finished()
-                raise
-            if is_root and self._require_report and bb.report is None:
-                raise RuntimeError("工作流结束但未生成报告")
-            return bb
-        except TaskYield:
-            self._yielded = True
-            raise
-        except asyncio.CancelledError:
-            if is_root and self.runtime.run is not None:
-                self.runtime.finish(RunStatus.CANCELLED)
-                try:
-                    await self._checkpoint(wf, bb)
-                except LeaseLostError:
-                    pass
-            raise
-        except Exception:
-            if is_root and self.runtime.run is not None:
-                self.runtime.finish(RunStatus.FAILED)
-                try:
-                    await self._checkpoint(wf, bb)
-                except LeaseLostError:
-                    # 租约已被继任者接管：终态 checkpoint 写不进去是预期情况，
-                    # 不得让它掩盖原始失败异常（与上方取消路径的处理一致）。
-                    pass
-            raise
-        finally:
-            self._run_depth -= 1
-            if is_root:
-                self._resuming = False
-            if (
-                is_root
-                and not self._yielded
-                and self.runtime.run is not None
-                and self.runtime.run.status == RunStatus.RUNNING
-            ):
-                run = self.runtime.finish(RunStatus.SUCCEEDED, output=self._run_output(bb))
-                bb.scratch["_orchestration_run"] = run.model_dump(
-                    mode="json", exclude={"checkpoint", "definition", "steps"}
-                )
-                self._graph_state = None
-                await self._checkpoint(wf, bb, publish_event=False)
-            if is_root:
-                self._graph_state = None
-                self._graph_repairs = {}
+        # Nested graphs finish their enclosing step before a queue time slice
+        # can publish the parent workflow's checkpoint.
+        executor = GraphExecutor(
+            schedule,
+            board,
+            concurrency=limit,
+            execute=execute_node,
+            emit_layer=emit_layer,
+            checkpoint=(lambda: self._checkpoint(wf, bb)) if is_root else None,
+            yield_probe=self._slice_yield_due if is_root else None,
+        )
+        async with self._lifecycle(wf, bb, journal):
+            await executor.run()
+            await verify_scope(bb, schedule.completed)
+        return bb
 
     async def _compose(self, step: Step, bb: Blackboard) -> None:
         """L3 运行时自组合：Coordinator 生成一份流程，校验后在同一黑板上递归执行。
@@ -1537,7 +1131,7 @@ class WorkflowEngine:
         每次受 token 预算约束。终止性 = 重规划上限 ∨ 预算耗尽 ∨ 有产出（缺一不可）。
         """
         depth = bb.scratch.get("_compose_depth", 0)
-        if depth >= 1:
+        if depth >= 1 and COMPOSED_WORKFLOW_READY_KEY not in bb.scratch:
             self.ctx.tracer.emit("COORDINATOR", "info", "已达自组合深度上限，跳过嵌套 compose")
             return
         bb.scratch["_compose_depth"] = depth + 1
@@ -1550,15 +1144,32 @@ class WorkflowEngine:
                     "上次生成的流程没有产出任何研究结果；请改用更充分的流程"
                     "（至少包含 planner 与 researcher，必要时加 reflect_loop 补洞）。"
                 )
-            generated = await self._generate(step.agent, bb)
+                bb.scratch.pop(COMPOSED_WORKFLOW_READY_KEY, None)
+                bb.scratch.pop(COMPOSE_PROGRESS_KEY, None)
+            generated = self._restored_composed_workflow(bb) if attempt == 0 else None
+            if generated is None:
+                generated = await self._generate(step.agent, bb)
             if generated is None:  # 校验失败已回退执行 deep
+                bb.scratch.pop(COMPOSED_WORKFLOW_READY_KEY, None)
+                bb.scratch.pop(COMPOSE_PROGRESS_KEY, None)
+                bb.scratch.pop("_compose_depth", None)
                 return
-            await self.run(generated, bb)  # run 内部已逐步隔离失败
+            await self.run(
+                generated,
+                bb,
+                _compose_key=self._composed_workflow_key(generated),
+            )  # run 内部已逐步隔离失败
             if bb.results:  # 有研究产出即视为成功
+                bb.scratch.pop(COMPOSED_WORKFLOW_READY_KEY, None)
+                bb.scratch.pop(COMPOSE_PROGRESS_KEY, None)
+                bb.scratch.pop("_compose_depth", None)
                 return
             if self._exhausted():  # 预算耗尽：不再重规划
                 break
         # 重规划预算用尽仍零产出：保留已生成的（可能为空的）报告，不再强行
+        bb.scratch.pop(COMPOSED_WORKFLOW_READY_KEY, None)
+        bb.scratch.pop(COMPOSE_PROGRESS_KEY, None)
+        bb.scratch.pop("_compose_depth", None)
 
     async def _generate(self, coordinator: str, bb: Blackboard) -> Workflow | None:
         """运行 Coordinator 产出并校验一份流程；不合法则回退执行内置 deep 并返回 None。"""
@@ -1576,7 +1187,39 @@ class WorkflowEngine:
             )
             await self.run(DEEP, bb)
             return None
-        return Workflow(name="generated", description=gen.description, steps=gen.steps)
+        workflow = Workflow(name="generated", description=gen.description, steps=gen.steps)
+        bb.scratch[COMPOSED_WORKFLOW_READY_KEY] = self._composed_workflow_key(workflow)
+        bb.scratch[COMPOSE_PROGRESS_KEY] = {
+            "version": 1,
+            "workflow": bb.scratch[COMPOSED_WORKFLOW_READY_KEY],
+            "next_step": 0,
+        }
+        return workflow
+
+    def _restored_composed_workflow(self, bb: Blackboard) -> Workflow | None:
+        """Recover a validated generated definition, if its coordinator committed it."""
+        raw = bb.scratch.get("composed_workflow")
+        ready = bb.scratch.get(COMPOSED_WORKFLOW_READY_KEY)
+        if raw is None or ready is None:
+            return None
+        try:
+            generated = GeneratedWorkflow.model_validate(raw)
+            workflow = Workflow(
+                name="generated", description=generated.description, steps=generated.steps
+            )
+            errors = validate_workflow(
+                workflow.steps, set(available()), max_rounds_cap=self.ctx.settings.max_rounds
+            )
+            if errors or ready != self._composed_workflow_key(workflow):
+                raise ValueError("generated workflow identity mismatch")
+        except Exception as exc:
+            raise ResearchProgressError("已保存的动态流程无法恢复") from exc
+        return workflow
+
+    @staticmethod
+    def _composed_workflow_key(workflow: Workflow) -> str:
+        payload = json.dumps(workflow.model_dump(mode="json"), sort_keys=True).encode()
+        return hashlib.sha256(payload).hexdigest()
 
     def _collect_subtasks(self, bb: Blackboard, max_teams: int | None) -> list[SubTask]:
         """子任务来源：优先 bb.scratch["subtasks"]（Coordinator/Planner 显式产出），
@@ -1590,15 +1233,11 @@ class WorkflowEngine:
         cap = max_teams if max_teams is not None else len(tasks)
         return tasks[: max(0, cap)]
 
-    async def _team_fanout(self, step: Step, bb: Blackboard) -> None:
-        """L4 多团队并行（map-reduce）：把子任务分给隔离子团队并行研究，再由 aggregator 归并。
+    async def _team_fanout(self, step: Step, bb: Blackboard, node_id: str) -> None:
+        """Run isolated team workflows, then verify and aggregate in declaration order."""
+        from .agents.base import Blackboard
 
-        每个团队在自己的子黑板上跑（避免并发写父黑板竞争）；asyncio.gather + Semaphore 限流，
-        单团队失败被隔离为跳过；gather 后串行把各团队结果并入父黑板，最后 aggregator 综合。
-        """
-        from .agents.base import Blackboard as BB  # 运行期才导入，避免顶层循环导入
-
-        if self._exhausted():
+        if self._exhausted() and node_id not in self._teams:
             self.ctx.tracer.emit(
                 "ORCHESTRATOR",
                 "info",
@@ -1607,7 +1246,36 @@ class WorkflowEngine:
             await self._resolve(step.aggregator).step(bb, self.ctx)
             return
 
-        subtasks = self._collect_subtasks(bb, step.max_teams)
+        try:
+            subtasks = self._collect_subtasks(bb, step.max_teams)
+        except (TypeError, ValueError) as exc:
+            if node_id in self._teams:
+                raise ResearchProgressError("无法解析已有进度对应的子任务") from exc
+            raise
+        policy = bb.scratch.get(INTENT_POLICY_SCRATCH_KEY)
+        teams = []
+        for index, task in enumerate(subtasks):
+            child = Blackboard(query=task.focus)
+            if isinstance(policy, dict):
+                child.scratch[INTENT_POLICY_SCRATCH_KEY] = deepcopy(policy)
+            child.scratch["pending_sub_questions"] = [SubQuestion(question=task.focus)]
+            workflow = Workflow(name=f"team-{index}", steps=task.steps or _DEFAULT_TEAM_STEPS)
+            teams.append(TeamInput(workflow, child))
+
+        progress = self._teams.bind(
+            node_id,
+            {
+                "step": step.model_dump(mode="json"),
+                "parent": bb.model_dump(mode="json", exclude={"scratch"}),
+                "contract": bb.scratch.get("task_contract"),
+                "policy": policy,
+                "methods": {
+                    key: binding.record["sha256"]
+                    for key, binding in getattr(self.ctx, "method_bindings", {}).items()
+                },
+            },
+            teams,
+        )
         if not subtasks:
             self.ctx.tracer.emit("ORCHESTRATOR", "info", "无子任务可分派，直接生成归并报告")
             # team_fanout 的 aggregator 是声明上的报告终端。即使 Planner
@@ -1615,56 +1283,35 @@ class WorkflowEngine:
             # 让 require_report 得到一份说明性而非直接失败的结果。
             await self._resolve(step.aggregator).step(bb, self.ctx)
             return
-        self.ctx.tracer.emit(
-            "ORCHESTRATOR",
-            "info",
-            f"分派 {len(subtasks)} 个子团队并行研究",
-            data={"teams": [t.focus for t in subtasks]},
-        )
+        pending = [
+            subtasks[i].focus for i, slot in enumerate(progress.slots) if slot.results is None
+        ]
+        if pending:
+            self.ctx.tracer.emit(
+                "ORCHESTRATOR",
+                "info",
+                f"分派 {len(pending)} 个子团队并行研究",
+                data={"teams": pending},
+            )
 
-        # 团队级不再自建独立信号量：昂贵操作（检索/LLM）在各团队内部的 researcher
-        # 处经 ctx.run_semaphore（run 级共享）统一限流，总并发不随团队数放大。
-        # 也不得在此持共享信号量跨整个子流程——子流程内 researcher 会再取同一把锁，
-        # 团队数 ≥ max_concurrency 时将互相等待形成死锁。
-        async def _run_team(idx: int, task: SubTask) -> Blackboard | None:
-            child = BB(query=task.focus)
-            # Team children are isolated for data writes, but execution policy
-            # is a run-level contract and must follow them into nested steps.
-            policy = bb.scratch.get(INTENT_POLICY_SCRATCH_KEY)
-            if isinstance(policy, dict):
-                child.scratch[INTENT_POLICY_SCRATCH_KEY] = deepcopy(policy)
-            child.scratch["pending_sub_questions"] = [SubQuestion(question=task.focus)]
-            team_steps = task.steps or _DEFAULT_TEAM_STEPS
-            try:
-                await self.run(Workflow(name=f"team-{idx}", steps=list(team_steps)), child)
-                return child
-            except (LeaseLostError, ResearchProgressError):
-                raise
-            except Exception as e:  # 单团队失败隔离：记一条 error，返回 None 不拖垮其余团队
-                if automatic_retry_blocked(e):
-                    raise
-                self.ctx.tracer.emit("AGGREGATOR", "error", f"子团队 {idx} 失败，已隔离：{e}")
-                return None
+        async def execute(team: TeamInput, slot: TeamSlot) -> None:
+            await self.run(team.workflow, team.board, _team=slot)
 
-        tasks = [asyncio.create_task(_run_team(i, t)) for i, t in enumerate(subtasks)]
-        try:
-            children = await asyncio.gather(*tasks)
-        except BaseException:
-            for task in tasks:
-                if not task.done():
-                    task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
-            raise
-        for child in children:  # 串行合并，避免并发写父黑板的竞态
-            if child is not None:
-                bb.results += child.results
-        await verify_claim_consistency(
-            bb.results,
-            ClaimConsistencyVerifier(),
-            self.ctx.llm_for("evidence_verifier"),
-            self.ctx.tracer,
-            stage="AGGREGATOR",
+        def isolated(index: int, error: Exception) -> None:
+            self.ctx.tracer.emit("AGGREGATOR", "error", f"子团队 {index} 失败，已隔离：{error}")
+
+        await progress.collect(
+            bb, teams, execute, isolated, recover_transient=self._recover_transient
         )
+        if progress.verified is None:
+            await verify_claim_consistency(
+                bb.results,
+                ClaimConsistencyVerifier(),
+                self.ctx.llm_for("evidence_verifier"),
+                self.ctx.tracer,
+                stage="AGGREGATOR",
+            )
+            progress.save_verified(bb.results)
         await self._resolve(step.aggregator).step(bb, self.ctx)
 
     async def _reflect_loop(self, step: Step, bb: Blackboard) -> None:
@@ -1680,8 +1327,14 @@ class WorkflowEngine:
         from .execution_policy import transient_failure
         from .reflection_progress import ReflectionProgress
 
+        methods = {
+            role: method.record["sha256"]
+            for role, method in getattr(self.ctx, "method_bindings", {}).items()
+            if role in {step.reflector, step.researcher}
+        }
         progress = ReflectionProgress(self.ctx.artifact_store, {
             "version": 1, "run_id": self.ctx.run_id,
+            **({"methods": methods} if methods else {}),
             "step": step.model_dump(mode="json"), "rounds": rounds,
             "input": bb.model_dump(mode="json", exclude={"scratch"}),
             "contract": bb.scratch.get("task_contract"),
@@ -1700,12 +1353,12 @@ class WorkflowEngine:
                 # Preserve current leases, metrics and recovery metadata.
                 for key in (
                     ATTEMPTED_SCRATCH_KEY, "reflection_rounds", "pending_sub_questions",
-                    "_research_incomplete",
+                    "_research_incomplete", "method_receipts",
                 ):
                     if key in restored.scratch:
                         bb.scratch[key] = restored.scratch[key]
                 bb.results, bb.reflections = restored.results, restored.reflections
-                _carry_committed_research_progress(bb, restored)
+                carry_committed_progress(bb, restored)
                 pending = saved["pending"]
                 if saved.get("complete"):
                     return
@@ -1727,7 +1380,7 @@ class WorkflowEngine:
             candidate = bb.model_copy(deep=True)
             if not pending:
                 try:
-                    candidate = await reflector.step(candidate, self.ctx)
+                    candidate = await invoke_role(self.ctx, candidate, step.reflector, reflector)
                 except (LeaseLostError, ResearchProgressError):
                     raise
                 except Exception as exc:
@@ -1751,14 +1404,14 @@ class WorkflowEngine:
                     or not reflection.new_sub_questions
                 ):
                     await save(rnd, candidate, complete=True)
-                    _commit_blackboard(bb, candidate)
+                    commit_blackboard(bb, candidate)
                     break
                 new_subs = _unseen_sub_questions(
                     candidate, reflection.new_sub_questions, reflection.search_queries
                 )
                 if not new_subs:
                     await save(rnd, candidate, complete=True)
-                    _commit_blackboard(bb, candidate)
+                    commit_blackboard(bb, candidate)
                     self.ctx.tracer.emit("REFLECTOR", "info", "未提出新的补洞方向，保留未满足项")
                     break
                 candidate.scratch.setdefault("reflection_rounds", []).append(
@@ -1770,11 +1423,11 @@ class WorkflowEngine:
                 await save(rnd, candidate, pending=True)
             self.ctx.tracer.emit("ORCHESTRATOR", "round", f"第 {rnd + 1} 轮补洞")
             try:
-                candidate = await researcher.step(candidate, self.ctx)
+                candidate = await invoke_role(self.ctx, candidate, step.researcher, researcher)
             except (LeaseLostError, ResearchProgressError):
                 raise
             except Exception as exc:
-                _carry_committed_research_progress(bb, candidate)
+                carry_committed_progress(bb, candidate)
                 if automatic_retry_blocked(exc) or (
                     self._recover_transient and transient_failure(exc)
                 ):
@@ -1786,7 +1439,7 @@ class WorkflowEngine:
                 break
             gained = _eligible_finding_count(candidate) - before
             await save(rnd + 1, candidate, complete=gained <= 0 or rnd + 1 == rounds)
-            _commit_blackboard(bb, candidate)
+            commit_blackboard(bb, candidate)
             pending = False
             if gained <= 0:
                 self.ctx.tracer.emit(

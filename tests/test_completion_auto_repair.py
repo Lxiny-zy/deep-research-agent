@@ -1,5 +1,7 @@
 """Blocking delivery defects receive one durable repair round before review."""
 
+from copy import deepcopy
+
 import pytest
 
 from deep_research.agents.base import Blackboard
@@ -205,6 +207,62 @@ async def test_recovery_reuses_completed_repair_after_lost_checkpoint(
     assert resumed.orchestration.checkpoint["scratch"]["_completion_repair"]["status"] == "complete"
     if phase == "format":
         assert len(calls) == 2
+
+
+async def test_rejected_repair_does_not_publish_unconfirmed_output(settings, monkeypatch):
+    from deep_research.workflow import WorkflowEngine
+
+    outputs = []
+    rejected = []
+    original_output = WorkflowEngine._run_output
+    original_save = WorkflowEngine.save_completed_state
+
+    def observe_output(self, board):
+        value = original_output(self, board)
+        value["observation"] = len(outputs)
+        outputs.append(deepcopy(value))
+        return value
+
+    async def observe_rejection(self, board, **kwargs):
+        try:
+            await original_save(self, board, **kwargs)
+        except OSError:
+            assert self.runtime.run is not None
+            rejected.append(deepcopy(self.runtime.run.output))
+            raise
+
+    monkeypatch.setattr(WorkflowEngine, "_run_output", observe_output)
+    monkeypatch.setattr(WorkflowEngine, "save_completed_state", observe_rejection)
+    repo = LostSave("content")
+    with pytest.raises(OSError, match="lost final repair checkpoint"):
+        await run_fixture(settings, short=True, max_revisions=1, repo=repo)
+
+    assert len(outputs) >= 2 and rejected
+    assert rejected[-1] == outputs[-2]
+
+
+async def test_rejected_repair_progress_does_not_publish_checkpoint(settings, monkeypatch):
+    from deep_research.workflow import WorkflowEngine
+
+    engines = []
+    outputs = []
+    original_output = WorkflowEngine._run_output
+
+    def observe_output(self, board):
+        engines.append(self)
+        value = original_output(self, board)
+        value["observation"] = len(outputs)
+        outputs.append(deepcopy(value))
+        return value
+
+    monkeypatch.setattr(WorkflowEngine, "_run_output", observe_output)
+    repo = LostSave("content")
+    with pytest.raises(OSError, match="lost final repair checkpoint"):
+        await run_fixture(settings, repaired=False, short=True, max_revisions=1, repo=repo)
+
+    assert len(outputs) >= 2 and engines
+    assert engines[-1].runtime.run is not None
+    assert engines[-1].runtime.run.output == outputs[-2]
 
 
 async def test_exhausted_budget_does_not_launch_another_writer(settings, monkeypatch):
