@@ -587,7 +587,7 @@ function QaWorkspace({ id, requestedRunId, fresh }: { id?: string; requestedRunI
       </aside>
 
       <section className={'qa-main' + (empty ? ' is-empty' : '')} aria-label="学术问答">
-        <header className="qa-header">
+        <header className="qa-header anim-reveal">
           <div className="qa-header-main">
             <div className="qa-header-top-row">
               <button
@@ -663,7 +663,7 @@ function QaWorkspace({ id, requestedRunId, fresh }: { id?: string; requestedRunI
               </div>
             )}
             {empty && !runId && (
-              <div className="qa-welcome">
+              <div className="qa-welcome anim-reveal">
                 <div className="qa-welcome-emblem" aria-hidden="true">
                   <OpticalMark size={38} active />
                 </div>
@@ -784,7 +784,7 @@ function QaWorkspace({ id, requestedRunId, fresh }: { id?: string; requestedRunI
         </div>
 
         <form
-          className="qa-composer"
+          className="qa-composer specular-card"
           onSubmit={(event) => {
             event.preventDefault()
             submit()
@@ -987,7 +987,7 @@ function QaWorkspace({ id, requestedRunId, fresh }: { id?: string; requestedRunI
         </form>
 
         {empty && !runId && (
-          <div className="qa-starters" aria-label="示例问题">
+          <div className="qa-starters anim-reveal" aria-label="示例问题">
             {STARTERS.map((starter, index) => (
               <button
                 type="button"

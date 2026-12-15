@@ -6,9 +6,9 @@ interface OpticalMarkProps {
 }
 
 /**
- * Atelier Optique 精密光学标徽：
- * 同轴准直环 + 六瓣消色差光阑折面 + 朱砂对位针（Leica Vermilion Pin）。
- * 纯内联矢量几何，随主题令牌自适应，不使用通用 SaaS 图标或装饰星芒。
+ * Apple Precision Prism Triangle + Terracotta Core 品牌光学标徽：
+ * 极简等边棱镜几何 + 细微纵轴光路 + 内折射切面 + 朱砂陶土焦点核心（var(--mark)）。
+ * 纯内联矢量几何，在 17px、22px、28px 与 36px 尺寸下均保持锐利清晰。
  */
 export function OpticalMark({
   size = 28,
@@ -30,30 +30,36 @@ export function OpticalMark({
         className={cls}
         aria-hidden="true"
       >
-        <circle cx="12" cy="12" r="9.25" stroke="currentColor" strokeWidth="1.35" opacity="0.88" />
-        <circle
-          cx="12"
-          cy="12"
-          r="5.25"
+        {/* 右侧微弱内折射切面 */}
+        <polygon points="12,3.4 20.8,18.9 12,13.9" fill="currentColor" fillOpacity="0.09" />
+        {/* 精密垂直光轴线 */}
+        <line
+          x1="12"
+          y1="3.8"
+          x2="12"
+          y2="18.8"
           stroke="currentColor"
-          strokeWidth="1.1"
-          strokeDasharray="2.5 2"
-          opacity="0.62"
-        />
-        <path
-          d="M12 2.75V5.2M12 18.8V21.25M2.75 12H5.2M18.8 12H21.25"
-          stroke="currentColor"
-          strokeWidth="1.25"
+          strokeWidth="1.05"
+          strokeOpacity="0.32"
           strokeLinecap="round"
         />
-        <polygon
-          points="12,7.4 16,12 12,16.6 8,12"
+        {/* 内棱镜折射折线 */}
+        <path
+          d="M12 13.9L20.4 18.7M12 13.9L3.6 18.7"
           stroke="currentColor"
-          strokeWidth="1.25"
-          fill="currentColor"
-          fillOpacity="0.12"
+          strokeWidth="0.95"
+          strokeOpacity="0.2"
+          strokeLinecap="round"
         />
-        <circle cx="17.8" cy="6.2" r="1.65" fill="var(--mark)" />
+        {/* 等边棱镜外轮廓 */}
+        <polygon
+          points="12,3.2 21.2,19.2 2.8,19.2"
+          stroke="currentColor"
+          strokeWidth="1.65"
+          strokeLinejoin="round"
+        />
+        {/* 朱砂陶土聚焦核心 */}
+        <circle cx="12" cy="13.9" r="2.25" fill="var(--mark)" />
       </svg>
     )
   }
@@ -62,55 +68,49 @@ export function OpticalMark({
     <svg
       width={size}
       height={size}
-      viewBox="0 0 36 36"
+      viewBox="0 0 28 28"
       fill="none"
       className={cls}
       aria-hidden="true"
     >
-      {/* 外准直刻度环 */}
-      <circle
-        cx="18"
-        cy="18"
-        r="15.5"
+      {/* 右侧微弱内折射切面 */}
+      <polygon points="14,3.5 24.9,22.5 14,16.3" fill="currentColor" fillOpacity="0.08" />
+      {/* 精密垂直光轴线 */}
+      <line
+        x1="14"
+        y1="3.8"
+        x2="14"
+        y2="22.4"
         stroke="currentColor"
-        strokeWidth="1.2"
+        strokeWidth="1.05"
         strokeOpacity="0.32"
-      />
-      <circle
-        cx="18"
-        cy="18"
-        r="12.25"
-        stroke="currentColor"
-        strokeWidth="1.35"
-        strokeOpacity="0.86"
-      />
-      {/* 十字游标刻线 */}
-      <path
-        d="M18 1.5V4.8M18 31.2V34.5M1.5 18H4.8M31.2 18H34.5"
-        stroke="currentColor"
-        strokeWidth="1.2"
         strokeLinecap="round"
-        strokeOpacity="0.58"
       />
-      {/* 消色差棱镜折面 */}
-      <polygon
-        points="18,8.4 26.3,18 18,27.6 9.7,18"
+      {/* 内棱镜折射折线 */}
+      <path
+        d="M14 16.3L24.5 22.3M14 16.3L3.5 22.3"
         stroke="currentColor"
-        strokeWidth="1.3"
-        fill="var(--primary)"
-        fillOpacity="0.16"
+        strokeWidth="1"
+        strokeOpacity="0.2"
+        strokeLinecap="round"
       />
+      {/* 等边棱镜外轮廓 */}
+      <polygon
+        points="14,3.2 25.3,22.8 2.7,22.8"
+        stroke="currentColor"
+        strokeWidth="1.65"
+        strokeLinejoin="round"
+      />
+      {/* 焦点微光环与朱砂陶土核心 */}
       <circle
-        cx="18"
-        cy="18"
-        r="4.2"
-        stroke="var(--brass)"
-        strokeWidth="1.15"
-        fill="var(--surface)"
+        cx="14"
+        cy="16.3"
+        r="4.6"
+        stroke="var(--mark)"
+        strokeWidth="0.9"
+        strokeOpacity="0.24"
       />
-      <circle cx="18" cy="18" r="1.45" fill="currentColor" />
-      {/* 徕卡朱砂定位销 */}
-      <circle cx="27.2" cy="8.8" r="2.1" fill="var(--mark)" />
+      <circle cx="14" cy="16.3" r="2.55" fill="var(--mark)" />
     </svg>
   )
 }

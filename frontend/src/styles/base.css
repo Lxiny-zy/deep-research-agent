@@ -1,5 +1,5 @@
 /* ============================================================================
-   ATELIER OPTIQUE · 基础重置、全局排版、主题虹膜揭幕、基础动效原语与无障碍
+   APPLE HIG × INK & TERRACOTTA · 基础重置、工程蓝图背景、全局排版与无障碍（base.css）
    ========================================================================== */
 
 @layer base {
@@ -25,7 +25,7 @@ body {
   font-feature-settings: 'cv02', 'cv03', 'cv04';
   font-size: var(--text-base);
   font-synthesis-weight: none;
-  letter-spacing: 0.005em;
+  letter-spacing: 0.004em;
   line-height: 1.6;
   margin: 0;
   min-height: 100%;
@@ -35,9 +35,45 @@ body {
   -moz-osx-font-smoothing: grayscale;
 }
 
+/* ---- 工程蓝图精密网格 + 96px 十字星标背景（固定于视口底层，零点击穿透干扰） ---- */
+body::before {
+  background-image:
+    linear-gradient(to right, var(--grid-line) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px);
+  background-position: 0 0;
+  background-size: 48px 48px;
+  content: '';
+  inset: 0;
+  -webkit-mask-image: radial-gradient(ellipse 86% 84% at 50% 40%, #000 35%, transparent 100%);
+  mask-image: radial-gradient(ellipse 86% 84% at 50% 40%, #000 35%, transparent 100%);
+  pointer-events: none;
+  position: fixed;
+  z-index: 0;
+}
+
+body::after {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='96' viewBox='0 0 96 96'%3E%3Cpath d='M48.5 44v9M44 48.5h9' stroke='%231d1d1f' stroke-opacity='0.44' stroke-width='1' fill='none'/%3E%3C/svg%3E");
+  background-position: -48px -48px;
+  background-size: 96px 96px;
+  content: '';
+  inset: 0;
+  -webkit-mask-image: radial-gradient(ellipse 84% 80% at 50% 40%, #000 28%, transparent 100%);
+  mask-image: radial-gradient(ellipse 84% 80% at 50% 40%, #000 28%, transparent 100%);
+  opacity: 0.55;
+  pointer-events: none;
+  position: fixed;
+  z-index: 0;
+}
+
+:root[data-theme='dark'] body::after {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='96' viewBox='0 0 96 96'%3E%3Cpath d='M48.5 44v9M44 48.5h9' stroke='%23fffaf0' stroke-opacity='0.56' stroke-width='1' fill='none'/%3E%3C/svg%3E");
+  opacity: 0.42;
+}
+
 #root {
   min-height: 100%;
   position: relative;
+  z-index: 1;
 }
 
 h1,
@@ -49,26 +85,31 @@ h6 {
   margin: 0;
   color: var(--text);
   font-weight: 600;
-  line-height: 1.34;
-  letter-spacing: 0.01em;
+  line-height: 1.32;
+  letter-spacing: -0.014em;
 }
 
 h1 {
   font-family: var(--font-display);
   font-size: var(--text-2xl);
-  letter-spacing: 0.015em;
+  font-weight: 700;
+  letter-spacing: -0.022em;
+  line-height: 1.24;
 }
 
 h2 {
   font-size: var(--text-xl);
+  letter-spacing: -0.014em;
 }
 
 h3 {
   font-size: var(--text-lg);
+  letter-spacing: -0.014em;
 }
 
 h4 {
   font-size: var(--text-md);
+  letter-spacing: -0.014em;
 }
 
 p {
@@ -294,6 +335,23 @@ html.theme-fading *::after {
   animation: atelier-spin 0.95s linear infinite;
 }
 
+@keyframes apple-reveal {
+  from {
+    filter: blur(6px);
+    opacity: 0;
+    transform: translateY(10px) scale(0.992);
+  }
+  to {
+    filter: blur(0);
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.anim-reveal {
+  animation: apple-reveal 520ms var(--ease-out) both;
+}
+
 @keyframes atelier-spin {
   to {
     transform: rotate(360deg);
@@ -353,6 +411,14 @@ html.theme-fading *::after {
   }
 }
 
+/* ---- 打印媒体剥离工程蓝图网格与十字星标 ---- */
+@media print {
+  body::before,
+  body::after {
+    display: none !important;
+  }
+}
+
 /* ---- 减少动态效果 ---- */
 @media (prefers-reduced-motion: reduce) {
   *,
@@ -362,6 +428,13 @@ html.theme-fading *::after {
     animation-iteration-count: 1 !important;
     scroll-behavior: auto !important;
     transition-duration: 0.01ms !important;
+  }
+
+  .anim-reveal {
+    animation: none !important;
+    filter: none !important;
+    opacity: 1 !important;
+    transform: none !important;
   }
 
   ::view-transition-old(root),

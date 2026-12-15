@@ -42,6 +42,82 @@ import { verificationText } from '../lib/verificationText'
 
 const REMARK_PLUGINS = [remarkGfm, ...mathRemarkPlugins, remarkCitations]
 
+type EpistemicTier = 'is-conflict' | 'is-corroborated' | 'is-single'
+
+function hostOf(url: string): string {
+  try {
+    return new URL(url).host
+  } catch {
+    return url
+  }
+}
+
+function deriveEpistemicTier(matched: Finding[]): EpistemicTier | undefined {
+  if (matched.length === 0) return undefined
+  if (
+    matched.some(
+      (f) =>
+        f.verification.consistency_status === 'conflicted' ||
+        f.verification.corroboration_status === 'disputed',
+    )
+  ) {
+    return 'is-conflict'
+  }
+  if (matched.some((f) => f.verification.corroboration_status === 'corroborated')) {
+    return 'is-corroborated'
+  }
+  if (matched.some((f) => f.verification.status === 'verified')) {
+    return 'is-single'
+  }
+  return undefined
+}
+
+function pickLoupeFinding(matched: Finding[], tier: EpistemicTier | undefined): Finding | undefined {
+  if (matched.length === 0) return undefined
+  if (tier === 'is-conflict') {
+    return (
+      matched.find(
+        (f) =>
+          f.verification.consistency_status === 'conflicted' ||
+          f.verification.corroboration_status === 'disputed',
+      ) ?? matched[0]
+    )
+  }
+  if (tier === 'is-corroborated') {
+    return matched.find((f) => f.verification.corroboration_status === 'corroborated') ?? matched[0]
+  }
+  if (tier === 'is-single') {
+    return matched.find((f) => f.verification.status === 'verified') ?? matched[0]
+  }
+  return matched[0]
+}
+
+function epistemicStatusMeta(tier: EpistemicTier | undefined): { label: string; badgeCls: string } {
+  if (tier === 'is-conflict') return { label: '来源存在分歧', badgeCls: 'stamp-errata' }
+  if (tier === 'is-corroborated') return { label: '双源交叉印证', badgeCls: 'stamp-active' }
+  if (tier === 'is-single') return { label: '原文已匹配 · 单一来源', badgeCls: 'stamp-muted' }
+  return { label: '原文引用', badgeCls: 'stamp-muted' }
+}
+
+interface CitationLoupeState {
+  display: number
+  url: string
+  tier: EpistemicTier | undefined
+  sourceTitle: string
+  host: string
+  quote: string
+  left: number
+  top: number
+  placement: 'above' | 'below'
+}
+
+interface SelectionBubbleState {
+  text: string
+  left: number
+  top: number
+  placement: 'above' | 'below'
+}
+
 interface ReportCitationContextValue {
   targets: string[]
   findings: Finding[]
@@ -53,6 +129,14 @@ interface ReportCitationContextValue {
     link: string,
     occurrenceId: string | null,
   ) => void
+  onHoverCitationStart: (
+    trigger: HTMLButtonElement,
+    display: number,
+    url: string,
+    tier: EpistemicTier | undefined,
+    matched: Finding[],
+  ) => void
+  onHoverCitationEnd: () => void
 }
 
 const ReportCitationContext = createContext<ReportCitationContextValue | null>(null)
@@ -82,28 +166,47 @@ function ReportCitationLink({
       </a>
     )
   }
-  const { targets, findings, streaming, catalog, onSelectCitation } = ctx
+  const {
+    targets,
+    findings,
+    streaming,
+    catalog,
+    onSelectCitation,
+    onHoverCitationStart,
+    onHoverCitationEnd,
+  } = ctx
   const occurrence = citationOccurrence(link, catalog)
   const indices = occurrence?.locations ?? citationLocations(link)
   const n = indices[0]
   const display = documentNumber(catalog, n)
   const url = targets[n - 1]
-  const clickable = Boolean(url) && (!streaming || findingsForUrl(findings, url).length > 0)
+  const matched =
+    indices.length > 1
+      ? indices.flatMap((idx) => findingsForUrl(findings, targets[idx - 1]))
+      : findingsForUrl(findings, url)
+  const clickable = Boolean(url) && (!streaming || matched.length > 0)
   if (!clickable) {
     // 无证据数据（流式阶段/来源无结构化 findings）：降级为不可点击角标
     return <span className="cite-ref inert">{children}</span>
   }
+  const tier = deriveEpistemicTier(matched)
   const isActive = activeTarget === link
   return (
     <button
       type="button"
-      className={`cite-ref${isActive ? ' active' : ''}`}
+      className={`cite-ref${tier ? ` ${tier}` : ''}${isActive ? ' active' : ''}`}
+      data-epistemic={tier}
       title={url}
       aria-label={`查看引用 ${display} 的证据`}
       aria-controls="evidence-panel"
       aria-expanded={isActive}
       aria-pressed={isActive}
+      onMouseEnter={(event) => {
+        onHoverCitationStart(event.currentTarget, display, url, tier, matched)
+      }}
+      onMouseLeave={onHoverCitationEnd}
       onClick={(event) => {
+        onHoverCitationEnd()
         onSelectCitation(event.currentTarget, indices, link, occurrence?.id ?? null)
       }}
     >
@@ -116,13 +219,19 @@ function StructuredCitationButton({
   indices,
   label,
   link,
+  tier,
   onSelect,
+  onHoverStart,
+  onHoverEnd,
   children,
 }: {
   indices: number[]
   label: string
   link: string
+  tier?: EpistemicTier
   onSelect: (trigger: HTMLButtonElement, indices: number[], link: string) => void
+  onHoverStart?: (trigger: HTMLButtonElement) => void
+  onHoverEnd?: () => void
   children: React.ReactNode
 }) {
   const activeTarget = useContext(ActiveCitationContext)
@@ -130,12 +239,18 @@ function StructuredCitationButton({
   return (
     <button
       type="button"
-      className={`cite-ref${isActive ? ' active' : ''}`}
+      className={`cite-ref${tier ? ` ${tier}` : ''}${isActive ? ' active' : ''}`}
+      data-epistemic={tier}
       aria-label={label}
       aria-controls="evidence-panel"
       aria-expanded={isActive}
       aria-pressed={isActive}
-      onClick={(event) => onSelect(event.currentTarget, indices, link)}
+      onMouseEnter={(event) => onHoverStart?.(event.currentTarget)}
+      onMouseLeave={onHoverEnd}
+      onClick={(event) => {
+        onHoverEnd?.()
+        onSelect(event.currentTarget, indices, link)
+      }}
     >
       {children}
     </button>
@@ -190,6 +305,7 @@ export default function ReportView({
   document,
   evidencePortalTarget,
   onActiveCitationChange,
+  onAskSelection,
 }: {
   markdown: string
   streaming: boolean
@@ -202,14 +318,24 @@ export default function ReportView({
   document?: ReportDocument
   evidencePortalTarget?: HTMLElement | null
   onActiveCitationChange?: (citation: ActiveCitationInfo | null) => void
+  onAskSelection?: (excerpt: string) => void
 }) {
   const [activeLocations, setActiveLocations] = useState<number[]>([])
   const [activeTarget, setActiveTarget] = useState<string | null>(null)
   const [selectedOccurrenceId, setSelectedOccurrenceId] = useState<string | null>(null)
   const [browsingSource, setBrowsingSource] = useState(false)
+  const [loupe, setLoupe] = useState<CitationLoupeState | null>(null)
+  const [selectionBubble, setSelectionBubble] = useState<SelectionBubbleState | null>(null)
+  const [selectionCopied, setSelectionCopied] = useState(false)
   const activeCitation = activeLocations[0] ?? null
   const citationTriggerRef = useRef<HTMLButtonElement | null>(null)
   const citationViewportAnchorRef = useRef<{ element: HTMLElement; top: number } | null>(null)
+  const reportViewRef = useRef<HTMLDivElement | null>(null)
+  const reportBodyRef = useRef<HTMLDivElement | null>(null)
+  const selectionBubbleRef = useRef<HTMLDivElement | null>(null)
+  const hoverTimerRef = useRef<number | null>(null)
+  const selectionCopyTimerRef = useRef<number | null>(null)
+  const lastPointerTypeRef = useRef<string>('mouse')
 
   const recordAnchor = useCallback((trigger: HTMLElement | null) => {
     if (!trigger || !trigger.isConnected) {
@@ -287,6 +413,124 @@ export default function ReportView({
     if (selectedOccurrenceId && !selectedOccurrence) closeEvidence()
   }, [selectedOccurrenceId, selectedOccurrence, closeEvidence])
 
+  const clearHoverTimer = useCallback(() => {
+    if (hoverTimerRef.current !== null) {
+      window.clearTimeout(hoverTimerRef.current)
+      hoverTimerRef.current = null
+    }
+  }, [])
+
+  const onHoverCitationEnd = useCallback(() => {
+    clearHoverTimer()
+    setLoupe(null)
+  }, [clearHoverTimer])
+
+  useEffect(() => {
+    return () => {
+      if (hoverTimerRef.current !== null) window.clearTimeout(hoverTimerRef.current)
+      if (selectionCopyTimerRef.current !== null) window.clearTimeout(selectionCopyTimerRef.current)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!loupe) return
+    const dismiss = () => {
+      clearHoverTimer()
+      setLoupe(null)
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') dismiss()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('scroll', dismiss, true)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('scroll', dismiss, true)
+    }
+  }, [loupe, clearHoverTimer])
+
+  useEffect(() => {
+    if (!selectionBubble) return
+    const dismiss = () => {
+      setSelectionBubble(null)
+      setSelectionCopied(false)
+    }
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.target instanceof Node && selectionBubbleRef.current?.contains(event.target)) {
+        return
+      }
+      dismiss()
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') dismiss()
+    }
+    const onSelectionChange = () => {
+      if (selectionCopyTimerRef.current !== null) return
+      const sel = window.getSelection()
+      if (!sel || sel.isCollapsed) dismiss()
+    }
+    window.document.addEventListener('pointerdown', onPointerDown, true)
+    window.document.addEventListener('selectionchange', onSelectionChange)
+    window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('scroll', dismiss, true)
+    return () => {
+      window.document.removeEventListener('pointerdown', onPointerDown, true)
+      window.document.removeEventListener('selectionchange', onSelectionChange)
+      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('scroll', dismiss, true)
+    }
+  }, [selectionBubble])
+
+  const onHoverCitationStart = useCallback(
+    (
+      trigger: HTMLButtonElement,
+      display: number,
+      url: string,
+      tier: EpistemicTier | undefined,
+      matched: Finding[],
+    ) => {
+      if (streaming || lastPointerTypeRef.current === 'touch') return
+      clearHoverTimer()
+      const primary = pickLoupeFinding(matched, tier)
+      const catalogTitle = catalog?.documents.find((doc) => doc.index === display)?.title?.trim()
+      const sourceTitle = primary?.verification.source_title?.trim() || catalogTitle || ''
+      const host = hostOf(url)
+      const quote = (primary?.evidence_quote?.trim() || primary?.statement?.trim() || '').slice(
+        0,
+        240,
+      )
+      hoverTimerRef.current = window.setTimeout(() => {
+        hoverTimerRef.current = null
+        if (!trigger.isConnected) return
+        const rect = trigger.getBoundingClientRect()
+        const containerRect = reportViewRef.current?.getBoundingClientRect()
+        const vw = window.innerWidth || 1024
+        const loupeWidth = Math.min(340, Math.max(240, vw - 24))
+        const hasBounds = containerRect != null && containerRect.width > loupeWidth + 16
+        const minLeft = hasBounds ? Math.max(12, containerRect.left + 8) : 12
+        const maxLeft = hasBounds
+          ? Math.max(minLeft, Math.min(vw - loupeWidth - 12, containerRect.right - loupeWidth - 8))
+          : Math.max(12, vw - loupeWidth - 12)
+        const centered = rect.left + rect.width / 2 - loupeWidth / 2
+        const left = Math.max(minLeft, Math.min(maxLeft, centered))
+        const placeBelow = rect.top < 176
+        const top = placeBelow ? rect.bottom + 8 : rect.top - 8
+        setLoupe({
+          display,
+          url,
+          tier,
+          sourceTitle,
+          host,
+          quote,
+          left,
+          top,
+          placement: placeBelow ? 'below' : 'above',
+        })
+      }, 140)
+    },
+    [streaming, clearHoverTimer, catalog],
+  )
+
   const onSelectCitation = useCallback(
     (
       trigger: HTMLButtonElement,
@@ -294,6 +538,7 @@ export default function ReportView({
       link: string,
       occurrenceId: string | null,
     ) => {
+      onHoverCitationEnd()
       recordAnchor(trigger)
       citationTriggerRef.current = trigger
       setActiveLocations(indices)
@@ -301,7 +546,7 @@ export default function ReportView({
       setSelectedOccurrenceId(occurrenceId)
       setBrowsingSource(false)
     },
-    [recordAnchor],
+    [recordAnchor, onHoverCitationEnd],
   )
 
   const citationContextValue = useMemo<ReportCitationContextValue>(
@@ -311,8 +556,10 @@ export default function ReportView({
       streaming,
       catalog,
       onSelectCitation,
+      onHoverCitationStart,
+      onHoverCitationEnd,
     }),
-    [targets, findings, streaming, catalog, onSelectCitation],
+    [targets, findings, streaming, catalog, onSelectCitation, onHoverCitationStart, onHoverCitationEnd],
   )
 
   const referenceUrlByIndex = useMemo(() => {
@@ -350,6 +597,66 @@ export default function ReportView({
     }
   }, [])
 
+  const handleProseMouseUp = useCallback(
+    (event: MouseEvent<HTMLDivElement>) => {
+      if (streaming) return
+      if (event.target instanceof Element && event.target.closest('.selection-bubble, button')) {
+        return
+      }
+      const sel = window.getSelection()
+      if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
+        setSelectionBubble(null)
+        return
+      }
+      const bodyEl = reportBodyRef.current
+      if (
+        !bodyEl ||
+        !sel.anchorNode ||
+        !sel.focusNode ||
+        !bodyEl.contains(sel.anchorNode) ||
+        !bodyEl.contains(sel.focusNode)
+      ) {
+        return
+      }
+      const text = sel.toString().replace(/\s+/g, ' ').trim()
+      if (text.length < 6 || text.length > 300) {
+        setSelectionBubble(null)
+        return
+      }
+      const rect = sel.getRangeAt(0).getBoundingClientRect()
+      const vw = window.innerWidth || 1024
+      const left = Math.max(96, Math.min(vw - 96, rect.left + rect.width / 2))
+      const placeBelow = rect.top < 84
+      const top = placeBelow ? rect.bottom + 8 : rect.top - 10
+      if (selectionCopyTimerRef.current !== null) {
+        window.clearTimeout(selectionCopyTimerRef.current)
+        selectionCopyTimerRef.current = null
+      }
+      setSelectionCopied(false)
+      setSelectionBubble({ text, left, top, placement: placeBelow ? 'below' : 'above' })
+    },
+    [streaming],
+  )
+
+  const handleCopySelection = useCallback(async () => {
+    if (!selectionBubble) return
+    if (selectionCopyTimerRef.current !== null) {
+      window.clearTimeout(selectionCopyTimerRef.current)
+      selectionCopyTimerRef.current = null
+    }
+    try {
+      await navigator.clipboard?.writeText(selectionBubble.text)
+      setSelectionCopied(true)
+      selectionCopyTimerRef.current = window.setTimeout(() => {
+        selectionCopyTimerRef.current = null
+        setSelectionCopied(false)
+        setSelectionBubble(null)
+      }, 1400)
+    } catch {
+      setSelectionBubble(null)
+    }
+  }, [selectionBubble])
+
   const renderStructuredCitation = useCallback<CitationRenderer>(
     (indices, children) => {
       const mapped =
@@ -364,19 +671,38 @@ export default function ReportView({
           </span>
         )
       const link = `#cite-${indices.join('-')}`
+      const display = documentNumber(catalog, indices[0])
       const label = `查看引用 ${indices.map((n) => documentNumber(catalog, n)).join(', ')} 的证据`
+      const matched = indices.flatMap((idx) => findingsForUrl(findings, targets[idx - 1]))
+      const tier = deriveEpistemicTier(matched)
+      const primaryUrl = targets[indices[0] - 1]
       return (
         <StructuredCitationButton
           indices={indices}
           label={label}
           link={link}
+          tier={tier}
           onSelect={onSelectStructuredCitation}
+          onHoverStart={
+            primaryUrl
+              ? (trigger) => onHoverCitationStart(trigger, display, primaryUrl, tier, matched)
+              : undefined
+          }
+          onHoverEnd={onHoverCitationEnd}
         >
           {children}
         </StructuredCitationButton>
       )
     },
-    [targets, referenceUrlByIndex, catalog, onSelectStructuredCitation],
+    [
+      targets,
+      referenceUrlByIndex,
+      catalog,
+      findings,
+      onSelectStructuredCitation,
+      onHoverCitationStart,
+      onHoverCitationEnd,
+    ],
   )
 
   const evidenceSources = useMemo(
@@ -413,7 +739,11 @@ export default function ReportView({
 
   return (
     <div
+      ref={reportViewRef}
       className={`report-view${activeCitation != null ? ' has-evidence' : ''}${reportIsLive ? ' is-streaming' : ''}`}
+      onPointerDown={(event) => {
+        lastPointerTypeRef.current = event.pointerType || 'mouse'
+      }}
     >
       {!streaming && finalReview && (
         <div
@@ -457,7 +787,11 @@ export default function ReportView({
         </div>
       )}
       <div className="report-view-body" onClick={handleTableRowPin}>
-        <div className="report markdown-content">
+        <div
+          ref={reportBodyRef}
+          className="report markdown-content"
+          onMouseUp={handleProseMouseUp}
+        >
           <ActiveCitationContext.Provider value={activeTarget}>
             {streaming ? (
               <ReportStreamingText body={body} />
@@ -574,6 +908,67 @@ export default function ReportView({
           />
         )}
       </div>
+      {loupe && !streaming && (
+        <div
+          className={`cite-loupe liquid-pill bubble-pop${loupe.tier ? ` ${loupe.tier}` : ''}`}
+          role="tooltip"
+          data-testid="cite-loupe"
+          data-placement={loupe.placement}
+          data-epistemic={loupe.tier}
+          style={{ left: `${loupe.left}px`, top: `${loupe.top}px` }}
+        >
+          <div className="cite-loupe-head">
+            <span className={`stamp ${epistemicStatusMeta(loupe.tier).badgeCls}`}>
+              {epistemicStatusMeta(loupe.tier).label}
+            </span>
+            <span className="cite-loupe-num">[{loupe.display}]</span>
+          </div>
+          <div className="cite-loupe-source">
+            <strong>{loupe.sourceTitle || loupe.host}</strong>
+            {loupe.sourceTitle && loupe.host && loupe.sourceTitle !== loupe.host && (
+              <span>{loupe.host}</span>
+            )}
+          </div>
+          {loupe.quote && <p className="cite-loupe-quote">{loupe.quote}</p>}
+          <span className="cite-loupe-hint">单击锁定至右侧对勘席</span>
+        </div>
+      )}
+      {selectionBubble && !streaming && (
+        <div
+          ref={selectionBubbleRef}
+          className="selection-bubble liquid-pill bubble-pop"
+          role="toolbar"
+          aria-label="划词操作"
+          data-placement={selectionBubble.placement}
+          style={{ left: `${selectionBubble.left}px`, top: `${selectionBubble.top}px` }}
+        >
+          <button
+            type="button"
+            className="selection-bubble-btn"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => void handleCopySelection()}
+          >
+            <AppIcon name={selectionCopied ? 'check' : 'copy'} size={13} aria-hidden="true" />
+            {selectionCopied ? '已复制' : '复制引文'}
+          </button>
+          {onAskSelection && (
+            <button
+              type="button"
+              className="selection-bubble-btn is-primary"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => {
+                const excerpt = selectionBubble.text
+                setSelectionBubble(null)
+                window.getSelection()?.removeAllRanges()
+                onAskSelection(excerpt)
+              }}
+            >
+              <AppIcon name="chat" size={13} aria-hidden="true" />
+              追问这段依据
+            </button>
+          )}
+        </div>
+      )}
     </div>
   )
 }

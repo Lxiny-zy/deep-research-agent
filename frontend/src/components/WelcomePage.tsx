@@ -36,12 +36,12 @@ const METHOD_PILLARS = [
 ] as const
 
 /**
- * 典藏级科研工作台扉页（Atelier Monolith · Architectural Editorial Curtain）：
- * - 建筑级三段 CSS Grid 构图，零重叠绝对定位；
- * - 100% GPU 合成层掀幕过渡（transform: translate3d），彻底告别软件 mask-image 掉帧；
+ * 科研工作台扉页（Apple HIG × Ink & Terracotta）：
+ * - 三段式 CSS Grid 构图，零重叠绝对定位；
+ * - 100% GPU 合成层掀幕过渡（transform: translate3d），无软件 mask-image 掉帧；
  * - 右侧 60/120fps 三维球面星盘支持直接拖拽惯性旋转、点按待核星点触发脉冲，
  *   并与左侧三栏方法论实时联动切换光学构型；
- * - 支持主快门按钮（含微磁吸手感）、回车键与向下滚动手势自然进入工作台。
+ * - 支持胶囊主按钮（含微磁吸手感）、回车键与向下滚动手势自然进入工作台。
  */
 export default function WelcomePage({
   onEnter,
@@ -298,12 +298,12 @@ export default function WelcomePage({
             </p>
 
             <h1 className="intro-verse">
-              <span>每一条科学论断，</span>
-              <span className="intro-verse-luster">皆可回溯至原始文献。</span>
+              <span>在结论之前，</span>
+              <span className="intro-verse-luster">先看见证据的纹理。</span>
             </h1>
 
             <p className="intro-lede">
-              拆解研究命题、并发检索学术与私域文献、逐字对勘原文快照并反思补证；经核验复核后，汇总成带出处的研究报告与图表。
+              同步检索公开文献与你的私域资料库；每一句推论经原文逐字核验，每一处学界分歧如实保留。
             </p>
 
             <div className="intro-cta-bar">
@@ -396,7 +396,7 @@ export default function WelcomePage({
         </div>
 
         <footer className="intro-foot">
-          <span className="intro-colophon">有一分证据，说一分话</span>
+          <span className="intro-colophon">不凭空落笔，不回避分歧</span>
           {reveal && (
             <span className="intro-scroll-cue" aria-hidden="true">
               <span>向下滚动或按 Enter 进入</span>

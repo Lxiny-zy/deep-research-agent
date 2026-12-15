@@ -79,7 +79,7 @@ function ShellOpticsTrigger({ optics }: { optics: ReaderOpticsState }) {
     <div className="bilingual-optics-anchor" ref={wrapRef}>
       <button
         type="button"
-        className={`reader-tab${open || optics.paperTheme === 'sepia' || optics.pdfSoftGlare ? ' is-active' : ''}`}
+        className={`reader-tab${open || optics.pdfSoftGlare ? ' is-active' : ''}`}
         aria-expanded={open}
         aria-haspopup="dialog"
         title="阅读设置：界面主题与 PDF 柔光"

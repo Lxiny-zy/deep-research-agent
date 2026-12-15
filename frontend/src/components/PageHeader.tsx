@@ -12,9 +12,9 @@ export interface PageHeaderProps {
 }
 
 /**
- * 典藏科学手稿非对称刊头（Atelier Optique Editorial Masthead）：
- * 「§ 节号 · 栏目」温润人文衬线眉题 + 卷期坐标章 → 衬线主标题 → 题句（正体衬线左饰朱砂立线）→ 场景导语。
- * 底边细刻线配左侧徕卡朱砂定位横销，并接入 useRunningHead 驱动悬浮顶栏书眉状态。
+ * 页面刊头（Apple HIG × Ink & Terracotta）：
+ * 朱砂圆点眉题（§ 节号 · 栏目）与卷期坐标 → 紧凑主标题 → 当代科学哲学题句 → 场景导语。
+ * 接入 useRunningHead 驱动顶部栏滚动后的书眉显隐状态。
  */
 export default function PageHeader({
   page,

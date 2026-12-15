@@ -1,24 +1,61 @@
 /* ============================================================================
-   ATELIER MONOLITH V2 · 四层物理纸墨与光学表面秩序（surfaces.css）
-   Z0 纯净案头 → Z1 实色仪器凹槽 → Z2 实纸专著面（零毛玻璃） → Z3 高锐度实底浮层
+   APPLE HIG × INK & TERRACOTTA · 物理表面与液态玻璃原语（surfaces.css）
    ========================================================================== */
 
 @layer surfaces {
-/* ---- Z2: 实体学术纸页与工作台容器（100% 不透明实底，零毛玻璃） ---- */
+/* Z2: B-Scheme Chamfered Porcelain 实体内容面（100% 不透明，零模糊） */
 .atelier-sheet,
 .panel,
-.card {
+.card,
+.manuscript-folio {
   background: var(--z2-sheet);
-  border: 1px solid var(--border);
+  border: 0.5px solid var(--border);
+  border-bottom: 1px solid var(--edge-bottom);
   border-radius: var(--radius-md);
-  box-shadow: var(--shadow-sm);
+  border-top: 1px solid var(--edge-top);
+  box-shadow: var(--slab-shadow);
   min-width: 0;
-  padding: var(--space-5);
   position: relative;
 }
 
-.atelier-sheet {
-  box-shadow: var(--z2-shadow);
+.atelier-sheet,
+.panel,
+.card {
+  padding: var(--space-5);
+}
+
+.atelier-sheet,
+.manuscript-folio {
+  border-radius: var(--radius-lg);
+}
+
+/* 1px 指针追光镜面描边（仅沿 1.25px 外缘折射，绝不污染卡片内容） */
+.specular-card {
+  position: relative;
+}
+
+.specular-card::before {
+  background: radial-gradient(
+    260px circle at var(--cx, -300px) var(--cy, -300px),
+    var(--rim-sheen),
+    transparent 68%
+  );
+  border-radius: inherit;
+  content: '';
+  inset: -1px;
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  opacity: 0;
+  padding: 1.25px;
+  pointer-events: none;
+  position: absolute;
+  transition: opacity var(--dur-normal) var(--ease);
+}
+
+.specular-card:hover::before {
+  opacity: 1;
 }
 
 .panel-header {
@@ -41,37 +78,42 @@
   align-items: center;
   display: flex;
   flex-wrap: wrap;
-  font-family: var(--font-display);
+  font-family: var(--font-sans);
   font-size: var(--text-md);
   font-weight: 600;
   gap: var(--space-2);
-  letter-spacing: 0.01em;
+  letter-spacing: -0.012em;
 }
 
 .panel-title small {
   color: var(--text-3);
-  font-family: var(--font-sans);
   font-size: var(--text-xs);
   font-weight: 400;
 }
 
-/* ---- 专著实体稿纸（叠纸微厚边，仅保留通用原语，避免跨层覆盖冲突） ---- */
-.manuscript-folio {
-  background: var(--surface-solid);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  box-shadow:
-    0 3px 0 -1px var(--z2-sheet-deckle),
-    0 3px 0 0 var(--border),
-    var(--shadow-sm);
-  position: relative;
+/* Z3: Apple Liquid Glass 悬浮液态玻璃原语 */
+.liquid-pill,
+.atelier-loupe {
+  background: var(--glass-bg);
 }
 
-/* ---- Z3: 高锐度实底浮层（清退冗余毛玻璃，保持清晰边界） ---- */
+.liquid-pill {
+  -webkit-backdrop-filter: saturate(190%) blur(20px);
+  backdrop-filter: saturate(190%) blur(20px);
+  border-radius: var(--radius-full);
+  box-shadow: var(--glass-rim), var(--glass-shadow);
+}
+
 .atelier-loupe {
-  background: var(--z3-loupe);
-  border: 1px solid var(--border-strong);
+  -webkit-backdrop-filter: saturate(180%) blur(22px);
+  backdrop-filter: saturate(180%) blur(22px);
   border-radius: var(--radius-md);
-  box-shadow: var(--shadow-popover);
+  box-shadow: var(--glass-rim), var(--shadow-popover);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .specular-card::before {
+    display: none;
+  }
 }
 }

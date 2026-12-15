@@ -1,14 +1,17 @@
 /* ============================================================================
-   ATELIER OPTIQUE · 阅读导览共享视图样式（views/reading-map.css）
-   唯一权威定义：由 ReadingMapPanel.tsx 按需导入，消除 run-stage.css 与 dialogue.css 重复维护。
+   APPLE HIG × INK & TERRACOTTA · 阅读导览共享视图样式（views/reading-map.css）
+   由 ReadingMapPanel.tsx 按需导入；Z2 白瓷倒角实底面 × 原文引文 Serif 分层。
    ========================================================================== */
 
 @layer views {
 .reading-map:not(.embedded) {
-  background: var(--surface);
-  border: 1px solid var(--border);
+  background: var(--z2-sheet);
+  border-bottom: 1px solid var(--edge-bottom);
+  border-left: 0.5px solid var(--border);
   border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-sm);
+  border-right: 0.5px solid var(--border);
+  border-top: 1px solid var(--edge-top);
+  box-shadow: var(--slab-shadow);
   font-family: var(--font-sans);
 }
 
@@ -36,12 +39,26 @@
 }
 
 .reading-map-review,
-.reading-peer-summary {
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  border-left: 3px solid var(--brass);
+.reading-peer-summary,
+.reading-peer-item,
+.reading-fulltext-passage {
+  background: var(--z1-well);
+  border: 0.5px solid var(--hairline);
+  border-left: 2.5px solid var(--accent);
   border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
   padding: 10px 14px;
+}
+
+.reading-peer-item {
+  border-left-color: var(--primary);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.reading-fulltext-passage {
+  border-left-color: var(--warning);
+  padding: 12px 14px;
 }
 
 .reading-map-units,
@@ -55,8 +72,8 @@
 
 .reading-unit-button {
   align-items: flex-start;
-  background: var(--surface-solid);
-  border: 1px solid var(--border);
+  background: var(--z2-sheet);
+  border: 0.5px solid var(--border);
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-xs);
   color: var(--text);
@@ -67,16 +84,13 @@
   min-width: 0;
   padding: 12px 14px;
   text-align: left;
-  transition:
-    background var(--dur-fast) var(--ease),
-    border-color var(--dur-fast) var(--ease),
-    box-shadow var(--dur-fast) var(--ease);
+  transition: background var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease);
   width: 100%;
 }
 
 .reading-unit-button:hover {
   background: var(--surface-hover);
-  border-color: var(--border-strong);
+  border-color: var(--control-border);
 }
 
 .reading-unit-button:focus-visible {
@@ -88,7 +102,7 @@
 .reading-unit-button[aria-pressed='true'] {
   background: var(--primary-soft);
   border-color: var(--primary);
-  box-shadow: var(--shadow-xs);
+  color: var(--text);
 }
 
 .reading-unit-button small,
@@ -97,42 +111,43 @@
   font-size: var(--text-xs);
 }
 
-.reading-unit-detail {
-  border-top: 1px solid var(--border);
+.reading-unit-detail,
+.reading-fulltext {
+  border-top: 0.5px solid var(--border);
   padding-top: var(--space-4);
 }
 
 .reading-unit-detail h3,
 .reading-peer-summary h3 {
   font-family: var(--font-sans);
-  font-weight: 600;
-  letter-spacing: 0.01em;
+  font-weight: 700;
+  letter-spacing: -0.02em;
 }
 
-.reading-peer-item {
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  border-left: 3px solid var(--primary);
-  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  padding: 10px 14px;
-}
-
-.reading-anchor {
-  background: var(--surface-2);
-  border: 1px solid var(--border);
+.reading-anchor,
+.reading-measurement {
+  background: var(--z1-well);
+  border: 0.5px solid var(--hairline);
   border-radius: var(--radius-md);
-  display: grid;
-  gap: 8px;
   min-width: 0;
   padding: 12px 14px;
 }
 
-.reading-anchor blockquote {
-  background: var(--surface-solid);
-  border-left: 3px solid var(--mark);
+.reading-anchor {
+  display: grid;
+  gap: 8px;
+}
+
+.reading-measurement {
+  margin: 10px 0;
+  padding: 10px 12px;
+}
+
+/* 原文引文摘录保留 Serif，与导览说明（Sans）清晰区分 */
+.reading-anchor blockquote,
+.reading-fulltext-passage blockquote {
+  background: var(--z2-sheet);
+  border-left: 2.5px solid var(--accent);
   border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
   font-family: var(--font-serif);
   font-size: var(--text-sm);
@@ -142,30 +157,25 @@
   white-space: pre-wrap;
 }
 
-.reading-map p,
-.reading-map span,
-.reading-map small,
-.reading-map blockquote {
+.reading-fulltext-passage blockquote {
+  border-left-color: var(--border-strong);
+  margin: 8px 0;
+  padding: 8px 12px;
+}
+
+.reading-map :is(p, span, small, blockquote) {
   overflow-wrap: break-word;
 }
 
 .reading-focus li + li {
-  border-top: 1px solid var(--border);
+  border-top: 0.5px solid var(--hairline);
   padding-top: 10px;
 }
 
 .reading-measurements summary {
   cursor: pointer;
   font-size: var(--text-sm);
-  font-weight: 500;
-}
-
-.reading-measurement {
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  margin: 10px 0;
-  padding: 10px 12px;
+  font-weight: 600;
 }
 
 .reading-measurement dl > div {
@@ -182,29 +192,5 @@
 .reading-measurement dd {
   margin: 0;
   overflow-wrap: anywhere;
-}
-
-.reading-fulltext {
-  border-top: 1px solid var(--border);
-  padding-top: 12px;
-}
-
-.reading-fulltext-passage {
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  border-left: 3px solid var(--warning);
-  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
-  padding: 12px 14px;
-}
-
-.reading-fulltext-passage blockquote {
-  background: var(--surface-solid);
-  border-left: 2px solid var(--border-strong);
-  font-family: var(--font-serif);
-  font-size: var(--text-sm);
-  line-height: 1.74;
-  margin: 8px 0;
-  padding: 8px 12px;
-  white-space: pre-wrap;
 }
 }

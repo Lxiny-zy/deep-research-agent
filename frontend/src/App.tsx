@@ -1,15 +1,12 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { ConfirmProvider } from './components/ConfirmDialog'
+import DynamicResearchIsland from './components/DynamicResearchIsland'
 import LoginGate from './components/LoginGate'
 import { OpticalMark } from './components/OpticalMark'
+import ThemeSwitch from './components/ThemeSwitch'
 import { ToastProvider } from './components/ToastProvider'
-
-const WelcomePage = lazy(() => import('./components/WelcomePage'))
-const OnboardingTour = lazy(() => import('./components/OnboardingTour'))
-import { PAGE_META, pageKey, type PageKey } from './lib/pageMeta'
-import { hasSeenIntro, hasSeenTour, markIntroSeen, markTourSeen } from './lib/onboarding'
 import { AppIcon, type AppIconName } from './components/AppIcon'
 import {
   ApiError,
@@ -18,14 +15,18 @@ import {
   getApiKey,
   getApiKeyStorage,
   getConfig,
-  listRuns,
   setViewerRole,
 } from './api/client'
-import { recentEntry } from './lib/recentEntry'
-import { useTheme } from './lib/theme'
-import ThemeSwitch from './components/ThemeSwitch'
 import { useRouteFocus } from './hooks/useRouteFocus'
+import { useSpecularRim } from './hooks/useSpecularRim'
+import { hasSeenIntro, hasSeenTour, markIntroSeen, markTourSeen } from './lib/onboarding'
+import { PAGE_META, pageKey, type PageKey } from './lib/pageMeta'
 import { prefetchPagesWhenIdle, prefetchPath, type PageModuleKey } from './lib/routeModules'
+import { useTheme } from './lib/theme'
+
+const WelcomePage = lazy(() => import('./components/WelcomePage'))
+const OnboardingTour = lazy(() => import('./components/OnboardingTour'))
+const CommandPalette = lazy(() => import('./components/CommandPalette'))
 
 type Role = 'admin' | 'researcher' | 'reader'
 
@@ -88,150 +89,6 @@ const ROLE_LABEL: Record<Role, string> = {
   reader: '访客',
 }
 
-const RECENT_STATUS: Record<string, string> = {
-  pending: '排队中',
-  running: '进行中',
-  done: '已完成',
-  needs_review: '待复核',
-  error: '出错',
-  cancelled: '已取消',
-}
-
-const THEME_LABEL = {
-  light: '亮色',
-  sepia: '暖色',
-  dark: '暗色',
-} as const
-
-function recentDate(value: string) {
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return ''
-  return `${date.getMonth() + 1}/${date.getDate()}`
-}
-
-function buttonOrigin(target: HTMLElement) {
-  const rect = target.getBoundingClientRect()
-  return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
-}
-
-function RecentRunsPopover({ enabled }: { enabled: boolean }) {
-  const location = useLocation()
-  const detailsRef = useRef<HTMLDetailsElement>(null)
-  const [opened, setOpened] = useState(false)
-  const [idleReady, setIdleReady] = useState(false)
-
-  // 进入工作台后在空闲时静默预取近期任务，以实时展示后台活跃任务数，同时不阻塞首屏挂载
-  useEffect(() => {
-    if (!enabled || idleReady) return
-    const timer = window.setTimeout(() => {
-      setIdleReady(true)
-    }, 320)
-    return () => window.clearTimeout(timer)
-  }, [enabled, idleReady])
-
-  const recent = useQuery({
-    queryKey: ['runs', { limit: 6, sidebar: true }],
-    queryFn: ({ signal }) => listRuns({ limit: 6 }, signal),
-    enabled: enabled && (opened || idleReady),
-    staleTime: 15_000,
-    refetchInterval: (query) => {
-      const list = Array.isArray(query.state.data) ? query.state.data : []
-      return list.some((item) => item.status === 'running' || item.status === 'pending')
-        ? 10_000
-        : false
-    },
-  })
-  const items = Array.isArray(recent.data) ? recent.data : []
-  const runningCount = items.filter((item) => item.status === 'running').length
-
-  useEffect(() => {
-    if (detailsRef.current) detailsRef.current.open = false
-    setOpened(false)
-  }, [location.pathname])
-
-  useEffect(() => {
-    if (!opened) return
-    const onPointerDown = (event: PointerEvent) => {
-      const node = detailsRef.current
-      if (!node?.open) return
-      if (event.target instanceof Node && !node.contains(event.target)) {
-        node.open = false
-        setOpened(false)
-      }
-    }
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && detailsRef.current?.open) {
-        detailsRef.current.open = false
-        setOpened(false)
-        detailsRef.current.querySelector<HTMLElement>('summary')?.focus()
-      }
-    }
-    document.addEventListener('pointerdown', onPointerDown)
-    document.addEventListener('keydown', onKeyDown)
-    return () => {
-      document.removeEventListener('pointerdown', onPointerDown)
-      document.removeEventListener('keydown', onKeyDown)
-    }
-  }, [opened])
-
-  return (
-    <details
-      className="dock-recent"
-      ref={detailsRef}
-      onToggle={(event) => setOpened(event.currentTarget.open)}
-    >
-      <summary className="dock-pill-btn dock-recent-trigger" title="最近研究任务">
-        <AppIcon name="clock" size={14} strokeWidth={1.7} aria-hidden="true" />
-        <span>最近</span>
-        {runningCount > 0 && (
-          <>
-            <i className="dock-live-dot" aria-hidden="true" />
-            <span className="dock-running-count" aria-label={`${runningCount} 项进行中`}>
-              {runningCount}
-            </span>
-          </>
-        )}
-      </summary>
-      <div className="dock-recent-menu">
-        <div className="dock-recent-head">
-          <span>最近研究任务</span>
-          <Link to="/history" className="dock-recent-all">
-            全部记录
-          </Link>
-        </div>
-        <div className="sidebar-recent">
-          {items.length === 0 && (
-            <span className="sidebar-recent-empty">
-              {recent.isLoading ? '加载中…' : '暂无近期任务'}
-            </span>
-          )}
-          {items.map((run) => {
-            const entry = recentEntry(run.query)
-            return (
-              <NavLink
-                key={run.id}
-                to={`/runs/${run.id}`}
-                title={run.query}
-                className={location.pathname === `/runs/${run.id}` ? 'active' : ''}
-                onPointerEnter={() => prefetchPath(`/runs/${run.id}`)}
-                onFocus={() => prefetchPath(`/runs/${run.id}`)}
-              >
-                <span className="sidebar-recent-title">{entry.title}</span>
-                <span className="sidebar-recent-meta">
-                  <i className={`sidebar-recent-dot is-${run.status}`} aria-hidden="true" />
-                  <span>{RECENT_STATUS[run.status] ?? run.status}</span>
-                  {entry.source && <> · {entry.source}</>}
-                  {run.created_at && <> · {recentDate(run.created_at)}</>}
-                </span>
-              </NavLink>
-            )
-          })}
-        </div>
-      </div>
-    </details>
-  )
-}
-
 export default function App() {
   const queryClient = useQueryClient()
   const [role, setRole] = useState<Role>('reader')
@@ -242,6 +99,7 @@ export default function App() {
   const [authError, setAuthError] = useState('')
   const [authAttempt, setAuthAttempt] = useState(0)
   const [mobileOpen, setMobileOpen] = useState(false)
+  const [paletteOpen, setPaletteOpen] = useState(false)
   const location = useLocation()
   const navigate = useNavigate()
   const [introEligible] = useState(
@@ -253,8 +111,17 @@ export default function App() {
   const mainColumnRef = useRef<HTMLDivElement>(null)
   const mainRef = useRef<HTMLElement>(null)
   const mobileMenuBtnRef = useRef<HTMLButtonElement>(null)
+  const navRef = useRef<HTMLElement>(null)
+  const [thumb, setThumb] = useState<{ left: number; width: number; ready: boolean }>({
+    left: 0,
+    width: 0,
+    ready: false,
+  })
   const outletContext = useMemo(() => ({ role }), [role])
   const theme = useTheme()
+
+  // 全局挂载单委托 60fps 镜面边线追光，自动赋能全站所有 .specular-card
+  useSpecularRim({ enabled: authStatus === 'verified' })
 
   const closeTour = () => {
     markTourSeen()
@@ -292,6 +159,7 @@ export default function App() {
       if (event.key === 'dr_api_key' || event.key === null) {
         clearWorkspaceState()
         queryClient.clear()
+        setPaletteOpen(false)
         setAuthStatus('checking')
         setAuthAttempt((attempt) => attempt + 1)
       }
@@ -304,6 +172,65 @@ export default function App() {
     setMobileOpen(false)
   }, [location.pathname])
 
+  // 全局 ⌘K / Ctrl+K 呼出或收起 Spotlight 命令面板
+  useEffect(() => {
+    if (authStatus !== 'verified') return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing) return
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault()
+        setMobileOpen(false)
+        setPaletteOpen((open) => !open)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [authStatus])
+
+  // 测量中央液态玻璃导航轨的激活项几何，驱动弹簧水滴滑块（liquid-thumb）
+  useLayoutEffect(() => {
+    if (authStatus !== 'verified') return
+    const nav = navRef.current
+    if (!nav) return
+
+    const measure = () => {
+      const active = nav.querySelector<HTMLElement>('.sidebar-link.active')
+      if (!active || active.offsetWidth === 0) {
+        setThumb((prev) => (prev.ready ? { left: 0, width: 0, ready: false } : prev))
+        return
+      }
+      const left = active.offsetLeft
+      const width = active.offsetWidth
+      setThumb((prev) =>
+        prev.ready && prev.left === left && prev.width === width
+          ? prev
+          : { left, width, ready: true },
+      )
+    }
+
+    measure()
+
+    let observer: ResizeObserver | undefined
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(measure)
+      observer.observe(nav)
+      const active = nav.querySelector<HTMLElement>('.sidebar-link.active')
+      if (active) observer.observe(active)
+    }
+    window.addEventListener('resize', measure)
+
+    let cancelled = false
+    document.fonts?.ready?.then(() => {
+      if (!cancelled) measure()
+    })
+
+    return () => {
+      cancelled = true
+      observer?.disconnect()
+      window.removeEventListener('resize', measure)
+    }
+  }, [authStatus, location.pathname, role])
+
   useEffect(() => {
     const el = mainColumnRef.current
     if (el && 'inert' in el) {
@@ -311,7 +238,7 @@ export default function App() {
     }
   }, [mobileOpen])
 
-  const routeAnnouncement = useRouteFocus(mainRef, { paused: mobileOpen })
+  const routeAnnouncement = useRouteFocus(mainRef, { paused: mobileOpen || paletteOpen })
 
   useEffect(() => {
     if (!mobileOpen) return
@@ -374,6 +301,7 @@ export default function App() {
     const onUnauthorized = () => {
       clearApiKey()
       queryClient.clear()
+      setPaletteOpen(false)
       setAuthError('')
       setAuthStatus('guest')
       setShowLogin(true)
@@ -402,6 +330,7 @@ export default function App() {
         if (error instanceof ApiError && error.status === 401) {
           clearApiKey()
           queryClient.clear()
+          setPaletteOpen(false)
           setAuthError('')
           setAuthStatus('guest')
           setShowLogin(Boolean(key))
@@ -523,7 +452,6 @@ export default function App() {
     (role !== 'admin' && ['/settings', '/agents'].includes(location.pathname)) ||
     (role === 'reader' && (location.pathname === '/' || location.pathname.startsWith('/qa')))
   const wide = location.pathname.startsWith('/runs/') || location.pathname.startsWith('/qa')
-  const isRunRoute = location.pathname.startsWith('/runs/')
   const shellClass = ['app-shell', mobileOpen ? 'is-mobile-open' : ''].filter(Boolean).join(' ')
 
   const renderNavLink = (item: NavItem) => (
@@ -536,7 +464,7 @@ export default function App() {
       onPointerEnter={() => prefetchPath(item.to)}
       onFocus={() => prefetchPath(item.to)}
     >
-      <AppIcon name={item.icon} size={15} strokeWidth={1.7} aria-hidden="true" />
+      <AppIcon name={item.icon} size={14} strokeWidth={1.75} aria-hidden="true" />
       <span className="sidebar-link-label">
         <span className="sidebar-link-text">{item.label}</span>
         <small className="sidebar-link-index">§ {PAGE_META[item.page].section}</small>
@@ -557,30 +485,38 @@ export default function App() {
           <header className="editorial-masthead sidebar" aria-label="主导航栏">
             <NavLink
               to={role === 'reader' ? '/history' : '/'}
-              className="sidebar-brand"
+              className="sidebar-brand liquid-pill"
               aria-label={role === 'reader' ? 'Science Research 任务记录' : 'Science Research 首页'}
             >
               <span className="sidebar-logo" aria-hidden="true">
-                <OpticalMark size={22} variant="emblem" />
+                <OpticalMark size={18} variant="emblem" />
               </span>
               <span className="dock-brand-name">Science Research</span>
             </NavLink>
 
-            <span
-              className={`dock-running-head${isRunRoute ? ' is-always-visible' : ''}`}
-              aria-hidden="true"
-            >
-              <small>§ {pageMeta.section}</small>
-              <span>{pageMeta.stage}</span>
-            </span>
-
-            <span className="dock-mobile-title" aria-hidden="true">
+            <span className="dock-mobile-title liquid-pill" aria-hidden="true">
               <small>§ {pageMeta.section}</small>
               <span>{pageTitle}</span>
             </span>
 
             <div className="dock-drawer">
-              <nav className="sidebar-nav" aria-label="主导航">
+              <nav
+                ref={navRef}
+                className="sidebar-nav liquid-pill liquid-track"
+                aria-label="主导航"
+              >
+                <span
+                  className={`liquid-thumb${thumb.ready ? ' is-visible' : ''}`}
+                  style={
+                    thumb.ready
+                      ? {
+                          transform: `translate3d(${thumb.left}px, 0, 0)`,
+                          width: `${thumb.width}px`,
+                        }
+                      : undefined
+                  }
+                  aria-hidden="true"
+                />
                 {workspaceLinks.map(renderNavLink)}
                 {advancedLinks.length > 0 && <span className="dock-nav-sep" aria-hidden="true" />}
                 {advancedLinks.map(renderNavLink)}
@@ -623,70 +559,66 @@ export default function App() {
               </div>
             </div>
 
-            <span className="dock-cluster-sep" aria-hidden="true" />
-
             <div className="dock-utilities">
-              <RecentRunsPopover enabled={authStatus === 'verified'} />
+              <DynamicResearchIsland enabled={authStatus === 'verified'} />
 
               <button
                 type="button"
-                className="btn btn-ghost btn-sm icon-button dock-icon-btn dock-desktop-only"
-                onClick={() => navigate('/history', { state: { focusSearch: true } })}
-                onPointerEnter={() => prefetchPath('/history')}
-                aria-label="搜索任务记录"
-                title="搜索任务记录"
-              >
-                <AppIcon name="search" size={15} strokeWidth={1.7} aria-hidden="true" />
-              </button>
-
-              <ThemeSwitch theme={theme.theme} onSelect={theme.select} />
-
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm icon-button dock-icon-btn theme-toggle masthead-theme-cycle"
-                onClick={(event) => {
-                  theme.cycle(buttonOrigin(event.currentTarget))
+                className="dock-search-btn liquid-pill"
+                onClick={() => {
+                  setMobileOpen(false)
+                  setPaletteOpen(true)
                 }}
-                aria-label={`切换界面色温（当前：${THEME_LABEL[theme.theme]}）`}
-                title={`当前色温：${THEME_LABEL[theme.theme]}`}
+                aria-label="搜索任务记录"
+                aria-keyshortcuts="Control+K Meta+K"
+                aria-haspopup="dialog"
+                title="全局搜索与命令 (Ctrl+K)"
               >
-                <AppIcon
-                  name={theme.dark ? 'sun' : 'moon'}
-                  size={15}
-                  strokeWidth={1.7}
-                  aria-hidden="true"
-                />
+                <AppIcon name="search" size={14} strokeWidth={1.8} aria-hidden="true" />
+                <span className="dock-search-label" aria-hidden="true">
+                  搜索
+                </span>
+                <kbd className="dock-search-kbd" aria-hidden="true">
+                  ⌘K
+                </kbd>
               </button>
+
+              <ThemeSwitch
+                variant="icon"
+                className="liquid-pill"
+                theme={theme.theme}
+                onSelect={theme.select}
+              />
 
               <button
                 type="button"
-                className="btn btn-ghost btn-sm icon-button dock-icon-btn dock-desktop-only"
+                className="glass-icon-btn liquid-pill dock-desktop-only"
                 onClick={() => navigate('/welcome')}
                 aria-label="欢迎扉页"
                 title="欢迎扉页"
               >
-                <AppIcon name="orbit" size={15} strokeWidth={1.7} aria-hidden="true" />
+                <AppIcon name="orbit" size={15} strokeWidth={1.75} aria-hidden="true" />
               </button>
 
               <button
                 type="button"
-                className="btn btn-ghost btn-sm icon-button dock-icon-btn dock-desktop-only"
+                className="glass-icon-btn liquid-pill dock-desktop-only"
                 onClick={() => setShowTour(true)}
                 aria-label="使用引导"
                 title="使用引导"
               >
-                <AppIcon name="help" size={15} strokeWidth={1.7} aria-hidden="true" />
+                <AppIcon name="help" size={15} strokeWidth={1.75} aria-hidden="true" />
               </button>
 
               <button
                 type="button"
-                className="identity-chip"
+                className="identity-chip liquid-pill"
                 onClick={() => setShowLogin(true)}
                 title={`访问密钥：${keyStatus}`}
                 aria-label={`当前身份：${identity}，管理访问密钥`}
               >
                 <span className="identity-avatar" aria-hidden="true">
-                  <AppIcon name="user" size={13} strokeWidth={1.8} />
+                  <AppIcon name="user" size={13} strokeWidth={1.85} />
                 </span>
                 <span className="identity-text">
                   <strong>{identity}</strong>
@@ -696,7 +628,7 @@ export default function App() {
               <button
                 ref={mobileMenuBtnRef}
                 type="button"
-                className="btn btn-ghost btn-sm icon-button dock-icon-btn mobile-menu-button"
+                className="glass-icon-btn liquid-pill mobile-menu-button"
                 aria-label={mobileOpen ? '关闭导航' : '打开导航'}
                 aria-expanded={mobileOpen}
                 onClick={() => setMobileOpen((open) => !open)}
@@ -736,6 +668,19 @@ export default function App() {
               </div>
             </main>
           </div>
+
+          {paletteOpen && (
+            <Suspense fallback={null}>
+              <CommandPalette
+                open={paletteOpen}
+                onClose={() => setPaletteOpen(false)}
+                role={role}
+                theme={theme.theme}
+                onSelectTheme={theme.select}
+                onOpenTour={() => setShowTour(true)}
+              />
+            </Suspense>
+          )}
 
           {showIntro ? (
             <Suspense fallback={null}>

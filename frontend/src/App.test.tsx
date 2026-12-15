@@ -38,7 +38,7 @@ function renderApp(initialPath = '/') {
   )
 }
 
-describe('App authentication bootstrap & Atelier Monolith V2 shell', () => {
+describe('App authentication bootstrap & Apple Liquid Glass shell', () => {
   afterEach(() => {
     clearApiKey()
     localStorage.clear()
@@ -198,44 +198,75 @@ describe('App authentication bootstrap & Atelier Monolith V2 shell', () => {
     expect(await screen.findByRole('button', { name: 'open login' })).toBeInTheDocument()
   })
 
-  it('switches across light, sepia, and dark temperatures via shared ThemeSwitch and syncs desktop/drawer state', async () => {
+  it('switches between light and dark themes via shared ThemeSwitch and syncs desktop icon and drawer controls', async () => {
     localStorage.setItem('sr_intro_seen', '1')
     localStorage.setItem('dr_welcome_tour_seen', '1')
+    localStorage.setItem('sr_theme', 'light')
     vi.spyOn(globalThis, 'fetch').mockImplementation(
       async () => new Response('{}', { status: 200 }),
     )
 
-    renderApp('/')
+    const { container } = renderApp('/')
     expect(await screen.findByTestId('console')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /角色与模型/ })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /暖色|羊皮/ })).not.toBeInTheDocument()
 
-    const sepiaButtons = screen.getAllByRole('button', { name: '切换到暖色纸面主题（暖羊皮）' })
-    fireEvent.click(sepiaButtons[0])
-    expect(document.documentElement.dataset.theme).toBe('sepia')
-    expect(localStorage.getItem('sr_theme')).toBe('sepia')
-    for (const btn of sepiaButtons) {
-      expect(btn).toHaveAttribute('aria-pressed', 'true')
-      expect(btn).toHaveTextContent('暖色')
-    }
+    const desktopToggle = container.querySelector('.masthead-theme-icon') as HTMLButtonElement
+    const drawerGroup = container.querySelector('.dock-drawer-themes') as HTMLElement
+    expect(desktopToggle).toBeInTheDocument()
+    expect(drawerGroup).toBeInTheDocument()
+    expect(desktopToggle).toHaveAttribute('aria-label', '切换到暗色暖炭主题')
+    expect(desktopToggle).toHaveAttribute('aria-pressed', 'false')
 
-    const darkButtons = screen.getAllByRole('button', { name: '切换到暗色主题（黑曜）' })
-    fireEvent.click(darkButtons[0])
+    fireEvent.click(desktopToggle)
     expect(document.documentElement.dataset.theme).toBe('dark')
     expect(localStorage.getItem('sr_theme')).toBe('dark')
-    for (const btn of darkButtons) {
-      expect(btn).toHaveAttribute('aria-pressed', 'true')
-      expect(btn).toHaveTextContent('暗色')
-    }
+    expect(desktopToggle).toHaveAttribute('aria-label', '切换到亮色白瓷主题')
+    expect(desktopToggle).toHaveAttribute('aria-pressed', 'true')
+    const drawerDarkBtn = drawerGroup.querySelector(
+      'button[aria-label="切换到暗色暖炭主题"]',
+    ) as HTMLButtonElement
+    const drawerLightBtn = drawerGroup.querySelector(
+      'button[aria-label="切换到亮色白瓷主题"]',
+    ) as HTMLButtonElement
+    expect(drawerDarkBtn).toHaveAttribute('aria-pressed', 'true')
+    expect(drawerLightBtn).toHaveAttribute('aria-pressed', 'false')
 
-    const lightButtons = screen.getAllByRole('button', { name: '切换到亮色主题（宣石纸面）' })
-    fireEvent.click(lightButtons[lightButtons.length - 1])
+    fireEvent.click(drawerLightBtn)
     await waitFor(() => {
-      for (const btn of lightButtons) {
-        expect(btn).toHaveAttribute('aria-pressed', 'true')
-        expect(btn).toHaveTextContent('亮色')
-      }
+      expect(desktopToggle).toHaveAttribute('aria-label', '切换到暗色暖炭主题')
+      expect(desktopToggle).toHaveAttribute('aria-pressed', 'false')
+      expect(drawerLightBtn).toHaveAttribute('aria-pressed', 'true')
+      expect(drawerDarkBtn).toHaveAttribute('aria-pressed', 'false')
     })
     expect(document.documentElement.dataset.theme).toBe('light')
     expect(localStorage.getItem('sr_theme')).toBe('light')
+  })
+
+  it('opens and toggles the Spotlight CommandPalette via Ctrl+K when authenticated', async () => {
+    localStorage.setItem('sr_intro_seen', '1')
+    localStorage.setItem('dr_welcome_tour_seen', '1')
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input)
+      if (url.includes('/api/runs') || url.includes('/api/projects')) {
+        return new Response('[]', { status: 200 })
+      }
+      return new Response('{}', { status: 200 })
+    })
+
+    renderApp('/')
+    expect(await screen.findByTestId('console')).toBeInTheDocument()
+    expect(screen.queryByRole('dialog', { name: '全局命令面板' })).not.toBeInTheDocument()
+
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
+    expect(await screen.findByRole('dialog', { name: '全局命令面板' })).toBeInTheDocument()
+
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: '全局命令面板' })).not.toBeInTheDocument()
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: '搜索任务记录' }))
+    expect(await screen.findByRole('dialog', { name: '全局命令面板' })).toBeInTheDocument()
   })
 })

@@ -23,7 +23,7 @@ beforeEach(() => {
 })
 
 describe('useReaderOptics', () => {
-  it('enables pdfSoftGlare by default in dark and sepia themes when no preference is stored', () => {
+  it('enables pdfSoftGlare by default in dark theme when no preference is stored', () => {
     document.documentElement.dataset.theme = 'dark'
     const { result, unmount } = renderHook(() => useReaderOptics())
 
@@ -36,7 +36,7 @@ describe('useReaderOptics', () => {
     expect(document.documentElement.dataset.pdfSoftGlare).toBeUndefined()
   })
 
-  it('defaults pdfSoftGlare to false in light theme and auto-enables when switching to dark or sepia', () => {
+  it('defaults pdfSoftGlare to false in light theme and auto-enables when switching to dark', () => {
     document.documentElement.dataset.theme = 'light'
     const { result } = renderHook(() => useReaderOptics())
 
@@ -54,6 +54,15 @@ describe('useReaderOptics', () => {
     act(() => {
       result.current.selectPaperTheme('light')
     })
+    expect(result.current.pdfSoftGlare).toBe(false)
+    expect(document.documentElement.dataset.pdfSoftGlare).toBeUndefined()
+  })
+
+  it('gracefully normalizes legacy stored sepia theme to light', () => {
+    localStorage.setItem(THEME_STORAGE_KEY, 'sepia')
+    const { result } = renderHook(() => useReaderOptics())
+
+    expect(result.current.paperTheme).toBe('light')
     expect(result.current.pdfSoftGlare).toBe(false)
     expect(document.documentElement.dataset.pdfSoftGlare).toBeUndefined()
   })

@@ -40,6 +40,8 @@ import { useDeliverables, useNarrative, useRunTemplate, useWorkspace } from '../
 import { AppIcon } from '../components/AppIcon'
 import { useResearchStream, type StreamStatus } from '../hooks/useResearchStream'
 import { useCancelRun, useResumeRun, useRunDetail, useRunDocument } from '../hooks/useRuns'
+import { useReaderOptics, type ReaderDensity } from '../hooks/useReaderOptics'
+import { useSpecularRim } from '../hooks/useSpecularRim'
 import { countBlockedSources, flattenFindings, reportEvidenceToFindings } from '../lib/evidence'
 import { runIncludesHsiTables } from '../lib/hsiTables'
 import { displayReportTitle } from '../lib/reportTitle'
@@ -55,6 +57,15 @@ interface ReportTocHeading {
   level: 2 | 3
   text: string
   sectionNum: string
+  citationCount: number
+  conflictCount: number
+}
+
+const DENSITY_CYCLE: readonly ReaderDensity[] = ['compact', 'standard', 'relaxed']
+const DENSITY_LABEL: Record<ReaderDensity, string> = {
+  compact: '紧凑 14.5px',
+  standard: '标准 15.5px',
+  relaxed: '舒朗 17px',
 }
 
 function formatVerdictElapsed(seconds: number): string {
@@ -185,10 +196,46 @@ function RunWorkspace({ id }: { id?: string }) {
   const [evidenceRailHost, setEvidenceRailHost] = useState<HTMLDivElement | null>(null)
   const [activeCitation, setActiveCitation] = useState<ActiveCitationInfo | null>(null)
   const [rightTabChoice, setRightTabChoice] = useState<'evidence' | 'artifacts' | null>(null)
+  const [leftCollapsed, setLeftCollapsed] = useState(false)
+  const [rightCollapsed, setRightCollapsed] = useState(false)
+  const [rightWide, setRightWide] = useState(false)
+  const [focusReading, setFocusReading] = useState(false)
+  const [readingProgress, setReadingProgress] = useState(0)
+  const [conflictNodeCount, setConflictNodeCount] = useState(0)
   const [isNarrowRail, setIsNarrowRail] = useState(() =>
     typeof window !== 'undefined' && window.innerWidth > 0 ? window.innerWidth < 1180 : false,
   )
   const workbenchRef = useRef<HTMLDivElement | null>(null)
+  const conflictCursorRef = useRef(-1)
+  const { readingDensity, selectReadingDensity } = useReaderOptics({ projectToRoot: false })
+
+  useSpecularRim()
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return
+    const root = document.documentElement
+    if (root.dataset.readingDensity !== readingDensity) {
+      root.dataset.readingDensity = readingDensity
+    }
+    if (typeof MutationObserver === 'undefined') return
+    const observer = new MutationObserver(() => {
+      const next = root.dataset.readingDensity
+      if (
+        (next === 'compact' || next === 'standard' || next === 'relaxed') &&
+        next !== readingDensity
+      ) {
+        selectReadingDensity(next)
+      }
+    })
+    observer.observe(root, { attributes: true, attributeFilter: ['data-reading-density'] })
+    return () => observer.disconnect()
+  }, [readingDensity, selectReadingDensity])
+
+  const cycleReadingDensity = useCallback(() => {
+    const idx = DENSITY_CYCLE.indexOf(readingDensity)
+    const next = DENSITY_CYCLE[(idx + 1) % DENSITY_CYCLE.length]
+    selectReadingDensity(next)
+  }, [readingDensity, selectReadingDensity])
 
   useEffect(() => {
     if (typeof window === 'undefined') return
@@ -212,6 +259,9 @@ function RunWorkspace({ id }: { id?: string }) {
   const handleActiveCitationChange = useCallback((next: ActiveCitationInfo | null) => {
     setActiveCitation(next)
     setRightTabChoice(next != null ? 'evidence' : null)
+    if (next != null) {
+      setRightCollapsed(false)
+    }
   }, [])
 
   useEffect(() => {
@@ -429,6 +479,22 @@ function RunWorkspace({ id }: { id?: string }) {
     navigate(`/qa?${new URLSearchParams({ run: runDetail.id }).toString()}`)
   }
 
+  const askFollowUpSelection = useCallback(
+    (excerpt: string) => {
+      if (!runDetail) return
+      const prompt = `请针对报告中的这段表述核查原文依据与边界条件：\n「${excerpt}」`
+      try {
+        sessionStorage.setItem(`dr_qa_draft_new:${runDetail.id}`, prompt)
+      } catch {
+        /* sessionStorage may be unavailable */
+      }
+      navigate(`/qa?${new URLSearchParams({ run: runDetail.id }).toString()}`, {
+        state: { selectionExcerpt: excerpt },
+      })
+    },
+    [navigate, runDetail],
+  )
+
   // 修订与补充研究都另建任务、不改动当前任务；版本冲突时刷新交付登记，按钮随新版本可用。
   async function reviseRun(mode: ReviseMode) {
     const registry = deliverables.data
@@ -471,12 +537,16 @@ function RunWorkspace({ id }: { id?: string }) {
     return revealIssue(workbenchRef.current?.querySelector('.run-report-card') ?? null, excerpt)
   }
 
-  function showDeliverables() {
-    const panel = workbenchRef.current?.querySelector<HTMLElement>('.run-deliverables')
+  function jumpToPanel(selector: string) {
+    const panel = workbenchRef.current?.querySelector<HTMLElement>(selector)
     if (!panel) return
     panel.scrollIntoView({ block: 'start' })
     if (!panel.hasAttribute('tabindex')) panel.setAttribute('tabindex', '-1')
     panel.focus({ preventScroll: true })
+  }
+
+  function showDeliverables() {
+    jumpToPanel('.run-deliverables')
   }
 
   // 幻灯片与思维导图没有首页入口，只能从这里的结果继续生成：页头给一个直达交付物区
@@ -575,8 +645,11 @@ function RunWorkspace({ id }: { id?: string }) {
   )
   const conflictedCount = useMemo(
     () =>
-      evidenceFindings.filter((item) => item.verification?.consistency_status === 'conflicted')
-        .length,
+      evidenceFindings.filter(
+        (item) =>
+          item.verification?.consistency_status === 'conflicted' ||
+          item.verification?.corroboration_status === 'disputed',
+      ).length,
     [evidenceFindings],
   )
   const lineage = useMemo(() => {
@@ -598,22 +671,36 @@ function RunWorkspace({ id }: { id?: string }) {
     if (streaming || printPreview) {
       setTocHeadings([])
       setActiveTocId('')
+      setConflictNodeCount(0)
+      conflictCursorRef.current = -1
       return
     }
     const card = workbenchRef.current?.querySelector('.run-report-card')
     if (!card) {
       setTocHeadings([])
+      setConflictNodeCount(0)
       return
     }
     const scanHeadings = () => {
       const nodes = card.querySelectorAll<HTMLElement>(
-        '.markdown-content h2, .markdown-content h3, .structured-document-preview h2, .structured-document-preview h3',
+        '.markdown-content h2, .markdown-content h3, .structured-document-preview h2, .structured-document-preview h3, .cite-ref:not(.inert)',
       )
       const next: ReportTocHeading[] = []
       let h2Count = 0
       let h3Count = 0
+      let totalConflicts = 0
       for (const node of nodes) {
         if (node.closest('.report-references')) continue
+        if (node.classList.contains('cite-ref')) {
+          const isConflict = node.classList.contains('is-conflict')
+          if (isConflict) totalConflicts += 1
+          const current = next[next.length - 1]
+          if (current) {
+            current.citationCount += 1
+            if (isConflict) current.conflictCount += 1
+          }
+          continue
+        }
         const text = (node.textContent ?? '').replace(/\[(\d+(?:,\s*\d+)*)\]/g, '').trim()
         if (!text || /^参考(文献|来源)$/.test(text) || text === '结构化报告') continue
         const level: 2 | 3 = node.tagName === 'H3' ? 3 : 2
@@ -629,8 +716,9 @@ function RunWorkspace({ id }: { id?: string }) {
             : `${Math.max(1, h2Count)}.${h3Count}`
         const headingId = `report-sec-${next.length}`
         if (node.id !== headingId) node.id = headingId
-        next.push({ id: headingId, level, text, sectionNum })
+        next.push({ id: headingId, level, text, sectionNum, citationCount: 0, conflictCount: 0 })
       }
+      setConflictNodeCount((prev) => (prev === totalConflicts ? prev : totalConflicts))
       setTocHeadings((prev) => {
         if (
           prev.length === next.length &&
@@ -639,7 +727,9 @@ function RunWorkspace({ id }: { id?: string }) {
               item.id === next[i].id &&
               item.level === next[i].level &&
               item.text === next[i].text &&
-              item.sectionNum === next[i].sectionNum,
+              item.sectionNum === next[i].sectionNum &&
+              item.citationCount === next[i].citationCount &&
+              item.conflictCount === next[i].conflictCount,
           )
         ) {
           return prev
@@ -725,13 +815,108 @@ function RunWorkspace({ id }: { id?: string }) {
     ? (stream.stats?.elapsed ?? detail.data?.elapsed ?? stream.elapsed)
     : stream.elapsed || (detail.data?.elapsed ?? 0)
 
+  const hasConflicts = conflictNodeCount > 0 || conflictedCount > 0
+
+  const jumpToConflict = useCallback(
+    (direction: 1 | -1) => {
+      const card = workbenchRef.current?.querySelector('.run-report-card')
+      if (!card) return
+      const reduced =
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      const nodes = Array.from(card.querySelectorAll<HTMLButtonElement>('.cite-ref.is-conflict'))
+      if (nodes.length > 0) {
+        const nextIdx =
+          conflictCursorRef.current < 0
+            ? direction > 0
+              ? 0
+              : nodes.length - 1
+            : (conflictCursorRef.current + direction + nodes.length) % nodes.length
+        conflictCursorRef.current = nextIdx
+        const target = nodes[nextIdx]
+        target.scrollIntoView?.({ block: 'center', behavior: reduced ? 'auto' : 'smooth' })
+        target.classList.add('is-located-flash')
+        window.setTimeout(() => target.classList.remove('is-located-flash'), 1200)
+        target.click()
+        return
+      }
+      if (conflictedCount > 0) {
+        const overview = card.querySelector<HTMLElement>('.evidence-overview')
+        overview?.scrollIntoView?.({ block: 'center', behavior: reduced ? 'auto' : 'smooth' })
+      }
+    },
+    [conflictedCount],
+  )
+
+  useEffect(() => {
+    if (!focusReading || printPreview) {
+      setReadingProgress(0)
+      return
+    }
+    let rafId = 0
+    const updateProgress = () => {
+      rafId = 0
+      const card = workbenchRef.current?.querySelector<HTMLElement>('.run-report-card')
+      if (!card) return
+      const rect = card.getBoundingClientRect()
+      const total = Math.max(1, rect.height - window.innerHeight * 0.65)
+      const passed = Math.max(0, -rect.top + 88)
+      setReadingProgress(Math.max(0, Math.min(100, Math.round((passed / total) * 100))))
+    }
+    const onScroll = () => {
+      if (rafId === 0) rafId = window.requestAnimationFrame(updateProgress)
+    }
+    updateProgress()
+    window.addEventListener('scroll', onScroll, { passive: true })
+    window.addEventListener('resize', onScroll, { passive: true })
+    return () => {
+      window.removeEventListener('scroll', onScroll)
+      window.removeEventListener('resize', onScroll)
+      if (rafId !== 0) window.cancelAnimationFrame(rafId)
+    }
+  }, [focusReading, printPreview])
+
+  useEffect(() => {
+    if (printPreview || !markdown || streaming) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey) return
+      const target = event.target
+      if (
+        target instanceof HTMLElement &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return
+      }
+      if (event.key === ']' && hasConflicts) {
+        event.preventDefault()
+        jumpToConflict(1)
+      } else if (event.key === '[' && hasConflicts) {
+        event.preventDefault()
+        jumpToConflict(-1)
+      } else if (event.key === 'f' || event.key === 'F') {
+        event.preventDefault()
+        setFocusReading((value) => !value)
+      } else if (event.key === 'Escape' && focusReading && activeCitation == null) {
+        setFocusReading(false)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [printPreview, markdown, streaming, hasConflicts, jumpToConflict, focusReading, activeCitation])
+
   const hasStepLoadError = Boolean(narrative.isError || workspace.isError)
   const effectiveLeftTab: 'toc' | 'steps' =
     tocHeadings.length === 0
       ? 'steps'
       : (leftTabChoice ?? (hasStepLoadError || liveActive ? 'steps' : 'toc'))
-  const effectiveRightTab: 'evidence' | 'artifacts' =
-    !isNarrowRail && activeCitation != null ? (rightTabChoice ?? 'evidence') : 'artifacts'
+  const effectiveRightTab: 'evidence' | 'artifacts' = isNarrowRail
+    ? 'artifacts'
+    : (rightTabChoice ?? (activeCitation != null ? 'evidence' : 'artifacts'))
+  const hasStructuredPanels = Boolean(id && dbFinished && structuredDocument.data?.content_version)
+  const hasDeliverablesPanel = Boolean(id && dbFinished && detail.data?.report)
 
   if (detail.isError) {
     const notFound = detail.error instanceof ApiError && detail.error.status === 404
@@ -772,7 +957,15 @@ function RunWorkspace({ id }: { id?: string }) {
   }
 
   return (
-    <div className={`run-page run-workbench${liveActive ? ' is-live' : ''}`} ref={workbenchRef}>
+    <div
+      className={`run-page run-workbench${liveActive ? ' is-live' : ''}${focusReading && !printPreview ? ' is-focus-reading' : ''}`}
+      ref={workbenchRef}
+    >
+      {focusReading && !printPreview && (
+        <div className="run-reading-progress" aria-hidden="true">
+          <span style={{ transform: `scaleX(${readingProgress / 100})` }} />
+        </div>
+      )}
       <header className={`run-head${canFollowUp ? ' has-followup' : ''}`}>
         <div className="run-head-main">
           <div className="run-head-meta">
@@ -1035,88 +1228,148 @@ function RunWorkspace({ id }: { id?: string }) {
       )}
 
       {/* 打印预览独占阅读区域，屏幕中的运行活动由打印样式隐藏。 */}
-      <div className={`run-columns run-workbench-grid${printPreview ? ' is-print-preview' : ''}`}>
+      <div
+        className={`run-columns run-workbench-grid${printPreview ? ' is-print-preview' : ''}${focusReading && !printPreview ? ' is-focus-reading' : ''}${leftCollapsed && !focusReading ? ' is-left-collapsed' : ''}${rightCollapsed && !focusReading ? ' is-right-collapsed' : ''}${rightWide && !rightCollapsed && !focusReading ? ' is-right-wide' : ''}`}
+      >
         {/* 左栏：报告生成后默认呈现章节目录 TOC，一键可切回执行脉络 */}
-        <aside className="run-left-pane" aria-label="运行步骤与进展">
-          {tocHeadings.length > 0 && (
-            <div className="rule-tabs rule-tabs-sm run-left-tabs" role="tablist" aria-label="左栏视图">
-              <button
-                type="button"
-                role="tab"
-                className={`rule-tab${effectiveLeftTab === 'toc' ? ' is-active' : ''}`}
-                aria-selected={effectiveLeftTab === 'toc'}
-                onClick={() => setLeftTabChoice('toc')}
-              >
-                专著章节
-              </button>
-              <button
-                type="button"
-                role="tab"
-                className={`rule-tab${effectiveLeftTab === 'steps' ? ' is-active' : ''}`}
-                aria-selected={effectiveLeftTab === 'steps'}
-                onClick={() => setLeftTabChoice('steps')}
-              >
-                执行脉络
-              </button>
-            </div>
-          )}
-
-          {tocHeadings.length > 0 && effectiveLeftTab === 'toc' && (
-            <nav className="run-toc-rail" aria-label="专著章节目录">
-              <ol className="run-toc-list">
-                {tocHeadings.map((heading) => (
-                  <li
-                    key={heading.id}
-                    className={`run-toc-entry is-h${heading.level}${activeTocId === heading.id ? ' is-active' : ''}`}
+        <aside
+          className={`run-left-pane${leftCollapsed ? ' is-collapsed' : ''}`}
+          aria-label="运行步骤与进展"
+        >
+          <div className="run-pane-head">
+            {!leftCollapsed &&
+              (tocHeadings.length > 0 ? (
+                <div
+                  className="segmented segmented-sm run-left-tabs"
+                  role="tablist"
+                  aria-label="左栏视图"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    className={effectiveLeftTab === 'toc' ? 'is-active' : undefined}
+                    aria-selected={effectiveLeftTab === 'toc'}
+                    onClick={() => setLeftTabChoice('toc')}
                   >
+                    专著章节
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    className={effectiveLeftTab === 'steps' ? 'is-active' : undefined}
+                    aria-selected={effectiveLeftTab === 'steps'}
+                    onClick={() => setLeftTabChoice('steps')}
+                  >
+                    执行脉络
+                  </button>
+                </div>
+              ) : (
+                <span className="run-pane-label">执行脉络</span>
+              ))}
+            {!isNarrowRail && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm icon-button run-pane-toggle"
+                aria-label={leftCollapsed ? '展开目录' : '收起目录'}
+                title={leftCollapsed ? '展开目录' : '收起目录'}
+                onClick={() => setLeftCollapsed((value) => !value)}
+              >
+                <AppIcon
+                  name={leftCollapsed ? 'panel-open' : 'panel-close'}
+                  size={14}
+                  aria-hidden="true"
+                />
+              </button>
+            )}
+          </div>
+
+          <div className="run-pane-body" hidden={leftCollapsed}>
+            {tocHeadings.length > 0 && effectiveLeftTab === 'toc' && (
+              <>
+                <nav className="run-toc-rail" aria-label="专著章节目录">
+                  <ol className="run-toc-list">
+                    {tocHeadings.map((heading) => (
+                      <li
+                        key={heading.id}
+                        className={`run-toc-entry is-h${heading.level}${activeTocId === heading.id ? ' is-active' : ''}`}
+                      >
+                        <button
+                          type="button"
+                          className={`run-toc-link${activeTocId === heading.id ? ' is-active' : ''}`}
+                          onClick={() => jumpToTocHeading(heading.id)}
+                        >
+                          <span className="run-toc-num" aria-hidden="true">
+                            {heading.sectionNum}
+                          </span>
+                          <span className="run-toc-text">{heading.text}</span>
+                          {(heading.conflictCount > 0 || heading.citationCount > 0) && (
+                            <span
+                              className={`run-toc-dot ${heading.conflictCount > 0 ? 'is-conflict' : 'is-verified'}`}
+                              aria-hidden="true"
+                              title={
+                                heading.conflictCount > 0
+                                  ? `${heading.conflictCount} 处来源分歧`
+                                  : `${heading.citationCount} 处核验引用`
+                              }
+                            />
+                          )}
+                        </button>
+                      </li>
+                    ))}
+                  </ol>
+                </nav>
+                {hasConflicts && (
+                  <div className="run-toc-tools">
                     <button
                       type="button"
-                      className="run-toc-link"
-                      onClick={() => jumpToTocHeading(heading.id)}
+                      className="btn btn-ghost btn-sm run-conflict-jump"
+                      onClick={() => jumpToConflict(1)}
+                      title="循环定位存在分歧的引用（快捷键 [ / ]）"
                     >
-                      <span className="run-toc-num" aria-hidden="true">
-                        {heading.sectionNum}
+                      <AppIcon name="alert" size={13} aria-hidden="true" />
+                      <span>跳至下一冲突</span>
+                      <span className="run-conflict-count tabular">
+                        {conflictNodeCount || conflictedCount}
                       </span>
-                      <span className="run-toc-text">{heading.text}</span>
                     </button>
-                  </li>
-                ))}
-              </ol>
-            </nav>
-          )}
+                  </div>
+                )}
+              </>
+            )}
 
-          <div className="run-left-steps-panel" hidden={effectiveLeftTab !== 'steps'}>
-            <RunNarrative
-              narrative={narrative.data}
-              error={narrative.isError ? narrative.error : undefined}
-              onRetry={retryNarrative}
-              retrying={Boolean(narrative.isFetching)}
-            />
-            {narrative.data ? (
-              <details className="run-step-details">
-                <summary>执行明细</summary>
+            <div className="run-left-steps-panel" hidden={effectiveLeftTab !== 'steps'}>
+              <RunNarrative
+                narrative={narrative.data}
+                error={narrative.isError ? narrative.error : undefined}
+                onRetry={retryNarrative}
+                retrying={Boolean(narrative.isFetching)}
+              />
+              {narrative.data ? (
+                <details className="run-step-details">
+                  <summary>执行明细</summary>
+                  <StepRail
+                    workspace={workspace.data}
+                    error={workspace.isError ? workspace.error : undefined}
+                    onRetry={retryWorkspace}
+                    retrying={Boolean(workspace.isFetching)}
+                  />
+                </details>
+              ) : (
                 <StepRail
                   workspace={workspace.data}
                   error={workspace.isError ? workspace.error : undefined}
                   onRetry={retryWorkspace}
                   retrying={Boolean(workspace.isFetching)}
                 />
-              </details>
-            ) : (
-              <StepRail
-                workspace={workspace.data}
-                error={workspace.isError ? workspace.error : undefined}
-                onRetry={retryWorkspace}
-                retrying={Boolean(workspace.isFetching)}
-              />
-            )}
+              )}
+            </div>
           </div>
         </aside>
         <div
           className={`report-panel run-report-column${liveActive ? ' is-streaming' : ''}${printPreview ? ' is-print-preview' : ''}`}
         >
           <section
-            className="panel manuscript-folio run-report-card"
+            className="panel manuscript-folio specular-card run-report-card anim-reveal"
             tabIndex={-1}
             aria-labelledby="run-report-title"
           >
@@ -1218,8 +1471,11 @@ function RunWorkspace({ id }: { id?: string }) {
                   finalReview={finalProseReview(detail.data)}
                   bibliography={structuredDocument.data?.bibliography}
                   document={structuredDocument.data}
-                  evidencePortalTarget={!isNarrowRail && !printPreview ? evidenceRailHost : null}
+                  evidencePortalTarget={
+                    !isNarrowRail && !printPreview && !focusReading ? evidenceRailHost : null
+                  }
                   onActiveCitationChange={handleActiveCitationChange}
+                  onAskSelection={canFollowUp ? askFollowUpSelection : undefined}
                 />
               </>
             )}
@@ -1353,67 +1609,195 @@ function RunWorkspace({ id }: { id?: string }) {
         </div>
         {/* 右栏：原位引文对勘席 + 产物文件与事件流（宽屏点 [n] 原位切换，零版心横跳） */}
         {!printPreview && (
-          <aside className="run-right-pane" aria-label="产物与活动">
-            {!isNarrowRail && activeCitation != null && (
-              <div className="rule-tabs rule-tabs-sm run-right-tabs" role="tablist" aria-label="右栏视图">
-                <button
-                  type="button"
-                  role="tab"
-                  className={`rule-tab${effectiveRightTab === 'evidence' ? ' is-active' : ''}`}
-                  aria-selected={effectiveRightTab === 'evidence'}
-                  onClick={() => setRightTabChoice('evidence')}
+          <aside
+            className={`run-right-pane${rightCollapsed ? ' is-collapsed' : ''}${rightWide ? ' is-wide' : ''}`}
+            aria-label="产物与活动"
+          >
+            <div className="run-pane-head">
+              {!rightCollapsed && !isNarrowRail && (
+                <div
+                  className="segmented segmented-sm run-right-tabs"
+                  role="tablist"
+                  aria-label="右栏视图"
                 >
-                  原位引文对勘 [{activeCitation.display}]
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  className={`rule-tab${effectiveRightTab === 'artifacts' ? ' is-active' : ''}`}
-                  aria-selected={effectiveRightTab === 'artifacts'}
-                  onClick={() => setRightTabChoice('artifacts')}
-                >
-                  产物与活动
-                </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    className={effectiveRightTab === 'evidence' ? 'is-active' : undefined}
+                    aria-selected={effectiveRightTab === 'evidence'}
+                    onClick={() => setRightTabChoice('evidence')}
+                  >
+                    {activeCitation != null ? `对勘 [${activeCitation.display}]` : '对勘'}
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    className={effectiveRightTab === 'artifacts' ? 'is-active' : undefined}
+                    aria-selected={effectiveRightTab === 'artifacts'}
+                    onClick={() => setRightTabChoice('artifacts')}
+                  >
+                    产物与活动
+                  </button>
+                </div>
+              )}
+              {!isNarrowRail && (
+                <div className="run-pane-controls">
+                  {!rightCollapsed && (
+                    <button
+                      type="button"
+                      className={`btn btn-ghost btn-sm icon-button run-pane-width${rightWide ? ' is-active' : ''}`}
+                      aria-pressed={rightWide}
+                      aria-label={rightWide ? '切换标准宽度（320px）' : '切换宽幅对勘（420px）'}
+                      title={rightWide ? '标准宽度（320px）' : '宽幅对勘（420px）'}
+                      onClick={() => setRightWide((value) => !value)}
+                    >
+                      <AppIcon name="arrow-left-right" size={14} aria-hidden="true" />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm icon-button run-pane-toggle"
+                    aria-label={rightCollapsed ? '展开对勘席' : '收起对勘席'}
+                    title={rightCollapsed ? '展开对勘席' : '收起对勘席'}
+                    onClick={() => setRightCollapsed((value) => !value)}
+                  >
+                    <AppIcon
+                      name={rightCollapsed ? 'panel-open' : 'panel-close'}
+                      size={14}
+                      aria-hidden="true"
+                    />
+                  </button>
+                </div>
+              )}
+            </div>
+            <div className="run-pane-body" hidden={rightCollapsed}>
+              <div
+                ref={setEvidenceRailHost}
+                className="run-evidence-rail-host"
+                hidden={effectiveRightTab !== 'evidence'}
+              />
+              {effectiveRightTab === 'evidence' && activeCitation == null && (
+                <div className="run-evidence-placeholder">
+                  <AppIcon name="file-search" size={18} aria-hidden="true" />
+                  <p>单击正文中的 [n] 引用角标，在此原位对勘原文摘录与交叉印证。</p>
+                </div>
+              )}
+              <div
+                className="run-right-artifacts-panel"
+                hidden={effectiveRightTab !== 'artifacts'}
+              >
+                {dbFinished && (hasStructuredPanels || hasDeliverablesPanel) && (
+                  <div className="run-right-jumps" aria-label="工作区快捷跳转">
+                    <span className="run-right-jumps-label">下方工作区</span>
+                    <div className="run-right-jumps-row">
+                      {hasStructuredPanels && (
+                        <>
+                          <button
+                            type="button"
+                            className="run-jump-chip"
+                            onClick={() => jumpToPanel('.reading-map')}
+                          >
+                            阅读导览
+                          </button>
+                          <button
+                            type="button"
+                            className="run-jump-chip"
+                            onClick={() => jumpToPanel('.acceptance-panel')}
+                          >
+                            人工验收
+                          </button>
+                        </>
+                      )}
+                      {hasDeliverablesPanel && (
+                        <button
+                          type="button"
+                          className="run-jump-chip"
+                          onClick={showDeliverables}
+                        >
+                          交付物
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+                {id && (
+                  <FileTree
+                    runId={id}
+                    workspace={workspace.data}
+                    error={workspace.isError ? workspace.error : undefined}
+                    onRetry={retryWorkspace}
+                    retrying={Boolean(workspace.isFetching)}
+                  />
+                )}
+                <details className="panel run-timeline-panel" open={liveActive}>
+                  <summary className="run-collapsible-head">
+                    <span className="panel-title">
+                      <AppIcon name="activity" size={15} aria-hidden="true" />
+                      实时活动
+                    </span>
+                    <AppIcon name="chevron-down" size={15} aria-hidden="true" />
+                  </summary>
+                  <EventTimeline events={stream.events} streaming={streaming} />
+                </details>
+                {stream.dag && (
+                  <section className="panel run-dag-panel">
+                    <h3 className="panel-title">子问题依赖</h3>
+                    <DagView dag={stream.dag} />
+                  </section>
+                )}
               </div>
-            )}
-            <div
-              ref={setEvidenceRailHost}
-              className="run-evidence-rail-host"
-              hidden={effectiveRightTab !== 'evidence'}
-            />
-            <div
-              className="run-right-artifacts-panel"
-              hidden={effectiveRightTab !== 'artifacts'}
-            >
-              {id && (
-                <FileTree
-                  runId={id}
-                  workspace={workspace.data}
-                  error={workspace.isError ? workspace.error : undefined}
-                  onRetry={retryWorkspace}
-                  retrying={Boolean(workspace.isFetching)}
-                />
-              )}
-              <details className="panel run-timeline-panel" open={liveActive}>
-                <summary className="run-collapsible-head">
-                  <span className="panel-title">
-                    <AppIcon name="activity" size={15} aria-hidden="true" />
-                    实时活动
-                  </span>
-                  <AppIcon name="chevron-down" size={15} aria-hidden="true" />
-                </summary>
-                <EventTimeline events={stream.events} streaming={streaming} />
-              </details>
-              {stream.dag && (
-                <section className="panel run-dag-panel">
-                  <h3 className="panel-title">子问题依赖</h3>
-                  <DagView dag={stream.dag} />
-                </section>
-              )}
             </div>
           </aside>
         )}
       </div>
+
+      {!printPreview && Boolean(markdown) && !streaming && (
+        <div
+          className="run-floating-dock liquid-pill bubble-pop"
+          role="toolbar"
+          aria-label="阅读与核验控制条"
+        >
+          <button
+            type="button"
+            className="run-dock-btn"
+            onClick={cycleReadingDensity}
+            title="切换阅读字号与行距（紧凑 / 标准 / 舒朗）"
+          >
+            <span className="run-dock-aa" aria-hidden="true">
+              Aa
+            </span>
+            <span>{DENSITY_LABEL[readingDensity]}</span>
+          </button>
+          <span className="run-dock-sep" aria-hidden="true" />
+          <button
+            type="button"
+            className={`run-dock-btn${focusReading ? ' is-active' : ''}`}
+            aria-pressed={focusReading}
+            onClick={() => setFocusReading((value) => !value)}
+            title="切换沉浸精读模式（快捷键 F）"
+          >
+            <AppIcon name={focusReading ? 'eye-off' : 'book'} size={13} aria-hidden="true" />
+            <span>沉浸精读</span>
+          </button>
+          {hasConflicts && (
+            <>
+              <span className="run-dock-sep" aria-hidden="true" />
+              <button
+                type="button"
+                className="run-dock-btn is-conflict"
+                onClick={() => jumpToConflict(1)}
+                title="跳至下一处存在分歧的引用（快捷键 [ / ]）"
+              >
+                <AppIcon name="alert" size={13} aria-hidden="true" />
+                <span>跳至冲突</span>
+                <span className="run-conflict-count tabular">
+                  {conflictNodeCount || conflictedCount}
+                </span>
+              </button>
+            </>
+          )}
+        </div>
+      )}
 
       {/* 意图判定与编排流水线属于诊断信息：默认折叠，放在页面底部 */}
       {!printPreview && (

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-export type ReaderPaperTheme = 'light' | 'sepia' | 'dark'
+export type ReaderPaperTheme = 'light' | 'dark'
 export type ReaderDensity = 'compact' | 'standard' | 'relaxed'
 
 export const THEME_STORAGE_KEY = 'sr_theme'
@@ -24,13 +24,19 @@ function writeStoredString(key: string, value: string): void {
   }
 }
 
+function normalizePaperTheme(value: string | null | undefined): ReaderPaperTheme | null {
+  if (value === 'light' || value === 'dark') return value
+  if (value === 'sepia') return 'light'
+  return null
+}
+
 export function initialPaperTheme(): ReaderPaperTheme {
   if (typeof document !== 'undefined') {
-    const attr = document.documentElement.dataset.theme
-    if (attr === 'light' || attr === 'sepia' || attr === 'dark') return attr
+    const normalizedAttr = normalizePaperTheme(document.documentElement.dataset.theme)
+    if (normalizedAttr) return normalizedAttr
   }
-  const stored = readStoredString(THEME_STORAGE_KEY)
-  if (stored === 'light' || stored === 'sepia' || stored === 'dark') return stored
+  const normalizedStored = normalizePaperTheme(readStoredString(THEME_STORAGE_KEY))
+  if (normalizedStored) return normalizedStored
   return 'light'
 }
 
@@ -102,11 +108,8 @@ export function useReaderOptics(options?: UseReaderOpticsOptions): ReaderOpticsS
     }
     const root = document.documentElement
     const observer = new MutationObserver(() => {
-      const nextTheme = root.dataset.theme
-      if (
-        (nextTheme === 'light' || nextTheme === 'sepia' || nextTheme === 'dark') &&
-        nextTheme !== paperThemeRef.current
-      ) {
+      const nextTheme = normalizePaperTheme(root.dataset.theme)
+      if (nextTheme && nextTheme !== paperThemeRef.current) {
         paperThemeRef.current = nextTheme
         setPaperTheme(nextTheme)
         if (readStoredString(GLARE_STORAGE_KEY) === null) {

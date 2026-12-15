@@ -470,9 +470,7 @@ export default function AgentSquarePage() {
           </div>
 
           <section className="studio-guard-card" aria-label="当前配置">
-            <div className="studio-guard-title" style={{ color: 'var(--text-2)' }}>
-              当前配置
-            </div>
+            <div className="studio-guard-title">当前配置</div>
             <dl className="studio-guard-list">
               <div>
                 <dt>模型档案</dt>
@@ -507,7 +505,7 @@ export default function AgentSquarePage() {
           {/* ── 01 角色分配矩阵 ── */}
           {tab === 'agents' && (
             <section
-              className="panel catalog-panel"
+              className="panel catalog-panel specular-card anim-reveal"
               role="tabpanel"
               id={`${tabsId}-agents-panel`}
               aria-labelledby={`${tabsId}-agents`}
@@ -523,32 +521,6 @@ export default function AgentSquarePage() {
                     可按职能组批量套用模型，并对已绑定的模型发一条短样本测试延迟。
                   </p>
                 </div>
-                {dirtyEntries.length > 0 && (
-                  <div className="row gap-sm matrix-dirty-actions">
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      disabled={savingBatch}
-                      onClick={() => {
-                        setDraftBindings(new Map())
-                        setBatchFailed([])
-                      }}
-                    >
-                      撤销变更 ({dirtyEntries.length})
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm"
-                      disabled={savingBatch}
-                      onClick={() => void commitMatrixChanges()}
-                    >
-                      <AppIcon name="check" size={14} aria-hidden="true" />
-                      {savingBatch
-                        ? '正在保存…'
-                        : `保存 ${dirtyEntries.length} 项变更 (Ctrl+S)`}
-                    </button>
-                  </div>
-                )}
               </div>
 
               <div className="catalog-panel-body">
@@ -590,12 +562,6 @@ export default function AgentSquarePage() {
                         </button>
                       ))}
                     </div>
-                    {dirtyEntries.length > 0 && (
-                      <span className="matrix-dirty-pill" role="status">
-                        <AppIcon name="circle-dot-dashed" size={12} aria-hidden="true" />{' '}
-                        {dirtyEntries.length} 项角色绑定待保存
-                      </span>
-                    )}
                   </div>
                 )}
 
@@ -746,7 +712,7 @@ export default function AgentSquarePage() {
                       return (
                         <div
                           key={a.id}
-                          className={`role-card catalog-card custom-role-card${a.enabled ? '' : ' disabled'}`}
+                          className={`role-card catalog-card custom-role-card specular-card${a.enabled ? '' : ' disabled'}`}
                           data-card-size="fixed"
                           data-card-index={`R-${roleNo}`}
                           data-behavior={a.behavior}
@@ -843,13 +809,45 @@ export default function AgentSquarePage() {
                   </div>
                 )}
               </div>
+              {dirtyEntries.length > 0 && (
+                <div className="matrix-dirty-bar" role="region" aria-label="待保存的角色模型变更">
+                  <span className="matrix-dirty-pill" role="status">
+                    <AppIcon name="circle-dot-dashed" size={13} aria-hidden="true" />
+                    {dirtyEntries.length} 项角色绑定待保存
+                  </span>
+                  <div className="row gap-sm matrix-dirty-actions">
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      disabled={savingBatch}
+                      onClick={() => {
+                        setDraftBindings(new Map())
+                        setBatchFailed([])
+                      }}
+                    >
+                      撤销变更 ({dirtyEntries.length})
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      disabled={savingBatch}
+                      onClick={() => void commitMatrixChanges()}
+                    >
+                      <AppIcon name="check" size={14} aria-hidden="true" />
+                      {savingBatch
+                        ? '正在保存…'
+                        : `保存 ${dirtyEntries.length} 项变更 (Ctrl+S)`}
+                    </button>
+                  </div>
+                </div>
+              )}
             </section>
           )}
 
           {/* ── 02 模型档案 ── */}
           {tab === 'models' && (
             <section
-              className="panel catalog-panel"
+              className="panel catalog-panel specular-card anim-reveal"
               role="tabpanel"
               id={`${tabsId}-models-panel`}
               aria-labelledby={`${tabsId}-models`}
@@ -929,7 +927,7 @@ export default function AgentSquarePage() {
           {/* ── 03 检索资源（严格按顺序：第 1 步 API 密钥池 → 第 2 步 检索档案） ── */}
           {tab === 'keys' && (
             <section
-              className="panel catalog-panel"
+              className="panel catalog-panel specular-card anim-reveal"
               role="tabpanel"
               id={`${tabsId}-keys-panel`}
               aria-labelledby={`${tabsId}-keys`}

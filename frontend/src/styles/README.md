@@ -1,22 +1,25 @@
-# 前端设计系统（Atelier Monolith V2 · 精密学术编纂与循证勘误仪）
+# 前端设计系统（Apple Liquid Glass × Ink & Terracotta）
 
-整站采用 **Atelier Monolith V2（Scholarly Press & Precision Collation Instrument）** 单向级联设计系统，基于 CSS `@layer` 显式级联层（`@layer base, surfaces, primitives, shell, views, print;`）围绕三大高频核心学术场景——**万字循证综述研读、逐句引文勘误、双栏学术 PDF 对勘精读**——构建统一视觉秩序：
+整站采用 **Apple HIG × Ink & Terracotta** 单向级联设计系统，基于 CSS `@layer` 显式层级（`@layer base, surfaces, primitives, shell, views, print;`），以 **工程蓝图网格（Blueprint Grid）+ B+1 白瓷微倒角实底面（Chamfered Porcelain）+ 液态玻璃浮层（Liquid Glass）** 构建兼具 Apple 触感与循证科研严谨度的界面秩序：
 
-- **三色温主题与四级三维立体海拔（亮色 / 暖色 / 暗色）**：亮色宣石（`light` `#F0EEE8 / #E6E3DA / #FFFFFF`）、暖色羊皮纸（`sepia` `#E7DFCC / #DDD4BF / #FBF8F0`）、暗色午夜石板（`dark` `#0B0F17 / #101622 / #161F30 / #202B40`），配合实底主焦点阴影 `--z2-shadow` 与内凹次级轨道 `--z1-well`，突出每页唯一视觉焦点。`public/theme-init.js` 首帧解析三档主题并同步 `meta[name="theme-color"]`；全站统一通过 `ThemeSwitch` 切换色温。
-- **三档阅读密度（`data-reading-density`）**：支持 `compact`（审校紧凑）、`standard`（`16px · 1.85`）、`relaxed`（舒朗长读 `17px · 1.95`）。
-- **52px 通栏顶栏外壳（`D-06 = B` 裁决确认）**：固定采用 52px 通栏 `Editorial Masthead` 顶栏；历史遗留的内页 `<CelestialCanvas />` 画布及其样式/副作用已彻底清退，内页零 Z2 毛玻璃，以 `1px` 结构刻线与标准学术三线表（`.booktabs`）组织信息。
-- **无障碍对比度与目标尺寸**：三档主题文本与语义配对满足 WCAG AA（≥ 4.5:1），非文本控件边框使用 `--control-border`（≥ 3:1），键盘焦点使用 `--focus-outline`（2px 实线描边，≥ 3:1），顶栏交互按钮最小目标 ≥ 24px。
+- **双色高对比秩序体系（已清退 `sepia`）**：
+  - **亮色白瓷（`light`）**：`#F2F2F5` 蓝图案头 → `#E9E9ED` 内凹槽 → `#FFFFFF` 实底白瓷面，主墨 `#1D1D1F`，赤陶强调 `#C04328`（`--accent` / `--mark`），核验蓝 `#0066CC`（`--primary`）。
+  - **暗色暖炭（`dark`）**：`#131210` 哑光暖炭底 → `#171614` 凹槽 → `#1D1C1A` 炭瓷面（零冷蓝污染），象牙主墨 `#F5F5F7`，暖赤陶 `#E57A60`，高明度核验蓝 `#52A5FF`。
+  - `public/theme-init.js` 首帧解析双色主题并同步 `meta[name="theme-color"]`；全站通过 `ThemeSwitch` 切换明暗。
+- **工程蓝图底纹与 B+1 白瓷微倒角**：`base.css` 以 `48px` 细网格与 `96px` 十字星标铺底（打印时自动剥离）；内容容器（`.atelier-sheet / .panel / .card / .manuscript-folio`）采用 **100% 不透明实底** 与物理顶亮/底暗倒角边（`--edge-top` / `--edge-bottom` / `--slab-shadow`），零毛玻璃污染长文阅读；交互卡片叠加 `.specular-card` 1px 指针追光外缘高光（遵循 `prefers-reduced-motion` 自动关闭）。
+- **Liquid Glass 悬浮控件与三档阅读密度**：顶栏导航（`60px`）、浮动目录/浮窗（`.liquid-pill` / `.atelier-loupe` / `.cite-loupe`）、下拉菜单与胶囊通知（`.toast-item`）统一采用 `--glass-bg` + `--glass-rim` + `backdrop-filter` 液态玻璃工艺；支持 `compact` / `standard`（`15.5px · 1.84`）/ `relaxed`（`17px · 1.94`）三档阅读密度（`data-reading-density`）。
+- **无障碍对比度与目标尺寸**：双主题文本与语义配对均满足 WCAG AA（≥ 4.5:1），输入框及控件边界使用 `--control-border`（≥ 3:1），键盘焦点统一使用 `--focus-outline`（2px 实线描边）配柔和光环。
 - **CSS 级联与体积预算纪律（`D-10`）**：
-  - `tokens.css` 是**未分层声明**（不包在 `@layer` 中），按 CSS 级联优先级高于任意 `@layer` 规则；**视图层禁止在 `:root` 上覆盖设计令牌**，需要调整主题或柔光滤镜值必须直接修改 `tokens.css`。
-  - 经 `frontend/scripts/check-bundle.mjs` 强制约束：首屏 CSS gzip ≤ `30 KiB`，全站总 CSS gzip（不含延迟分片 `fonts-cjk`）≤ **`68 KiB`**（`69,632 B`，低于审查基线 `69,762 B`）。
+  - `tokens.css` 为**未分层声明**，优先级高于任意 `@layer`；**视图层禁止覆盖 `:root` 设计令牌**。
+  - `frontend/scripts/check-bundle.mjs` 强制限制：首屏 CSS gzip ≤ `30 KiB`，全站总 CSS gzip（不含延迟分片 `fonts-cjk`）≤ **`68 KiB`**（`69,632 B`）。
 
 ## 空间、原语与级联骨架
 
 | 模块 / 层级 | 权威文件 | 核心规范 |
 | --- | --- | --- |
-| 设计令牌（未分层） | `tokens.css` | 三色温四级海拔与墨色、屏幕友好无衬线字体栈与 `12–29px` 字号阶梯、`--control-border` / `--focus-outline`、`--paper-white` / `--pdf-page-filter`、`--content-max: 1600px`、`--manuscript-measure: 50rem`、`--masthead-height: 52px`、`--z-*` 层级标尺 |
-| 基础与动效 | `base.css` | 盒模型重置、抗锯齿渲染、全局 `:focus-visible` 2px 焦点环、非聚焦零阴影 `.skip-link`、View Transitions 与 `prefers-reduced-motion` 保护 |
-| 物理纸面层 | `surfaces.css` | Z2 `.atelier-sheet / .panel / .card / .manuscript-folio`（已清退 `.has-crop-marks` 四角杂线）、Z3 `.atelier-loupe` |
-| 唯一控件原语 | `primitives.css` | 实体键帽 `.btn`（`30/36/40px` × `primary/secondary/ghost/danger` `6px` 倒角，非图标 `.btn-ghost` 带半实底轻键帽边界）、`.segmented` 内凹键帽、实线单箭头 `select`、`.booktabs` 三线表、永不断行 `.cite-ref` |
-| 顶栏外壳 | `shell.css` | `52px` 通栏 `Editorial Masthead`（同轴 `OpticalMark`、`1.5px` 底墨线主导航、961–1320px 分级自适应防溢出、居中滚动书眉、运行脉冲签、统一 `ThemeSwitch` 色温切换器与方角身份铭牌） |
+| 设计令牌（未分层） | `tokens.css` | 双主题四级海拔、Apple 无衬线与长读衬线栈、同心圆角阶梯（`6/9/14/18/999px`）、B+1 倒角边线（`--edge-top/bottom` / `--slab-shadow` / `--rim-sheen`）、Liquid Glass 令牌（`--glass-*` / `--thumb-shadow`）、`--masthead-height: 60px` 与 `--z-*` 层级标尺 |
+| 基础与底纹 | `base.css` | 盒模型重置、`48px` 蓝图网格与 `96px` 十字星标背景、Apple 紧凑标题字距、全局 `:focus-visible`、`apple-reveal` 与 `prefers-reduced-motion` / 打印保护 |
+| 物理纸面层 | `surfaces.css` | Z2 实底白瓷微倒角 `.atelier-sheet / .panel / .card / .manuscript-folio`、`1px` 追光描边 `.specular-card`、Z3 液态玻璃 `.liquid-pill` 与 `.atelier-loupe` |
+| 唯一控件原语 | `primitives.css` | Apple 触感胶囊按钮 `.btn`（`scale(0.965)` 弹簧按压）、凹槽分段与弹簧滑块（`.segmented / .rule-tabs / .liquid-seg`）、`10px` 圆角表单与液态玻璃 `<Select>`、三阶循证引文胶囊（`.cite-ref.is-corroborated/.is-single/.is-conflict`）与 Quick Look `.cite-loupe`、圆角 `.booktabs` 表格、倒角弹窗与液态玻璃胶囊 `Toast` |
+| 顶栏外壳 | `shell.css` | `60px` 悬浮液态玻璃导航外壳、`OpticalMark` 标徽、滚动书眉、运行状态脉冲签与双态 `ThemeSwitch` |
 | 视图与打印 | `views/*.css`、`print.css` | 按路由与延迟组件按需分包导入；`print.css` 独立承载屏幕 A4 预印本预览与物理打印 |

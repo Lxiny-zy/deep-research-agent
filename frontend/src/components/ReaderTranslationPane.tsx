@@ -978,7 +978,7 @@ export default function ReaderTranslationPane({
           <div className="bilingual-optics-anchor" ref={opticsWrapRef}>
             <button
               type="button"
-              className={`btn btn-secondary btn-sm bilingual-tool-btn${opticsOpen || paperTheme === 'sepia' || focusSpotlight ? ' is-active' : ''}`}
+              className={`btn btn-secondary btn-sm bilingual-tool-btn${opticsOpen || focusSpotlight ? ' is-active' : ''}`}
               aria-expanded={opticsOpen}
               aria-haspopup="dialog"
               title="阅读设置：界面主题、字号行距、PDF 柔光与段落聚焦"
@@ -1308,7 +1308,7 @@ export default function ReaderTranslationPane({
                   </li>
                   <li>
                     <AppIcon name="book" size={13} aria-hidden="true" />
-                    <span>可切换纯译文或中英对照，支持暖色纸面</span>
+                    <span>可切换纯译文或中英对照，支持明暗双色主题</span>
                   </li>
                 </ul>
                 {canTranslate ? (

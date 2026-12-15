@@ -1,8 +1,8 @@
 import type { PageKey } from './pageMeta'
 
 /**
- * 页面题句：一页一句清雅古典骈句，配白话小字导语；
- * 按钮、错误提示、删除确认、核验状态保持直白。
+ * 页面题句（当代科学哲学语态）：一页一句明晰、克制的现代科学哲学短句，配直白导语；
+ * 按钮、错误提示、删除确认、核验状态等交互文案始终保持准确直白。
  */
 export interface PageVoice {
   verse: string
@@ -11,12 +11,12 @@ export interface PageVoice {
 }
 
 export const PAGE_VOICE: Record<PageKey, PageVoice> = {
-  home: { verse: '半窗晴色，一卷新知。' },
-  qa: { verse: '案头有所疑，且向卷中寻。' },
-  run: { verse: '一句一出处，存疑且留白。' },
-  reader: { verse: '灯下对原文，字字可相照。' },
-  history: { verse: '重翻旧页，或见新意。' },
-  library: { verse: '收得片纸，留待来日细读。' },
-  agents: { verse: '各司其事，彼此相校。' },
-  tools: { verse: '先定尺度，再论其余。' },
+  home: { verse: '好问题，是照进未知的第一束光。' },
+  qa: { verse: '追问不止于答案，而在于答案从何而来。' },
+  run: { verse: '证据所及之处落笔，存疑与分歧如实保留。' },
+  reader: { verse: '回到原文现场，在字里行间重新发现细节。' },
+  history: { verse: '每一次求证的轨迹，都是下一次发现的坐标。' },
+  library: { verse: '把散落的文献，沉淀为你可随时调用的实证底座。' },
+  agents: { verse: '检索、核验与写作各守边界，彼此制衡。' },
+  tools: { verse: '先确立严谨的标尺，再决定研究的速度与边界。' },
 }

@@ -12,8 +12,8 @@ interface Props {
 }
 
 /**
- * 精密游标模式胶囊栏（Precision Vernier Mode Rail）：
- * 实色凹槽轨（Z1）承托可直接新建的科研任务，选中态由 GPU 合成层滑块平滑跟随移动；
+ * Apple 液态分段模式栏（Liquid Segmented Mode Control）：
+ * 紧凑凹槽轨承托可直接新建的科研任务，选中态由弹簧滑块在 GPU 合成层平滑追随；
  * 窄屏支持无损横向滑动并自动将键盘选中项滚入视口。
  *
  * 只列出入口层级为 primary 的模板：从结果继续生成的（derived）和已停用入口的（retired）
@@ -125,7 +125,7 @@ export default function TaskTemplatePicker({
             }}
           />
         )}
-        {templates.map((template, index) => {
+        {templates.map((template) => {
           const checked = template.key === value
           return (
             <label
@@ -143,19 +143,11 @@ export default function TaskTemplatePicker({
                 className="visually-hidden"
               />
               <span className="vernier-head">
-                <span className="vernier-idx" aria-hidden="true">
-                  {String(index + 1).padStart(2, '0')}
-                </span>
                 <span className="task-card-icon" aria-hidden="true">
-                  <AppIcon name={templateIcon(template.icon)} size={14} strokeWidth={1.65} />
+                  <AppIcon name={templateIcon(template.icon)} size={14} strokeWidth={1.75} />
                 </span>
                 <strong className="task-card-title vernier-title">{template.title}</strong>
               </span>
-              {template.tagline && (
-                <span className="vernier-desc" aria-hidden="true">
-                  {template.tagline}
-                </span>
-              )}
             </label>
           )
         })}

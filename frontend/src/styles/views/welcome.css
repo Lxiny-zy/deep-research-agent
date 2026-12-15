@@ -1,6 +1,7 @@
 /* ============================================================================
-   ATELIER MONOLITH · 典藏科研工作台扉页（views/welcome.css）
-   建筑级三段 Grid 构图 · 纯 GPU 合成层掀幕过渡 · 零软件 mask-image 卡顿
+   APPLE HIG × INK & TERRACOTTA · 科研工作台扉页（views/welcome.css）
+   Apple Porcelain (#f2f2f5 → #ffffff) / Warm Charcoal (#131210 → #1d1c1a)
+   工程蓝图细网格底纹 · Liquid Glass 顶栏胶囊 · 纯 GPU 合成层掀幕过渡
    ========================================================================== */
 
 @layer views {
@@ -10,16 +11,16 @@
   background-color: var(--z0-desk);
   background-image:
     radial-gradient(
-      900px circle at 73% 49%,
-      color-mix(in srgb, var(--primary) 5.5%, transparent),
-      transparent 66%
+      880px circle at 74% 48%,
+      color-mix(in srgb, var(--mark) 6.5%, transparent),
+      transparent 64%
     ),
     radial-gradient(
-      760px circle at 14% 18%,
-      color-mix(in srgb, var(--surface) 72%, transparent),
+      760px circle at 14% 16%,
+      color-mix(in srgb, var(--surface) 90%, transparent),
       transparent 68%
     ),
-    linear-gradient(168deg, var(--surface-2) 0%, var(--z0-desk) 56%, var(--z1-well) 100%);
+    linear-gradient(168deg, var(--surface) 0%, var(--z0-desk) 58%, var(--z1-well) 100%);
   color: var(--text);
   inset: 0;
   isolation: isolate;
@@ -32,79 +33,81 @@
 }
 
 :root[data-theme='dark'] .intro {
+  background-color: var(--z0-desk);
   background-image:
     radial-gradient(
-      920px circle at 73% 49%,
-      color-mix(in srgb, var(--primary) 12%, transparent),
-      transparent 66%
+      900px circle at 74% 48%,
+      color-mix(in srgb, var(--mark) 11%, transparent),
+      transparent 65%
     ),
     radial-gradient(
-      680px circle at 16% 20%,
-      color-mix(in srgb, var(--brass) 6%, transparent),
+      680px circle at 16% 18%,
+      color-mix(in srgb, var(--surface) 58%, transparent),
       transparent 68%
     ),
-    linear-gradient(165deg, var(--surface-2) 0%, var(--z0-desk) 58%, var(--z1-well-deep) 100%);
+    linear-gradient(165deg, var(--surface) 0%, var(--z0-desk) 60%, var(--z1-well-deep) 100%);
 }
 
-/* 极细纸面/暗室微粒质感层 */
+/* 工程蓝图精密微网格底纹（复用全局 --grid-line 令牌，向边缘柔和淡出） */
 .intro::before {
-  background-image: radial-gradient(
-    color-mix(in srgb, var(--text) 7%, transparent) 0.5px,
-    transparent 0.5px
-  );
-  background-size: 24px 24px;
+  background-image:
+    linear-gradient(to right, var(--grid-line) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px);
+  background-size: 32px 32px;
   content: '';
   inset: 0;
-  opacity: 0.28;
+  mask-image: radial-gradient(ellipse 84% 78% at 50% 48%, #000 36%, transparent 100%);
+  -webkit-mask-image: radial-gradient(ellipse 84% 78% at 50% 48%, #000 36%, transparent 100%);
+  opacity: 0.72;
   pointer-events: none;
   position: absolute;
   z-index: var(--z-canvas);
 }
 
 :root[data-theme='dark'] .intro::before {
-  opacity: 0.18;
+  opacity: 0.56;
 }
 
-/* ---- 极简单色装裱细线框与四隅微刻对位角标 ---- */
+/* ---- 极细单色装裱细线框与四隅微刻对位角标 ---- */
 .intro-frame {
-  border: 1px solid color-mix(in srgb, var(--text) 6.5%, transparent);
+  border: 1px solid color-mix(in srgb, var(--text) 5.5%, transparent);
   display: none;
-  inset: 18px;
+  inset: 16px;
   pointer-events: none;
   position: absolute;
   z-index: var(--z-content);
 }
 
 .intro-corner {
-  height: 9px;
+  height: 8px;
   position: absolute;
-  width: 9px;
+  width: 8px;
 }
 
 .intro-corner.is-tl {
-  border-left: 1px solid color-mix(in srgb, var(--text) 28%, transparent);
-  border-top: 1px solid color-mix(in srgb, var(--text) 28%, transparent);
+  border-left: 1px solid color-mix(in srgb, var(--text) 24%, transparent);
+  border-top: 1px solid color-mix(in srgb, var(--text) 24%, transparent);
   left: -1px;
   top: -1px;
 }
 
 .intro-corner.is-tr {
-  border-right: 1px solid color-mix(in srgb, var(--text) 28%, transparent);
-  border-top: 1px solid color-mix(in srgb, var(--text) 28%, transparent);
+  border-right: 1px solid color-mix(in srgb, var(--text) 24%, transparent);
+  border-top: 1px solid color-mix(in srgb, var(--text) 24%, transparent);
   right: -1px;
   top: -1px;
 }
 
 .intro-corner.is-bl {
-  border-bottom: 1px solid color-mix(in srgb, var(--text) 28%, transparent);
-  border-left: 1px solid color-mix(in srgb, var(--text) 28%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--text) 24%, transparent);
+  border-left: 1px solid color-mix(in srgb, var(--text) 24%, transparent);
   bottom: -1px;
   left: -1px;
 }
 
 .intro-corner.is-br {
-  border-bottom: 1px solid color-mix(in srgb, var(--text) 28%, transparent);
-  border-right: 1px solid color-mix(in srgb, var(--text) 28%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--text) 24%, transparent);
+  border-right: 1px solid color-mix(in srgb, var(--text) 24%, transparent);
   bottom: -1px;
   right: -1px;
 }
@@ -130,7 +133,7 @@
   cursor: pointer;
 }
 
-/* ---- 三段式建筑主网格（刊头 / 舞台 / 底部印记） ---- */
+/* ---- 三段式主网格（刊头 / 舞台 / 底部印记） ---- */
 .intro-shell {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
@@ -138,29 +141,41 @@
   inset: 0;
   margin: 0 auto;
   max-width: 1580px;
-  padding: 28px var(--intro-pad-x) 24px;
+  padding: 24px var(--intro-pad-x) 22px;
   pointer-events: none;
   position: relative;
   width: 100%;
   z-index: var(--z-frame);
 }
 
-/* ---- 1. 顶部极简刊头 ---- */
+/* ---- 1. 顶部 Liquid Glass 悬浮胶囊栏 ---- */
 .intro-top {
   align-items: center;
-  animation: intro-fade 640ms var(--ease-out) 40ms both;
+  animation: intro-fade 560ms var(--ease-out) 30ms both;
   display: flex;
-  gap: var(--space-4);
+  gap: var(--space-3);
   justify-content: space-between;
   min-width: 0;
   pointer-events: auto;
 }
 
-.intro-brand {
+.intro-brand,
+.intro-telemetry,
+.intro-top .masthead-theme-switch {
   align-items: center;
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  background: var(--glass-bg);
+  border: 0;
+  border-radius: 999px;
+  box-shadow: var(--glass-rim), var(--glass-shadow);
   display: inline-flex;
-  gap: 11px;
   min-width: 0;
+}
+
+.intro-brand {
+  gap: 10px;
+  padding: 6px 14px 6px 10px;
 }
 
 .intro-brand-mark {
@@ -173,19 +188,18 @@
 
 .intro-brand-name {
   color: var(--text);
-  font-family: var(--font-display);
-  font-size: 16.5px;
-  font-synthesis-weight: none;
+  font-family: var(--font-sans);
+  font-size: 14.5px;
   font-weight: 600;
-  letter-spacing: 0.015em;
+  letter-spacing: -0.015em;
   white-space: nowrap;
 }
 
 .intro-brand-sep {
-  background: var(--border-strong);
+  background: var(--border);
   display: inline-block;
   flex-shrink: 0;
-  height: 13px;
+  height: 12px;
   width: 1px;
 }
 
@@ -193,7 +207,7 @@
   color: var(--text-3);
   font-family: var(--font-sans);
   font-size: var(--text-xs);
-  letter-spacing: 0.08em;
+  letter-spacing: 0.04em;
   white-space: nowrap;
 }
 
@@ -201,37 +215,38 @@
   align-items: center;
   display: inline-flex;
   flex-shrink: 0;
-  gap: 18px;
+  gap: 10px;
 }
 
 .intro-telemetry {
-  align-items: center;
-  color: var(--text-3);
-  display: inline-flex;
+  color: var(--text-2);
   font-family: var(--font-sans);
   font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
-  gap: 8px;
-  letter-spacing: 0.04em;
+  gap: 7px;
+  letter-spacing: 0.02em;
+  padding: 7px 13px;
   white-space: nowrap;
 }
 
 .intro-telemetry-dot {
-  background: var(--brass);
+  background: var(--mark);
   border-radius: 50%;
   display: inline-block;
-  height: 5px;
-  width: 5px;
+  flex-shrink: 0;
+  height: 6px;
+  width: 6px;
 }
 
-.intro-telemetry em {
-  color: var(--text);
-  font-style: normal;
-  font-weight: 600;
-  letter-spacing: 0.02em;
+.intro-top .masthead-theme-switch {
+  padding: 3px;
 }
 
-/* ---- 2. 中央舞台（左社论主体 + 右侧三维光学留白与图注） ---- */
+.intro-top .masthead-theme-btn {
+  border-radius: 999px;
+}
+
+/* ---- 2. 中央舞台 ---- */
 .intro-stage {
   align-items: center;
   display: grid;
@@ -245,7 +260,7 @@
   display: flex;
   flex-direction: column;
   margin: 0 auto;
-  max-width: 600px;
+  max-width: 610px;
   pointer-events: auto;
   text-align: center;
   width: 100%;
@@ -253,78 +268,78 @@
 
 .intro-eyebrow {
   align-items: center;
-  animation: intro-arrive 680ms var(--ease-out) 80ms both;
+  animation: intro-arrive 620ms var(--ease-out) 60ms both;
   color: var(--text-3);
   display: inline-flex;
   font-family: var(--font-sans);
-  font-size: 11px;
+  font-size: var(--text-xs);
   font-weight: 600;
-  gap: 10px;
+  gap: 8px;
   justify-content: center;
-  letter-spacing: 0.16em;
-  margin: 0 0 20px;
+  letter-spacing: 0.08em;
+  margin: 0 0 18px;
 }
 
 .intro-eyebrow i {
-  background: var(--brass);
+  background: var(--mark);
+  border-radius: 50%;
   display: inline-block;
   flex-shrink: 0;
-  height: 1px;
-  width: 22px;
+  height: 6px;
+  width: 6px;
 }
 
 .intro-verse {
   color: var(--text);
   font-family: var(--font-display);
-  font-size: clamp(34px, 4.3vw, 62px);
-  font-synthesis-weight: none;
-  font-weight: 600;
-  letter-spacing: 0.015em;
-  line-height: 1.2;
+  font-size: clamp(34px, 4.4vw, 60px);
+  font-weight: 700;
+  letter-spacing: -0.028em;
+  line-height: 1.15;
   margin: 0;
   text-wrap: balance;
 }
 
 .intro-verse span {
-  animation: intro-arrive 840ms var(--ease-out) both;
+  animation: intro-arrive 760ms var(--ease-out) both;
   display: block;
 }
 
 .intro-verse span:first-child {
-  animation-delay: 160ms;
+  animation-delay: 140ms;
 }
 
 .intro-verse span:last-child {
-  animation-delay: 300ms;
-  margin-top: 0.06em;
+  animation-delay: 260ms;
+  margin-top: 0.08em;
 }
 
 .intro-verse-luster {
-  color: var(--primary-text);
+  color: var(--mark-text, var(--mark));
 }
 
 .intro-lede {
-  animation: intro-arrive 780ms var(--ease-out) 420ms both;
+  animation: intro-arrive 720ms var(--ease-out) 380ms both;
   color: var(--text-2);
   font-family: var(--font-sans);
   font-size: var(--text-md);
   font-weight: 400;
-  letter-spacing: 0.012em;
-  line-height: 1.82;
-  margin: 22px auto 0;
+  letter-spacing: -0.005em;
+  line-height: 1.76;
+  margin: 20px auto 0;
   max-width: 34em;
   text-wrap: balance;
 }
 
-/* ---- 奢雅高对比主快门按钮与次级动作栏 ---- */
+/* ---- 触感胶囊主按钮与次级玻璃胶囊 ---- */
 .intro-cta-bar {
   align-items: center;
-  animation: intro-arrive 760ms var(--ease-out) 520ms both;
+  animation: intro-arrive 700ms var(--ease-out) 480ms both;
   display: flex;
   flex-wrap: wrap;
-  gap: 14px;
+  gap: 12px;
   justify-content: center;
-  margin-top: 34px;
+  margin-top: 32px;
 }
 
 .intro-enter {
@@ -333,27 +348,27 @@
   align-items: center;
   background: var(--cta-bg);
   border: 1px solid var(--cta-bg);
-  border-radius: var(--radius-full);
+  border-radius: 999px;
   box-shadow:
-    inset 0 1px 0 color-mix(in srgb, var(--cta-fg) 16%, transparent),
-    0 14px 32px -12px color-mix(in srgb, var(--ink) 34%, transparent),
+    inset 0 1px 0 color-mix(in srgb, var(--cta-fg) 18%, transparent),
+    0 12px 28px -10px color-mix(in srgb, var(--ink) 36%, transparent),
     0 2px 6px color-mix(in srgb, var(--ink) 12%, transparent);
   color: var(--cta-fg);
   cursor: pointer;
   display: inline-flex;
-  gap: 12px;
-  height: 50px;
+  gap: 10px;
+  height: 48px;
   justify-content: center;
-  min-width: 204px;
+  min-width: 196px;
   overflow: hidden;
-  padding: 0 28px;
+  padding: 0 26px;
   position: relative;
   transform: translate3d(var(--mag-x), var(--mag-y), 0);
   transition:
-    background-color 200ms var(--ease),
-    border-color 200ms var(--ease),
-    box-shadow 240ms var(--ease),
-    transform 240ms var(--ease-out);
+    background-color 180ms var(--ease),
+    border-color 180ms var(--ease),
+    box-shadow 220ms var(--ease),
+    transform 220ms var(--ease-out);
 }
 
 .intro-enter-sheen {
@@ -367,7 +382,7 @@
   pointer-events: none;
   position: absolute;
   transform: translateX(-125%);
-  transition: transform 680ms var(--ease-out);
+  transition: transform 640ms var(--ease-out);
 }
 
 .intro-enter:hover .intro-enter-sheen,
@@ -376,7 +391,7 @@
 }
 
 .intro-enter-arrow {
-  transition: transform 220ms var(--ease-out);
+  transition: transform 200ms var(--ease-out);
 }
 
 .intro-enter:hover .intro-enter-arrow,
@@ -391,30 +406,33 @@
   box-shadow:
     var(--focus-ring),
     inset 0 1px 0 color-mix(in srgb, var(--cta-fg) 24%, transparent),
-    0 20px 42px -12px color-mix(in srgb, var(--ink) 44%, transparent);
+    0 18px 36px -10px color-mix(in srgb, var(--ink) 44%, transparent);
   outline: var(--focus-outline);
   outline-offset: 2px;
   transform: translate3d(var(--mag-x), calc(var(--mag-y) - 1.5px), 0);
 }
 
 .intro-enter:active {
-  transform: translate3d(var(--mag-x), calc(var(--mag-y) + 1px), 0) scale(0.985);
+  transform: translate3d(var(--mag-x), calc(var(--mag-y) + 1px), 0) scale(0.98);
 }
 
 .intro-enter-cn {
   font-family: var(--font-sans);
   font-size: 14.5px;
   font-weight: 600;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.02em;
   line-height: 1;
   position: relative;
 }
 
 .intro-link {
   align-items: center;
-  background: transparent;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-full);
+  backdrop-filter: blur(18px) saturate(160%);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  background: var(--glass-bg);
+  border: 0;
+  border-radius: 999px;
+  box-shadow: var(--glass-rim), var(--glass-shadow);
   color: var(--text-2);
   cursor: pointer;
   display: inline-flex;
@@ -423,20 +441,20 @@
   font-size: var(--text-sm);
   font-weight: 500;
   gap: 8px;
-  height: 50px;
+  height: 48px;
   justify-content: center;
-  letter-spacing: 0.03em;
+  letter-spacing: 0.01em;
   padding: 0 22px;
   transition:
     background-color var(--dur-fast) var(--ease),
-    border-color var(--dur-fast) var(--ease),
+    box-shadow var(--dur-fast) var(--ease),
     color var(--dur-fast) var(--ease),
     transform var(--dur-instant) var(--ease);
 }
 
 .intro-link:hover {
-  background: color-mix(in srgb, var(--text) 4.5%, transparent);
-  border-color: color-mix(in srgb, var(--text) 34%, transparent);
+  background: var(--surface);
+  box-shadow: var(--glass-rim), var(--shadow-sm);
   color: var(--text);
 }
 
@@ -446,17 +464,17 @@
 }
 
 .intro-link:active {
-  transform: translateY(0.5px);
+  transform: scale(0.985);
 }
 
-/* ---- 瑞士排版三栏交互方法论规格条（与右侧三维星盘构型实时联动） ---- */
+/* ---- 三栏交互方法论规格条（与三维星盘构型实时联动） ---- */
 .intro-pillars {
-  animation: intro-arrive 800ms var(--ease-out) 640ms both;
+  animation: intro-arrive 760ms var(--ease-out) 600ms both;
   border-top: 1px solid var(--hairline);
   display: grid;
-  gap: 16px 20px;
+  gap: 14px 18px;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  margin: 44px auto 0;
+  margin: 40px auto 0;
   padding-top: 16px;
   text-align: left;
   width: 100%;
@@ -472,7 +490,7 @@
   flex-direction: column;
   gap: 5px;
   min-width: 0;
-  padding: 10px 10px 10px 0;
+  padding: 8px 10px 8px 0;
   position: relative;
   text-align: left;
   transition:
@@ -481,16 +499,17 @@
 }
 
 .intro-pillar::before {
-  background: linear-gradient(90deg, var(--brass), var(--primary));
+  background: var(--mark);
+  border-radius: 999px;
   content: '';
-  height: 1.5px;
+  height: 2px;
   left: 0;
   position: absolute;
-  right: 12px;
+  right: 14px;
   top: -17px;
   transform: scaleX(0);
   transform-origin: left center;
-  transition: transform 280ms var(--ease-out);
+  transition: transform 260ms var(--ease-out);
 }
 
 .intro-pillar:hover::before,
@@ -512,37 +531,36 @@
 .intro-pillar-head {
   align-items: baseline;
   display: flex;
-  gap: 8px;
+  gap: 7px;
 }
 
 .intro-pillar-index {
-  color: var(--brass);
-  font-family: var(--font-editorial);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
   font-size: 11px;
-  font-style: italic;
   font-variant-numeric: tabular-nums;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  transition: color var(--dur-fast) var(--ease);
-}
-
-.intro-pillar.is-active .intro-pillar-index {
-  color: var(--mark);
-}
-
-.intro-pillar-title {
-  color: var(--text);
-  font-family: var(--font-display);
-  font-size: 14px;
-  font-synthesis-weight: none;
   font-weight: 600;
   letter-spacing: 0.02em;
   transition: color var(--dur-fast) var(--ease);
 }
 
+.intro-pillar:hover .intro-pillar-index,
+.intro-pillar.is-active .intro-pillar-index {
+  color: var(--mark-text, var(--mark));
+}
+
+.intro-pillar-title {
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  transition: color var(--dur-fast) var(--ease);
+}
+
 .intro-pillar:hover .intro-pillar-title,
 .intro-pillar.is-active .intro-pillar-title {
-  color: var(--primary-text);
+  color: var(--mark-text, var(--mark));
 }
 
 .intro-pillar-detail {
@@ -552,10 +570,10 @@
   line-height: 1.55;
 }
 
-/* ---- 右下极简铜版图注（纯排版细线，与星盘下缘保持充裕留白） ---- */
+/* ---- 右下极简示意图图注 ---- */
 .intro-figure {
   align-self: end;
-  animation: intro-fade 800ms var(--ease-out) 920ms both;
+  animation: intro-fade 740ms var(--ease-out) 820ms both;
   border-top: 1px solid var(--hairline);
   color: var(--text-3);
   display: none;
@@ -571,16 +589,16 @@
 .intro-figure-row {
   align-items: baseline;
   display: flex;
-  justify-content: space-between;
   gap: 12px;
+  justify-content: space-between;
 }
 
 .intro-figure-label {
   color: var(--text-2);
-  font-family: var(--font-sans);
+  font-family: var(--font-mono);
   font-size: 11px;
   font-weight: 600;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.06em;
 }
 
 .intro-figure-sub {
@@ -607,11 +625,11 @@
 }
 
 .intro-figure-legend i.is-solid {
-  background: var(--primary);
+  background: var(--mark);
 }
 
 .intro-figure-legend i.is-hollow {
-  border: 1.2px solid var(--brass);
+  border: 1.3px solid var(--text-3);
   margin-left: 6px;
 }
 
@@ -619,13 +637,13 @@
   color: var(--text-muted);
   font-family: var(--font-sans);
   font-size: 11px;
-  letter-spacing: 0.02em;
+  letter-spacing: 0.01em;
 }
 
-/* ---- 3. 底部出版印记 ---- */
+/* ---- 3. 底部印记 ---- */
 .intro-foot {
   align-items: center;
-  animation: intro-fade 700ms var(--ease-out) 240ms both;
+  animation: intro-fade 660ms var(--ease-out) 220ms both;
   border-top: 1px solid var(--hairline);
   display: flex;
   gap: var(--space-4);
@@ -636,9 +654,10 @@
 
 .intro-colophon {
   color: var(--text-3);
-  font-family: var(--font-editorial);
+  font-family: var(--font-sans);
   font-size: var(--text-xs);
-  letter-spacing: 0.06em;
+  font-weight: 500;
+  letter-spacing: 0.03em;
 }
 
 .intro-scope {
@@ -648,14 +667,14 @@
   font-family: var(--font-sans);
   font-size: var(--text-xs);
   gap: 14px;
-  letter-spacing: 0.03em;
+  letter-spacing: 0.02em;
 }
 
 .intro-coordinates {
   border-left: 1px solid var(--border);
-  color: var(--brass);
-  font-family: var(--font-editorial);
-  font-style: italic;
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
   font-variant-numeric: tabular-nums;
   padding-left: 14px;
   white-space: nowrap;
@@ -669,21 +688,21 @@
   font-family: var(--font-sans);
   font-size: 11px;
   gap: 5px;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.03em;
   white-space: nowrap;
 }
 
 .intro-scroll-track {
   background: var(--hairline);
-  border-radius: var(--radius-full);
+  border-radius: 999px;
   display: block;
-  height: 1.5px;
+  height: 2px;
   overflow: hidden;
   width: 72px;
 }
 
 .intro-scroll-fill {
-  background: linear-gradient(90deg, var(--brass), var(--primary));
+  background: var(--mark);
   display: block;
   height: 100%;
   transform: scaleX(0);
@@ -692,13 +711,12 @@
   width: 100%;
 }
 
-/* ---- 100% GPU 合成层建筑扉页上掀揭幕（60/120fps 满帧，零 mask-image 软件重绘） ---- */
+/* ---- 100% GPU 合成层上掀揭幕（60/120fps 满帧） ---- */
 .intro::after {
   background: linear-gradient(
     90deg,
     transparent 0%,
-    color-mix(in srgb, var(--brass) 52%, transparent) 24%,
-    color-mix(in srgb, var(--primary) 42%, transparent) 76%,
+    color-mix(in srgb, var(--mark) 56%, transparent) 50%,
     transparent 100%
   );
   bottom: 0;
@@ -715,7 +733,7 @@
 
 .intro.is-leaving {
   animation: intro-curtain-lift 580ms cubic-bezier(0.76, 0, 0.24, 1) forwards;
-  box-shadow: 0 28px 64px -18px rgba(10, 14, 24, 0.3);
+  box-shadow: 0 28px 64px -18px rgba(17, 17, 19, 0.28);
   pointer-events: none;
   transition: none;
 }
@@ -728,7 +746,6 @@
   opacity: 1;
 }
 
-/* 扉页上掀时，内部内容略微反向滞留形成细腻景深视差 */
 .intro.is-leaving .intro-shell {
   opacity: 0;
   transform: translate3d(0, 44px, 0);
@@ -769,19 +786,19 @@
   }
 }
 
-/* ---- 宽屏建筑双栏构图（>= 980px，与 INTRO_WIDE 对齐） ---- */
+/* ---- 宽屏双栏构图（>= 980px，与 INTRO_WIDE 对齐） ---- */
 @media (min-width: 980px) {
   .intro-frame {
     display: block;
   }
 
   .intro-shell {
-    padding: 36px max(6vw, 56px) 28px;
+    padding: 32px max(6vw, 56px) 26px;
   }
 
   .intro-stage {
-    grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
     gap: clamp(24px, 4vw, 64px);
+    grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
   }
 
   .intro-copy {
@@ -813,14 +830,14 @@
   }
 }
 
-/* 中等高度宽屏（如 1280×720 / 1366×768）微调留白节奏 */
+/* 中等高度宽屏（如 1280×720 / 1366×768）留白节奏微调 */
 @media (min-width: 980px) and (max-height: 780px) {
   .intro-shell {
-    padding: 26px max(5.5vw, 48px) 20px;
+    padding: 24px max(5.5vw, 48px) 18px;
   }
 
   .intro-verse {
-    font-size: clamp(34px, 3.85vw, 54px);
+    font-size: clamp(32px, 3.85vw, 52px);
   }
 
   .intro-lede {
@@ -832,8 +849,8 @@
   }
 
   .intro-pillars {
-    margin-top: 30px;
-    padding-top: 16px;
+    margin-top: 28px;
+    padding-top: 14px;
   }
 }
 
@@ -850,29 +867,28 @@
 
 @media (max-width: 640px) {
   .intro-shell {
-    padding: 18px 20px 16px;
+    padding: 16px 20px 16px;
   }
 
   .intro-eyebrow {
-    font-size: 10px;
-    letter-spacing: 0.14em;
+    font-size: 11px;
     margin-bottom: 14px;
   }
 
   .intro-verse {
     font-size: clamp(28px, 8.2vw, 38px);
-    line-height: 1.24;
+    line-height: 1.2;
   }
 
   .intro-lede {
     font-size: var(--text-sm);
-    line-height: 1.75;
-    margin-top: 16px;
+    line-height: 1.72;
+    margin-top: 14px;
   }
 
   .intro-cta-bar {
     flex-direction: column;
-    margin-top: 26px;
+    margin-top: 24px;
     width: 100%;
   }
 
@@ -883,7 +899,8 @@
     width: 100%;
   }
 
-  .intro-pillars {
+  .intro-pillars,
+  .intro-scope {
     display: none;
   }
 
@@ -891,10 +908,6 @@
     justify-content: center;
     padding-top: 12px;
     text-align: center;
-  }
-
-  .intro-scope {
-    display: none;
   }
 }
 

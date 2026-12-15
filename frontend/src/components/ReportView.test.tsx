@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { Finding, ReportBibliography } from '../types'
 import ReportView from './ReportView'
@@ -905,5 +905,156 @@ describe('ReportView 原位右脊对勘与宽表交互', () => {
       />,
     )
     expect(onActiveCitationChange).toHaveBeenLastCalledWith(null)
+  })
+})
+
+describe('ReportView 循证分层角标、悬浮对勘浮窗与划词追问', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('按真实核验状态为角标附加 data-epistemic 与分级类名，无 findings 时保持中性', () => {
+    const urls = [
+      'https://corroborated.example/a',
+      'https://single.example/b',
+      'https://conflict.example/c',
+      'https://empty.example/d',
+    ]
+    const findings: Finding[] = [
+      makeFinding({
+        statement: '双源印证论断',
+        source_url: urls[0],
+        evidence_quote: 'Corroborated verbatim quote.',
+        claim_id: 'c-corr',
+        source_title: 'Corroborated Study',
+        corroboration_status: 'corroborated',
+        independent_source_count: 2,
+      }),
+      makeFinding({
+        statement: '单一来源论断',
+        source_url: urls[1],
+        evidence_quote: 'Single source verbatim quote.',
+        claim_id: 'c-single',
+        source_title: 'Single Paper',
+        corroboration_status: 'single_source',
+        independent_source_count: 1,
+      }),
+      makeFinding({
+        statement: '冲突论断',
+        source_url: urls[2],
+        evidence_quote: 'Conflicting metric reported.',
+        claim_id: 'c-conflict',
+        source_title: 'Disputed Benchmark',
+        consistency_status: 'conflicted',
+        corroboration_status: 'disputed',
+      }),
+    ]
+    render(
+      <ReportView
+        markdown="结论甲 [1]，结论乙 [2]，结论丙 [3]，结论丁 [4]。"
+        streaming={false}
+        citations={urls}
+        findings={findings}
+      />,
+    )
+
+    const cite1 = screen.getByRole('button', { name: '查看引用 1 的证据' })
+    const cite2 = screen.getByRole('button', { name: '查看引用 2 的证据' })
+    const cite3 = screen.getByRole('button', { name: '查看引用 3 的证据' })
+    const cite4 = screen.getByRole('button', { name: '查看引用 4 的证据' })
+
+    expect(cite1).toHaveClass('is-corroborated')
+    expect(cite1).toHaveAttribute('data-epistemic', 'is-corroborated')
+
+    expect(cite2).toHaveClass('is-single')
+    expect(cite2).toHaveAttribute('data-epistemic', 'is-single')
+
+    expect(cite3).toHaveClass('is-conflict')
+    expect(cite3).toHaveAttribute('data-epistemic', 'is-conflict')
+
+    expect(cite4).not.toHaveClass('is-corroborated')
+    expect(cite4).not.toHaveClass('is-single')
+    expect(cite4).not.toHaveClass('is-conflict')
+    expect(cite4).not.toHaveAttribute('data-epistemic')
+  })
+
+  it('桌面悬停引用 140ms 后显示 Quick Look 液态玻璃浮窗，移出、Escape 或点击立刻收起', () => {
+    vi.useFakeTimers()
+    render(
+      <ReportView
+        markdown={MARKDOWN}
+        streaming={false}
+        findings={FINDINGS}
+        citations={CITATIONS}
+      />,
+    )
+
+    const [cite1] = screen.getAllByRole('button', { name: '查看引用 1 的证据' })
+    fireEvent.mouseEnter(cite1)
+    expect(screen.queryByTestId('cite-loupe')).toBeNull()
+
+    act(() => {
+      vi.advanceTimersByTime(150)
+    })
+    const loupe = screen.getByTestId('cite-loupe')
+    expect(loupe).toHaveClass('cite-loupe', 'liquid-pill', 'bubble-pop')
+    expect(loupe).toHaveTextContent('双源交叉印证')
+    expect(loupe).toHaveTextContent('GPU Market Quarterly')
+    expect(loupe).toHaveTextContent('GPU shipments hit a record high in Q4')
+    expect(loupe).toHaveTextContent('单击锁定至右侧对勘席')
+
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(screen.queryByTestId('cite-loupe')).toBeNull()
+
+    const [cite2] = screen.getAllByRole('button', { name: '查看引用 2 的证据' })
+    fireEvent.mouseEnter(cite2)
+    act(() => {
+      vi.advanceTimersByTime(150)
+    })
+    expect(screen.getByTestId('cite-loupe')).toHaveTextContent('来源存在分歧')
+
+    fireEvent.click(cite2)
+    expect(screen.queryByTestId('cite-loupe')).toBeNull()
+    expect(screen.getByRole('dialog', { name: '引用 2 的证据' })).toBeInTheDocument()
+  })
+
+  it('正文划选 6–300 字后弹出划词浮条并触发追问回调', () => {
+    const onAskSelection = vi.fn()
+    const { container } = render(
+      <ReportView
+        markdown={'# 结论\n\n高光谱重建模型在室内基准上达到 38.36 dB 的平均峰值信噪比。'}
+        streaming={false}
+        findings={[]}
+        citations={[]}
+        onAskSelection={onAskSelection}
+      />,
+    )
+
+    const paragraph = container.querySelector('.report.markdown-content p')!
+    const textNode = paragraph.firstChild!
+    const excerpt = '高光谱重建模型在室内基准上达到 38.36 dB'
+    const getSelectionSpy = vi.spyOn(window, 'getSelection').mockReturnValue({
+      isCollapsed: false,
+      rangeCount: 1,
+      anchorNode: textNode,
+      focusNode: textNode,
+      toString: () => excerpt,
+      getRangeAt: () => ({
+        getBoundingClientRect: () => ({ top: 240, bottom: 260, left: 160, right: 360, width: 200, height: 20 } as DOMRect),
+      }),
+      removeAllRanges: vi.fn(),
+    } as unknown as Selection)
+
+    try {
+      fireEvent.mouseUp(paragraph)
+      const toolbar = screen.getByRole('toolbar', { name: '划词操作' })
+      expect(within(toolbar).getByRole('button', { name: '复制引文' })).toBeVisible()
+      const askBtn = within(toolbar).getByRole('button', { name: '追问这段依据' })
+      fireEvent.click(askBtn)
+      expect(onAskSelection).toHaveBeenCalledWith(excerpt)
+      expect(screen.queryByRole('toolbar', { name: '划词操作' })).toBeNull()
+    } finally {
+      getSelectionSpy.mockRestore()
+    }
   })
 })

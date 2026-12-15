@@ -26,6 +26,7 @@ import { clearThread, loadThread } from '../lib/conversation'
 import { isPrimaryTemplate } from '../lib/templateEntry'
 import { PAGE_VOICE } from '../lib/pageVoice'
 import { useRunningHead } from '../lib/runningHead'
+import { useSpecularRim } from '../hooks/useSpecularRim'
 import { prefetchPage } from '../lib/routeModules'
 
 type PreflightStatus = ResourcePreflight & {
@@ -51,11 +52,56 @@ const QUERY_COUNT_FROM = QUERY_LIMIT - 200
 /** 仅指定材料的模板：与后端 provided_material() 的判定一致 */
 const PROVIDED_MATERIAL_TEMPLATES = ['litReview', 'slides', 'mindmap']
 const UploadedPdfReader = lazy(() => import('../components/UploadedPdfReader'))
-const SAMPLES = [
-  '对比硫化物与卤化物固态电解质界面枝晶抑制路径，核对近三年室温离子电导率与临界电流密度原始实测表',
-  '长上下文大语言模型推理阶段的 KV Cache 压缩方法与多跳检索精度损耗对比',
-  '单细胞多组学数据整合中的批次效应校正算法适用边界与独立基准评测',
+interface BentoExample {
+  kicker: string
+  tone: 'accent' | 'primary' | 'success'
+  title: string
+  subtitle: string
+  query: string
+}
+
+const BENTO_TONES: BentoExample['tone'][] = ['accent', 'primary', 'success']
+
+const DEFAULT_BENTO_EXAMPLES: BentoExample[] = [
+  {
+    kicker: '能源材料 · 实测对照',
+    tone: 'accent',
+    title: '硫化物与卤化物固态电解质枝晶抑制路径',
+    subtitle: '核对近三年室温离子电导率与临界电流密度原始实测表',
+    query:
+      '对比硫化物与卤化物固态电解质界面枝晶抑制路径，核对近三年室温离子电导率与临界电流密度原始实测表',
+  },
+  {
+    kicker: '大模型推理 · 精度权衡',
+    tone: 'primary',
+    title: '长上下文 KV Cache 压缩与多跳检索损耗',
+    subtitle: '系统对比主流压缩方法在长程多跳检索中的精度损耗与吞吐表现',
+    query: '长上下文大语言模型推理阶段的 KV Cache 压缩方法与多跳检索精度损耗对比',
+  },
+  {
+    kicker: '计算生物 · 基准评测',
+    tone: 'success',
+    title: '单细胞多组学整合的批次效应校正边界',
+    subtitle: '梳理主流校正算法适用条件、过校正风险与独立基准评测结果',
+    query: '单细胞多组学数据整合中的批次效应校正算法适用边界与独立基准评测',
+  },
 ]
+
+function toBentoExample(example: string, index: number, templateTitle: string): BentoExample {
+  const clean = example.trim()
+  const splitMatch = clean.length > 26 ? clean.match(/^(.{8,28}?[，,：:；;])(.+)$/) : null
+  const title = splitMatch ? splitMatch[1].trim() : clean
+  const subtitle = splitMatch
+    ? splitMatch[2].trim()
+    : `点击填入${templateTitle}草稿，按需修订后发起`
+  return {
+    kicker: `${templateTitle} · ${String(index + 1).padStart(2, '0')}`,
+    tone: BENTO_TONES[index % BENTO_TONES.length],
+    title,
+    subtitle,
+    query: clean,
+  }
+}
 
 export default function NewResearchPage() {
   const [searchParams] = useSearchParams()
@@ -226,6 +272,7 @@ function ResearchComposer() {
   const errorRef = useRef<HTMLDivElement>(null)
   const heroRef = useRef<HTMLElement>(null)
   useRunningHead(heroRef)
+  useSpecularRim()
 
   useEffect(() => {
     if (!drawerOpen) return
@@ -569,7 +616,14 @@ function ResearchComposer() {
         ? '仅使用这些文件与输入框中的指定链接，逐份读取，不补充外部资料。'
         : '支持拖拽 PDF、Word、CSV 等参考资料，与检索来源同权参与原文核验'
 
-  const examples = templateOwnsWorkflow && activeTemplate ? activeTemplate.examples : SAMPLES
+  const bentoExamples = useMemo<BentoExample[]>(() => {
+    if (templateOwnsWorkflow && activeTemplate) {
+      return activeTemplate.examples.map((example, index) =>
+        toBentoExample(example, index, activeTemplate.title),
+      )
+    }
+    return DEFAULT_BENTO_EXAMPLES
+  }, [activeTemplate, templateOwnsWorkflow])
 
   // 从结果继续生成的模板名称取自服务端。
   const derivedTitles = (templates.data ?? [])
@@ -628,19 +682,29 @@ function ResearchComposer() {
     )
   }
 
+  const heroVerse = PAGE_VOICE.home.verse
+  const verseSplitIndex = heroVerse.indexOf('，')
+
   return (
     <div className="home-page">
       <header className="home-hero" ref={heroRef}>
-        <p className="home-hero-eyebrow" aria-hidden="true">
-          <i className="home-hero-rule" />
-          <span>§ 01 · 立题</span>
-          <i className="home-hero-rule" />
+        <p className="home-hero-eyebrow anim-reveal" aria-hidden="true">
+          § 01 · 循证研究工作台
         </p>
-        <h1 className="home-hero-title">
+        <h1 className="home-hero-title anim-reveal">
           <span className="visually-hidden">Science Research 实证研究工作台：</span>
-          <span className="home-hero-verse">{PAGE_VOICE.home.verse}</span>
+          <span className="home-hero-verse">
+            {verseSplitIndex >= 0 ? (
+              <>
+                {heroVerse.slice(0, verseSplitIndex + 1)}
+                <span className="home-hero-accent">{heroVerse.slice(verseSplitIndex + 1)}</span>
+              </>
+            ) : (
+              heroVerse
+            )}
+          </span>
         </h1>
-        <p className="home-hero-sub">
+        <p className="home-hero-sub anim-reveal">
           同时检索公开文献和你的资料库，逐句核对原文，生成带出处的报告。
         </p>
       </header>
@@ -713,26 +777,8 @@ function ResearchComposer() {
             </section>
           )}
 
-          {primaryTemplates.length > 1 && thread.length === 0 && (
-            <TaskTemplatePicker
-              templates={primaryTemplates}
-              value={templateKey}
-              disabled={busy}
-              onChange={(key) => {
-                setTemplateKey(key)
-                setPasteWarning(null)
-                setPasteDiverted(false)
-                const next = new URLSearchParams(searchParams)
-                if (key === DEFAULT_TEMPLATE) next.delete('template')
-                else next.set('template', key)
-                next.delete('read')
-                setSearchParams(next, { replace: true })
-              }}
-            />
-          )}
-
           <div
-            className={`composer-monolith${monolithDrag ? ' is-dragging' : ''}`}
+            className={`composer-monolith specular-card${monolithDrag ? ' is-dragging' : ''}`}
             onDragOver={(event) => {
               if (isDataTask || busy || attachments.full) return
               if (event.dataTransfer.types.includes('Files')) {
@@ -752,6 +798,25 @@ function ResearchComposer() {
               if (!busy && !attachments.full) attachments.add(event.dataTransfer.files)
             }}
           >
+            {primaryTemplates.length > 1 && thread.length === 0 && (
+              <div className="monolith-mode-bar">
+                <TaskTemplatePicker
+                  templates={primaryTemplates}
+                  value={templateKey}
+                  disabled={busy}
+                  onChange={(key) => {
+                    setTemplateKey(key)
+                    setPasteWarning(null)
+                    setPasteDiverted(false)
+                    const next = new URLSearchParams(searchParams)
+                    if (key === DEFAULT_TEMPLATE) next.delete('template')
+                    else next.set('template', key)
+                    next.delete('read')
+                    setSearchParams(next, { replace: true })
+                  }}
+                />
+              </div>
+            )}
             {thread.length > 0 && (
               <section className="monolith-thread" data-testid="thread-context">
                 <div className="monolith-thread-head">
@@ -1192,37 +1257,37 @@ function ResearchComposer() {
             </div>
           </div>
 
-          {examples.length > 0 && thread.length === 0 && (
-            <section className="home-examples-ledger" aria-label="示例问题">
+          {bentoExamples.length > 0 && thread.length === 0 && (
+            <section className="home-examples-ledger anim-reveal" aria-label="示例问题">
               <div className="home-examples-head">
-                <span>示例问题</span>
+                <span>精选研究命题</span>
                 <small>点击填入草稿，按需修订后发起</small>
               </div>
-              <div className="home-examples" aria-label="示例输入">
-                {examples.map((example, index) => (
+              <div className="home-examples example-grid" aria-label="示例输入">
+                {bentoExamples.map((item) => (
                   <button
                     type="button"
-                    key={example}
-                    className="home-example"
+                    key={item.query}
+                    className="home-example example-tile specular-card"
+                    data-tone={item.tone}
                     disabled={busy}
                     onClick={() => {
-                      draft.update({ query: example })
+                      draft.update({ query: item.query })
                       if (isDataTask && !dataset) setDemoData(true)
                       requestAnimationFrame(() => queryInputRef.current?.focus())
                     }}
                   >
-                    <span className="home-example-idx" aria-hidden="true">
-                      {String(index + 1).padStart(2, '0')}
-                    </span>
-                    <span className="home-example-text">{example}</span>
-                    {activeTemplate && (
-                      <span className="stamp home-example-tag" aria-hidden="true">
-                        {activeTemplate.title}
+                    <span className="example-tile-top" aria-hidden="true">
+                      <span className="example-kicker">
+                        <i className="example-kicker-dot" />
+                        {item.kicker}
                       </span>
-                    )}
-                    <span className="home-example-fill" aria-hidden="true">
-                      填入 <AppIcon name="corner-down-left" size={12} aria-hidden="true" />
+                      <span className="example-arrow">
+                        <AppIcon name="corner-down-left" size={13} />
+                      </span>
                     </span>
+                    <strong className="example-title">{item.title}</strong>
+                    <span className="example-sub">{item.subtitle}</span>
                   </button>
                 ))}
               </div>

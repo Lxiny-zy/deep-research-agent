@@ -2,28 +2,29 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 
 const THEME_KEY = 'sr_theme'
-export type Theme = 'light' | 'sepia' | 'dark'
+export type Theme = 'light' | 'dark'
 
 export const THEME_OPTIONS: readonly { value: Theme; label: string; hint: string }[] = [
-  { value: 'light', label: '亮色', hint: '切换到亮色主题（宣石纸面）' },
-  { value: 'sepia', label: '暖色', hint: '切换到暖色纸面主题（暖羊皮）' },
-  { value: 'dark', label: '暗色', hint: '切换到暗色主题（黑曜）' },
+  { value: 'light', label: '亮色', hint: '切换到亮色白瓷主题' },
+  { value: 'dark', label: '暗色', hint: '切换到暗色暖炭主题' },
 ]
 
 export function isTheme(value: unknown): value is Theme {
-  return value === 'light' || value === 'sepia' || value === 'dark'
+  return value === 'light' || value === 'dark'
 }
 
 function initialTheme(): Theme {
   try {
     const stored = localStorage.getItem(THEME_KEY)
     if (isTheme(stored)) return stored
+    if (stored === 'sepia') return 'light'
   } catch {
     // 存储不可用：跟随系统
   }
   if (typeof document !== 'undefined') {
     const attr = document.documentElement.dataset.theme
     if (isTheme(attr)) return attr
+    if (attr === 'sepia') return 'light'
   }
   return typeof window !== 'undefined' &&
     window.matchMedia?.('(prefers-color-scheme: dark)').matches
@@ -32,9 +33,8 @@ function initialTheme(): Theme {
 }
 
 const THEME_COLOR: Record<Theme, string> = {
-  light: '#F5F4EF',
-  sepia: '#EFE9DA',
-  dark: '#0B0E14',
+  light: '#F2F2F5',
+  dark: '#131210',
 }
 
 const themeListeners = new Set<(next: Theme) => void>()
@@ -113,7 +113,7 @@ export function transitionTheme(
     .finally(() => window.setTimeout(() => delete root.dataset.themeTo, 600))
 }
 
-/** 三色温主题（亮色 / 暖色 / 暗色）：默认跟随系统，用户手动切换后跨会话记住选择。 */
+/** 双色主题（亮色白瓷 / 暗色暖炭）：默认跟随系统，用户手动切换后跨会话记住选择。 */
 export function useTheme() {
   const [theme, setTheme] = useState<Theme>(initialTheme)
   const current = useRef(theme)
@@ -158,7 +158,7 @@ export function useTheme() {
     )
   }, [])
 
-  /** 兼容双态切换入口（如欢迎扉页）：在黑曜与宣石之间切换。 */
+  /** 双态切换入口：在亮色白瓷与暗色暖炭之间切换。 */
   const toggle = useCallback(
     (origin?: { x: number; y: number }) => {
       const next: Theme = current.current === 'dark' ? 'light' : 'dark'
@@ -167,12 +167,10 @@ export function useTheme() {
     [select],
   )
 
-  /** 窄屏单按钮循环切换：宣石 → 暖羊皮 → 黑曜 → 宣石。 */
+  /** 单按钮交替切换：亮色 ↔ 暗色。 */
   const cycle = useCallback(
     (origin?: { x: number; y: number }) => {
-      const order: readonly Theme[] = ['light', 'sepia', 'dark']
-      const idx = order.indexOf(current.current)
-      const next = order[(idx + 1) % order.length]
+      const next: Theme = current.current === 'dark' ? 'light' : 'dark'
       select(next, origin)
     },
     [select],

@@ -97,19 +97,37 @@ describe('WelcomePage', () => {
     expect(onEnter).toHaveBeenCalledTimes(1)
   })
 
-  it('switches across light, sepia, and dark temperatures via shared ThemeSwitch', () => {
+  it('switches between light and dark themes via shared ThemeSwitch', () => {
     mockReducedMotion(false)
     const onSelectTheme = vi.fn()
-    render(<WelcomePage onEnter={() => {}} theme="sepia" onSelectTheme={onSelectTheme} />)
-    expect(screen.getByRole('button', { name: '切换到暖色纸面主题（暖羊皮）' })).toHaveAttribute(
+    const { rerender } = render(
+      <WelcomePage onEnter={() => {}} theme="dark" onSelectTheme={onSelectTheme} />,
+    )
+    expect(screen.getByRole('button', { name: '切换到暗色暖炭主题' })).toHaveAttribute(
       'aria-pressed',
       'true',
     )
-    fireEvent.click(screen.getByRole('button', { name: '切换到亮色主题（宣石纸面）' }))
+    expect(screen.getByRole('button', { name: '切换到亮色白瓷主题' })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    )
+    fireEvent.click(screen.getByRole('button', { name: '切换到亮色白瓷主题' }))
     expect(onSelectTheme).toHaveBeenCalledWith('light', {
       x: expect.any(Number),
       y: expect.any(Number),
     })
+
+    rerender(<WelcomePage onEnter={() => {}} theme="light" onSelectTheme={onSelectTheme} />)
+    expect(screen.getByRole('button', { name: '切换到亮色白瓷主题' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+    fireEvent.click(screen.getByRole('button', { name: '切换到暗色暖炭主题' }))
+    expect(onSelectTheme).toHaveBeenLastCalledWith('dark', {
+      x: expect.any(Number),
+      y: expect.any(Number),
+    })
+
     // FE-VIS-09: does not render fabricated demo citation counts
     expect(screen.queryByText(/17\s*\/\s*34/)).not.toBeInTheDocument()
     expect(screen.getByText('示意：引文逐条核对')).toBeInTheDocument()

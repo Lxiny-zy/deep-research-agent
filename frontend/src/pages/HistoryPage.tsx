@@ -256,7 +256,7 @@ export default function HistoryPage() {
 
       <OperationsOverview allowWorkspace={access?.role === 'admin'} />
 
-      <section className="panel history-panel" aria-label="任务列表">
+      <section className="panel history-panel specular-card anim-reveal" aria-label="任务列表">
         <div className="history-command-well" role="region" aria-label="任务检索与筛选">
           <div className="history-toolbar">
             <label className="input-with-icon history-search" htmlFor="search-input">

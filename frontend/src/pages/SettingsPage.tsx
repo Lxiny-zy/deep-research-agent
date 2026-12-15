@@ -392,7 +392,7 @@ export default function SettingsPage() {
 
         <div className="settings-content">
           {isLoading && (
-            <section className="panel">
+            <section className="panel specular-card">
               <Skeleton rows={6} />
             </section>
           )}
@@ -421,7 +421,7 @@ export default function SettingsPage() {
             >
               <fieldset className="settings-fields" disabled={update.isPending}>
                 <section
-                  className="panel settings-card"
+                  className="panel settings-card specular-card anim-reveal"
                   id="settings-model"
                   aria-labelledby="settings-model-title"
                 >
@@ -518,7 +518,7 @@ export default function SettingsPage() {
                 </section>
 
                 <section
-                  className="panel settings-card"
+                  className="panel settings-card specular-card anim-reveal"
                   id="settings-search"
                   aria-labelledby="search-backend-title"
                 >
@@ -594,7 +594,7 @@ export default function SettingsPage() {
                 </section>
 
                 <section
-                  className="panel settings-card"
+                  className="panel settings-card specular-card anim-reveal"
                   id="settings-research"
                   aria-labelledby="settings-research-title"
                 >
@@ -680,7 +680,7 @@ export default function SettingsPage() {
               </fieldset>
 
               <section
-                className="panel settings-card settings-quality"
+                className="panel settings-card settings-quality specular-card anim-reveal"
                 id="settings-quality"
                 aria-labelledby="settings-quality-title"
               >
@@ -790,7 +790,7 @@ export default function SettingsPage() {
           )}
 
           <section
-            className="panel settings-card settings-advanced"
+            className="panel settings-card settings-advanced specular-card anim-reveal"
             id="settings-advanced"
             aria-labelledby="settings-advanced-title"
           >

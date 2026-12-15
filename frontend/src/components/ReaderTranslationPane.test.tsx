@@ -200,7 +200,7 @@ describe('ReaderTranslationPane', () => {
     expect(screen.getByRole('button', { name: /翻译第 2 页/ })).toBeInTheDocument()
   })
 
-  it('supports Warm Sepia optical comfort, PDF soft-glare, Focus Spotlight, and J/K block stepping', async () => {
+  it('supports Dark theme optical comfort, PDF soft-glare, Focus Spotlight, and J/K block stepping', async () => {
     vi.mocked(translateReaderPage).mockResolvedValueOnce(SAMPLE_PAGE)
     const onBlockPin = vi.fn()
 
@@ -222,9 +222,9 @@ describe('ReaderTranslationPane', () => {
     fireEvent.click(screen.getByRole('button', { name: '阅读设置' }))
     expect(screen.getByRole('dialog', { name: '阅读设置' })).toBeInTheDocument()
 
-    // Switch to Warm Sepia via shared ThemeSwitch -> enables sepia theme & auto soft-glare
-    fireEvent.click(screen.getByRole('button', { name: '切换到暖色纸面主题（暖羊皮）' }))
-    expect(document.documentElement.dataset.theme).toBe('sepia')
+    // Switch to Dark theme via shared ThemeSwitch -> enables dark theme & auto soft-glare
+    fireEvent.click(screen.getByRole('button', { name: '切换到暗色暖炭主题' }))
+    expect(document.documentElement.dataset.theme).toBe('dark')
     expect(document.documentElement.dataset.pdfSoftGlare).toBe('true')
 
     // Switch reading density to relaxed long-read

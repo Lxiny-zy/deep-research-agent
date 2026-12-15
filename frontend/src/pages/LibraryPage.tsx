@@ -387,11 +387,11 @@ export default function LibraryPage() {
 
       {projects.isError && <LoadError subject="研究项目" fetching={projects.isFetching} retry={() => void projects.refetch()} />}
       {projects.isLoading || (!activeProject && projects.data?.length) ? (
-        <section className="panel" role="status" aria-label="正在读取研究项目">
+        <section className="panel specular-card" role="status" aria-label="正在读取研究项目">
           <Skeleton rows={5} />
         </section>
       ) : projects.isError && !activeProject ? null : !activeProject ? (
-        <section className="panel library-onboarding">
+        <section className="panel library-onboarding specular-card anim-reveal">
           <div className="library-onboarding-copy">
             <span className="library-onboarding-icon" aria-hidden="true">
               <OpticalMark size={32} variant="emblem" />
@@ -491,7 +491,7 @@ export default function LibraryPage() {
           </aside>
 
           <div className="library-main">
-            <section className="library-summary">
+            <section className="library-summary specular-card anim-reveal">
               <div className="library-summary-head">
                 <div>
                   <span className="atelier-kicker" aria-hidden="true">
@@ -583,7 +583,7 @@ export default function LibraryPage() {
             </section>
 
             {canEdit && activeCorpusId && (
-              <section className="library-importer" aria-labelledby="library-import-title">
+              <section className="library-importer specular-card anim-reveal" aria-labelledby="library-import-title">
                 <div className="panel-header">
                   <div>
                     <span className="atelier-kicker" aria-hidden="true">
@@ -809,7 +809,7 @@ export default function LibraryPage() {
               </section>
             )}
 
-            <section className="library-sources" aria-labelledby="library-sources-title">
+            <section className="library-sources specular-card anim-reveal" aria-labelledby="library-sources-title">
               <div className="panel-header">
                 <div>
                   <span className="atelier-kicker" aria-hidden="true">

@@ -1500,3 +1500,110 @@ describe('RunPage 终态首屏专著直达、章节目录与任务谱系回链',
     expect(useResearchStreamMock.mock.calls.at(-1)?.[1]).toBe(1)
   })
 })
+
+describe('RunPage B+1 工作台与悬浮阅读控制条', () => {
+  const originalInnerWidth = window.innerWidth
+
+  beforeEach(() => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 })
+    localStorage.clear()
+    delete document.documentElement.dataset.readingDensity
+  })
+
+  afterEach(() => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalInnerWidth })
+    vi.clearAllMocks()
+    localStorage.clear()
+    delete document.documentElement.dataset.readingDensity
+  })
+
+  it('展示悬浮阅读控制条，支持切换阅读密度、沉浸精读及左右轨道折叠/宽幅切换，且无冲突时不显示跳至冲突按钮', () => {
+    useResearchStreamMock.mockReturnValue(makeStream('done'))
+    useRunDetailMock.mockReturnValue({
+      data: makeDetail('done', '## 第一章\n\n这是一段已审定正文。'),
+      isError: false,
+      error: null,
+      refetch: vi.fn(),
+    } as unknown as ReturnType<typeof useRunDetail>)
+
+    const { container } = renderRunPage()
+    const dock = screen.getByRole('toolbar', { name: '阅读与核验控制条' })
+
+    // 默认标准密度，单击 Aa 依次切换至舒朗 17px → 紧凑 14.5px 并同步到 html 与 localStorage
+    const densityBtn = within(dock).getByRole('button', { name: /标准 15\.5px/ })
+    fireEvent.click(densityBtn)
+    expect(document.documentElement.dataset.readingDensity).toBe('relaxed')
+    expect(localStorage.getItem('sr_reading_density')).toBe('relaxed')
+    expect(within(dock).getByRole('button', { name: /舒朗 17px/ })).toBeInTheDocument()
+
+    // 无冲突时不得伪造冲突跳转按钮
+    expect(within(dock).queryByRole('button', { name: /跳至冲突/ })).toBeNull()
+
+    // 沉浸精读切换（点击与快捷键 F）
+    const focusBtn = within(dock).getByRole('button', { name: '沉浸精读' })
+    fireEvent.click(focusBtn)
+    expect(container.querySelector('.run-workbench-grid')).toHaveClass('is-focus-reading')
+    expect(container.querySelector('.run-reading-progress')).not.toBeNull()
+
+    fireEvent.keyDown(window, { key: 'f' })
+    expect(container.querySelector('.run-workbench-grid')).not.toHaveClass('is-focus-reading')
+
+    // 左右栏折叠与右栏宽幅切换
+    fireEvent.click(screen.getByRole('button', { name: '收起目录' }))
+    expect(container.querySelector('.run-workbench-grid')).toHaveClass('is-left-collapsed')
+    fireEvent.click(screen.getByRole('button', { name: '展开目录' }))
+    expect(container.querySelector('.run-workbench-grid')).not.toHaveClass('is-left-collapsed')
+
+    fireEvent.click(screen.getByRole('button', { name: '切换宽幅对勘（420px）' }))
+    expect(container.querySelector('.run-workbench-grid')).toHaveClass('is-right-wide')
+    fireEvent.click(screen.getByRole('button', { name: '收起对勘席' }))
+    expect(container.querySelector('.run-workbench-grid')).toHaveClass('is-right-collapsed')
+  })
+
+  it('存在冲突证据时在悬浮条展示「跳至冲突」按钮与真实计数', () => {
+    useResearchStreamMock.mockReturnValue(makeStream('done'))
+    useRunDetailMock.mockReturnValue({
+      data: makeDetail('done', '## 结论\n\n存在分歧的指标 [1]。'),
+      isError: false,
+      error: null,
+      refetch: vi.fn(),
+    } as unknown as ReturnType<typeof useRunDetail>)
+    useRunDocumentMock.mockReturnValue({
+      data: makeDocument('## 结论\n\n存在分歧的指标 [1]。', [
+        {
+          citation: 1,
+          claim_id: 'claim-conflict',
+          statement: '冲突论断',
+          quote: 'disputed quote',
+          context: 'disputed context',
+          source_url: 'https://example.test/paper',
+          reference: 'Paper',
+          source_section: 'Results',
+          content_hash: 'hash',
+          verbatim_verified: true,
+          verification_reason: '',
+          semantic_status: 'supported',
+          semantic_confidence: 0.9,
+          semantic_reason: '',
+          consistency_status: 'conflicted',
+          contradicts_claim_ids: ['claim-other'],
+          contradiction_reason: '数值不一致',
+          corroboration_status: 'disputed',
+          independent_source_count: 1,
+          corroboration_reason: '',
+          quantity_label: '',
+          conditions_label: '',
+          quantity_status: 'not_applicable',
+          quantity_reason: '',
+        },
+      ]),
+      isError: false,
+      error: null,
+    } as unknown as ReturnType<typeof useRunDocument>)
+
+    renderRunPage()
+    const dock = screen.getByRole('toolbar', { name: '阅读与核验控制条' })
+    const conflictBtn = within(dock).getByRole('button', { name: /跳至冲突/ })
+    expect(conflictBtn).toHaveTextContent('1')
+  })
+})
