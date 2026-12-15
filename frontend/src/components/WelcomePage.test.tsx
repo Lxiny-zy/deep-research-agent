@@ -41,7 +41,8 @@ describe('WelcomePage', () => {
     })
     expect(onEnter).toHaveBeenCalledTimes(1)
     expect(onLeavingChange).toHaveBeenLastCalledWith(false)
-    expect(screen.getByTestId('welcome')).not.toHaveClass('is-leaving')
+    // 正式掀幕结束后保持 .is-leaving 停留在屏外，避免异步切页期间闪回覆盖工作台
+    expect(screen.getByTestId('welcome')).toHaveClass('is-leaving')
   })
 
   it('supports interactive pillar selection and Enter key entry gesture', () => {
@@ -146,6 +147,7 @@ describe('WelcomePage', () => {
       vi.advanceTimersByTime(500)
     })
     expect(onEnter).toHaveBeenCalledTimes(1)
+    expect(screen.getByTestId('welcome')).not.toHaveClass('is-gathering')
   })
 
   it('stays gathered while a dialog is held open over it', () => {

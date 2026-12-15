@@ -131,4 +131,95 @@ test.describe('Dual-theme Light/Dark continuity & legacy sepia fallback (FE-VIS-
     await expect(page.locator('.intro')).not.toContainText('17 / 34')
     await expect(page.locator('.intro')).toContainText('示意：引文逐条核对')
   })
+
+  test('lifts /welcome curtain into live workbench monotonically without snap-back flash', async ({
+    page,
+    api,
+  }) => {
+    void api
+    await page.emulateMedia({ reducedMotion: 'no-preference' })
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await page.addInitScript(() => {
+      localStorage.setItem('sr_theme', 'light')
+      localStorage.setItem('sr_intro_seen', '1')
+      localStorage.setItem('dr_welcome_tour_seen', '1')
+    })
+
+    await page.goto('/welcome')
+    const welcome = page.getByTestId('welcome')
+    await expect(welcome).toBeVisible()
+    // 底层工作台应已在 /welcome 背后预挂载，掀幕期间即可逐步显露
+    await expect(page.locator('#query')).toBeAttached()
+
+    await page.evaluate(() => {
+      const samples: Array<{
+        path: string
+        stage: string | null
+        mounted: boolean
+        leaving: boolean
+        bottom: number | null
+      }> = []
+      let stopAt: number | null = null
+      ;(window as unknown as Record<string, unknown>).__welcomeLiftSamples = samples
+      const tick = (now: number) => {
+        const intro = document.querySelector<HTMLElement>('[data-testid="welcome"]')
+        const shell = document.querySelector<HTMLElement>('.app-shell')
+        const path = window.location.pathname
+        samples.push({
+          path,
+          stage: shell?.getAttribute('data-intro-stage') ?? null,
+          mounted: Boolean(intro),
+          leaving: intro?.classList.contains('is-leaving') ?? false,
+          bottom: intro ? intro.getBoundingClientRect().bottom : null,
+        })
+        if (path === '/' && !intro) {
+          if (stopAt === null) stopAt = now + 260
+          if (now >= stopAt) return
+        }
+        requestAnimationFrame(tick)
+      }
+      requestAnimationFrame(tick)
+    })
+
+    await page.mouse.wheel(0, 80)
+    await page.mouse.wheel(0, 80)
+
+    await page.waitForURL('**/')
+    await expect(page.locator('#query')).toBeVisible()
+    await page.waitForTimeout(320)
+
+    const samples = await page.evaluate(
+      () =>
+        (window as unknown as Record<string, unknown>).__welcomeLiftSamples as Array<{
+          path: string
+          stage: string | null
+          mounted: boolean
+          leaving: boolean
+          bottom: number | null
+        }>,
+    )
+
+    expect(samples.length).toBeGreaterThan(5)
+    const leavingStart = samples.findIndex((s) => s.leaving)
+    expect(leavingStart).toBeGreaterThanOrEqual(0)
+
+    let sawLeavingClearedOrUnmounted = false
+    let prevBottom = Number.POSITIVE_INFINITY
+    for (let i = leavingStart; i < samples.length; i += 1) {
+      const sample = samples[i]
+      if (!sample.mounted) {
+        sawLeavingClearedOrUnmounted = true
+        expect(sample.stage).toBeNull()
+        continue
+      }
+      // 一旦进入 is-leaving 且仍挂载在 DOM 中，绝不允许在卸载前去掉 is-leaving 或回弹向下遮屏
+      expect(sawLeavingClearedOrUnmounted).toBe(false)
+      expect(sample.leaving).toBe(true)
+      expect(sample.stage).not.toBe('covered')
+      if (sample.bottom !== null) {
+        expect(sample.bottom).toBeLessThanOrEqual(prevBottom + 1)
+        prevBottom = sample.bottom
+      }
+    }
+  })
 })

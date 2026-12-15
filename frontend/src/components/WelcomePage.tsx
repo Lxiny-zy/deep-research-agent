@@ -99,10 +99,13 @@ export default function WelcomePage({
     if (!busy.current) return
     busy.current = false
     clearTimeout(timer.current)
-    setLeaving(false)
+    // 正式掀幕后保持 .is-leaving 停留在屏外直到路由卸载，防止异步切页期间闪回遮屏；仅访客收拢需恢复以便关闭登录框后重现
+    if (!reveal) {
+      setLeaving(false)
+    }
     leavingCallback.current?.(false)
     enterCallback.current()
-  }, [])
+  }, [reveal])
 
   const enter = useCallback(() => {
     if (busy.current) return

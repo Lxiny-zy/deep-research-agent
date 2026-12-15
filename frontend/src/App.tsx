@@ -21,7 +21,7 @@ import { useRouteFocus } from './hooks/useRouteFocus'
 import { useSpecularRim } from './hooks/useSpecularRim'
 import { hasSeenIntro, hasSeenTour, markIntroSeen, markTourSeen } from './lib/onboarding'
 import { PAGE_META, pageKey, type PageKey } from './lib/pageMeta'
-import { prefetchPagesWhenIdle, prefetchPath, type PageModuleKey } from './lib/routeModules'
+import { prefetchPage, prefetchPagesWhenIdle, prefetchPath, type PageModuleKey } from './lib/routeModules'
 import { useTheme } from './lib/theme'
 
 const WelcomePage = lazy(() => import('./components/WelcomePage'))
@@ -106,6 +106,7 @@ export default function App() {
     () => !hasSeenIntro() && (location.pathname === '/' || location.pathname === '/welcome'),
   )
   const [introDone, setIntroDone] = useState(hasSeenIntro)
+  const [dismissedWelcomeKey, setDismissedWelcomeKey] = useState<string | null>(null)
   const [introLeaving, setIntroLeaving] = useState(false)
   const [showTour, setShowTour] = useState(() => hasSeenIntro() && !hasSeenTour())
   const mastheadRef = useRef<HTMLElement>(null)
@@ -128,7 +129,14 @@ export default function App() {
   const theme = useTheme()
   // 直达 /runs/*、/qa/*、/history 等深链时零遮挡直进正文；仅根路径首次造访或显式访问 /welcome 展示扉页
   const showIntro =
-    location.pathname === '/welcome' || (introEligible && location.pathname === '/' && !introDone)
+    (location.pathname === '/welcome' && dismissedWelcomeKey !== location.key) ||
+    (introEligible && location.pathname === '/' && !introDone)
+
+  useEffect(() => {
+    if (location.pathname !== '/welcome' && dismissedWelcomeKey !== null) {
+      setDismissedWelcomeKey(null)
+    }
+  }, [location.pathname, dismissedWelcomeKey])
 
   // 全局挂载单委托 60fps 镜面边线追光，自动赋能全站所有 .specular-card
   useSpecularRim({ enabled: authStatus === 'verified' })
@@ -140,9 +148,12 @@ export default function App() {
   const enterWorkspace = () => (authStatus === 'verified' ? navigate('/') : setShowLogin(true))
   const finishIntro = () => {
     markIntroSeen()
+    setDismissedWelcomeKey(location.key)
     setIntroLeaving(false)
     setIntroDone(true)
-    if (location.pathname === '/welcome') navigate('/')
+    if (location.pathname === '/welcome') {
+      navigate(role === 'reader' ? '/history' : '/')
+    }
     if (!hasSeenTour()) setShowTour(true)
   }
   const tour =
@@ -375,11 +386,20 @@ export default function App() {
     retryAuth()
   }
 
+  // 扉页显示期间立即预热工作台首页分包，确保掀幕与切入零网络等待
+  useEffect(() => {
+    if (authStatus === 'verified' && showIntro && role !== 'reader') {
+      prefetchPage('home')
+    }
+  }, [authStatus, showIntro, role])
+
   // 进入工作区后，空闲时预取常用页面分包（任务页最常由提交与记录跳转进入，排第一）
   useEffect(() => {
     if (authStatus !== 'verified') return
     const keys: PageModuleKey[] =
-      role === 'reader' ? ['run', 'history', 'library'] : ['run', 'qa', 'history', 'library']
+      role === 'reader'
+        ? ['run', 'history', 'library']
+        : ['home', 'run', 'qa', 'history', 'library']
     return prefetchPagesWhenIdle(keys)
   }, [authStatus, role])
 
@@ -467,7 +487,10 @@ export default function App() {
   const advancedLinks = visible(ADVANCED_NAV)
   const forbidden =
     (role !== 'admin' && ['/settings', '/agents'].includes(location.pathname)) ||
-    (role === 'reader' && (location.pathname === '/' || location.pathname.startsWith('/qa')))
+    (role === 'reader' &&
+      (location.pathname === '/' ||
+        location.pathname === '/welcome' ||
+        location.pathname.startsWith('/qa')))
   const wide = location.pathname.startsWith('/runs/') || location.pathname.startsWith('/qa')
   const shellClass = ['app-shell', mobileOpen ? 'is-mobile-open' : ''].filter(Boolean).join(' ')
 
@@ -476,7 +499,9 @@ export default function App() {
       key={item.to}
       to={item.to}
       end={item.end}
-      className={({ isActive }) => `sidebar-link${isActive ? ' active' : ''}`}
+      className={({ isActive }) =>
+        `sidebar-link${isActive || (item.to === '/' && location.pathname === '/welcome') ? ' active' : ''}`
+      }
       title={PAGE_META[item.page].note}
       onPointerEnter={() => prefetchPath(item.to)}
       onFocus={() => prefetchPath(item.to)}

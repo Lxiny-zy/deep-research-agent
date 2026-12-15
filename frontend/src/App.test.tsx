@@ -1,5 +1,5 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { createMemoryRouter, MemoryRouter, Route, RouterProvider, Routes } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { clearApiKey, getApiKey, setApiKey } from './api/client'
 import App from './App'
@@ -368,5 +368,59 @@ describe('App authentication bootstrap & Apple Liquid Glass shell', () => {
     const tourBtn = await screen.findByRole('button', { name: 'welcome tour' })
     fireEvent.click(tourBtn)
     expect(await screen.findByTestId('onboarding-tour')).toBeInTheDocument()
+  })
+
+  it('dismisses WelcomePage synchronously while async lazy index route is still resolving', async () => {
+    localStorage.setItem('sr_intro_seen', '1')
+    localStorage.setItem('dr_welcome_tour_seen', '1')
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{}', { status: 200 }))
+
+    let resolveHome: (() => void) | undefined
+    const router = createMemoryRouter(
+      [
+        {
+          path: '/',
+          element: <App />,
+          children: [
+            {
+              index: true,
+              lazy: () =>
+                new Promise((resolve) => {
+                  resolveHome = () => resolve({ Component: () => <div data-testid="async-home">home</div> })
+                }),
+            },
+            {
+              path: 'welcome',
+              element: <div data-testid="welcome-underlay">underlay</div>,
+            },
+          ],
+        },
+      ],
+      { initialEntries: ['/welcome'] },
+    )
+
+    const { container } = render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    )
+
+    const enterBtn = await screen.findByRole('button', { name: 'open login' })
+    expect(screen.getByTestId('welcome-underlay')).toBeInTheDocument()
+    expect(container.querySelector('.app-shell')).toHaveAttribute('data-intro-stage', 'covered')
+
+    fireEvent.click(enterBtn)
+
+    // 即使懒加载首页仍在挂起，扉页与 introStage 必须立即卸除，绝不回退到 covered 遮屏
+    expect(screen.queryByRole('button', { name: 'open login' })).not.toBeInTheDocument()
+    expect(container.querySelector('.app-shell')).not.toHaveAttribute('data-intro-stage')
+    expect(resolveHome).toBeDefined()
+
+    await act(async () => {
+      resolveHome?.()
+    })
+    expect(await screen.findByTestId('async-home')).toBeInTheDocument()
   })
 })
