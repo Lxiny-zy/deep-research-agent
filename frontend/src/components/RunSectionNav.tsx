@@ -217,7 +217,7 @@ export default function RunSectionNav({ scope }: { scope: RefObject<HTMLElement 
   // 只有一两个区块时（任务刚开始）目录没有意义。
   if (present.length < 3) return null
   return (
-    <nav className="run-section-nav atelier-loupe" aria-label="本页目录" ref={navRef}>
+    <nav className="run-section-nav" aria-label="本页目录" ref={navRef}>
       <span className="run-section-nav-label" aria-hidden="true">
         <span className="run-section-nav-pin" />
         本页

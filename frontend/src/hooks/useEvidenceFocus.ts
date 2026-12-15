@@ -30,7 +30,7 @@ export function useEvidenceFocus(onClose: () => void, returnFocus?: () => HTMLEl
       if (!(event.target instanceof Element) || panel?.contains(event.target)) return
       if (
         event.target.closest(
-          '.cite-ref, .qa-inline-cite, .reference-evidence-button, .evidence-toolbar, .run-right-tabs',
+          '.cite-ref, .qa-inline-cite, .reference-evidence-button, .evidence-toolbar, .run-right-tabs, .run-floating-dock, .run-conflict-jump',
         )
       )
         return

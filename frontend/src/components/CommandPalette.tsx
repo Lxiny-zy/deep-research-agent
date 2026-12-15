@@ -322,7 +322,7 @@ function CommandPaletteDialog({
   )
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    if (event.nativeEvent.isComposing) return
+    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
     if (event.key === 'ArrowDown') {
       event.preventDefault()
       if (flatItems.length > 0) {
@@ -407,9 +407,9 @@ function CommandPaletteDialog({
             placeholder="搜索研究任务、资料库项目、页面或快捷命令…"
             role="combobox"
             aria-label="搜索研究任务、资料库项目、页面或快捷命令"
-            aria-expanded="true"
+            aria-expanded={flatItems.length > 0}
             aria-autocomplete="list"
-            aria-controls={listboxId}
+            aria-controls={flatItems.length > 0 ? listboxId : undefined}
             aria-activedescendant={activeOptionId}
             autoComplete="off"
             spellCheck={false}
@@ -432,18 +432,20 @@ function CommandPaletteDialog({
           <kbd className="spotlight-kbd">ESC</kbd>
         </div>
 
-        <div
-          id={listboxId}
-          className="spotlight-list"
-          role="listbox"
-          aria-label="命令与搜索结果"
-        >
-          {groups.length === 0 ? (
+        {groups.length === 0 ? (
+          <div className="spotlight-list">
             <div className="spotlight-empty" role="status">
               未找到与「{query.trim()}」匹配的任务、项目或命令
             </div>
-          ) : (
-            groups.map((group) => (
+          </div>
+        ) : (
+          <div
+            id={listboxId}
+            className="spotlight-list"
+            role="listbox"
+            aria-label="命令与搜索结果"
+          >
+            {groups.map((group) => (
               <div
                 key={group.id}
                 className="spotlight-group"
@@ -500,9 +502,9 @@ function CommandPaletteDialog({
                   )
                 })}
               </div>
-            ))
-          )}
-        </div>
+            ))}
+          </div>
+        )}
 
         <div className="spotlight-foot">
           <div className="spotlight-foot-hints">

@@ -1,5 +1,5 @@
 import '../styles/views/run-stage.css'
-import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { Link, useNavigate, useOutletContext, useParams } from 'react-router-dom'
 import { ApiError, getDeliverables, reviseRunContent } from '../api/client'
@@ -41,7 +41,7 @@ import { AppIcon } from '../components/AppIcon'
 import { useResearchStream, type StreamStatus } from '../hooks/useResearchStream'
 import { useCancelRun, useResumeRun, useRunDetail, useRunDocument } from '../hooks/useRuns'
 import { useReaderOptics, type ReaderDensity } from '../hooks/useReaderOptics'
-import { useSpecularRim } from '../hooks/useSpecularRim'
+import { seedQaDraft } from '../hooks/useQaDraft'
 import { countBlockedSources, flattenFindings, reportEvidenceToFindings } from '../lib/evidence'
 import { runIncludesHsiTables } from '../lib/hsiTables'
 import { displayReportTitle } from '../lib/reportTitle'
@@ -50,7 +50,23 @@ import { isTerminalRunStatus } from '../lib/runStatus'
 import { deriveThoughtLines } from '../lib/thoughtLines'
 import { finalProseReview } from '../lib/workbench'
 import type { ActiveCitationInfo } from '../components/ReportView'
-import type { ReportDocument, ResearchEvent, RunDetail, RunStatus } from '../types'
+import type { GateResult, ReportDocument, ResearchEvent, RunDetail, RunStatus } from '../types'
+
+function splitIssues(issues: string[]): { hard: string[]; advice: string[] } {
+  const advice = issues.filter((issue) => issue.startsWith('（建议）'))
+  return {
+    hard: issues.filter((issue) => !issue.startsWith('（建议）')),
+    advice: advice.map((issue) => issue.replace(/^（建议）/, '')),
+  }
+}
+
+function isAdvisoryOnlyGate(gate: GateResult): boolean {
+  if (gate.status !== 'warn') return false
+  if ((gate.flagged?.length ?? 0) > 0 || (gate.unverified?.length ?? 0) > 0) return false
+  if (gate.blocking_issues != null) return gate.blocking_issues.length === 0
+  const legacy = splitIssues(gate.issues)
+  return legacy.hard.length === 0 && (gate.advisories?.length ?? legacy.advice.length) > 0
+}
 
 interface ReportTocHeading {
   id: string
@@ -207,9 +223,9 @@ function RunWorkspace({ id }: { id?: string }) {
   )
   const workbenchRef = useRef<HTMLDivElement | null>(null)
   const conflictCursorRef = useRef(-1)
+  const leftTabBaseId = useId()
+  const rightTabBaseId = useId()
   const { readingDensity, selectReadingDensity } = useReaderOptics({ projectToRoot: false })
-
-  useSpecularRim()
 
   useEffect(() => {
     if (typeof document === 'undefined') return
@@ -483,13 +499,9 @@ function RunWorkspace({ id }: { id?: string }) {
     (excerpt: string) => {
       if (!runDetail) return
       const prompt = `请针对报告中的这段表述核查原文依据与边界条件：\n「${excerpt}」`
-      try {
-        sessionStorage.setItem(`dr_qa_draft_new:${runDetail.id}`, prompt)
-      } catch {
-        /* sessionStorage may be unavailable */
-      }
+      seedQaDraft(`new:${runDetail.id}`, prompt)
       navigate(`/qa?${new URLSearchParams({ run: runDetail.id }).toString()}`, {
-        state: { selectionExcerpt: excerpt },
+        state: { freshQa: true, initialDraft: prompt },
       })
     },
     [navigate, runDetail],
@@ -595,7 +607,9 @@ function RunWorkspace({ id }: { id?: string }) {
       deliverables.data
         ? {
             status: deliverables.data.status,
-            passed: deliverables.data.gates.filter((gate) => gate.status === 'pass').length,
+            passed: deliverables.data.gates.filter(
+              (gate) => gate.status === 'pass' || isAdvisoryOnlyGate(gate),
+            ).length,
             total: deliverables.data.gates.length,
           }
         : null,
@@ -691,13 +705,16 @@ function RunWorkspace({ id }: { id?: string }) {
       let totalConflicts = 0
       for (const node of nodes) {
         if (node.closest('.report-references')) continue
+        if (node.closest('.structured-chart-data')) continue
         if (node.classList.contains('cite-ref')) {
           const isConflict = node.classList.contains('is-conflict')
           if (isConflict) totalConflicts += 1
-          const current = next[next.length - 1]
-          if (current) {
-            current.citationCount += 1
-            if (isConflict) current.conflictCount += 1
+          if (!node.closest('.structured-document-preview')) {
+            const current = next[next.length - 1]
+            if (current) {
+              current.citationCount += 1
+              if (isConflict) current.conflictCount += 1
+            }
           }
           continue
         }
@@ -824,7 +841,11 @@ function RunWorkspace({ id }: { id?: string }) {
       const reduced =
         typeof window.matchMedia === 'function' &&
         window.matchMedia('(prefers-reduced-motion: reduce)').matches
-      const nodes = Array.from(card.querySelectorAll<HTMLButtonElement>('.cite-ref.is-conflict'))
+      const nodes = Array.from(
+        card.querySelectorAll<HTMLButtonElement>('.cite-ref.is-conflict'),
+      ).filter(
+        (node) => !node.closest('.report-references') && !node.closest('.structured-chart-data'),
+      )
       if (nodes.length > 0) {
         const nextIdx =
           conflictCursorRef.current < 0
@@ -879,7 +900,15 @@ function RunWorkspace({ id }: { id?: string }) {
   useEffect(() => {
     if (printPreview || !markdown || streaming) return
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing) return
       if (event.metaKey || event.ctrlKey || event.altKey) return
+      if (
+        document.querySelector(
+          '[aria-modal="true"], .ui-select-popover, .run-export-menu[open], .dock-recent[open], .cite-loupe, .selection-bubble',
+        )
+      ) {
+        return
+      }
       const target = event.target
       if (
         target instanceof HTMLElement &&
@@ -907,6 +936,8 @@ function RunWorkspace({ id }: { id?: string }) {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [printPreview, markdown, streaming, hasConflicts, jumpToConflict, focusReading, activeCitation])
 
+  const effectiveLeftCollapsed = !isNarrowRail && leftCollapsed
+  const effectiveRightCollapsed = !isNarrowRail && rightCollapsed
   const hasStepLoadError = Boolean(narrative.isError || workspace.isError)
   const effectiveLeftTab: 'toc' | 'steps' =
     tocHeadings.length === 0
@@ -1229,35 +1260,48 @@ function RunWorkspace({ id }: { id?: string }) {
 
       {/* 打印预览独占阅读区域，屏幕中的运行活动由打印样式隐藏。 */}
       <div
-        className={`run-columns run-workbench-grid${printPreview ? ' is-print-preview' : ''}${focusReading && !printPreview ? ' is-focus-reading' : ''}${leftCollapsed && !focusReading ? ' is-left-collapsed' : ''}${rightCollapsed && !focusReading ? ' is-right-collapsed' : ''}${rightWide && !rightCollapsed && !focusReading ? ' is-right-wide' : ''}`}
+        className={`run-columns run-workbench-grid${printPreview ? ' is-print-preview' : ''}${focusReading && !printPreview ? ' is-focus-reading' : ''}${effectiveLeftCollapsed && !focusReading ? ' is-left-collapsed' : ''}${effectiveRightCollapsed && !focusReading ? ' is-right-collapsed' : ''}${rightWide && !effectiveRightCollapsed && !focusReading ? ' is-right-wide' : ''}`}
       >
         {/* 左栏：报告生成后默认呈现章节目录 TOC，一键可切回执行脉络 */}
         <aside
-          className={`run-left-pane${leftCollapsed ? ' is-collapsed' : ''}`}
+          className={`run-left-pane${effectiveLeftCollapsed ? ' is-collapsed' : ''}`}
           aria-label="运行步骤与进展"
         >
           <div className="run-pane-head">
-            {!leftCollapsed &&
+            {!effectiveLeftCollapsed &&
               (tocHeadings.length > 0 ? (
                 <div
                   className="segmented segmented-sm run-left-tabs"
                   role="tablist"
                   aria-label="左栏视图"
+                  onKeyDown={(event) => {
+                    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+                    event.preventDefault()
+                    const next = effectiveLeftTab === 'toc' ? 'steps' : 'toc'
+                    setLeftTabChoice(next)
+                    document.getElementById(`${leftTabBaseId}-tab-${next}`)?.focus()
+                  }}
                 >
                   <button
+                    id={`${leftTabBaseId}-tab-toc`}
                     type="button"
                     role="tab"
                     className={effectiveLeftTab === 'toc' ? 'is-active' : undefined}
                     aria-selected={effectiveLeftTab === 'toc'}
+                    aria-controls={`${leftTabBaseId}-panel-toc`}
+                    tabIndex={effectiveLeftTab === 'toc' ? 0 : -1}
                     onClick={() => setLeftTabChoice('toc')}
                   >
                     专著章节
                   </button>
                   <button
+                    id={`${leftTabBaseId}-tab-steps`}
                     type="button"
                     role="tab"
                     className={effectiveLeftTab === 'steps' ? 'is-active' : undefined}
                     aria-selected={effectiveLeftTab === 'steps'}
+                    aria-controls={`${leftTabBaseId}-panel-steps`}
+                    tabIndex={effectiveLeftTab === 'steps' ? 0 : -1}
                     onClick={() => setLeftTabChoice('steps')}
                   >
                     执行脉络
@@ -1283,9 +1327,14 @@ function RunWorkspace({ id }: { id?: string }) {
             )}
           </div>
 
-          <div className="run-pane-body" hidden={leftCollapsed}>
-            {tocHeadings.length > 0 && effectiveLeftTab === 'toc' && (
-              <>
+          <div className="run-pane-body" hidden={effectiveLeftCollapsed}>
+            {tocHeadings.length > 0 && (
+              <div
+                id={`${leftTabBaseId}-panel-toc`}
+                role="tabpanel"
+                aria-labelledby={`${leftTabBaseId}-tab-toc`}
+                hidden={effectiveLeftTab !== 'toc'}
+              >
                 <nav className="run-toc-rail" aria-label="专著章节目录">
                   <ol className="run-toc-list">
                     {tocHeadings.map((heading) => (
@@ -1334,10 +1383,16 @@ function RunWorkspace({ id }: { id?: string }) {
                     </button>
                   </div>
                 )}
-              </>
+              </div>
             )}
 
-            <div className="run-left-steps-panel" hidden={effectiveLeftTab !== 'steps'}>
+            <div
+              id={`${leftTabBaseId}-panel-steps`}
+              role={tocHeadings.length > 0 ? 'tabpanel' : undefined}
+              aria-labelledby={tocHeadings.length > 0 ? `${leftTabBaseId}-tab-steps` : undefined}
+              className="run-left-steps-panel"
+              hidden={effectiveLeftTab !== 'steps'}
+            >
               <RunNarrative
                 narrative={narrative.data}
                 error={narrative.isError ? narrative.error : undefined}
@@ -1368,11 +1423,12 @@ function RunWorkspace({ id }: { id?: string }) {
         <div
           className={`report-panel run-report-column${liveActive ? ' is-streaming' : ''}${printPreview ? ' is-print-preview' : ''}`}
         >
-          <section
-            className="panel manuscript-folio specular-card run-report-card anim-reveal"
-            tabIndex={-1}
-            aria-labelledby="run-report-title"
-          >
+          <div className="run-report-stage">
+            <section
+              className="panel manuscript-folio specular-card run-report-card anim-reveal"
+              tabIndex={-1}
+              aria-labelledby="run-report-title"
+            >
             <div className="run-report-toolbar">
               <h2 className="panel-title" id="run-report-title">
                 <AppIcon name="book" size={16} aria-hidden="true" />
@@ -1479,7 +1535,55 @@ function RunWorkspace({ id }: { id?: string }) {
                 />
               </>
             )}
-          </section>
+            </section>
+            {!printPreview && Boolean(markdown) && !streaming && (
+              <div
+                className="run-floating-dock liquid-pill bubble-pop"
+                role="toolbar"
+                aria-label="阅读与核验控制条"
+              >
+                <button
+                  type="button"
+                  className="run-dock-btn"
+                  onClick={cycleReadingDensity}
+                  title="切换阅读字号与行距（紧凑 / 标准 / 舒朗）"
+                >
+                  <span className="run-dock-aa" aria-hidden="true">
+                    Aa
+                  </span>
+                  <span>{DENSITY_LABEL[readingDensity]}</span>
+                </button>
+                <span className="run-dock-sep" aria-hidden="true" />
+                <button
+                  type="button"
+                  className={`run-dock-btn${focusReading ? ' is-active' : ''}`}
+                  aria-pressed={focusReading}
+                  onClick={() => setFocusReading((value) => !value)}
+                  title="切换沉浸精读模式（快捷键 F）"
+                >
+                  <AppIcon name={focusReading ? 'eye-off' : 'book'} size={13} aria-hidden="true" />
+                  <span>沉浸精读</span>
+                </button>
+                {hasConflicts && (
+                  <>
+                    <span className="run-dock-sep" aria-hidden="true" />
+                    <button
+                      type="button"
+                      className="run-dock-btn is-conflict"
+                      onClick={() => jumpToConflict(1)}
+                      title="跳至下一处存在分歧的引用（快捷键 [ / ]）"
+                    >
+                      <AppIcon name="alert" size={13} aria-hidden="true" />
+                      <span>跳至冲突</span>
+                      <span className="run-conflict-count tabular">
+                        {conflictNodeCount || conflictedCount}
+                      </span>
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
           {!printPreview && (
             <>
               {id && documentFailed && (
@@ -1610,30 +1714,43 @@ function RunWorkspace({ id }: { id?: string }) {
         {/* 右栏：原位引文对勘席 + 产物文件与事件流（宽屏点 [n] 原位切换，零版心横跳） */}
         {!printPreview && (
           <aside
-            className={`run-right-pane${rightCollapsed ? ' is-collapsed' : ''}${rightWide ? ' is-wide' : ''}`}
+            className={`run-right-pane${effectiveRightCollapsed ? ' is-collapsed' : ''}${rightWide ? ' is-wide' : ''}`}
             aria-label="产物与活动"
           >
             <div className="run-pane-head">
-              {!rightCollapsed && !isNarrowRail && (
+              {!effectiveRightCollapsed && !isNarrowRail && (
                 <div
                   className="segmented segmented-sm run-right-tabs"
                   role="tablist"
                   aria-label="右栏视图"
+                  onKeyDown={(event) => {
+                    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+                    event.preventDefault()
+                    const next = effectiveRightTab === 'evidence' ? 'artifacts' : 'evidence'
+                    setRightTabChoice(next)
+                    document.getElementById(`${rightTabBaseId}-tab-${next}`)?.focus()
+                  }}
                 >
                   <button
+                    id={`${rightTabBaseId}-tab-evidence`}
                     type="button"
                     role="tab"
                     className={effectiveRightTab === 'evidence' ? 'is-active' : undefined}
                     aria-selected={effectiveRightTab === 'evidence'}
+                    aria-controls={`${rightTabBaseId}-panel-evidence`}
+                    tabIndex={effectiveRightTab === 'evidence' ? 0 : -1}
                     onClick={() => setRightTabChoice('evidence')}
                   >
                     {activeCitation != null ? `对勘 [${activeCitation.display}]` : '对勘'}
                   </button>
                   <button
+                    id={`${rightTabBaseId}-tab-artifacts`}
                     type="button"
                     role="tab"
                     className={effectiveRightTab === 'artifacts' ? 'is-active' : undefined}
                     aria-selected={effectiveRightTab === 'artifacts'}
+                    aria-controls={`${rightTabBaseId}-panel-artifacts`}
+                    tabIndex={effectiveRightTab === 'artifacts' ? 0 : -1}
                     onClick={() => setRightTabChoice('artifacts')}
                   >
                     产物与活动
@@ -1642,7 +1759,7 @@ function RunWorkspace({ id }: { id?: string }) {
               )}
               {!isNarrowRail && (
                 <div className="run-pane-controls">
-                  {!rightCollapsed && (
+                  {!effectiveRightCollapsed && (
                     <button
                       type="button"
                       className={`btn btn-ghost btn-sm icon-button run-pane-width${rightWide ? ' is-active' : ''}`}
@@ -1670,19 +1787,29 @@ function RunWorkspace({ id }: { id?: string }) {
                 </div>
               )}
             </div>
-            <div className="run-pane-body" hidden={rightCollapsed}>
+            <div className="run-pane-body" hidden={effectiveRightCollapsed}>
               <div
-                ref={setEvidenceRailHost}
-                className="run-evidence-rail-host"
+                id={`${rightTabBaseId}-panel-evidence`}
+                role={isNarrowRail ? undefined : 'tabpanel'}
+                aria-labelledby={isNarrowRail ? undefined : `${rightTabBaseId}-tab-evidence`}
                 hidden={effectiveRightTab !== 'evidence'}
-              />
-              {effectiveRightTab === 'evidence' && activeCitation == null && (
-                <div className="run-evidence-placeholder">
-                  <AppIcon name="file-search" size={18} aria-hidden="true" />
-                  <p>单击正文中的 [n] 引用角标，在此原位对勘原文摘录与交叉印证。</p>
-                </div>
-              )}
+              >
+                <div
+                  ref={setEvidenceRailHost}
+                  className="run-evidence-rail-host"
+                  hidden={effectiveRightTab !== 'evidence'}
+                />
+                {effectiveRightTab === 'evidence' && activeCitation == null && (
+                  <div className="run-evidence-placeholder">
+                    <AppIcon name="file-search" size={18} aria-hidden="true" />
+                    <p>单击正文中的 [n] 引用角标，在此原位对勘原文摘录与交叉印证。</p>
+                  </div>
+                )}
+              </div>
               <div
+                id={`${rightTabBaseId}-panel-artifacts`}
+                role={isNarrowRail ? undefined : 'tabpanel'}
+                aria-labelledby={isNarrowRail ? undefined : `${rightTabBaseId}-tab-artifacts`}
                 className="run-right-artifacts-panel"
                 hidden={effectiveRightTab !== 'artifacts'}
               >
@@ -1750,54 +1877,6 @@ function RunWorkspace({ id }: { id?: string }) {
           </aside>
         )}
       </div>
-
-      {!printPreview && Boolean(markdown) && !streaming && (
-        <div
-          className="run-floating-dock liquid-pill bubble-pop"
-          role="toolbar"
-          aria-label="阅读与核验控制条"
-        >
-          <button
-            type="button"
-            className="run-dock-btn"
-            onClick={cycleReadingDensity}
-            title="切换阅读字号与行距（紧凑 / 标准 / 舒朗）"
-          >
-            <span className="run-dock-aa" aria-hidden="true">
-              Aa
-            </span>
-            <span>{DENSITY_LABEL[readingDensity]}</span>
-          </button>
-          <span className="run-dock-sep" aria-hidden="true" />
-          <button
-            type="button"
-            className={`run-dock-btn${focusReading ? ' is-active' : ''}`}
-            aria-pressed={focusReading}
-            onClick={() => setFocusReading((value) => !value)}
-            title="切换沉浸精读模式（快捷键 F）"
-          >
-            <AppIcon name={focusReading ? 'eye-off' : 'book'} size={13} aria-hidden="true" />
-            <span>沉浸精读</span>
-          </button>
-          {hasConflicts && (
-            <>
-              <span className="run-dock-sep" aria-hidden="true" />
-              <button
-                type="button"
-                className="run-dock-btn is-conflict"
-                onClick={() => jumpToConflict(1)}
-                title="跳至下一处存在分歧的引用（快捷键 [ / ]）"
-              >
-                <AppIcon name="alert" size={13} aria-hidden="true" />
-                <span>跳至冲突</span>
-                <span className="run-conflict-count tabular">
-                  {conflictNodeCount || conflictedCount}
-                </span>
-              </button>
-            </>
-          )}
-        </div>
-      )}
 
       {/* 意图判定与编排流水线属于诊断信息：默认折叠，放在页面底部 */}
       {!printPreview && (

@@ -170,8 +170,8 @@
   display: grid;
   gap: 20px;
   grid-template-columns: 260px minmax(0, 1fr) 296px;
-  height: calc(100vh - var(--topbar-height) - 24px);
-  height: calc(100dvh - var(--topbar-height) - 24px);
+  height: calc(100vh - var(--topbar-height) - 32px);
+  height: calc(100dvh - var(--topbar-height) - 32px);
   min-height: 520px;
   min-width: 0;
   position: relative;
@@ -1190,6 +1190,8 @@
 .qa-composer:focus-within {
   border-color: var(--primary);
   box-shadow: var(--slab-shadow), var(--focus-ring);
+  outline: var(--focus-outline);
+  outline-offset: -1px;
 }
 
 .qa-input {
@@ -1844,8 +1846,8 @@
 }
 
 .pdf-page {
-  /* 模拟纸张白底，不随暗色反相 */
-  background: #ffffff;
+  /* 模拟纸张白底，跟随 --paper-white 令牌 */
+  background: var(--paper-white, #ffffff);
   border-radius: 4px;
   box-shadow: 0 2px 4px rgba(0, 0, 0, 0.08), 0 16px 36px -12px rgba(0, 0, 0, 0.2), 0 0 0 0.5px rgba(0, 0, 0, 0.08);
   flex: none;
@@ -2101,6 +2103,8 @@
 .reader-composer:focus-within {
   border-color: var(--primary);
   box-shadow: var(--shadow-sm), var(--focus-ring);
+  outline: var(--focus-outline);
+  outline-offset: -1px;
 }
 
 .reader-composer .qa-input {
@@ -2225,7 +2229,7 @@
     display: block;
     inset: 0;
     position: fixed;
-    z-index: calc(var(--z-drawer) - 1);
+    z-index: var(--z-scrim);
   }
 
   .qa-context {
@@ -2254,6 +2258,11 @@
 }
 
 @media screen and (max-width: 960px) {
+  .qa-layout {
+    height: calc(100vh - var(--topbar-height) - 22px);
+    height: calc(100dvh - var(--topbar-height) - 22px);
+  }
+
   .reader-layout {
     gap: 14px;
     grid-template-columns: minmax(0, 1fr);
@@ -2289,8 +2298,8 @@
     gap: 10px;
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr);
-    height: calc(100vh - var(--topbar-height) - 16px);
-    height: calc(100dvh - var(--topbar-height) - 16px);
+    height: calc(100vh - var(--topbar-height) - 22px);
+    height: calc(100dvh - var(--topbar-height) - 22px);
   }
 
   .qa-sidebar-toggle {
@@ -2302,7 +2311,7 @@
     display: block;
     inset: 0;
     position: fixed;
-    z-index: calc(var(--z-drawer) - 1);
+    z-index: var(--z-scrim);
   }
 
   .qa-sidebar {
@@ -2312,15 +2321,15 @@
   .qa-sidebar.is-drawer-open {
     background: var(--z2-sheet);
     border: 0.5px solid var(--border);
-    border-radius: 0 var(--radius-lg) var(--radius-lg) 0;
-    bottom: 0;
+    border-radius: var(--radius-lg);
+    bottom: 12px;
     box-shadow: var(--shadow-lg);
     display: flex;
-    left: 0;
+    left: 12px;
     max-width: calc(100vw - 48px);
     padding: 14px 12px;
     position: fixed;
-    top: var(--topbar-height);
+    top: calc(var(--topbar-height) + 4px);
     width: 280px;
     z-index: var(--z-drawer);
   }

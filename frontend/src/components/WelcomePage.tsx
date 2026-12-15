@@ -4,6 +4,7 @@ import { AppIcon } from './AppIcon'
 import { OpticalMark } from './OpticalMark'
 import IntroPlate from './IntroPlate'
 import ThemeSwitch from './ThemeSwitch'
+import { useSpecularRim } from '../hooks/useSpecularRim'
 import { issueLabel } from '../lib/pageMeta'
 import type { Theme } from '../lib/theme'
 
@@ -74,6 +75,8 @@ export default function WelcomePage({
   const [pulseSignal, setPulseSignal] = useState(0)
   const activePillar = hoverPillar ?? lockedPillar
 
+  useSpecularRim()
+
   const rootRef = useRef<HTMLDivElement>(null)
   const enterBtnRef = useRef<HTMLButtonElement>(null)
   const cueBarRef = useRef<HTMLSpanElement>(null)
@@ -134,6 +137,12 @@ export default function WelcomePage({
 
     const onWheel = (event: WheelEvent) => {
       if (busy.current) return
+      if (
+        event.target instanceof Element &&
+        event.target.closest('[role="dialog"], [role="alertdialog"], [aria-modal="true"]')
+      ) {
+        return
+      }
       if (event.deltaY <= 0) {
         pull = Math.max(0, pull + event.deltaY * 0.6)
         applyPull(pull)
@@ -153,6 +162,12 @@ export default function WelcomePage({
     }
 
     const onTouchStart = (event: TouchEvent) => {
+      if (
+        event.target instanceof Element &&
+        event.target.closest('[role="dialog"], [role="alertdialog"], [aria-modal="true"]')
+      ) {
+        return
+      }
       if (event.touches.length === 1) touchStartY = event.touches[0].clientY
     }
     const onTouchMove = (event: TouchEvent) => {
@@ -179,7 +194,9 @@ export default function WelcomePage({
       if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
       if (
         event.target instanceof Element &&
-        event.target.closest('button, a, input, textarea, select, [role="dialog"]')
+        event.target.closest(
+          'button, a, input, textarea, select, [role="dialog"], [role="alertdialog"], [aria-modal="true"]',
+        )
       ) {
         return
       }
@@ -352,7 +369,7 @@ export default function WelcomePage({
                 return (
                   <button
                     type="button"
-                    className={`intro-pillar${isActive ? ' is-active' : ''}`}
+                    className={`intro-pillar specular-card${isActive ? ' is-active' : ''}`}
                     key={pillar.index}
                     aria-pressed={isLocked}
                     onPointerEnter={() => setHoverPillar(pillarIndex)}

@@ -83,18 +83,37 @@ export default function QaPage() {
   const { id } = useParams<{ id?: string }>()
   const [params] = useSearchParams()
   const requestedRunId = id ? undefined : params.get('run') || undefined
-  const fresh = !id && location.state?.freshQa === true ? location.key : undefined
+  const locationState = location.state as { freshQa?: boolean; initialDraft?: string } | null
+  const fresh = !id && locationState?.freshQa === true ? location.key : undefined
+  const initialDraft =
+    !id && typeof locationState?.initialDraft === 'string'
+      ? locationState.initialDraft
+      : undefined
   return (
     <QaWorkspace
       key={`${id ?? ''}/${requestedRunId ?? ''}/${fresh ?? ''}`}
       fresh={fresh}
+      initialDraft={initialDraft}
+      locationKey={location.key}
       id={id}
       requestedRunId={requestedRunId}
     />
   )
 }
 
-function QaWorkspace({ id, requestedRunId, fresh }: { id?: string; requestedRunId?: string; fresh?: string }) {
+function QaWorkspace({
+  id,
+  requestedRunId,
+  fresh,
+  initialDraft,
+  locationKey,
+}: {
+  id?: string
+  requestedRunId?: string
+  fresh?: string
+  initialDraft?: string
+  locationKey: string
+}) {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const confirm = useConfirm()
@@ -216,6 +235,15 @@ function QaWorkspace({ id, requestedRunId, fresh }: { id?: string; requestedRunI
   useEffect(() => {
     void preloadQaAnswerBody().catch(() => undefined)
   }, [])
+
+  const seededDraftKeyRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (!initialDraft) return
+    const seedKey = fresh ?? locationKey
+    if (seededDraftKeyRef.current === seedKey) return
+    seededDraftKeyRef.current = seedKey
+    setDraft(initialDraft)
+  }, [fresh, initialDraft, locationKey, setDraft])
 
   useEffect(() => {
     if (id || createdIdRef.current || ask.isPending) return

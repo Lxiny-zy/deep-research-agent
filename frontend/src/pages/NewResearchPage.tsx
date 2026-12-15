@@ -26,7 +26,6 @@ import { clearThread, loadThread } from '../lib/conversation'
 import { isPrimaryTemplate } from '../lib/templateEntry'
 import { PAGE_VOICE } from '../lib/pageVoice'
 import { useRunningHead } from '../lib/runningHead'
-import { useSpecularRim } from '../hooks/useSpecularRim'
 import { prefetchPage } from '../lib/routeModules'
 
 type PreflightStatus = ResourcePreflight & {
@@ -90,7 +89,7 @@ const DEFAULT_BENTO_EXAMPLES: BentoExample[] = [
 function toBentoExample(example: string, index: number, templateTitle: string): BentoExample {
   const clean = example.trim()
   const splitMatch = clean.length > 26 ? clean.match(/^(.{8,28}?[，,：:；;])(.+)$/) : null
-  const title = splitMatch ? splitMatch[1].trim() : clean
+  const title = splitMatch ? splitMatch[1].trim().replace(/[，,：:；;]+$/, '') : clean
   const subtitle = splitMatch
     ? splitMatch[2].trim()
     : `点击填入${templateTitle}草稿，按需修订后发起`
@@ -272,7 +271,6 @@ function ResearchComposer() {
   const errorRef = useRef<HTMLDivElement>(null)
   const heroRef = useRef<HTMLElement>(null)
   useRunningHead(heroRef)
-  useSpecularRim()
 
   useEffect(() => {
     if (!drawerOpen) return
@@ -779,6 +777,7 @@ function ResearchComposer() {
 
           <div
             className={`composer-monolith specular-card${monolithDrag ? ' is-dragging' : ''}`}
+            onDropCapture={() => setMonolithDrag(false)}
             onDragOver={(event) => {
               if (isDataTask || busy || attachments.full) return
               if (event.dataTransfer.types.includes('Files')) {
@@ -1020,7 +1019,10 @@ function ResearchComposer() {
               ) : (
                 <AttachmentDropzone
                   items={attachments.items}
-                  onAdd={attachments.add}
+                  onAdd={(files) => {
+                    setMonolithDrag(false)
+                    attachments.add(files)
+                  }}
                   onRetry={attachments.retry}
                   onRemove={attachments.remove}
                   onOpenPdf={(docId) => showUploadedPaper(docId)}

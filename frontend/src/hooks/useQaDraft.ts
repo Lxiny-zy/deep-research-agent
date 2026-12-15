@@ -28,6 +28,10 @@ function save(key: string, text: string) {
   } catch { /* Keep the draft in this tab when storage is unavailable. */ }
 }
 
+export function seedQaDraft(scope: string, text: string) {
+  save(`dr_qa_draft_${scope}`, text)
+}
+
 /** Unsent input is independent of durable requests and their late responses. */
 export function useQaDraft(scope: string) {
   const key = `dr_qa_draft_${scope}`

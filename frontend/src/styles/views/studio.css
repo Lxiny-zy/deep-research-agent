@@ -329,9 +329,11 @@
   align-items: center;
   color: var(--text-2);
   display: inline-flex;
+  flex-wrap: wrap;
   font-size: var(--text-xs);
   font-weight: 500;
   gap: 8px;
+  max-width: 100%;
   min-width: 0;
 }
 
@@ -341,9 +343,9 @@
 
 .matrix-batch-target .ui-select,
 .matrix-batch-select {
-  max-width: 260px;
-  min-width: 190px;
-  width: 230px;
+  max-width: 100%;
+  min-width: 0;
+  width: min(230px, 100%);
 }
 
 .matrix-batch-groups {
@@ -406,11 +408,11 @@
 }
 
 .role-col-duty {
-  width: 22%;
+  width: 20%;
 }
 
 .role-col-binding {
-  width: 26%;
+  width: 25%;
 }
 
 .role-col-spec {
@@ -418,11 +420,11 @@
 }
 
 .role-col-health {
-  width: 13%;
+  width: 15%;
 }
 
 .role-col-action {
-  width: 10%;
+  width: 11%;
 }
 
 .role-matrix-table thead th {
@@ -1535,8 +1537,19 @@
 }
 
 /* ============================================================================
-   5. 响应式断点降级（<= 1180px / <= 1100px / <= 960px / <= 820px / <= 760px / <= 600px）
+   5. 响应式断点降级（<= 1280px / <= 1180px / <= 1100px / <= 960px / <= 760px / <= 600px）
    ========================================================================== */
+
+@media (max-width: 1280px) {
+  .role-matrix-wrap {
+    -webkit-overflow-scrolling: touch;
+    overflow-x: auto;
+  }
+
+  .role-matrix-table {
+    min-width: 940px;
+  }
+}
 
 @media (max-width: 1180px) {
   .studio-console-layout,
@@ -1602,16 +1615,6 @@
 
   .key-create-grid .key-create-button {
     grid-column: 1 / -1;
-  }
-}
-
-@media (max-width: 820px) {
-  .role-matrix-wrap {
-    overflow-x: auto;
-  }
-
-  .role-matrix-table {
-    min-width: 680px;
   }
 }
 

@@ -136,4 +136,35 @@ describe('useReaderOptics', () => {
     unmount()
     expect(document.documentElement.dataset.pdfSoftGlare).toBeUndefined()
   })
+
+  it('falls back to prefers-color-scheme when dataset.theme and localStorage are empty', () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query.includes('dark'),
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }))
+    try {
+      const { result } = renderHook(() => useReaderOptics())
+      expect(result.current.paperTheme).toBe('dark')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('skips synchronous dataset.theme overwrite while data-vt-pending="1" is active', () => {
+    document.documentElement.dataset.theme = 'light'
+    document.documentElement.dataset.vtPending = '1'
+    try {
+      const { result } = renderHook(() => useReaderOptics())
+      act(() => {
+        result.current.selectPaperTheme('dark')
+      })
+      expect(result.current.paperTheme).toBe('dark')
+      expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('dark')
+      expect(document.documentElement.dataset.theme).toBe('light')
+    } finally {
+      delete document.documentElement.dataset.vtPending
+    }
+  })
 })

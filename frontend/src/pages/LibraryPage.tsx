@@ -1,5 +1,6 @@
 import '../styles/views/archive.css'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useInRouterContext, useSearchParams } from 'react-router-dom'
 import { AppIcon, type AppIconName } from '../components/AppIcon'
 import { Select } from '../components/Select'
 import { useConfirm } from '../components/ConfirmDialog'
@@ -81,7 +82,13 @@ function bytesToBase64(bytes: Uint8Array): string {
   return btoa(binary)
 }
 
-export default function LibraryPage() {
+function LibraryPageContent({
+  requestedProject,
+  onSelectProjectParam,
+}: {
+  requestedProject: string | null
+  onSelectProjectParam?: (nextId: string) => void
+}) {
   const confirm = useConfirm()
   const toast = useToast()
   const config = useConfig()
@@ -110,11 +117,23 @@ export default function LibraryPage() {
   const stopRequestedRef = useRef(false)
 
   useEffect(() => {
-    if (!projectId && projects.data?.length) setProjectId(projects.data[0].id)
-    if (projectId && projects.data && !projects.data.some((item) => item.id === projectId)) {
-      setProjectId(projects.data[0]?.id ?? '')
+    if (!projects.data?.length) {
+      if (projectId) setProjectId('')
+      return
     }
-  }, [projectId, projects.data])
+    if (requestedProject && projects.data.some((item) => item.id === requestedProject)) {
+      if (projectId !== requestedProject) {
+        setProjectId(requestedProject)
+        setCorpusId('')
+        setSelectedSourceId('')
+        setChunkQuery('')
+      }
+      return
+    }
+    if (!projectId || !projects.data.some((item) => item.id === projectId)) {
+      setProjectId(projects.data[0].id)
+    }
+  }, [projectId, projects.data, requestedProject])
 
   const corpora = useCorpora(projectId || undefined)
   const activeCorpusId =
@@ -210,6 +229,7 @@ export default function LibraryPage() {
         description: projectDescription.trim(),
       })
       setProjectId(created.id)
+      onSelectProjectParam?.(created.id)
       setCorpusId('')
       setProjectName('')
       setProjectDescription('')
@@ -469,6 +489,7 @@ export default function LibraryPage() {
                   disabled={importing}
                   onClick={() => {
                     setProjectId(project.id)
+                    onSelectProjectParam?.(project.id)
                     setCorpusId('')
                     setSelectedSourceId('')
                     setChunkQuery('')
@@ -1005,4 +1026,33 @@ export default function LibraryPage() {
       )}
     </div>
   )
+}
+
+function LibraryPageWithRouter() {
+  const [searchParams, setSearchParams] = useSearchParams()
+  const requestedProject = searchParams.get('project')
+  const syncProjectParam = useCallback(
+    (nextId: string) => {
+      setSearchParams(
+        (prev) => {
+          const updated = new URLSearchParams(prev)
+          updated.set('project', nextId)
+          return updated
+        },
+        { replace: true },
+      )
+    },
+    [setSearchParams],
+  )
+  return (
+    <LibraryPageContent
+      requestedProject={requestedProject}
+      onSelectProjectParam={syncProjectParam}
+    />
+  )
+}
+
+export default function LibraryPage() {
+  const inRouter = useInRouterContext()
+  return inRouter ? <LibraryPageWithRouter /> : <LibraryPageContent requestedProject={null} />
 }

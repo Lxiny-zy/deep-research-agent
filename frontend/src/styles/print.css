@@ -790,7 +790,6 @@
   }
 
   /* 隐藏全部交互外壳、导航坞、遥测栏、轻提示与按需抽屉，仅保留纸质报告主体 */
-  body::before,
   body > header,
   body > nav,
   body > footer,
@@ -800,7 +799,6 @@
   .route-progress,
   .skip-link,
   .editorial-masthead,
-  .app-shell > aside,
   .sidebar,
   .sidebar-scrim,
   .run-head,
@@ -826,7 +824,6 @@
   .evidence-drawer,
   .structured-document-preview:not(.structured-document-print),
   .research-live-overview,
-  .stats-bar,
   .deck,
   .research-spectrum,
   .intent-panel,
@@ -926,13 +923,11 @@
 
   table,
   figure,
-  .dr-chart,
   .print-evidence-card {
     break-inside: avoid;
   }
 
-  .print-appendix table,
-  table.long-table {
+  .print-appendix table {
     break-inside: auto;
   }
 

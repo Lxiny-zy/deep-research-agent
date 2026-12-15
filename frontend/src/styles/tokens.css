@@ -16,7 +16,6 @@
     'HarmonyOS Sans SC', 'Inter Variable', 'Inter', 'Segoe UI', 'Microsoft YaHei UI', system-ui,
     sans-serif;
   --font-display: var(--font-sans);
-  --font-editorial: var(--font-sans);
   --font-serif:
     'Source Serif 4 Variable', 'New York', 'Noto Serif SC', 'STFangsong', Georgia, serif;
   --font-mono:
@@ -105,7 +104,6 @@
   /* Z2: 白瓷实体面与倒角纸页 */
   --z2-sheet: #ffffff;
   --z2-sheet-2: #fafafa;
-  --z2-sheet-deckle: #e5e5ea;
   --z2-shadow:
     0 0.5px 1px rgba(0, 0, 0, 0.05),
     0 4px 14px -2px rgba(0, 0, 0, 0.05),
@@ -120,7 +118,6 @@
   --shadow-popover:
     0 4px 14px rgba(0, 0, 0, 0.08),
     0 20px 44px -10px rgba(0, 0, 0, 0.16);
-  --z3-shadow: var(--shadow-popover);
 
   /* ---- Liquid Glass 液态玻璃与高光边线令牌 ---- */
   --glass-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.88) 0%, rgba(248, 248, 251, 0.8) 100%);
@@ -138,16 +135,13 @@
     0 3px 8px -2px rgba(0, 0, 0, 0.07);
   --rim-sheen: rgba(192, 67, 40, 0.42);
 
-  /* ---- 工程蓝图网格与十字星标背景令牌 ---- */
+  /* ---- 工程蓝图网格背景令牌 ---- */
   --grid-line: rgba(29, 29, 31, 0.075);
-  --grid-cross: rgba(29, 29, 31, 0.24);
 
   /* 通用表面映射 */
-  --bg: var(--z0-desk);
   --surface: #ffffff;
   --surface-2: #fafafa;
   --surface-solid: #ffffff;
-  --surface-2-solid: #fafafa;
   --surface-3: #ededf0;
   --surface-hover: rgba(0, 0, 0, 0.045);
   --surface-light-table: #e9e9ed;
@@ -155,14 +149,13 @@
   --pdf-page-filter: none;
   --backdrop-scrim: rgba(15, 15, 18, 0.42);
 
-  /* B-Scheme 白瓷微倒角边线与无障碍控件强边（#8e8e93 在 #ffffff 上 ≥ 3.2:1） */
+  /* B-Scheme 白瓷微倒角边线与无障碍控件强边（#75757a 在 Z1/Z0/Z2 上均 ≥ 3.5:1） */
   --hairline: rgba(0, 0, 0, 0.06);
   --border: rgba(0, 0, 0, 0.095);
   --border-strong: rgba(0, 0, 0, 0.26);
-  --control-border: #8e8e93;
+  --control-border: #75757a;
   --edge-top: rgba(255, 255, 255, 0.98);
   --edge-bottom: rgba(0, 0, 0, 0.14);
-  --rule-heavy: #1d1d1f;
 
   /* ---- 铅字级碳墨色阶（--text-muted / --ink-muted 在 #e9e9ed 上 ≥ 4.9:1，在 #ffffff 上 ≥ 5.9:1） ---- */
   --text: #1d1d1f;
@@ -181,7 +174,6 @@
   /* ---- Terracotta 赤陶徽标强调色（--mark / --accent 统一语义） ---- */
   --mark: #c04328;
   --mark-text: #a5361e;
-  --mark-soft: rgba(192, 67, 40, 0.09);
   --accent: #c04328;
   --accent-text: #a5361e;
   --accent-soft: rgba(192, 67, 40, 0.09);
@@ -201,7 +193,6 @@
   --brass-border: rgba(127, 88, 23, 0.28);
 
   --ink: #1d1d1f;
-  --ink-text: #ffffff;
   --ink-muted: #636368;
 
   /* ---- 循证语义四色 ---- */
@@ -242,13 +233,9 @@
   --thinking-muted: #5c5c61;
   --thinking-accent: #0055ad;
 
-  /* ---- 悬浮顶栏 / 侧栏令牌 ---- */
-  --sidebar-bg: rgba(251, 251, 253, 0.84);
-  --sidebar-border: rgba(0, 0, 0, 0.09);
+  /* ---- 悬浮顶栏文本令牌 ---- */
   --sidebar-text: #424245;
   --sidebar-text-strong: #1d1d1f;
-  --sidebar-hover: rgba(0, 0, 0, 0.045);
-  --sidebar-active: rgba(0, 0, 0, 0.07);
   --sidebar-muted: #636368;
 
   /* ---- 扉页三维天球画布 RGB 令牌（供 introRender 读取） ---- */
@@ -258,7 +245,6 @@
   --orbit-ink: 29, 29, 31;
   --orbit-surface: 242, 242, 245;
 
-  --masthead-rule: var(--rule-heavy);
   --knob: #ffffff;
 
   --tooltip-bg: #1d1d1f;
@@ -269,7 +255,6 @@
   --shadow-sm:
     0 2px 8px -2px rgba(0, 0, 0, 0.07),
     0 1px 2px rgba(0, 0, 0, 0.04);
-  --shadow-md: var(--z2-shadow);
   --shadow-lg: var(--shadow-popover);
 }
 
@@ -288,7 +273,6 @@
 
   --z2-sheet: #1d1c1a;
   --z2-sheet-2: #242320;
-  --z2-sheet-deckle: #151412;
   --z2-shadow:
     0 1px 2px rgba(0, 0, 0, 0.55),
     0 12px 28px -6px rgba(0, 0, 0, 0.48),
@@ -303,7 +287,6 @@
     inset 0 1px 0 rgba(255, 255, 255, 0.12),
     0 18px 42px -8px rgba(0, 0, 0, 0.72),
     0 4px 12px rgba(0, 0, 0, 0.48);
-  --z3-shadow: var(--shadow-popover);
 
   /* ---- Liquid Glass 暗色液态玻璃令牌 ---- */
   --glass-bg: linear-gradient(180deg, rgba(42, 41, 39, 0.86) 0%, rgba(28, 27, 25, 0.82) 100%);
@@ -320,20 +303,17 @@
     0 2px 6px rgba(0, 0, 0, 0.42);
   --rim-sheen: rgba(229, 122, 96, 0.55);
 
-  /* ---- 暗色工程蓝图网格与十字星标背景令牌 ---- */
+  /* ---- 暗色工程蓝图网格背景令牌 ---- */
   --grid-line: rgba(255, 250, 240, 0.065);
-  --grid-cross: rgba(255, 250, 240, 0.24);
 
-  --bg: var(--z0-desk);
   --surface: #1d1c1a;
   --surface-2: #242320;
   --surface-solid: #1d1c1a;
-  --surface-2-solid: #242320;
   --surface-3: #2c2a27;
   --surface-hover: rgba(255, 255, 255, 0.06);
   --surface-light-table: #141311;
   --paper-white: #f5f3ef;
-  --pdf-page-filter: brightness(0.92) contrast(0.96);
+  --pdf-page-filter: none;
   --backdrop-scrim: rgba(8, 7, 6, 0.72);
 
   /* 暗色微倒角边线与无障碍控件边（#6f6c66 在 #1d1c1a 上 ≥ 3.2:1） */
@@ -343,7 +323,6 @@
   --control-border: #6f6c66;
   --edge-top: rgba(255, 255, 255, 0.15);
   --edge-bottom: rgba(0, 0, 0, 0.65);
-  --rule-heavy: #f0ede8;
 
   /* --text-muted / --ink-muted 在 --surface-3 (#2c2a27) 上 ≥ 4.9:1，在 #1d1c1a 上 ≥ 5.9:1 */
   --text: #f5f5f7;
@@ -362,7 +341,6 @@
   /* ---- Warm Terracotta 暗色赤陶强调 ---- */
   --mark: #e57a60;
   --mark-text: #f0947d;
-  --mark-soft: rgba(229, 122, 96, 0.16);
   --accent: #e57a60;
   --accent-text: #f0947d;
   --accent-soft: rgba(229, 122, 96, 0.16);
@@ -380,7 +358,6 @@
   --brass-border: rgba(224, 185, 117, 0.34);
 
   --ink: #f5f5f7;
-  --ink-text: #111112;
   --ink-muted: #9e9990;
 
   --success: #32d74b;
@@ -419,12 +396,8 @@
   --thinking-muted: #9e9990;
   --thinking-accent: #7abaff;
 
-  --sidebar-bg: rgba(26, 25, 23, 0.82);
-  --sidebar-border: rgba(255, 255, 255, 0.11);
   --sidebar-text: #c7c7cc;
   --sidebar-text-strong: #f5f5f7;
-  --sidebar-hover: rgba(255, 255, 255, 0.06);
-  --sidebar-active: rgba(255, 255, 255, 0.09);
   --sidebar-muted: #9e9990;
 
   --orbit-primary: 245, 245, 247;
@@ -433,7 +406,6 @@
   --orbit-ink: 245, 245, 247;
   --orbit-surface: 19, 18, 16;
 
-  --masthead-rule: var(--rule-heavy);
   --knob: #f5f5f7;
 
   --tooltip-bg: #2c2a27;
@@ -444,7 +416,6 @@
   --shadow-sm:
     inset 0 1px 0 rgba(255, 255, 255, 0.07),
     0 4px 12px -2px rgba(0, 0, 0, 0.48);
-  --shadow-md: var(--z2-shadow);
   --shadow-lg: var(--shadow-popover);
 }
 

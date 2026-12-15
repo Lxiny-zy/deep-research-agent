@@ -520,13 +520,15 @@ details[open] > .run-collapsible-head > .app-icon,
 .run-section-nav {
   align-items: center;
   background: color-mix(in srgb, var(--z0-desk) 92%, var(--surface));
-  border-bottom: 0.5px solid var(--border);
+  border: 0.5px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-sm);
   display: flex;
   gap: var(--space-3);
   height: var(--run-nav-height);
   margin-top: calc(-1 * var(--space-2));
   min-width: 0;
-  padding: 0 4px;
+  padding: 0 10px;
   position: sticky;
   top: var(--masthead-height, 60px);
   z-index: var(--z-sticky);
@@ -1901,6 +1903,12 @@ details[open] > .run-collapsible-head > .app-icon,
   width: 100%;
 }
 
+@media (min-width: 1180px) and (max-width: 1660px) {
+  .run-page.is-focus-reading:has(.report-view.has-evidence) .run-report-column {
+    padding-right: min(420px, 34vw);
+  }
+}
+
 .run-left-pane,
 .run-right-pane {
   background: var(--z1-well);
@@ -2133,6 +2141,13 @@ details[open] > .run-collapsible-head > .app-icon,
 
 .run-report-column {
   gap: var(--space-5);
+}
+
+.run-report-stage {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  position: relative;
 }
 
 :is(.run-workbench-grid.is-print-preview, .run-report-column.is-print-preview) .run-report-card {
@@ -2710,11 +2725,18 @@ details[open] > .run-collapsible-head > .app-icon,
 
 .run-floating-dock {
   align-self: center;
-  bottom: 18px;
+  bottom: max(18px, calc(env(safe-area-inset-bottom, 0px) + 10px));
+  margin: 12px auto 0;
   max-width: calc(100vw - 24px);
+  overflow-x: auto;
   position: sticky;
+  scrollbar-width: none;
   width: fit-content;
   z-index: var(--z-dock);
+}
+
+.run-floating-dock::-webkit-scrollbar {
+  display: none;
 }
 
 .selection-bubble-btn,
@@ -3601,7 +3623,8 @@ details[open] > .run-collapsible-head > .app-icon,
   z-index: auto;
 }
 
-.evidence-drawer-head {
+.evidence-drawer.is-inline-rail .evidence-drawer-head,
+.evidence-drawer-head:has(> .evidence-head-top) {
   align-items: stretch;
   flex-direction: column;
   gap: 8px;
@@ -4270,6 +4293,18 @@ details[open] > .run-collapsible-head > .app-icon,
     min-height: 30px;
     padding: 6px 10px;
     white-space: normal;
+  }
+}
+
+@media (max-width: 380px) {
+  .run-dock-btn {
+    font-size: 11.5px;
+    gap: 4px;
+    padding: 0 8px;
+  }
+
+  :is(.run-dock-sep, .run-dock-divider) {
+    margin: 0 1px;
   }
 }
 

@@ -11,6 +11,7 @@ import {
   type AnchorHTMLAttributes,
   type MouseEvent,
 } from 'react'
+import { createPortal } from 'react-dom'
 import Markdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { mathRemarkPlugins, mathRehypePlugins, normalizeMathMarkdown } from '../lib/scientificMath'
@@ -58,15 +59,32 @@ function deriveEpistemicTier(matched: Finding[]): EpistemicTier | undefined {
     matched.some(
       (f) =>
         f.verification.consistency_status === 'conflicted' ||
-        f.verification.corroboration_status === 'disputed',
+        f.verification.corroboration_status === 'disputed' ||
+        f.verification.semantic_status === 'unsupported' ||
+        f.verification.quantity_status === 'unsupported',
     )
   ) {
     return 'is-conflict'
   }
-  if (matched.some((f) => f.verification.corroboration_status === 'corroborated')) {
+  if (
+    matched.some(
+      (f) =>
+        f.verification.status === 'verified' &&
+        f.verification.corroboration_status === 'corroborated' &&
+        f.verification.semantic_status !== 'unsupported' &&
+        f.verification.quantity_status !== 'unsupported',
+    )
+  ) {
     return 'is-corroborated'
   }
-  if (matched.some((f) => f.verification.status === 'verified')) {
+  if (
+    matched.some(
+      (f) =>
+        f.verification.status === 'verified' &&
+        f.verification.semantic_status !== 'unsupported' &&
+        f.verification.quantity_status !== 'unsupported',
+    )
+  ) {
     return 'is-single'
   }
   return undefined
@@ -79,33 +97,62 @@ function pickLoupeFinding(matched: Finding[], tier: EpistemicTier | undefined): 
       matched.find(
         (f) =>
           f.verification.consistency_status === 'conflicted' ||
-          f.verification.corroboration_status === 'disputed',
+          f.verification.corroboration_status === 'disputed' ||
+          f.verification.semantic_status === 'unsupported' ||
+          f.verification.quantity_status === 'unsupported',
       ) ?? matched[0]
     )
   }
   if (tier === 'is-corroborated') {
-    return matched.find((f) => f.verification.corroboration_status === 'corroborated') ?? matched[0]
+    return (
+      matched.find(
+        (f) =>
+          f.verification.status === 'verified' &&
+          f.verification.corroboration_status === 'corroborated' &&
+          f.verification.semantic_status !== 'unsupported' &&
+          f.verification.quantity_status !== 'unsupported',
+      ) ?? matched[0]
+    )
   }
   if (tier === 'is-single') {
-    return matched.find((f) => f.verification.status === 'verified') ?? matched[0]
+    return (
+      matched.find(
+        (f) =>
+          f.verification.status === 'verified' &&
+          f.verification.semantic_status !== 'unsupported' &&
+          f.verification.quantity_status !== 'unsupported',
+      ) ?? matched[0]
+    )
   }
   return matched[0]
 }
 
-function epistemicStatusMeta(tier: EpistemicTier | undefined): { label: string; badgeCls: string } {
+function epistemicStatusMeta(
+  tier: EpistemicTier | undefined,
+  isUnboundScope?: boolean,
+): { label: string; badgeCls: string } {
   if (tier === 'is-conflict') return { label: '来源存在分歧', badgeCls: 'stamp-errata' }
+  if (isUnboundScope) return { label: '来源记录预览', badgeCls: 'stamp-muted' }
   if (tier === 'is-corroborated') return { label: '双源交叉印证', badgeCls: 'stamp-active' }
   if (tier === 'is-single') return { label: '原文已匹配 · 单一来源', badgeCls: 'stamp-muted' }
   return { label: '原文引用', badgeCls: 'stamp-muted' }
 }
 
+interface HoverCitationOptions {
+  occurrenceNote?: string
+  isUnboundScope?: boolean
+}
+
 interface CitationLoupeState {
+  link: string
   display: number
   url: string
   tier: EpistemicTier | undefined
+  isUnboundScope?: boolean
   sourceTitle: string
   host: string
   quote: string
+  occurrenceNote?: string
   left: number
   top: number
   placement: 'above' | 'below'
@@ -131,16 +178,19 @@ interface ReportCitationContextValue {
   ) => void
   onHoverCitationStart: (
     trigger: HTMLButtonElement,
+    link: string,
     display: number,
     url: string,
     tier: EpistemicTier | undefined,
     matched: Finding[],
+    options?: HoverCitationOptions,
   ) => void
   onHoverCitationEnd: () => void
 }
 
 const ReportCitationContext = createContext<ReportCitationContextValue | null>(null)
 const ActiveCitationContext = createContext<string | null>(null)
+const LoupedCitationContext = createContext<string | null>(null)
 
 function ReportCitationLink({
   href,
@@ -149,6 +199,7 @@ function ReportCitationLink({
 }: AnchorHTMLAttributes<HTMLAnchorElement>) {
   const ctx = useContext(ReportCitationContext)
   const activeTarget = useContext(ActiveCitationContext)
+  const loupedLink = useContext(LoupedCitationContext)
   const link = href ?? ''
   if (!link.startsWith(CITE_HREF_PREFIX) || !ctx) {
     const safe = safeHref(link)
@@ -180,31 +231,74 @@ function ReportCitationLink({
   const n = indices[0]
   const display = documentNumber(catalog, n)
   const url = targets[n - 1]
-  const matched =
-    indices.length > 1
-      ? indices.flatMap((idx) => findingsForUrl(findings, targets[idx - 1]))
-      : findingsForUrl(findings, url)
+
+  let matched: Finding[] = []
+  let tier: EpistemicTier | undefined
+  let occurrenceNote: string | undefined
+  let isUnboundScope = false
+
+  if (occurrence) {
+    if (occurrence.scope === 'reviewed_unit') {
+      matched = reviewedFindings(findings, occurrence, targets)
+      tier = deriveEpistemicTier(matched)
+    } else if (occurrence.scope === 'fulltext_review' || occurrence.scope === 'unused_location') {
+      matched = []
+      tier = undefined
+      occurrenceNote =
+        occurrence.review_note?.trim() ||
+        (occurrence.scope === 'fulltext_review'
+          ? '全文核查记录，不以单条摘录证明内容缺失'
+          : '该引用位置未被本次核验选用')
+    } else {
+      const urlFindings =
+        indices.length > 1
+          ? indices.flatMap((idx) => findingsForUrl(findings, targets[idx - 1]))
+          : findingsForUrl(findings, url)
+      matched = urlFindings
+      const urlTier = deriveEpistemicTier(urlFindings)
+      tier = urlTier === 'is-conflict' ? 'is-conflict' : undefined
+      isUnboundScope = true
+    }
+  } else {
+    const urlFindings =
+      indices.length > 1
+        ? indices.flatMap((idx) => findingsForUrl(findings, targets[idx - 1]))
+        : findingsForUrl(findings, url)
+    matched = urlFindings
+    const urlTier = deriveEpistemicTier(urlFindings)
+    tier = urlTier === 'is-conflict' ? 'is-conflict' : undefined
+    isUnboundScope = true
+  }
+
   const clickable = Boolean(url) && (!streaming || matched.length > 0)
   if (!clickable) {
     // 无证据数据（流式阶段/来源无结构化 findings）：降级为不可点击角标
     return <span className="cite-ref inert">{children}</span>
   }
-  const tier = deriveEpistemicTier(matched)
   const isActive = activeTarget === link
+  const baseLabel = `查看引用 ${display} 的证据`
+  const ariaLabel = tier ? `${baseLabel} · ${epistemicStatusMeta(tier).label}` : baseLabel
+  const hoverOptions: HoverCitationOptions | undefined =
+    occurrenceNote || isUnboundScope ? { occurrenceNote, isUnboundScope } : undefined
   return (
     <button
       type="button"
       className={`cite-ref${tier ? ` ${tier}` : ''}${isActive ? ' active' : ''}`}
       data-epistemic={tier}
       title={url}
-      aria-label={`查看引用 ${display} 的证据`}
+      aria-label={ariaLabel}
+      aria-describedby={loupedLink === link ? 'cite-quick-loupe' : undefined}
       aria-controls="evidence-panel"
       aria-expanded={isActive}
       aria-pressed={isActive}
       onMouseEnter={(event) => {
-        onHoverCitationStart(event.currentTarget, display, url, tier, matched)
+        onHoverCitationStart(event.currentTarget, link, display, url, tier, matched, hoverOptions)
       }}
       onMouseLeave={onHoverCitationEnd}
+      onFocus={(event) => {
+        onHoverCitationStart(event.currentTarget, link, display, url, tier, matched, hoverOptions)
+      }}
+      onBlur={onHoverCitationEnd}
       onClick={(event) => {
         onHoverCitationEnd()
         onSelectCitation(event.currentTarget, indices, link, occurrence?.id ?? null)
@@ -235,6 +329,7 @@ function StructuredCitationButton({
   children: React.ReactNode
 }) {
   const activeTarget = useContext(ActiveCitationContext)
+  const loupedLink = useContext(LoupedCitationContext)
   const isActive = activeTarget === link
   return (
     <button
@@ -242,11 +337,14 @@ function StructuredCitationButton({
       className={`cite-ref${tier ? ` ${tier}` : ''}${isActive ? ' active' : ''}`}
       data-epistemic={tier}
       aria-label={label}
+      aria-describedby={loupedLink === link ? 'cite-quick-loupe' : undefined}
       aria-controls="evidence-panel"
       aria-expanded={isActive}
       aria-pressed={isActive}
       onMouseEnter={(event) => onHoverStart?.(event.currentTarget)}
       onMouseLeave={onHoverEnd}
+      onFocus={(event) => onHoverStart?.(event.currentTarget)}
+      onBlur={onHoverEnd}
       onClick={(event) => {
         onHoverEnd?.()
         onSelect(event.currentTarget, indices, link)
@@ -439,7 +537,10 @@ export default function ReportView({
       setLoupe(null)
     }
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') dismiss()
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        dismiss()
+      }
     }
     window.addEventListener('keydown', onKeyDown)
     window.addEventListener('scroll', dismiss, true)
@@ -462,7 +563,10 @@ export default function ReportView({
       dismiss()
     }
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') dismiss()
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        dismiss()
+      }
     }
     const onSelectionChange = () => {
       if (selectionCopyTimerRef.current !== null) return
@@ -484,21 +588,25 @@ export default function ReportView({
   const onHoverCitationStart = useCallback(
     (
       trigger: HTMLButtonElement,
+      link: string,
       display: number,
       url: string,
       tier: EpistemicTier | undefined,
       matched: Finding[],
+      options?: HoverCitationOptions,
     ) => {
       if (streaming || lastPointerTypeRef.current === 'touch') return
       clearHoverTimer()
       const primary = pickLoupeFinding(matched, tier)
-      const catalogTitle = catalog?.documents.find((doc) => doc.index === display)?.title?.trim()
+      const effectiveUrl = primary?.source_url || url
+      const resolvedIdx = targets.findIndex((t) => t === effectiveUrl)
+      const effectiveDisplay = resolvedIdx >= 0 ? documentNumber(catalog, resolvedIdx + 1) : display
+      const catalogTitle = catalog?.documents
+        .find((doc) => doc.index === effectiveDisplay)
+        ?.title?.trim()
       const sourceTitle = primary?.verification.source_title?.trim() || catalogTitle || ''
-      const host = hostOf(url)
-      const quote = (primary?.evidence_quote?.trim() || primary?.statement?.trim() || '').slice(
-        0,
-        240,
-      )
+      const host = hostOf(effectiveUrl)
+      const quote = (primary?.evidence_quote?.trim() || '').slice(0, 240)
       hoverTimerRef.current = window.setTimeout(() => {
         hoverTimerRef.current = null
         if (!trigger.isConnected) return
@@ -516,19 +624,22 @@ export default function ReportView({
         const placeBelow = rect.top < 176
         const top = placeBelow ? rect.bottom + 8 : rect.top - 8
         setLoupe({
-          display,
-          url,
+          link,
+          display: effectiveDisplay,
+          url: effectiveUrl,
           tier,
+          isUnboundScope: options?.isUnboundScope,
           sourceTitle,
           host,
           quote,
+          occurrenceNote: options?.occurrenceNote,
           left,
           top,
           placement: placeBelow ? 'below' : 'above',
         })
       }, 140)
     },
-    [streaming, clearHoverTimer, catalog],
+    [streaming, clearHoverTimer, catalog, targets],
   )
 
   const onSelectCitation = useCallback(
@@ -625,9 +736,12 @@ export default function ReportView({
       }
       const rect = sel.getRangeAt(0).getBoundingClientRect()
       const vw = window.innerWidth || 1024
-      const left = Math.max(96, Math.min(vw - 96, rect.left + rect.width / 2))
-      const placeBelow = rect.top < 84
-      const top = placeBelow ? rect.bottom + 8 : rect.top - 10
+      const vh = window.innerHeight || 768
+      const halfWidth = onAskSelection ? 118 : 68
+      const left = Math.max(halfWidth, Math.min(vw - halfWidth, rect.left + rect.width / 2))
+      const placeBelow = rect.top < 116
+      const rawTop = placeBelow ? rect.bottom + 8 : rect.top - 10
+      const top = Math.max(72, Math.min(Math.max(72, vh - 52), rawTop))
       if (selectionCopyTimerRef.current !== null) {
         window.clearTimeout(selectionCopyTimerRef.current)
         selectionCopyTimerRef.current = null
@@ -635,7 +749,7 @@ export default function ReportView({
       setSelectionCopied(false)
       setSelectionBubble({ text, left, top, placement: placeBelow ? 'below' : 'above' })
     },
-    [streaming],
+    [streaming, onAskSelection],
   )
 
   const handleCopySelection = useCallback(async () => {
@@ -672,9 +786,11 @@ export default function ReportView({
         )
       const link = `#cite-${indices.join('-')}`
       const display = documentNumber(catalog, indices[0])
-      const label = `查看引用 ${indices.map((n) => documentNumber(catalog, n)).join(', ')} 的证据`
-      const matched = indices.flatMap((idx) => findingsForUrl(findings, targets[idx - 1]))
-      const tier = deriveEpistemicTier(matched)
+      const urlFindings = indices.flatMap((idx) => findingsForUrl(findings, targets[idx - 1]))
+      const urlTier = deriveEpistemicTier(urlFindings)
+      const tier = urlTier === 'is-conflict' ? 'is-conflict' : undefined
+      const baseLabel = `查看引用 ${indices.map((n) => documentNumber(catalog, n)).join(', ')} 的证据`
+      const label = tier ? `${baseLabel} · ${epistemicStatusMeta(tier).label}` : baseLabel
       const primaryUrl = targets[indices[0] - 1]
       return (
         <StructuredCitationButton
@@ -685,7 +801,10 @@ export default function ReportView({
           onSelect={onSelectStructuredCitation}
           onHoverStart={
             primaryUrl
-              ? (trigger) => onHoverCitationStart(trigger, display, primaryUrl, tier, matched)
+              ? (trigger) =>
+                  onHoverCitationStart(trigger, link, display, primaryUrl, tier, urlFindings, {
+                    isUnboundScope: true,
+                  })
               : undefined
           }
           onHoverEnd={onHoverCitationEnd}
@@ -736,6 +855,8 @@ export default function ReportView({
           ]
         : []
   const reportIsLive = isLive ?? streaming
+  const loupedLink = loupe && !streaming ? loupe.link : null
+  const portalBody = typeof window !== 'undefined' ? window.document?.body : null
 
   return (
     <div
@@ -743,6 +864,9 @@ export default function ReportView({
       className={`report-view${activeCitation != null ? ' has-evidence' : ''}${reportIsLive ? ' is-streaming' : ''}`}
       onPointerDown={(event) => {
         lastPointerTypeRef.current = event.pointerType || 'mouse'
+      }}
+      onKeyDownCapture={() => {
+        lastPointerTypeRef.current = 'keyboard'
       }}
     >
       {!streaming && finalReview && (
@@ -793,20 +917,22 @@ export default function ReportView({
           onMouseUp={handleProseMouseUp}
         >
           <ActiveCitationContext.Provider value={activeTarget}>
-            {streaming ? (
-              <ReportStreamingText body={body} />
-            ) : (
-              <ReportCitationContext.Provider value={citationContextValue}>
-                <ReportMarkdownBody body={normalizedBody} />
-              </ReportCitationContext.Provider>
-            )}
-            {streaming && <span className="report-caret" aria-hidden="true" />}
-            {!streaming && document && (
-              <StructuredDocumentPreview
-                document={document}
-                renderCitation={renderStructuredCitation}
-              />
-            )}
+            <LoupedCitationContext.Provider value={loupedLink}>
+              {streaming ? (
+                <ReportStreamingText body={body} />
+              ) : (
+                <ReportCitationContext.Provider value={citationContextValue}>
+                  <ReportMarkdownBody body={normalizedBody} />
+                </ReportCitationContext.Provider>
+              )}
+              {streaming && <span className="report-caret" aria-hidden="true" />}
+              {!streaming && document && (
+                <StructuredDocumentPreview
+                  document={document}
+                  renderCitation={renderStructuredCitation}
+                />
+              )}
+            </LoupedCitationContext.Provider>
           </ActiveCitationContext.Provider>
           {/* 流式阶段不渲染来源节：正文还在写，此时的 citations 是残缺快照，
               先给出一份会随后变化的清单，比暂时不给更容易误导。 */}
@@ -908,67 +1034,81 @@ export default function ReportView({
           />
         )}
       </div>
-      {loupe && !streaming && (
-        <div
-          className={`cite-loupe liquid-pill bubble-pop${loupe.tier ? ` ${loupe.tier}` : ''}`}
-          role="tooltip"
-          data-testid="cite-loupe"
-          data-placement={loupe.placement}
-          data-epistemic={loupe.tier}
-          style={{ left: `${loupe.left}px`, top: `${loupe.top}px` }}
-        >
-          <div className="cite-loupe-head">
-            <span className={`stamp ${epistemicStatusMeta(loupe.tier).badgeCls}`}>
-              {epistemicStatusMeta(loupe.tier).label}
-            </span>
-            <span className="cite-loupe-num">[{loupe.display}]</span>
-          </div>
-          <div className="cite-loupe-source">
-            <strong>{loupe.sourceTitle || loupe.host}</strong>
-            {loupe.sourceTitle && loupe.host && loupe.sourceTitle !== loupe.host && (
-              <span>{loupe.host}</span>
-            )}
-          </div>
-          {loupe.quote && <p className="cite-loupe-quote">{loupe.quote}</p>}
-          <span className="cite-loupe-hint">单击锁定至右侧对勘席</span>
-        </div>
-      )}
-      {selectionBubble && !streaming && (
-        <div
-          ref={selectionBubbleRef}
-          className="selection-bubble liquid-pill bubble-pop"
-          role="toolbar"
-          aria-label="划词操作"
-          data-placement={selectionBubble.placement}
-          style={{ left: `${selectionBubble.left}px`, top: `${selectionBubble.top}px` }}
-        >
-          <button
-            type="button"
-            className="selection-bubble-btn"
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={() => void handleCopySelection()}
-          >
-            <AppIcon name={selectionCopied ? 'check' : 'copy'} size={13} aria-hidden="true" />
-            {selectionCopied ? '已复制' : '复制引文'}
-          </button>
-          {onAskSelection && (
-            <button
-              type="button"
-              className="selection-bubble-btn is-primary"
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={() => {
-                const excerpt = selectionBubble.text
-                setSelectionBubble(null)
-                window.getSelection()?.removeAllRanges()
-                onAskSelection(excerpt)
-              }}
+      {loupe &&
+        !streaming &&
+        (() => {
+          const meta = epistemicStatusMeta(loupe.tier, loupe.isUnboundScope)
+          const loupeEl = (
+            <div
+              id="cite-quick-loupe"
+              className={`cite-loupe liquid-pill bubble-pop${loupe.tier ? ` ${loupe.tier}` : ''}`}
+              role="tooltip"
+              data-testid="cite-loupe"
+              data-placement={loupe.placement}
+              data-epistemic={loupe.tier}
+              style={{ left: `${loupe.left}px`, top: `${loupe.top}px` }}
             >
-              <AppIcon name="chat" size={13} aria-hidden="true" />
-              追问这段依据
-            </button>
-          )}
-        </div>
-      )}
+              <div className="cite-loupe-head">
+                <span className={`stamp ${meta.badgeCls}`}>{meta.label}</span>
+                <span className="cite-loupe-num">[{loupe.display}]</span>
+              </div>
+              <div className="cite-loupe-source">
+                <strong>{loupe.sourceTitle || loupe.host}</strong>
+                {loupe.sourceTitle && loupe.host && loupe.sourceTitle !== loupe.host && (
+                  <span>{loupe.host}</span>
+                )}
+              </div>
+              {loupe.occurrenceNote ? (
+                <p className="cite-loupe-note">{loupe.occurrenceNote}</p>
+              ) : (
+                loupe.quote && <p className="cite-loupe-quote">{loupe.quote}</p>
+              )}
+              <span className="cite-loupe-hint">单击打开原文依据对勘</span>
+            </div>
+          )
+          return portalBody ? createPortal(loupeEl, portalBody) : loupeEl
+        })()}
+      {selectionBubble &&
+        !streaming &&
+        (() => {
+          const bubbleEl = (
+            <div
+              ref={selectionBubbleRef}
+              className="selection-bubble liquid-pill bubble-pop"
+              role="toolbar"
+              aria-label="划词操作"
+              data-placement={selectionBubble.placement}
+              style={{ left: `${selectionBubble.left}px`, top: `${selectionBubble.top}px` }}
+            >
+              <button
+                type="button"
+                className="selection-bubble-btn"
+                onPointerDown={(event) => event.preventDefault()}
+                onClick={() => void handleCopySelection()}
+              >
+                <AppIcon name={selectionCopied ? 'check' : 'copy'} size={13} aria-hidden="true" />
+                {selectionCopied ? '已复制' : '复制引文'}
+              </button>
+              {onAskSelection && (
+                <button
+                  type="button"
+                  className="selection-bubble-btn is-primary"
+                  onPointerDown={(event) => event.preventDefault()}
+                  onClick={() => {
+                    const excerpt = selectionBubble.text
+                    setSelectionBubble(null)
+                    window.getSelection()?.removeAllRanges()
+                    onAskSelection(excerpt)
+                  }}
+                >
+                  <AppIcon name="chat" size={13} aria-hidden="true" />
+                  追问这段依据
+                </button>
+              )}
+            </div>
+          )
+          return portalBody ? createPortal(bubbleEl, portalBody) : bubbleEl
+        })()}
     </div>
   )
 }

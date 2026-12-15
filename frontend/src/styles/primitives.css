@@ -769,11 +769,9 @@ input:is([type='checkbox'], [type='radio']) {
   opacity: 0.5;
 }
 
-/* ---- 3. Apple 凹槽分段控件（.segmented / .rule-tabs / .liquid-seg） ---- */
+/* ---- 3. Apple 凹槽分段控件（.segmented / .tabs） ---- */
 .segmented,
 .segmented-control,
-.liquid-seg,
-.rule-tabs,
 .tabs,
 .agent-tabs {
   align-items: center;
@@ -790,7 +788,6 @@ input:is([type='checkbox'], [type='radio']) {
   min-height: 34px;
 }
 
-.rule-tabs,
 .tabs,
 .agent-tabs {
   display: flex;
@@ -798,19 +795,17 @@ input:is([type='checkbox'], [type='radio']) {
   scrollbar-width: none;
 }
 
-:is(.rule-tabs, .tabs, .agent-tabs)::-webkit-scrollbar {
+:is(.tabs, .agent-tabs)::-webkit-scrollbar {
   display: none;
 }
 
-:is(.segmented, .liquid-seg).segmented-sm,
-.rule-tabs.rule-tabs-sm {
+.segmented.segmented-sm {
   border-radius: 9.5px;
   min-height: 30px;
 }
 
-:is(.segmented, .segmented-control, .rule-tabs, .tabs, .agent-tabs)
-  > :is(button, label, a, .btn, .rule-tab),
-.liquid-seg-btn {
+:is(.segmented, .segmented-control, .tabs, .agent-tabs)
+  > :is(button, label, a, .btn) {
   align-items: center;
   background: transparent;
   border: 0;
@@ -836,27 +831,25 @@ input:is([type='checkbox'], [type='radio']) {
   white-space: nowrap;
 }
 
-:is(.rule-tabs, .tabs, .agent-tabs) > :is(.rule-tab, button, a) {
+:is(.tabs, .agent-tabs) > :is(button, a) {
   flex: 1 0 auto;
 }
 
-:is(.segmented.segmented-sm, .rule-tabs.rule-tabs-sm, .liquid-seg.segmented-sm)
-  > :is(button, label, a, .btn, .rule-tab, .liquid-seg-btn) {
+.segmented.segmented-sm > :is(button, label, a, .btn) {
   border-radius: 7px;
   font-size: var(--text-2xs);
   height: 24px;
   padding: 0 9px;
 }
 
-:is(.segmented, .segmented-control, .rule-tabs, .tabs, .agent-tabs)
-  > :is(button, label, a, .btn, .rule-tab):hover,
-.liquid-seg-btn:hover {
+:is(.segmented, .segmented-control, .tabs, .agent-tabs)
+  > :is(button, label, a, .btn):hover {
   color: var(--text);
   text-decoration: none;
 }
 
-:is(.segmented, .segmented-control, .rule-tabs, .tabs, .agent-tabs)
-  > :is(button, label, a, .btn, .rule-tab):is(
+:is(.segmented, .segmented-control, .tabs, .agent-tabs)
+  > :is(button, label, a, .btn):is(
     .is-selected,
     .is-active,
     .active,
@@ -867,36 +860,6 @@ input:is([type='checkbox'], [type='radio']) {
   ) {
   background: var(--glass-thumb);
   box-shadow: var(--thumb-shadow);
-  color: var(--text);
-  font-weight: 600;
-}
-
-.liquid-seg-thumb {
-  background: var(--glass-thumb);
-  border-radius: 8.5px;
-  bottom: 3px;
-  box-shadow: var(--thumb-shadow);
-  left: 0;
-  pointer-events: none;
-  position: absolute;
-  top: 3px;
-  transition:
-    transform 300ms cubic-bezier(0.32, 1.35, 0.52, 1),
-    left 300ms cubic-bezier(0.32, 1.35, 0.52, 1),
-    width 300ms cubic-bezier(0.32, 1.35, 0.52, 1);
-  will-change: transform, width;
-  z-index: 0;
-}
-
-.liquid-seg.segmented-sm .liquid-seg-thumb {
-  border-radius: 7px;
-}
-
-.liquid-seg-btn {
-  z-index: 1;
-}
-
-.liquid-seg-btn:is(.is-selected, .is-active, .active, [aria-pressed='true'], [aria-selected='true']) {
   color: var(--text);
   font-weight: 600;
 }
@@ -1130,10 +1093,10 @@ input:is([type='checkbox'], [type='radio']) {
 
 .cite-ref {
   align-items: center;
-  background: var(--primary-soft);
-  border: 1px solid color-mix(in srgb, var(--primary) 22%, transparent);
+  background: var(--z1-well);
+  border: 1px solid var(--border);
   border-radius: var(--radius-full);
-  color: var(--primary-text);
+  color: var(--text-2);
   cursor: pointer;
   display: inline-flex;
   font-family: var(--font-sans);
@@ -1155,20 +1118,20 @@ input:is([type='checkbox'], [type='radio']) {
   white-space: nowrap;
 }
 
-.cite-ref:hover {
-  transform: scale(1.06);
-}
-
-.cite-ref:is(:hover, .active, .is-active) {
-  background: var(--primary);
-  border-color: var(--primary);
-  color: var(--on-primary);
-}
-
 .cite-ref.is-corroborated {
   background: var(--primary-soft);
   border-color: color-mix(in srgb, var(--primary) 24%, transparent);
   color: var(--primary-text);
+}
+
+.cite-ref:hover {
+  transform: scale(1.06);
+}
+
+.cite-ref:is(:hover, :focus-visible, .active, .is-active) {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--on-primary);
 }
 
 .cite-ref.is-single {
@@ -1177,7 +1140,7 @@ input:is([type='checkbox'], [type='radio']) {
   color: var(--text-2);
 }
 
-.cite-ref.is-single:is(:hover, .active, .is-active) {
+.cite-ref.is-single:is(:hover, :focus-visible, .active, .is-active) {
   background: var(--cta-bg);
   border-color: var(--cta-bg);
   color: var(--cta-fg);
@@ -1189,7 +1152,7 @@ input:is([type='checkbox'], [type='radio']) {
   color: var(--accent-text);
 }
 
-.cite-ref.is-conflict:is(:hover, .active, .is-active) {
+.cite-ref.is-conflict:is(:hover, :focus-visible, .active, .is-active) {
   background: var(--accent);
   border-color: var(--accent);
   color: var(--on-primary);
@@ -1212,6 +1175,17 @@ input:is([type='checkbox'], [type='radio']) {
   position: fixed;
   width: min(340px, 90vw);
   z-index: var(--z-popover);
+}
+
+.cite-loupe-note {
+  background: var(--z1-well);
+  border: 0.5px solid var(--hairline);
+  border-radius: var(--radius-xs);
+  color: var(--text-3);
+  font-size: 11px;
+  line-height: 1.48;
+  margin: 0;
+  padding: 5px 8px;
 }
 
 @keyframes bubble-pop {
@@ -1976,7 +1950,7 @@ tr.is-pinned-row {
   isolation: isolate;
   pointer-events: none;
   position: fixed;
-  z-index: var(--z-scrim);
+  z-index: var(--z-drawer);
 }
 
 .evidence-drawer {

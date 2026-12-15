@@ -42,7 +42,7 @@ export default function TaskTemplatePicker({
     if (!grid) return
     let disposed = false
     const measure = () => {
-      if (!disposed) setOverflowing(grid.scrollWidth - grid.clientWidth > 48)
+      if (!disposed) setOverflowing(grid.scrollWidth - grid.clientWidth > 4)
     }
     measure()
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure)

@@ -122,7 +122,7 @@
 
 .bilingual-pane[data-reading-density='compact'] {
   --reading-font-size: 14.5px;
-  --reading-line-height: 1.74;
+  --reading-line-height: 1.76;
 }
 
 .bilingual-pane[data-reading-density='relaxed'] {
@@ -426,13 +426,20 @@
 /* Z2 白瓷倒角引导卡与紧凑未译页操作条 */
 .bilingual-compact-prompt,
 .bilingual-empty-card,
-.bilingual-plate {
+.bilingual-plate,
+.bilingual-block,
+.bilingual-lightbox-card {
   background: var(--z2-sheet);
   border-bottom: 1px solid var(--edge-bottom);
   border-left: 0.5px solid var(--border);
-  border-radius: var(--radius-lg);
   border-right: 0.5px solid var(--border);
   border-top: 1px solid var(--edge-top);
+}
+
+.bilingual-compact-prompt,
+.bilingual-empty-card,
+.bilingual-plate {
+  border-radius: var(--radius-lg);
   box-shadow: var(--slab-shadow);
 }
 
@@ -648,12 +655,7 @@
 }
 
 .bilingual-block {
-  background: var(--z2-sheet);
-  border-bottom: 1px solid var(--edge-bottom);
-  border-left: 0.5px solid var(--border);
   border-radius: var(--radius-md);
-  border-right: 0.5px solid var(--border);
-  border-top: 1px solid var(--edge-top);
   box-shadow: var(--shadow-xs);
   cursor: pointer;
   padding: 12px 15px;
@@ -963,12 +965,7 @@
 }
 
 .bilingual-lightbox-card {
-  background: var(--z2-sheet);
-  border-bottom: 1px solid var(--edge-bottom);
-  border-left: 0.5px solid var(--border);
   border-radius: var(--radius-lg);
-  border-right: 0.5px solid var(--border);
-  border-top: 1px solid var(--edge-top);
   box-shadow: var(--shadow-popover);
   display: flex;
   flex-direction: column;

@@ -37,6 +37,9 @@ export function initialPaperTheme(): ReaderPaperTheme {
   }
   const normalizedStored = normalizePaperTheme(readStoredString(THEME_STORAGE_KEY))
   if (normalizedStored) return normalizedStored
+  if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches) {
+    return 'dark'
+  }
   return 'light'
 }
 
@@ -153,7 +156,7 @@ export function useReaderOptics(options?: UseReaderOpticsOptions): ReaderOpticsS
     paperThemeRef.current = next
     setPaperTheme(next)
     writeStoredString(THEME_STORAGE_KEY, next)
-    if (typeof document !== 'undefined') {
+    if (typeof document !== 'undefined' && document.documentElement.dataset.vtPending !== '1') {
       document.documentElement.dataset.theme = next
     }
     if (readStoredString(GLARE_STORAGE_KEY) === null) {

@@ -22,27 +22,47 @@ export interface ThemeSwitchProps {
   disabled?: boolean
 }
 
-/** 全站双色主题切换器（亮色白瓷 / 暗色暖炭），支持分段开关与 36px 液态玻璃图标圆钮两种形态。 */
-export default function ThemeSwitch({
-  theme: controlledTheme,
-  onSelect,
+type ThemeSwitchViewProps = ThemeSwitchProps & {
+  activeTheme: Theme
+  commitTheme: (next: Theme, origin: { x: number; y: number }) => void
+  managedByShared: boolean
+}
+
+function ThemeSwitchView({
   onChange,
   variant = 'segmented',
   className,
   ariaLabel,
   disabled = false,
-}: ThemeSwitchProps) {
-  const shared = useTheme()
-  const activeTheme = controlledTheme ?? shared.theme
-
+  activeTheme,
+  commitTheme,
+  managedByShared,
+}: ThemeSwitchViewProps) {
   const commit = (next: Theme, target: HTMLElement) => {
     const origin = buttonOrigin(target)
-    if (onSelect) {
-      onSelect(next, origin)
-    } else {
-      shared.select(next, origin)
+    commitTheme(next, origin)
+    if (!onChange) return
+
+    const doc =
+      typeof document !== 'undefined'
+        ? (document as Document & { startViewTransition?: unknown })
+        : null
+    const reduced =
+      typeof window !== 'undefined' &&
+      (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false)
+    const shouldDeferDomWrite =
+      managedByShared && typeof doc?.startViewTransition === 'function' && !reduced
+
+    if (shouldDeferDomWrite && typeof document !== 'undefined') {
+      document.documentElement.dataset.vtPending = '1'
+      try {
+        onChange(next)
+      } finally {
+        delete document.documentElement.dataset.vtPending
+      }
+      return
     }
-    onChange?.(next)
+    onChange(next)
   }
 
   if (variant === 'icon') {
@@ -129,4 +149,31 @@ export default function ThemeSwitch({
       })}
     </div>
   )
+}
+
+function SharedThemeSwitch(props: ThemeSwitchProps) {
+  const shared = useTheme()
+  return (
+    <ThemeSwitchView
+      {...props}
+      activeTheme={props.theme ?? shared.theme}
+      commitTheme={props.onSelect ?? shared.select}
+      managedByShared={!props.onSelect}
+    />
+  )
+}
+
+/** 全站双色主题切换器（亮色白瓷 / 暗色暖炭），支持分段开关与 36px 液态玻璃图标圆钮两种形态。 */
+export default function ThemeSwitch(props: ThemeSwitchProps) {
+  if (props.theme !== undefined && props.onSelect) {
+    return (
+      <ThemeSwitchView
+        {...props}
+        activeTheme={props.theme}
+        commitTheme={props.onSelect}
+        managedByShared={false}
+      />
+    )
+  }
+  return <SharedThemeSwitch {...props} />
 }

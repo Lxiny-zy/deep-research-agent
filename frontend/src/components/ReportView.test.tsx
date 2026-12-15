@@ -364,7 +364,7 @@ it('uses the selected evidence for each occurrence, allows explicit browsing and
       streaming={false}
     />,
   )
-  const buttons = screen.getAllByRole('button', { name: '查看引用 1 的证据' })
+  const buttons = screen.getAllByRole('button', { name: /^查看引用 1 的证据/ })
   await userEvent.click(buttons[0])
   let panel = screen.getByRole('dialog')
   expect(within(panel).getByText('Record 0')).toBeVisible()
@@ -564,14 +564,14 @@ describe('ReportView 可审计证据链', () => {
     expect(body).not.toBeNull()
     if (body) body.scrollTop = 200
 
-    const [cite2] = screen.getAllByRole('button', { name: '查看引用 2 的证据' })
+    const [cite2] = screen.getAllByRole('button', { name: /^查看引用 2 的证据/ })
     await user.click(cite2)
 
     expect(screen.getByRole('dialog', { name: '引用 2 的证据' })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '查看这些位置的全部记录' }))
     expect(screen.getByText('整机功耗持续上升')).toBeInTheDocument()
     expect(body).toHaveProperty('scrollTop', 0)
-    expect(screen.getAllByRole('button', { name: '查看引用 2 的证据' })[0]).toHaveAttribute(
+    expect(screen.getAllByRole('button', { name: /^查看引用 2 的证据/ })[0]).toHaveAttribute(
       'aria-expanded',
       'true',
     )
@@ -629,7 +629,7 @@ describe('ReportView 可审计证据链', () => {
       />,
     )
 
-    const [cite2] = screen.getAllByRole('button', { name: '查看引用 2 的证据' })
+    const [cite2] = screen.getAllByRole('button', { name: /^查看引用 2 的证据/ })
     await user.click(cite2)
 
     const drawer = within(screen.getByRole('dialog', { name: '引用 2 的证据' }))
@@ -921,47 +921,117 @@ describe('ReportView 循证分层角标、悬浮对勘浮窗与划词追问', ()
       'https://empty.example/d',
     ]
     const findings: Finding[] = [
-      makeFinding({
-        statement: '双源印证论断',
-        source_url: urls[0],
-        evidence_quote: 'Corroborated verbatim quote.',
-        claim_id: 'c-corr',
-        source_title: 'Corroborated Study',
-        corroboration_status: 'corroborated',
-        independent_source_count: 2,
-      }),
-      makeFinding({
-        statement: '单一来源论断',
-        source_url: urls[1],
-        evidence_quote: 'Single source verbatim quote.',
-        claim_id: 'c-single',
-        source_title: 'Single Paper',
-        corroboration_status: 'single_source',
-        independent_source_count: 1,
-      }),
-      makeFinding({
-        statement: '冲突论断',
-        source_url: urls[2],
-        evidence_quote: 'Conflicting metric reported.',
-        claim_id: 'c-conflict',
-        source_title: 'Disputed Benchmark',
-        consistency_status: 'conflicted',
-        corroboration_status: 'disputed',
-      }),
+      {
+        ...makeFinding({
+          statement: '双源印证论断',
+          source_url: urls[0],
+          evidence_quote: 'Corroborated verbatim quote.',
+          claim_id: 'c-corr',
+          source_title: 'Corroborated Study',
+          corroboration_status: 'corroborated',
+          independent_source_count: 2,
+        }),
+        support_id: 's-corr',
+      },
+      {
+        ...makeFinding({
+          statement: '单一来源论断',
+          source_url: urls[1],
+          evidence_quote: 'Single source verbatim quote.',
+          claim_id: 'c-single',
+          source_title: 'Single Paper',
+          corroboration_status: 'single_source',
+          independent_source_count: 1,
+        }),
+        support_id: 's-single',
+      },
+      {
+        ...makeFinding({
+          statement: '冲突论断',
+          source_url: urls[2],
+          evidence_quote: 'Conflicting metric reported.',
+          claim_id: 'c-conflict',
+          source_title: 'Disputed Benchmark',
+          consistency_status: 'conflicted',
+          corroboration_status: 'disputed',
+        }),
+        support_id: 's-conflict',
+      },
     ]
+    const ids = ['1'.repeat(24), '2'.repeat(24), '3'.repeat(24), '4'.repeat(24)]
+    const markdown = '结论甲 [1]，结论乙 [2]，结论丙 [3]，结论丁 [4]。'
+    const bibliography: ReportBibliography = {
+      source_body: markdown,
+      body: `结论甲 [[1]](#cite-o-${ids[0]})，结论乙 [[2]](#cite-o-${ids[1]})，结论丙 [[3]](#cite-o-${ids[2]})，结论丁 [[4]](#cite-o-${ids[3]})。`,
+      binding_status: 'bound',
+      documents: urls.map((url, idx) => ({
+        index: idx + 1,
+        identity: `doc-${idx + 1}`,
+        title: `Study ${idx + 1}`,
+        reference: `Study ${idx + 1}`,
+        url,
+        locations: [idx + 1],
+      })),
+      locations: urls.map((url, idx) => ({
+        index: idx + 1,
+        document: idx + 1,
+        url,
+        label: '',
+        content_hashes: [],
+      })),
+      occurrences: [
+        {
+          id: ids[0],
+          run: 0,
+          document: 1,
+          locations: [1],
+          unit_id: 'u-1',
+          scope: 'reviewed_unit',
+          evidence_ids: ['s-corr'],
+        },
+        {
+          id: ids[1],
+          run: 0,
+          document: 2,
+          locations: [2],
+          unit_id: 'u-2',
+          scope: 'reviewed_unit',
+          evidence_ids: ['s-single'],
+        },
+        {
+          id: ids[2],
+          run: 0,
+          document: 3,
+          locations: [3],
+          unit_id: 'u-3',
+          scope: 'reviewed_unit',
+          evidence_ids: ['s-conflict'],
+        },
+        {
+          id: ids[3],
+          run: 0,
+          document: 4,
+          locations: [4],
+          unit_id: 'u-4',
+          scope: 'reviewed_unit',
+          evidence_ids: [],
+        },
+      ],
+    }
     render(
       <ReportView
-        markdown="结论甲 [1]，结论乙 [2]，结论丙 [3]，结论丁 [4]。"
+        markdown={markdown}
         streaming={false}
         citations={urls}
         findings={findings}
+        bibliography={bibliography}
       />,
     )
 
-    const cite1 = screen.getByRole('button', { name: '查看引用 1 的证据' })
-    const cite2 = screen.getByRole('button', { name: '查看引用 2 的证据' })
-    const cite3 = screen.getByRole('button', { name: '查看引用 3 的证据' })
-    const cite4 = screen.getByRole('button', { name: '查看引用 4 的证据' })
+    const cite1 = screen.getByRole('button', { name: /^查看引用 1 的证据/ })
+    const cite2 = screen.getByRole('button', { name: /^查看引用 2 的证据/ })
+    const cite3 = screen.getByRole('button', { name: /^查看引用 3 的证据/ })
+    const cite4 = screen.getByRole('button', { name: /^查看引用 4 的证据/ })
 
     expect(cite1).toHaveClass('is-corroborated')
     expect(cite1).toHaveAttribute('data-epistemic', 'is-corroborated')
@@ -978,18 +1048,72 @@ describe('ReportView 循证分层角标、悬浮对勘浮窗与划词追问', ()
     expect(cite4).not.toHaveAttribute('data-epistemic')
   })
 
-  it('桌面悬停引用 140ms 后显示 Quick Look 液态玻璃浮窗，移出、Escape 或点击立刻收起', () => {
+  it('桌面悬停引用 140ms 后显示 Quick Look 液态玻璃浮窗（Portal 至 body），移出、Escape 或点击立刻收起', () => {
     vi.useFakeTimers()
-    render(
+    const ids = ['a'.repeat(24), 'b'.repeat(24)]
+    const bodyOnly = 'GPU 出货量创新高 [1]，但整机功耗持续上升 [2]。'
+    const catalog: ReportBibliography = {
+      source_body: bodyOnly,
+      body: `GPU 出货量创新高 [[1]](#cite-o-${ids[0]})，但整机功耗持续上升 [[2]](#cite-o-${ids[1]})。`,
+      binding_status: 'bound',
+      documents: [
+        {
+          index: 1,
+          identity: 'doc-1',
+          title: 'GPU Market Quarterly',
+          reference: 'GPU Market Quarterly',
+          url: CITATIONS[0],
+          locations: [1],
+        },
+        {
+          index: 2,
+          identity: 'doc-2',
+          title: 'Power Draw Report',
+          reference: 'Power Draw Report',
+          url: CITATIONS[1],
+          locations: [2],
+        },
+      ],
+      locations: CITATIONS.map((url, idx) => ({
+        index: idx + 1,
+        document: idx + 1,
+        url,
+        label: '',
+        content_hashes: [],
+      })),
+      occurrences: [
+        {
+          id: ids[0],
+          run: 0,
+          document: 1,
+          locations: [1],
+          unit_id: 'u1',
+          scope: 'reviewed_unit',
+          evidence_ids: ['sup-1'],
+        },
+        {
+          id: ids[1],
+          run: 0,
+          document: 2,
+          locations: [2],
+          unit_id: 'u2',
+          scope: 'reviewed_unit',
+          evidence_ids: ['sup-2'],
+        },
+      ],
+    }
+    const boundFindings = FINDINGS.map((f, idx) => ({ ...f, support_id: `sup-${idx + 1}` }))
+    const { container } = render(
       <ReportView
-        markdown={MARKDOWN}
+        markdown={bodyOnly}
         streaming={false}
-        findings={FINDINGS}
+        findings={boundFindings}
         citations={CITATIONS}
+        bibliography={catalog}
       />,
     )
 
-    const [cite1] = screen.getAllByRole('button', { name: '查看引用 1 的证据' })
+    const [cite1] = screen.getAllByRole('button', { name: /^查看引用 1 的证据/ })
     fireEvent.mouseEnter(cite1)
     expect(screen.queryByTestId('cite-loupe')).toBeNull()
 
@@ -997,16 +1121,18 @@ describe('ReportView 循证分层角标、悬浮对勘浮窗与划词追问', ()
       vi.advanceTimersByTime(150)
     })
     const loupe = screen.getByTestId('cite-loupe')
+    expect(loupe.parentElement).toBe(document.body)
+    expect(container.querySelector('[data-testid="cite-loupe"]')).toBeNull()
     expect(loupe).toHaveClass('cite-loupe', 'liquid-pill', 'bubble-pop')
     expect(loupe).toHaveTextContent('双源交叉印证')
     expect(loupe).toHaveTextContent('GPU Market Quarterly')
     expect(loupe).toHaveTextContent('GPU shipments hit a record high in Q4')
-    expect(loupe).toHaveTextContent('单击锁定至右侧对勘席')
+    expect(loupe).toHaveTextContent('单击打开原文依据对勘')
 
     fireEvent.keyDown(window, { key: 'Escape' })
     expect(screen.queryByTestId('cite-loupe')).toBeNull()
 
-    const [cite2] = screen.getAllByRole('button', { name: '查看引用 2 的证据' })
+    const [cite2] = screen.getAllByRole('button', { name: /^查看引用 2 的证据/ })
     fireEvent.mouseEnter(cite2)
     act(() => {
       vi.advanceTimersByTime(150)
@@ -1018,7 +1144,7 @@ describe('ReportView 循证分层角标、悬浮对勘浮窗与划词追问', ()
     expect(screen.getByRole('dialog', { name: '引用 2 的证据' })).toBeInTheDocument()
   })
 
-  it('正文划选 6–300 字后弹出划词浮条并触发追问回调', () => {
+  it('正文划选 6–300 字后弹出划词浮条（Portal 至 body）并触发追问回调', () => {
     const onAskSelection = vi.fn()
     const { container } = render(
       <ReportView
@@ -1048,6 +1174,8 @@ describe('ReportView 循证分层角标、悬浮对勘浮窗与划词追问', ()
     try {
       fireEvent.mouseUp(paragraph)
       const toolbar = screen.getByRole('toolbar', { name: '划词操作' })
+      expect(toolbar.parentElement).toBe(document.body)
+      expect(container.querySelector('.selection-bubble')).toBeNull()
       expect(within(toolbar).getByRole('button', { name: '复制引文' })).toBeVisible()
       const askBtn = within(toolbar).getByRole('button', { name: '追问这段依据' })
       fireEvent.click(askBtn)
@@ -1056,5 +1184,396 @@ describe('ReportView 循证分层角标、悬浮对勘浮窗与划词追问', ()
     } finally {
       getSelectionSpy.mockRestore()
     }
+  })
+
+  it('fulltext_review 与 unused_location 绝不聚合无关句子摘录或误标双源交叉印证', () => {
+    vi.useFakeTimers()
+    const url = 'https://example.org/paper'
+    const ids = ['a'.repeat(24), 'b'.repeat(24)]
+    const markdown = '全文未见超参 [1]，另一处未选用 [1]。'
+    const catalog: ReportBibliography = {
+      source_body: markdown,
+      body: `全文未见超参 [[1]](#cite-o-${ids[0]})，另一处未选用 [[1]](#cite-o-${ids[1]})。`,
+      binding_status: 'bound',
+      documents: [{ index: 1, identity: 'p', title: 'Paper', reference: 'Paper', url, locations: [1] }],
+      locations: [{ index: 1, document: 1, url, label: '', content_hashes: [] }],
+      occurrences: [
+        {
+          id: ids[0],
+          run: 0,
+          document: 1,
+          locations: [1],
+          unit_id: 'u1',
+          scope: 'fulltext_review',
+          evidence_ids: [],
+          review_note: '全文核查：未提及 batch size',
+        },
+        {
+          id: ids[1],
+          run: 0,
+          document: 1,
+          locations: [1],
+          unit_id: 'u2',
+          scope: 'unused_location',
+          evidence_ids: [],
+        },
+      ],
+    }
+    const unrelatedFinding = {
+      ...makeFinding({
+        statement: '无关双源结论',
+        source_url: url,
+        evidence_quote: 'UNRELATED_CORROBORATED_QUOTE',
+        claim_id: 'c-unrel',
+        corroboration_status: 'corroborated',
+        independent_source_count: 2,
+      }),
+      support_id: 'sup-unrel',
+    }
+    render(
+      <ReportView
+        markdown={markdown}
+        streaming={false}
+        citations={[url]}
+        findings={[unrelatedFinding]}
+        bibliography={catalog}
+      />,
+    )
+
+    const buttons = screen.getAllByRole('button', { name: /^查看引用 1 的证据/ })
+    for (const btn of buttons) {
+      expect(btn).not.toHaveClass('is-corroborated')
+      expect(btn).not.toHaveClass('is-single')
+      expect(btn).not.toHaveAttribute('data-epistemic')
+    }
+
+    fireEvent.mouseEnter(buttons[0])
+    act(() => {
+      vi.advanceTimersByTime(150)
+    })
+    let loupe = screen.getByTestId('cite-loupe')
+    expect(loupe).toHaveTextContent('全文核查：未提及 batch size')
+    expect(loupe).not.toHaveTextContent('UNRELATED_CORROBORATED_QUOTE')
+    expect(loupe).not.toHaveTextContent('双源交叉印证')
+    expect(loupe.querySelector('.cite-loupe-quote')).toBeNull()
+    expect(loupe.querySelector('.cite-loupe-note')).toHaveTextContent('全文核查：未提及 batch size')
+
+    fireEvent.mouseLeave(buttons[0])
+    fireEvent.mouseEnter(buttons[1])
+    act(() => {
+      vi.advanceTimersByTime(150)
+    })
+    loupe = screen.getByTestId('cite-loupe')
+    expect(loupe).toHaveTextContent('该引用位置未被本次核验选用')
+    expect(loupe).not.toHaveTextContent('UNRELATED_CORROBORATED_QUOTE')
+  })
+
+  it('unverified、semantic_status unsupported 与 quantity_status unsupported 绝不晋升正面循证分级', () => {
+    vi.useFakeTimers()
+    const urls = [
+      'https://unverified.example/1',
+      'https://sem-unsup.example/2',
+      'https://qty-unsup.example/3',
+      'https://unbound.example/4',
+    ]
+    const findings: Finding[] = [
+      {
+        ...makeFinding({
+          statement: '未验证但标记了 corroborated',
+          source_url: urls[0],
+          evidence_quote: 'Unverified quote',
+          claim_id: 'c1',
+          status: 'unverified',
+          corroboration_status: 'corroborated',
+        }),
+        support_id: 's1',
+      },
+      {
+        ...makeFinding({
+          statement: '语义不支持',
+          source_url: urls[1],
+          evidence_quote: 'Semantic unsupported quote',
+          claim_id: 'c2',
+          corroboration_status: 'corroborated',
+        }),
+        support_id: 's2',
+        verification: {
+          ...makeFinding({
+            statement: '语义不支持',
+            source_url: urls[1],
+            evidence_quote: 'Semantic unsupported quote',
+            claim_id: 'c2',
+            corroboration_status: 'corroborated',
+          }).verification,
+          semantic_status: 'unsupported',
+        },
+      },
+      {
+        ...makeFinding({
+          statement: '数值不支持',
+          source_url: urls[2],
+          evidence_quote: 'Quantity unsupported quote',
+          claim_id: 'c3',
+          corroboration_status: 'single_source',
+        }),
+        support_id: 's3',
+        verification: {
+          ...makeFinding({
+            statement: '数值不支持',
+            source_url: urls[2],
+            evidence_quote: 'Quantity unsupported quote',
+            claim_id: 'c3',
+          }).verification,
+          quantity_status: 'unsupported',
+        },
+      },
+      {
+        ...makeFinding({
+          statement: '未绑定句子仅浏览来源',
+          source_url: urls[3],
+          evidence_quote: 'Unbound source quote',
+          claim_id: 'c4',
+          corroboration_status: 'corroborated',
+        }),
+        support_id: 's4',
+      },
+    ]
+    const ids = ['1'.repeat(24), '2'.repeat(24), '3'.repeat(24)]
+    const markdown = '甲 [1]，乙 [2]，丙 [3]，丁 [4]。'
+    const catalog: ReportBibliography = {
+      source_body: markdown,
+      body: `甲 [[1]](#cite-o-${ids[0]})，乙 [[2]](#cite-o-${ids[1]})，丙 [[3]](#cite-o-${ids[2]})，丁 [[4]](#cite-4)。`,
+      binding_status: 'bound',
+      documents: urls.map((url, i) => ({
+        index: i + 1,
+        identity: `d-${i}`,
+        title: `Doc ${i + 1}`,
+        reference: `Doc ${i + 1}`,
+        url,
+        locations: [i + 1],
+      })),
+      locations: urls.map((url, i) => ({
+        index: i + 1,
+        document: i + 1,
+        url,
+        label: '',
+        content_hashes: [],
+      })),
+      occurrences: [0, 1, 2].map((i) => ({
+        id: ids[i],
+        run: 0,
+        document: i + 1,
+        locations: [i + 1],
+        unit_id: `u-${i}`,
+        scope: 'reviewed_unit' as const,
+        evidence_ids: [`s${i + 1}`],
+      })),
+    }
+
+    render(
+      <ReportView
+        markdown={markdown}
+        streaming={false}
+        citations={urls}
+        findings={findings}
+        bibliography={catalog}
+      />,
+    )
+
+    const cite1 = screen.getByRole('button', { name: /^查看引用 1 的证据/ })
+    const cite2 = screen.getByRole('button', { name: /^查看引用 2 的证据/ })
+    const cite3 = screen.getByRole('button', { name: /^查看引用 3 的证据/ })
+    const cite4 = screen.getByRole('button', { name: /^查看引用 4 的证据/ })
+
+    expect(cite1).not.toHaveClass('is-corroborated')
+    expect(cite1).not.toHaveClass('is-single')
+    expect(cite2).toHaveClass('is-conflict')
+    expect(cite3).toHaveClass('is-conflict')
+    expect(cite4).not.toHaveClass('is-corroborated')
+    expect(cite4).not.toHaveClass('is-single')
+
+    fireEvent.mouseEnter(cite4)
+    act(() => {
+      vi.advanceTimersByTime(150)
+    })
+    expect(screen.getByTestId('cite-loupe')).toHaveTextContent('来源记录预览')
+    expect(screen.getByTestId('cite-loupe')).not.toHaveTextContent('双源交叉印证')
+  })
+
+  it('evidence_quote 为空时绝不将 statement 伪装成原文摘录渲染在 .cite-loupe 中', () => {
+    vi.useFakeTimers()
+    const url = 'https://empty-quote.example/doc'
+    const id = 'e'.repeat(24)
+    const markdown = '论断 [1]。'
+    const catalog: ReportBibliography = {
+      source_body: markdown,
+      body: `论断 [[1]](#cite-o-${id})。`,
+      binding_status: 'bound',
+      documents: [{ index: 1, identity: 'd1', title: 'Empty Quote Doc', reference: 'Ref', url, locations: [1] }],
+      locations: [{ index: 1, document: 1, url, label: '', content_hashes: [] }],
+      occurrences: [
+        {
+          id,
+          run: 0,
+          document: 1,
+          locations: [1],
+          unit_id: 'u1',
+          scope: 'reviewed_unit',
+          evidence_ids: ['sup-empty'],
+        },
+      ],
+    }
+    const finding = {
+      ...makeFinding({
+        statement: 'SYNTHESIZED_STATEMENT_NOT_A_QUOTE',
+        source_url: url,
+        evidence_quote: '   ',
+        claim_id: 'c-empty-quote',
+      }),
+      support_id: 'sup-empty',
+    }
+    render(
+      <ReportView
+        markdown={markdown}
+        streaming={false}
+        citations={[url]}
+        findings={[finding]}
+        bibliography={catalog}
+      />,
+    )
+
+    fireEvent.mouseEnter(screen.getByRole('button', { name: /^查看引用 1 的证据/ }))
+    act(() => {
+      vi.advanceTimersByTime(150)
+    })
+    const loupe = screen.getByTestId('cite-loupe')
+    expect(loupe).not.toHaveTextContent('SYNTHESIZED_STATEMENT_NOT_A_QUOTE')
+    expect(loupe.querySelector('.cite-loupe-quote')).toBeNull()
+  })
+
+  it('复合引用 [1, 2] 在 [2] 存在冲突时同步显示 [2] 的编号、域名、标题与摘录', () => {
+    vi.useFakeTimers()
+    const urls = ['https://first.example.org/a', 'https://second.conflict.edu/b']
+    const markdown = '综合对照 [1,2]。'
+    const catalog: ReportBibliography = {
+      source_body: markdown,
+      body: '综合对照 [[1, 2]](#cite-1-2)。',
+      binding_status: 'bound',
+      documents: [
+        { index: 1, identity: 'd1', title: 'First Paper', reference: 'First', url: urls[0], locations: [1] },
+        { index: 2, identity: 'd2', title: 'Conflicted Second Paper', reference: 'Second', url: urls[1], locations: [2] },
+      ],
+      locations: [
+        { index: 1, document: 1, url: urls[0], label: '', content_hashes: [] },
+        { index: 2, document: 2, url: urls[1], label: '', content_hashes: [] },
+      ],
+    }
+    const findings: Finding[] = [
+      {
+        ...makeFinding({
+          statement: '第一篇结论',
+          source_url: urls[0],
+          evidence_quote: 'First supporting quote',
+          claim_id: 'c-1',
+          source_title: 'First Paper',
+          corroboration_status: 'corroborated',
+        }),
+        support_id: 'sup-1',
+      },
+      {
+        ...makeFinding({
+          statement: '第二篇冲突结论',
+          source_url: urls[1],
+          evidence_quote: 'Conflicted second quote',
+          claim_id: 'c-2',
+          source_title: 'Conflicted Second Paper',
+          consistency_status: 'conflicted',
+          corroboration_status: 'disputed',
+        }),
+        support_id: 'sup-2',
+      },
+    ]
+
+    render(
+      <ReportView
+        markdown={markdown}
+        streaming={false}
+        citations={urls}
+        findings={findings}
+        bibliography={catalog}
+      />,
+    )
+
+    fireEvent.mouseEnter(screen.getByRole('button', { name: /^查看引用 1 的证据/ }))
+    act(() => {
+      vi.advanceTimersByTime(150)
+    })
+    const loupe = screen.getByTestId('cite-loupe')
+    expect(loupe).toHaveTextContent('来源存在分歧')
+    expect(loupe).toHaveTextContent('[2]')
+    expect(loupe).toHaveTextContent('Conflicted Second Paper')
+    expect(loupe).toHaveTextContent('second.conflict.edu')
+    expect(loupe).toHaveTextContent('Conflicted second quote')
+  })
+
+  it('键盘 focus 打开 .cite-loupe 并关联 aria-describedby，按 Escape 阻止默认行为并关闭', () => {
+    vi.useFakeTimers()
+    const url = 'https://focus.example/paper'
+    const id = 'f'.repeat(24)
+    const markdown = '聚焦核验 [1]。'
+    const catalog: ReportBibliography = {
+      source_body: markdown,
+      body: `聚焦核验 [[1]](#cite-o-${id})。`,
+      binding_status: 'bound',
+      documents: [{ index: 1, identity: 'd1', title: 'Focus Paper', reference: 'Ref', url, locations: [1] }],
+      locations: [{ index: 1, document: 1, url, label: '', content_hashes: [] }],
+      occurrences: [
+        {
+          id,
+          run: 0,
+          document: 1,
+          locations: [1],
+          unit_id: 'u1',
+          scope: 'reviewed_unit',
+          evidence_ids: ['sup-focus'],
+        },
+      ],
+    }
+    const finding = {
+      ...makeFinding({
+        statement: '聚焦论断',
+        source_url: url,
+        evidence_quote: 'Focus quote',
+        claim_id: 'c-focus',
+        source_title: 'Focus Paper',
+      }),
+      support_id: 'sup-focus',
+    }
+    render(
+      <ReportView
+        markdown={markdown}
+        streaming={false}
+        citations={[url]}
+        findings={[finding]}
+        bibliography={catalog}
+      />,
+    )
+
+    const btn = screen.getByRole('button', { name: /^查看引用 1 的证据/ })
+    fireEvent.focus(btn)
+    act(() => {
+      vi.advanceTimersByTime(150)
+    })
+    const loupe = screen.getByTestId('cite-loupe')
+    expect(loupe).toHaveAttribute('id', 'cite-quick-loupe')
+    expect(btn).toHaveAttribute('aria-describedby', 'cite-quick-loupe')
+
+    const escEvent = new KeyboardEvent('keydown', { key: 'Escape', cancelable: true })
+    act(() => {
+      window.dispatchEvent(escEvent)
+    })
+    expect(escEvent.defaultPrevented).toBe(true)
+    expect(screen.queryByTestId('cite-loupe')).toBeNull()
+    expect(btn).not.toHaveAttribute('aria-describedby')
   })
 })

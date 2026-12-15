@@ -108,17 +108,27 @@ export default function App() {
   const [introDone, setIntroDone] = useState(hasSeenIntro)
   const [introLeaving, setIntroLeaving] = useState(false)
   const [showTour, setShowTour] = useState(() => hasSeenIntro() && !hasSeenTour())
+  const mastheadRef = useRef<HTMLElement>(null)
   const mainColumnRef = useRef<HTMLDivElement>(null)
   const mainRef = useRef<HTMLElement>(null)
   const mobileMenuBtnRef = useRef<HTMLButtonElement>(null)
   const navRef = useRef<HTMLElement>(null)
-  const [thumb, setThumb] = useState<{ left: number; width: number; ready: boolean }>({
+  const [thumb, setThumb] = useState<{
+    left: number
+    width: number
+    ready: boolean
+    animate: boolean
+  }>({
     left: 0,
     width: 0,
     ready: false,
+    animate: false,
   })
   const outletContext = useMemo(() => ({ role }), [role])
   const theme = useTheme()
+  // 直达 /runs/*、/qa/*、/history 等深链时零遮挡直进正文；仅根路径首次造访或显式访问 /welcome 展示扉页
+  const showIntro =
+    location.pathname === '/welcome' || (introEligible && location.pathname === '/' && !introDone)
 
   // 全局挂载单委托 60fps 镜面边线追光，自动赋能全站所有 .specular-card
   useSpecularRim({ enabled: authStatus === 'verified' })
@@ -141,6 +151,8 @@ export default function App() {
         <OnboardingTour
           onClose={closeTour}
           onComplete={() => {
+            markIntroSeen()
+            setIntroDone(true)
             closeTour()
             enterWorkspace()
           }}
@@ -176,16 +188,19 @@ export default function App() {
   useEffect(() => {
     if (authStatus !== 'verified') return
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.isComposing) return
+      if (event.isComposing || event.keyCode === 229) return
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        if (showIntro || showLogin || showTour) return
+        if (document.querySelector('[aria-modal="true"]:not(.spotlight-dialog)')) return
         event.preventDefault()
         setMobileOpen(false)
+        window.dispatchEvent(new Event('dr:close-popovers'))
         setPaletteOpen((open) => !open)
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [authStatus])
+  }, [authStatus, showIntro, showLogin, showTour])
 
   // 测量中央液态玻璃导航轨的激活项几何，驱动弹簧水滴滑块（liquid-thumb）
   useLayoutEffect(() => {
@@ -196,7 +211,7 @@ export default function App() {
     const measure = () => {
       const active = nav.querySelector<HTMLElement>('.sidebar-link.active')
       if (!active || active.offsetWidth === 0) {
-        setThumb((prev) => (prev.ready ? { left: 0, width: 0, ready: false } : prev))
+        setThumb((prev) => (prev.ready ? { ...prev, ready: false, animate: false } : prev))
         return
       }
       const left = active.offsetLeft
@@ -204,7 +219,7 @@ export default function App() {
       setThumb((prev) =>
         prev.ready && prev.left === left && prev.width === width
           ? prev
-          : { left, width, ready: true },
+          : { left, width, ready: true, animate: prev.ready },
       )
     }
 
@@ -232,11 +247,16 @@ export default function App() {
   }, [authStatus, location.pathname, role])
 
   useEffect(() => {
+    const tourBlocksShell = showTour && !showIntro
     const el = mainColumnRef.current
     if (el && 'inert' in el) {
-      el.inert = mobileOpen
+      el.inert = mobileOpen || paletteOpen || showLogin || tourBlocksShell
     }
-  }, [mobileOpen])
+    const mastheadEl = mastheadRef.current
+    if (mastheadEl && 'inert' in mastheadEl) {
+      mastheadEl.inert = paletteOpen || showLogin || tourBlocksShell
+    }
+  }, [authStatus, mobileOpen, paletteOpen, showLogin, showTour, showIntro])
 
   const routeAnnouncement = useRouteFocus(mainRef, { paused: mobileOpen || paletteOpen })
 
@@ -440,9 +460,6 @@ export default function App() {
   const titleEntry = PAGE_TITLE.find(([pattern]) => pattern.test(location.pathname))
   const pageTitle = titleEntry?.[1] ?? 'Science Research'
   const pageMeta = PAGE_META[pageKey(location.pathname)]
-  // 直达 /runs/*、/qa/*、/history 等深链时零遮挡直进正文；仅根路径首次造访或显式访问 /welcome 展示扉页
-  const showIntro =
-    location.pathname === '/welcome' || (introEligible && location.pathname === '/' && !introDone)
   const roleCn = ROLE_LABEL[role]
   const identity = getApiKeyStorage() === 'none' ? '本地研究者' : roleCn
   const visible = (items: NavItem[]) => items.filter((item) => item.roles.includes(role))
@@ -482,7 +499,7 @@ export default function App() {
             跳到页面内容
           </a>
 
-          <header className="editorial-masthead sidebar" aria-label="主导航栏">
+          <header className="editorial-masthead sidebar" ref={mastheadRef} aria-label="主导航栏">
             <NavLink
               to={role === 'reader' ? '/history' : '/'}
               className="sidebar-brand liquid-pill"
@@ -506,9 +523,9 @@ export default function App() {
                 aria-label="主导航"
               >
                 <span
-                  className={`liquid-thumb${thumb.ready ? ' is-visible' : ''}`}
+                  className={`liquid-thumb${thumb.ready ? ' is-visible' : ''}${thumb.animate ? ' is-animated' : ''}`}
                   style={
-                    thumb.ready
+                    thumb.width > 0
                       ? {
                           transform: `translate3d(${thumb.left}px, 0, 0)`,
                           width: `${thumb.width}px`,
@@ -569,7 +586,7 @@ export default function App() {
                   setMobileOpen(false)
                   setPaletteOpen(true)
                 }}
-                aria-label="搜索任务记录"
+                aria-label="全局搜索与命令"
                 aria-keyshortcuts="Control+K Meta+K"
                 aria-haspopup="dialog"
                 title="全局搜索与命令 (Ctrl+K)"
@@ -682,20 +699,21 @@ export default function App() {
             </Suspense>
           )}
 
-          {showIntro ? (
+          {showIntro && (
             <Suspense fallback={null}>
               <WelcomePage
                 onEnter={finishIntro}
+                onTour={() => setShowTour(true)}
                 onLeavingChange={setIntroLeaving}
                 theme={theme.theme}
                 onSelectTheme={theme.select}
                 onToggleTheme={theme.cycle}
                 dark={theme.dark}
+                held={showLogin || showTour}
               />
             </Suspense>
-          ) : (
-            tour
           )}
+          {tour}
           {showLogin && (
             <LoginGate onClose={() => setShowLogin(false)} onAuthenticated={onAuthenticated} />
           )}

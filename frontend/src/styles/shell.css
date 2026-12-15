@@ -98,6 +98,11 @@
 }
 
 /* 欢迎扉页掀幕时的底层工作台同步景深推进 */
+.app-shell[data-intro-stage='covered'] {
+  max-height: 100dvh;
+  overflow: hidden;
+}
+
 .app-shell[data-intro-stage='covered'] .main-column {
   opacity: 0.86;
   transform: scale(0.985) translate3d(0, 12px, 0);
@@ -142,6 +147,20 @@
   top: 0;
   width: 100%;
   z-index: var(--z-dock);
+}
+
+.editorial-masthead::before {
+  background: linear-gradient(
+    180deg,
+    var(--z0-desk) 60%,
+    color-mix(in srgb, var(--z0-desk) 84%, transparent) 84%,
+    transparent 100%
+  );
+  content: '';
+  inset: 0 0 -10px;
+  pointer-events: none;
+  position: absolute;
+  z-index: -1;
 }
 
 .sidebar-brand,
@@ -229,15 +248,19 @@
   opacity: 0;
   pointer-events: none;
   position: absolute;
-  transition:
-    transform 380ms cubic-bezier(0.32, 1.28, 0.52, 1),
-    width 340ms cubic-bezier(0.32, 1.28, 0.52, 1),
-    opacity 160ms var(--ease);
+  transition: opacity 160ms var(--ease);
   will-change: transform, width;
   z-index: 0;
 }
 
 .liquid-thumb.is-visible { opacity: 1; }
+
+.liquid-thumb.is-animated {
+  transition:
+    transform 380ms cubic-bezier(0.32, 1.28, 0.52, 1),
+    width 340ms cubic-bezier(0.32, 1.28, 0.52, 1),
+    opacity 160ms var(--ease);
+}
 
 .dock-nav-sep {
   background: var(--border);
@@ -547,7 +570,10 @@
   display: flex;
   gap: 10px;
   padding: 13px 16px;
+  transition: border-color var(--dur-fast) var(--ease);
 }
+
+.spotlight-input-row:focus-within { border-bottom-color: var(--primary); }
 
 .spotlight-search-icon { color: var(--text-3); flex-shrink: 0; }
 
@@ -977,7 +1003,7 @@
   transform-origin: left center;
 }
 
-@media print { .spotlight-scrim { display: none !important; } }
+@media print { .dock-recent, .spotlight-scrim { display: none !important; } }
 
 @media (prefers-reduced-motion: reduce) {
   .app-shell[data-intro-stage] .main-column,

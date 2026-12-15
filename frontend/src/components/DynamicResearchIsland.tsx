@@ -78,7 +78,12 @@ export function DynamicResearchIsland({ enabled }: DynamicResearchIslandProps) {
     staleTime: 15_000,
     refetchInterval: (query) => {
       const list = Array.isArray(query.state.data) ? query.state.data : []
-      return list.some((item) => item.status === 'running' || item.status === 'pending')
+      return list.some(
+        (item) =>
+          item.status === 'running' ||
+          item.status === 'pending' ||
+          item.status === 'cancelling',
+      )
         ? 10_000
         : false
     },
@@ -95,6 +100,12 @@ export function DynamicResearchIsland({ enabled }: DynamicResearchIslandProps) {
   }, [location.pathname, closeIsland])
 
   useEffect(() => {
+    const onClosePopovers = () => closeIsland()
+    window.addEventListener('dr:close-popovers', onClosePopovers)
+    return () => window.removeEventListener('dr:close-popovers', onClosePopovers)
+  }, [closeIsland])
+
+  useEffect(() => {
     if (!opened) return
     const onPointerDown = (event: PointerEvent) => {
       const node = detailsRef.current
@@ -105,6 +116,8 @@ export function DynamicResearchIsland({ enabled }: DynamicResearchIslandProps) {
     }
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && detailsRef.current?.open) {
+        if (document.querySelector('[aria-modal="true"]')) return
+        event.preventDefault()
         closeIsland()
         detailsRef.current.querySelector<HTMLElement>('summary')?.focus()
       }
@@ -173,9 +186,10 @@ export function DynamicResearchIsland({ enabled }: DynamicResearchIslandProps) {
               />
             </svg>
             <span className="dock-running-label">核验中</span>
-            <span className="dock-running-count" aria-label={`${runningCount} 项进行中`}>
+            <span className="dock-running-count" aria-hidden="true">
               {runningCount}
             </span>
+            <span className="sr-only">（{runningCount} 项进行中）</span>
           </>
         ) : (
           <>

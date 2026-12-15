@@ -3,18 +3,28 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { clearApiKey, getApiKey, setApiKey } from './api/client'
 import App from './App'
+import LibraryPage from './pages/LibraryPage'
 
 vi.mock('./components/WelcomePage', () => ({
-  default: ({ onEnter }: { onEnter: () => void }) => <button onClick={onEnter}>open login</button>,
+  default: ({ onEnter, onTour }: { onEnter: () => void; onTour?: () => void }) => (
+    <div>
+      <button onClick={onEnter}>open login</button>
+      {onTour && <button onClick={onTour}>welcome tour</button>}
+    </div>
+  ),
 }))
 
 vi.mock('./components/LoginGate', () => ({
-  default: () => <div data-testid="login-gate">login</div>,
+  default: () => (
+    <div data-testid="login-gate" role="dialog" aria-modal="true">
+      login
+    </div>
+  ),
 }))
 
 vi.mock('./components/OnboardingTour', () => ({
   default: ({ onClose }: { onClose: () => void }) => (
-    <div data-testid="onboarding-tour">
+    <div data-testid="onboarding-tour" role="dialog" aria-modal="true">
       <button onClick={onClose}>close tour</button>
     </div>
   ),
@@ -30,6 +40,7 @@ function renderApp(initialPath = '/') {
           <Route path="/" element={<App />}>
             <Route index element={<div data-testid="console">console</div>} />
             <Route path="welcome" element={<div data-testid="console">console</div>} />
+            <Route path="library" element={<LibraryPage />} />
             <Route path="runs/:id" element={<div data-testid="run-view">run detail</div>} />
           </Route>
         </Routes>
@@ -166,7 +177,8 @@ describe('App authentication bootstrap & Apple Liquid Glass shell', () => {
     renderApp('/runs/r1')
 
     expect(await screen.findByTestId('run-view')).toBeInTheDocument()
-    const badge = await screen.findByLabelText('2 项进行中', {}, { timeout: 2000 })
+    expect(await screen.findByText('（2 项进行中）', {}, { timeout: 2000 })).toBeInTheDocument()
+    const badge = document.querySelector('.dock-running-count') as HTMLElement
     expect(badge).toHaveTextContent('2')
   })
 
@@ -266,7 +278,95 @@ describe('App authentication bootstrap & Apple Liquid Glass shell', () => {
       expect(screen.queryByRole('dialog', { name: '全局命令面板' })).not.toBeInTheDocument()
     })
 
-    fireEvent.click(screen.getByRole('button', { name: '搜索任务记录' }))
+    fireEvent.click(screen.getByRole('button', { name: '全局搜索与命令' }))
     expect(await screen.findByRole('dialog', { name: '全局命令面板' })).toBeInTheDocument()
+  })
+
+  it('blocks Ctrl+K while WelcomePage, OnboardingTour, or LoginGate is open', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input)
+      if (url.includes('/api/runs') || url.includes('/api/projects')) {
+        return new Response('[]', { status: 200 })
+      }
+      return new Response('{}', { status: 200 })
+    })
+
+    // 1. showIntro active on first visit
+    const firstVisit = renderApp('/')
+    expect(await screen.findByRole('button', { name: 'open login' })).toBeInTheDocument()
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
+    expect(screen.queryByRole('dialog', { name: '全局命令面板' })).not.toBeInTheDocument()
+    firstVisit.unmount()
+
+    // 2. showTour active
+    localStorage.setItem('sr_intro_seen', '1')
+    const tourActive = renderApp('/')
+    expect(await screen.findByTestId('onboarding-tour')).toBeInTheDocument()
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
+    expect(screen.queryByRole('dialog', { name: '全局命令面板' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'close tour' }))
+
+    // 3. showLogin active
+    fireEvent.click(screen.getByRole('button', { name: /当前身份：/ }))
+    expect(await screen.findByTestId('login-gate')).toBeInTheDocument()
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
+    expect(screen.queryByRole('dialog', { name: '全局命令面板' })).not.toBeInTheDocument()
+    tourActive.unmount()
+  })
+
+  it('syncs LibraryPage active project from ?project= URL query parameter', async () => {
+    localStorage.setItem('sr_intro_seen', '1')
+    localStorage.setItem('dr_welcome_tour_seen', '1')
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input)
+      if (url.includes('/api/projects')) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: 'p1',
+              name: '项目甲',
+              description: '',
+              corpus_count: 1,
+              source_count: 0,
+              included_source_count: 0,
+            },
+            {
+              id: 'p2',
+              name: '项目乙',
+              description: '目标项目说明',
+              corpus_count: 1,
+              source_count: 2,
+              included_source_count: 1,
+            },
+          ]),
+          { status: 200 },
+        )
+      }
+      if (url.includes('/corpora')) {
+        return new Response(JSON.stringify([{ id: 'c1', name: '默认分组', source_count: 0 }]), {
+          status: 200,
+        })
+      }
+      if (url.includes('/sources')) {
+        return new Response('[]', { status: 200 })
+      }
+      return new Response(JSON.stringify({ access: { role: 'admin' } }), { status: 200 })
+    })
+
+    renderApp('/library?project=p2')
+    const p2Btn = (await screen.findByRole('button', { name: /项目乙/ })) as HTMLButtonElement
+    await waitFor(() => expect(p2Btn).toHaveAttribute('aria-current', 'true'))
+    expect(screen.getByText('目标项目说明')).toBeInTheDocument()
+  })
+
+  it('renders the tour trigger on authenticated /welcome and opens OnboardingTour above it', async () => {
+    localStorage.setItem('sr_intro_seen', '1')
+    localStorage.setItem('dr_welcome_tour_seen', '1')
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{}', { status: 200 }))
+
+    renderApp('/welcome')
+    const tourBtn = await screen.findByRole('button', { name: 'welcome tour' })
+    fireEvent.click(tourBtn)
+    expect(await screen.findByTestId('onboarding-tour')).toBeInTheDocument()
   })
 })

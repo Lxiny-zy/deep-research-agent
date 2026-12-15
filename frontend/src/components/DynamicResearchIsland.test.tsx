@@ -117,8 +117,11 @@ describe('DynamicResearchIsland', () => {
 
     const { container } = renderIsland(true)
 
-    const countBadge = await screen.findByLabelText('2 项进行中', {}, { timeout: 2000 })
+    const srCount = await screen.findByText('（2 项进行中）', {}, { timeout: 2000 })
+    expect(srCount).toHaveClass('sr-only')
+    const countBadge = container.querySelector('.dock-running-count') as HTMLElement
     expect(countBadge).toHaveTextContent('2')
+    expect(countBadge).not.toHaveAttribute('aria-label')
     expect(screen.getByText('核验中')).toBeInTheDocument()
     expect(container.querySelector('svg.glass-island-ring .ring-spin')).toBeInTheDocument()
 
@@ -178,5 +181,53 @@ describe('DynamicResearchIsland', () => {
     })
 
     expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('closes on dr:close-popovers event and polls every 10s when a run is cancelling', async () => {
+    vi.useFakeTimers()
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      if (String(input).includes('/api/runs')) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: 'r-cancel',
+              query: '正在取消的任务',
+              status: 'cancelling',
+              created_at: '2026-12-10T08:00:00Z',
+              total_tokens: 100,
+              elapsed: 12,
+              tags: [],
+            },
+          ]),
+          { status: 200 },
+        )
+      }
+      return new Response('[]', { status: 200 })
+    })
+
+    const { container } = renderIsland(true)
+    const details = container.querySelector('details.dock-recent') as HTMLDetailsElement
+    details.open = true
+    fireEvent(details, new Event('toggle'))
+    expect(details.open).toBe(true)
+
+    act(() => {
+      window.dispatchEvent(new Event('dr:close-popovers'))
+    })
+    expect(details.open).toBe(false)
+
+    // Advance past 320ms idle prefetch timer + resolve initial fetch
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(400)
+    })
+    const initialCalls = fetchMock.mock.calls.filter(([url]) => String(url).includes('/api/runs')).length
+    expect(initialCalls).toBeGreaterThanOrEqual(1)
+
+    // Cancelling run triggers 10s polling interval
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_100)
+    })
+    const afterPollCalls = fetchMock.mock.calls.filter(([url]) => String(url).includes('/api/runs')).length
+    expect(afterPollCalls).toBeGreaterThan(initialCalls)
   })
 })

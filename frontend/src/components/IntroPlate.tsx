@@ -45,6 +45,7 @@ export default function IntroPlate({
   onCount?: (verified: number, total: number) => void
 }) {
   const ref = useRef<HTMLCanvasElement>(null)
+  const redrawRef = useRef<(() => void) | null>(null)
   const state = useRef({ hot, leaving, reveal, dark, focus, pillar, pulseSignal, onCount })
   state.current = { hot, leaving, reveal, dark, focus, pillar, pulseSignal, onCount }
 
@@ -251,6 +252,9 @@ export default function IntroPlate({
       if (reduced) render(0)
       else if (!document.hidden) frame = requestAnimationFrame(loop)
     }
+    redrawRef.current = () => {
+      if (reduced) render(0)
+    }
     const resize = () => {
       const dpr = Math.min(window.devicePixelRatio || 1, 2)
       width = canvas.clientWidth
@@ -338,6 +342,7 @@ export default function IntroPlate({
     window.addEventListener('pointercancel', endDrag)
     document.documentElement.addEventListener('pointerleave', onLeave)
     return () => {
+      redrawRef.current = null
       cancelAnimationFrame(frame)
       observer?.disconnect()
       document.removeEventListener('visibilitychange', start)
@@ -349,6 +354,10 @@ export default function IntroPlate({
       document.documentElement.removeEventListener('pointerleave', onLeave)
     }
   }, [])
+
+  useEffect(() => {
+    redrawRef.current?.()
+  }, [dark, pillar])
 
   return <canvas ref={ref} className="intro-plate" aria-hidden="true" />
 }

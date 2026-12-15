@@ -207,9 +207,49 @@ describe('CommandPalette', () => {
     renderPalette({ open: true })
 
     const input = screen.getByRole('combobox')
+    expect(input).toHaveAttribute('aria-expanded', 'true')
     fireEvent.change(input, { target: { value: '不存在的命令xyz999' } })
 
-    expect(screen.getByRole('status')).toHaveTextContent('未找到与「不存在的命令xyz999」匹配的任务、项目或命令')
+    expect(input).toHaveAttribute('aria-expanded', 'false')
+    const status = screen.getByRole('status')
+    expect(status).toHaveTextContent('未找到与「不存在的命令xyz999」匹配的任务、项目或命令')
+    expect(status.closest('[role="listbox"]')).toBeNull()
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
     expect(screen.queryAllByRole('option')).toHaveLength(0)
+  })
+
+  it('keeps focus on the combobox input on Tab and Shift+Tab even when clear button is rendered', () => {
+    mockSpotlightApi()
+    renderPalette({ open: true })
+
+    const input = screen.getByRole('combobox')
+    fireEvent.change(input, { target: { value: '资料库' } })
+    expect(screen.getByRole('button', { name: '清空搜索' })).toHaveAttribute('tabindex', '-1')
+    expect(document.activeElement).toBe(input)
+
+    fireEvent.keyDown(input, { key: 'Tab' })
+    expect(document.activeElement).toBe(input)
+
+    fireEvent.keyDown(input, { key: 'Tab', shiftKey: true })
+    expect(document.activeElement).toBe(input)
+  })
+
+  it('ignores Escape during IME composition and filters admin routes for researcher role', async () => {
+    mockSpotlightApi()
+    const { props } = renderPalette({ open: true, role: 'researcher' })
+
+    expect(await screen.findByText('新建研究')).toBeInTheDocument()
+    expect(screen.getByText('学术问答')).toBeInTheDocument()
+    expect(screen.getByText('任务记录')).toBeInTheDocument()
+    expect(screen.getByText('资料库')).toBeInTheDocument()
+    expect(screen.queryByText('角色与模型')).not.toBeInTheDocument()
+    expect(screen.queryByText('设置')).not.toBeInTheDocument()
+
+    const input = screen.getByRole('combobox')
+    fireEvent.keyDown(input, { key: 'Escape', isComposing: true, keyCode: 229 })
+    expect(props.onClose).not.toHaveBeenCalled()
+
+    fireEvent.keyDown(input, { key: 'Escape' })
+    expect(props.onClose).toHaveBeenCalledTimes(1)
   })
 })

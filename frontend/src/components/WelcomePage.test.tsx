@@ -222,4 +222,78 @@ describe('WelcomePage', () => {
     expect(introFocus(1504, 993)).toEqual({ x: Math.max(1504 * 0.06, 56) + 102, y: 993 * 0.62 })
     expect(introFocus(390, 844)).toEqual({ x: 195, y: 844 * 0.68 })
   })
+
+  it('ignores wheel gestures originating inside modal dialogs', () => {
+    vi.useFakeTimers()
+    mockReducedMotion(false)
+    const onEnter = vi.fn()
+    render(
+      <div>
+        <WelcomePage onEnter={onEnter} />
+        <div role="dialog" aria-modal="true">
+          <div data-testid="dialog-body">modal content</div>
+        </div>
+      </div>,
+    )
+
+    const root = screen.getByTestId('welcome')
+    const dialogBody = screen.getByTestId('dialog-body')
+    fireEvent.wheel(dialogBody, { deltaY: 200 })
+    fireEvent.wheel(dialogBody, { deltaY: 200 })
+
+    expect(root).not.toHaveClass('is-leaving')
+    expect(root.style.getPropertyValue('--pull-y')).toBe('')
+    act(() => {
+      vi.advanceTimersByTime(700)
+    })
+    expect(onEnter).not.toHaveBeenCalled()
+  })
+
+  it('redraws IntroPlate immediately when dark theme changes under prefers-reduced-motion', () => {
+    mockReducedMotion(true)
+    const clearRect = vi.fn()
+    const gradientStub = { addColorStop: vi.fn() }
+    const ctxStub = {
+      clearRect,
+      save: vi.fn(),
+      restore: vi.fn(),
+      translate: vi.fn(),
+      rotate: vi.fn(),
+      setTransform: vi.fn(),
+      beginPath: vi.fn(),
+      closePath: vi.fn(),
+      arc: vi.fn(),
+      ellipse: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      bezierCurveTo: vi.fn(),
+      stroke: vi.fn(),
+      fill: vi.fn(),
+      setLineDash: vi.fn(),
+      fillText: vi.fn(),
+      createRadialGradient: vi.fn(() => gradientStub),
+      createLinearGradient: vi.fn(() => gradientStub),
+      lineWidth: 1,
+      strokeStyle: '',
+      fillStyle: '',
+      lineCap: 'butt',
+      font: '',
+      textAlign: 'left',
+      textBaseline: 'alphabetic',
+    } as unknown as CanvasRenderingContext2D
+
+    const getContextSpy = vi
+      .spyOn(HTMLCanvasElement.prototype, 'getContext')
+      .mockReturnValue(ctxStub)
+    try {
+      const { rerender } = render(<WelcomePage onEnter={() => {}} dark={false} />)
+      const initialCalls = clearRect.mock.calls.length
+      expect(initialCalls).toBeGreaterThan(0)
+
+      rerender(<WelcomePage onEnter={() => {}} dark />)
+      expect(clearRect.mock.calls.length).toBeGreaterThan(initialCalls)
+    } finally {
+      getContextSpy.mockRestore()
+    }
+  })
 })
