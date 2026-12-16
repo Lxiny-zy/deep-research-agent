@@ -25,6 +25,7 @@ import { prefetchPage, prefetchPagesWhenIdle, prefetchPath, type PageModuleKey }
 import { useTheme } from './lib/theme'
 
 const WelcomePage = lazy(() => import('./components/WelcomePage'))
+const GuestShowcase = lazy(() => import('./components/GuestShowcase'))
 const OnboardingTour = lazy(() => import('./components/OnboardingTour'))
 const CommandPalette = lazy(() => import('./components/CommandPalette'))
 
@@ -72,6 +73,7 @@ const ADVANCED_NAV: NavItem[] = [
 
 const PAGE_TITLE: [RegExp, string][] = [
   [/^\/$/, '工作台'],
+  [/^\/demo/, '公开示范展厅'],
   [/^\/runs\/[^/]+\/read/, '文献精读'],
   [/^\/runs\//, '任务详情'],
   [/^\/history/, '任务记录'],
@@ -102,13 +104,22 @@ export default function App() {
   const [paletteOpen, setPaletteOpen] = useState(false)
   const location = useLocation()
   const navigate = useNavigate()
+  const isPublicDemoRoute =
+    location.pathname === '/demo' || location.pathname.startsWith('/demo/')
+  const isPublicDemoRef = useRef(isPublicDemoRoute)
+  isPublicDemoRef.current = isPublicDemoRoute
   const [introEligible] = useState(
     () => !hasSeenIntro() && (location.pathname === '/' || location.pathname === '/welcome'),
   )
   const [introDone, setIntroDone] = useState(hasSeenIntro)
   const [dismissedWelcomeKey, setDismissedWelcomeKey] = useState<string | null>(null)
   const [introLeaving, setIntroLeaving] = useState(false)
-  const [showTour, setShowTour] = useState(() => hasSeenIntro() && !hasSeenTour())
+  const [showTour, setShowTour] = useState(
+    () =>
+      hasSeenIntro() &&
+      !hasSeenTour() &&
+      !(location.pathname === '/demo' || location.pathname.startsWith('/demo/')),
+  )
   const mastheadRef = useRef<HTMLElement>(null)
   const mainColumnRef = useRef<HTMLDivElement>(null)
   const mainRef = useRef<HTMLElement>(null)
@@ -125,7 +136,18 @@ export default function App() {
     ready: false,
     animate: false,
   })
-  const outletContext = useMemo(() => ({ role }), [role])
+  const outletContext = useMemo(
+    () => ({
+      role,
+      isGuest: authStatus !== 'verified',
+      openLogin: () => {
+        markIntroSeen()
+        setIntroDone(true)
+        setShowLogin(true)
+      },
+    }),
+    [role, authStatus],
+  )
   const theme = useTheme()
   // 直达 /runs/*、/qa/*、/history 等深链时零遮挡直进正文；仅根路径首次造访或显式访问 /welcome 展示扉页
   const showIntro =
@@ -139,11 +161,23 @@ export default function App() {
   }, [location.pathname, dismissedWelcomeKey])
 
   // 全局挂载单委托 60fps 镜面边线追光，自动赋能全站所有 .specular-card
-  useSpecularRim({ enabled: authStatus === 'verified' })
+  useSpecularRim({
+    enabled: authStatus === 'verified' || authStatus === 'guest' || isPublicDemoRoute,
+  })
 
   const closeTour = () => {
     markTourSeen()
     setShowTour(false)
+  }
+  const exploreDemo = () => {
+    markIntroSeen()
+    if (showTour) markTourSeen()
+    setDismissedWelcomeKey(location.key)
+    setIntroLeaving(false)
+    setIntroDone(true)
+    setShowTour(false)
+    setShowLogin(false)
+    navigate('/demo')
   }
   const enterWorkspace = () => (authStatus === 'verified' ? navigate('/') : setShowLogin(true))
   const finishIntro = () => {
@@ -161,6 +195,7 @@ export default function App() {
       <Suspense fallback={null}>
         <OnboardingTour
           onClose={closeTour}
+          onExploreDemo={exploreDemo}
           onComplete={() => {
             markIntroSeen()
             setIntroDone(true)
@@ -335,7 +370,7 @@ export default function App() {
       setPaletteOpen(false)
       setAuthError('')
       setAuthStatus('guest')
-      setShowLogin(true)
+      if (!isPublicDemoRef.current) setShowLogin(true)
     }
     window.addEventListener('dr:unauthorized', onUnauthorized)
     return () => window.removeEventListener('dr:unauthorized', onUnauthorized)
@@ -364,7 +399,7 @@ export default function App() {
           setPaletteOpen(false)
           setAuthError('')
           setAuthStatus('guest')
-          setShowLogin(Boolean(key))
+          setShowLogin(Boolean(key) && !isPublicDemoRef.current)
           return
         }
         setAuthError(error instanceof Error ? error.message : '无法连接服务端')
@@ -407,6 +442,31 @@ export default function App() {
   useEffect(() => {
     document.title = documentTitle ? `${documentTitle} · Science Research` : DEFAULT_TITLE
   }, [documentTitle])
+
+  if (isPublicDemoRoute && authStatus !== 'verified') {
+    return (
+      <ToastProvider>
+        <ConfirmProvider>
+          <div className="app-shell is-public-demo">
+            <a className="skip-link" href="#workspace-main">
+              跳到页面内容
+            </a>
+            <main className="main-content" id="workspace-main" tabIndex={-1} ref={mainRef}>
+              <Outlet context={outletContext} />
+            </main>
+            {tour}
+            {showLogin && (
+              <LoginGate
+                onClose={() => setShowLogin(false)}
+                onAuthenticated={onAuthenticated}
+                onExploreDemo={() => setShowLogin(false)}
+              />
+            )}
+          </div>
+        </ConfirmProvider>
+      </ToastProvider>
+    )
+  }
 
   if (authStatus === 'checking') {
     return (
@@ -452,7 +512,7 @@ export default function App() {
 
   if (authStatus === 'guest') {
     return (
-      <>
+      <div className="guest-landing">
         <Suspense fallback={null}>
           <WelcomePage
             onEnter={() => {
@@ -461,6 +521,11 @@ export default function App() {
               enterWorkspace()
             }}
             onTour={() => setShowTour(true)}
+            onExploreDemo={() => navigate('/demo')}
+            scrollable
+            onScrollToShowcase={() =>
+              document.getElementById('guest-showcase')?.scrollIntoView({ behavior: 'smooth' })
+            }
             theme={theme.theme}
             onSelectTheme={theme.select}
             onToggleTheme={theme.cycle}
@@ -469,11 +534,33 @@ export default function App() {
             held={showLogin}
           />
         </Suspense>
+        <div id="guest-showcase">
+          <Suspense fallback={null}>
+            <GuestShowcase
+              theme={theme.theme}
+              dark={theme.dark}
+              onSelectTheme={theme.select}
+              onOpenLogin={() => {
+                markIntroSeen()
+                setIntroDone(true)
+                setShowLogin(true)
+              }}
+              onOpenDemo={(slug) => navigate(slug ? `/demo/${slug}` : '/demo')}
+            />
+          </Suspense>
+        </div>
         {tour}
         {showLogin && (
-          <LoginGate onClose={() => setShowLogin(false)} onAuthenticated={onAuthenticated} />
+          <LoginGate
+            onClose={() => setShowLogin(false)}
+            onAuthenticated={onAuthenticated}
+            onExploreDemo={() => {
+              setShowLogin(false)
+              navigate('/demo')
+            }}
+          />
         )}
-      </>
+      </div>
     )
   }
 
@@ -486,12 +573,16 @@ export default function App() {
   const workspaceLinks = visible(WORKSPACE_NAV)
   const advancedLinks = visible(ADVANCED_NAV)
   const forbidden =
-    (role !== 'admin' && ['/settings', '/agents'].includes(location.pathname)) ||
-    (role === 'reader' &&
-      (location.pathname === '/' ||
-        location.pathname === '/welcome' ||
-        location.pathname.startsWith('/qa')))
-  const wide = location.pathname.startsWith('/runs/') || location.pathname.startsWith('/qa')
+    !isPublicDemoRoute &&
+    ((role !== 'admin' && ['/settings', '/agents'].includes(location.pathname)) ||
+      (role === 'reader' &&
+        (location.pathname === '/' ||
+          location.pathname === '/welcome' ||
+          location.pathname.startsWith('/qa'))))
+  const wide =
+    location.pathname.startsWith('/runs/') ||
+    location.pathname.startsWith('/qa') ||
+    isPublicDemoRoute
   const shellClass = ['app-shell', mobileOpen ? 'is-mobile-open' : ''].filter(Boolean).join(' ')
 
   const renderNavLink = (item: NavItem) => (
@@ -573,6 +664,20 @@ export default function App() {
 
                 <button
                   type="button"
+                  className={`sidebar-link${isPublicDemoRoute ? ' active' : ''}`}
+                  onClick={() => {
+                    setMobileOpen(false)
+                    navigate('/demo')
+                  }}
+                >
+                  <AppIcon name="sparkles" size={15} strokeWidth={1.7} aria-hidden="true" />
+                  <span className="sidebar-link-label">
+                    <span className="sidebar-link-text">公开示范</span>
+                  </span>
+                </button>
+
+                <button
+                  type="button"
                   className="sidebar-link"
                   onClick={() => {
                     setMobileOpen(false)
@@ -631,6 +736,18 @@ export default function App() {
                 theme={theme.theme}
                 onSelect={theme.select}
               />
+
+              <button
+                type="button"
+                className="glass-icon-btn liquid-pill dock-desktop-only"
+                onClick={() => navigate('/demo')}
+                onPointerEnter={() => prefetchPage('demo')}
+                onFocus={() => prefetchPage('demo')}
+                aria-label="公开示范"
+                title="公开示范"
+              >
+                <AppIcon name="sparkles" size={15} strokeWidth={1.75} aria-hidden="true" />
+              </button>
 
               <button
                 type="button"
@@ -729,6 +846,7 @@ export default function App() {
               <WelcomePage
                 onEnter={finishIntro}
                 onTour={() => setShowTour(true)}
+                onExploreDemo={exploreDemo}
                 onLeavingChange={setIntroLeaving}
                 theme={theme.theme}
                 onSelectTheme={theme.select}
@@ -740,7 +858,11 @@ export default function App() {
           )}
           {tour}
           {showLogin && (
-            <LoginGate onClose={() => setShowLogin(false)} onAuthenticated={onAuthenticated} />
+            <LoginGate
+              onClose={() => setShowLogin(false)}
+              onAuthenticated={onAuthenticated}
+              onExploreDemo={exploreDemo}
+            />
           )}
         </div>
       </ConfirmProvider>

@@ -38,7 +38,7 @@ body {
 /* ---- 工程蓝图精密网格 + 96px 十字星标背景（固定于视口底层，合并单层以降低合成开销） ---- */
 body::before {
   background-image:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='96' viewBox='0 0 96 96'%3E%3Cpath d='M48.5 44v9M44 48.5h9' stroke='%231d1d1f' stroke-opacity='0.24' stroke-width='1' fill='none'/%3E%3C/svg%3E"),
+    var(--blueprint-grid-svg),
     linear-gradient(to right, var(--grid-line) 1px, transparent 1px),
     linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px);
   background-position: -48px -48px, 0 0, 0 0;
@@ -50,13 +50,6 @@ body::before {
   pointer-events: none;
   position: fixed;
   z-index: 0;
-}
-
-:root[data-theme='dark'] body::before {
-  background-image:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='96' viewBox='0 0 96 96'%3E%3Cpath d='M48.5 44v9M44 48.5h9' stroke='%23fffaf0' stroke-opacity='0.24' stroke-width='1' fill='none'/%3E%3C/svg%3E"),
-    linear-gradient(to right, var(--grid-line) 1px, transparent 1px),
-    linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px);
 }
 
 #root {

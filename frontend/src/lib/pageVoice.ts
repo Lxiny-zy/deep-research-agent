@@ -11,6 +11,7 @@ export interface PageVoice {
 }
 
 export const PAGE_VOICE: Record<PageKey, PageVoice> = {
+  demo: { verse: '真凭实据经得起开卷细读，每一处引用皆可追溯原典。' },
   home: { verse: '好问题，是照进未知的第一束光。' },
   qa: { verse: '追问不止于答案，而在于答案从何而来。' },
   run: { verse: '证据所及之处落笔，存疑与分歧如实保留。' },

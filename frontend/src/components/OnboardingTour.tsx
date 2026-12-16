@@ -28,9 +28,11 @@ const steps: { icon: AppIconName; code: string; title: string; text: string }[] 
 export default function OnboardingTour({
   onClose,
   onComplete,
+  onExploreDemo,
 }: {
   onClose: () => void
   onComplete: () => void
+  onExploreDemo?: () => void
 }) {
   const [step, setStep] = useState(0)
   const ref = useDialogFocus(onClose)
@@ -72,6 +74,33 @@ export default function OnboardingTour({
           <h2 id="welcome-tour-title">{steps[step].title}</h2>
           <p>{steps[step].text}</p>
         </div>
+        <div className="welcome-tour-preview row gap-sm" aria-hidden="true">
+          {step === 0 && (
+            <>
+              <span className="chip">文献综述</span>
+              <span className="chip">课题调研</span>
+              <span className="chip">论文精读</span>
+              <span className="chip">同行评审</span>
+              <span className="badge info">公开库 + 私域资料库</span>
+            </>
+          )}
+          {step === 1 && (
+            <>
+              <span className="badge success">[1,2] 已交叉印证</span>
+              <span className="badge">[3] 单源原文匹配</span>
+              <span className="badge error">[4] 跨源分歧保留</span>
+            </>
+          )}
+          {step === 2 && (
+            <>
+              <span className="format-chip">Markdown</span>
+              <span className="format-chip">Word</span>
+              <span className="format-chip">PDF</span>
+              <span className="format-chip">PPTX</span>
+              <span className="format-chip">知识导图</span>
+            </>
+          )}
+        </div>
         <div
           className="welcome-tour-progress"
           role="progressbar"
@@ -98,6 +127,16 @@ export default function OnboardingTour({
               >
                 <AppIcon name="arrow-left" size={15} aria-hidden="true" />
                 上一步
+              </button>
+            )}
+            {last && onExploreDemo && (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={onExploreDemo}
+              >
+                <AppIcon name="sparkles" size={15} aria-hidden="true" />
+                浏览公开示范
               </button>
             )}
             <button

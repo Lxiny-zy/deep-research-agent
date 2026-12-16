@@ -1450,6 +1450,18 @@ tr.is-pinned-row {
   color: var(--danger-text);
 }
 
+.auth-demo-escape {
+  align-items: center;
+  border-top: 0.5px solid var(--border);
+  color: var(--text-muted);
+  display: flex;
+  flex-wrap: wrap;
+  font-size: var(--text-sm);
+  gap: 8px;
+  justify-content: space-between;
+  padding-top: 10px;
+}
+
 .alert {
   align-items: flex-start;
   background: var(--info-soft);
@@ -1472,27 +1484,6 @@ tr.is-pinned-row {
   background: var(--danger-soft);
   border-color: color-mix(in srgb, var(--danger) 28%, transparent);
   color: var(--danger-text);
-}
-
-.alert.success {
-  background: var(--success-soft);
-  border-color: color-mix(in srgb, var(--success) 24%, transparent);
-  color: var(--success-text);
-}
-
-.progress {
-  background: var(--z1-well);
-  border-radius: var(--radius-full);
-  height: 5px;
-  overflow: hidden;
-}
-
-.progress > span {
-  background: var(--primary);
-  display: block;
-  height: 100%;
-  transform-origin: left center;
-  transition: transform var(--dur-slow) var(--ease-out);
 }
 
 .info-tip {
@@ -1615,6 +1606,19 @@ tr.is-pinned-row {
   color: var(--text-2);
   line-height: 1.7;
   margin: 0;
+}
+
+.welcome-tour-preview {
+  align-items: center;
+  background: var(--z1-well);
+  border: 0.5px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text-2);
+  display: flex;
+  flex-wrap: wrap;
+  font-size: var(--text-xs);
+  gap: 6px;
+  padding: 10px 12px;
 }
 
 .welcome-tour-progress {

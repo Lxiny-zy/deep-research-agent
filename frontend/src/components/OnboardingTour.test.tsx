@@ -26,4 +26,32 @@ describe('OnboardingTour', () => {
     }
     expect(css).toMatch(/\.welcome-tour \{[^}]*background:/)
   })
+
+  it('renders inline step previews and optional public demo CTA on the final step', () => {
+    const onClose = vi.fn()
+    const onComplete = vi.fn()
+    const onExploreDemo = vi.fn()
+    render(
+      <OnboardingTour
+        onClose={onClose}
+        onComplete={onComplete}
+        onExploreDemo={onExploreDemo}
+      />,
+    )
+
+    expect(screen.getByText('公开库 + 私域资料库')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /浏览公开示范/ })).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /下一步/ }))
+    expect(screen.getByText('[1,2] 已交叉印证')).toBeInTheDocument()
+    expect(screen.getByText('[4] 跨源分歧保留')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /下一步/ }))
+    expect(screen.getByText('PPTX')).toBeInTheDocument()
+    expect(screen.getByText('知识导图')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /浏览公开示范/ }))
+    expect(onExploreDemo).toHaveBeenCalledTimes(1)
+    expect(onComplete).not.toHaveBeenCalled()
+  })
 })

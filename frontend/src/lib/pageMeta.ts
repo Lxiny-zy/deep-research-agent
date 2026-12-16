@@ -12,6 +12,11 @@ export interface PageMeta {
 }
 
 export const PAGE_META = {
+  demo: {
+    stage: '示范',
+    section: '00',
+    note: '免登录浏览真实科研课题的原文核验、分歧保留、多智能体编排与多格式交付样张。',
+  },
   home: { stage: '立题', section: '01', note: '设定研究命题、任务契约与检索规模，启动可溯源的学术研究任务。' },
   qa: { stage: '研讨', section: '02', note: '围绕概念、文献与方法细节开展多轮学术问答，回答附原文出处。' },
   run: { stage: '求证', section: '03', note: '实时追踪子问题检索、原文逐字核验、查漏补缺与多格式交付。' },
@@ -25,6 +30,7 @@ export const PAGE_META = {
 export type PageKey = keyof typeof PAGE_META
 
 export function pageKey(pathname: string): PageKey {
+  if (pathname === '/demo' || pathname.startsWith('/demo/')) return 'demo'
   if (pathname === '/') return 'home'
   if (pathname.startsWith('/qa')) return 'qa'
   if (pathname.startsWith('/history')) return 'history'

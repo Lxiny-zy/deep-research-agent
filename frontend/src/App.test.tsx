@@ -6,11 +6,28 @@ import App from './App'
 import LibraryPage from './pages/LibraryPage'
 
 vi.mock('./components/WelcomePage', () => ({
-  default: ({ onEnter, onTour }: { onEnter: () => void; onTour?: () => void }) => (
+  default: ({
+    onEnter,
+    onTour,
+    onExploreDemo,
+  }: {
+    onEnter: () => void
+    onTour?: () => void
+    onExploreDemo?: () => void
+  }) => (
     <div>
       <button onClick={onEnter}>open login</button>
       {onTour && <button onClick={onTour}>welcome tour</button>}
+      {onExploreDemo && <button onClick={onExploreDemo}>explore demo</button>}
     </div>
+  ),
+}))
+
+vi.mock('./components/GuestShowcase', () => ({
+  default: ({ onOpenDemo }: { onOpenDemo: (slug?: string) => void }) => (
+    <section data-testid="guest-showcase">
+      <button onClick={() => onOpenDemo('cassi-review')}>open demo</button>
+    </section>
   ),
 }))
 
@@ -40,6 +57,8 @@ function renderApp(initialPath = '/') {
           <Route path="/" element={<App />}>
             <Route index element={<div data-testid="console">console</div>} />
             <Route path="welcome" element={<div data-testid="console">console</div>} />
+            <Route path="demo" element={<div data-testid="demo-gallery">demo gallery</div>} />
+            <Route path="demo/:slug" element={<div data-testid="demo-detail">demo detail</div>} />
             <Route path="library" element={<LibraryPage />} />
             <Route path="runs/:id" element={<div data-testid="run-view">run detail</div>} />
           </Route>
@@ -422,5 +441,44 @@ describe('App authentication bootstrap & Apple Liquid Glass shell', () => {
       resolveHome?.()
     })
     expect(await screen.findByTestId('async-home')).toBeInTheDocument()
+  })
+
+  it('renders GuestShowcase below WelcomePage for unauthenticated guests and navigates to /demo without a key', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 401 }))
+
+    const { container } = renderApp('/')
+    expect(await screen.findByRole('button', { name: 'open login' })).toBeInTheDocument()
+    expect(await screen.findByTestId('guest-showcase')).toBeInTheDocument()
+    expect(container.querySelector('.guest-landing')).toBeInTheDocument()
+    expect(screen.queryByTestId('login-gate')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'explore demo' }))
+    expect(await screen.findByTestId('demo-gallery')).toBeInTheDocument()
+    expect(container.querySelector('.app-shell.is-public-demo')).toBeInTheDocument()
+    expect(screen.queryByTestId('login-gate')).not.toBeInTheDocument()
+  })
+
+  it('renders /demo directly when /api/config returns 401 without forcing LoginGate or getting stuck on boot-screen', async () => {
+    setApiKey('stale-key')
+    let resolveConfig: ((res: Response) => void) | undefined
+    vi.spyOn(globalThis, 'fetch').mockImplementation(
+      () =>
+        new Promise<Response>((resolve) => {
+          resolveConfig = resolve
+        }),
+    )
+
+    const { container } = renderApp('/demo')
+    // While /api/config is still checking, /demo immediately bypasses boot-screen
+    expect(screen.getByTestId('demo-gallery')).toBeInTheDocument()
+    expect(container.querySelector('.boot-screen')).not.toBeInTheDocument()
+    expect(container.querySelector('.app-shell.is-public-demo')).toBeInTheDocument()
+
+    await act(async () => {
+      resolveConfig?.(new Response(null, { status: 401 }))
+    })
+    expect(screen.getByTestId('demo-gallery')).toBeInTheDocument()
+    expect(screen.queryByTestId('login-gate')).not.toBeInTheDocument()
+    expect(container.querySelector('.boot-screen')).not.toBeInTheDocument()
   })
 })

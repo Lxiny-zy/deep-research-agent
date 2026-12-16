@@ -142,6 +142,10 @@ export default defineConfig({
       output: {
         manualChunks(id) {
           const normalized = id.replaceAll('\\', '/')
+          const cleanId = normalized.split('?', 1)[0]
+          if (cleanId.includes('/src/styles/views/') && cleanId.endsWith('.css')) {
+            return 'views-styles'
+          }
           if (normalized.includes('pdfjs-dist')) return 'pdfjs'
           if (normalized.includes('node_modules/katex')) return 'katex'
           if (

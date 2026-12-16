@@ -298,4 +298,31 @@ describe('WelcomePage', () => {
       getContextSpy.mockRestore()
     }
   })
+
+  it('renders the public demo CTA and scrollable guest cue when configured for guest landing', () => {
+    mockReducedMotion(false)
+    const onExploreDemo = vi.fn()
+    const onScrollToShowcase = vi.fn()
+    render(
+      <WelcomePage
+        onEnter={() => {}}
+        reveal={false}
+        scrollable
+        onExploreDemo={onExploreDemo}
+        onScrollToShowcase={onScrollToShowcase}
+      />,
+    )
+
+    expect(screen.getByTestId('welcome')).toHaveClass('is-scrollable')
+    expect(screen.queryByText('向下滚动或按 Enter 进入')).not.toBeInTheDocument()
+
+    const demoBtn = screen.getByRole('button', { name: '免登录体验示范' })
+    fireEvent.click(demoBtn)
+    expect(onExploreDemo).toHaveBeenCalledTimes(1)
+
+    const cueBtn = screen.getByRole('button', { name: '向下滚动探索实证展厅' })
+    expect(cueBtn).toHaveClass('intro-scroll-cue', 'is-guest-cue')
+    fireEvent.click(cueBtn)
+    expect(onScrollToShowcase).toHaveBeenCalledTimes(1)
+  })
 })

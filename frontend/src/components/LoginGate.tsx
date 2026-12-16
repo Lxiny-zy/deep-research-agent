@@ -9,9 +9,10 @@ import { verifyAccessKey } from '../api/transport'
 interface Props {
   onClose: () => void
   onAuthenticated: () => void
+  onExploreDemo?: () => void
 }
 
-export default function LoginGate({ onClose, onAuthenticated }: Props) {
+export default function LoginGate({ onClose, onAuthenticated, onExploreDemo }: Props) {
   const existing = getApiKey() ?? ''
   const [key, setKey] = useState(existing)
   const [remember, setRemember] = useState(existing ? isApiKeyRemembered() : false)
@@ -180,6 +181,20 @@ export default function LoginGate({ onClose, onAuthenticated }: Props) {
             <AppIcon name="shield" size={15} aria-hidden="true" />
             <p>密钥保存在此浏览器，并随请求发送至当前服务进行验证。</p>
           </div>
+          {onExploreDemo && (
+            <div className="auth-demo-escape">
+              <span>还没有访问密钥？</span>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={onExploreDemo}
+                disabled={pending}
+              >
+                免登录浏览公开示范展厅
+                <AppIcon name="arrow-right" size={14} aria-hidden="true" />
+              </button>
+            </div>
+          )}
           {existing && (
             <button
               className="btn btn-ghost btn-danger auth-logout"

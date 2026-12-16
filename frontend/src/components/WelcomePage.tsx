@@ -47,6 +47,9 @@ const METHOD_PILLARS = [
 export default function WelcomePage({
   onEnter,
   onTour,
+  onExploreDemo,
+  scrollable = false,
+  onScrollToShowcase,
   theme,
   onSelectTheme,
   onToggleTheme,
@@ -57,6 +60,9 @@ export default function WelcomePage({
 }: {
   onEnter: () => void
   onTour?: () => void
+  onExploreDemo?: () => void
+  scrollable?: boolean
+  onScrollToShowcase?: () => void
   theme?: Theme
   onSelectTheme?: (next: Theme, origin?: { x: number; y: number }) => void
   onToggleTheme?: (origin: { x: number; y: number }) => void
@@ -251,6 +257,7 @@ export default function WelcomePage({
       ref={rootRef}
       className={
         'intro intro-spectral' +
+        (scrollable ? ' is-scrollable' : '') +
         (leaving && reveal ? ' is-leaving' : leaving || held ? ' is-gathering' : '')
       }
       onAnimationEnd={(event) => {
@@ -356,6 +363,18 @@ export default function WelcomePage({
                 />
               </button>
 
+              {onExploreDemo && (
+                <button
+                  type="button"
+                  className="intro-demo-btn"
+                  onClick={onExploreDemo}
+                  disabled={leaving}
+                >
+                  <AppIcon name="sparkles" size={15} strokeWidth={1.75} aria-hidden="true" />
+                  <span>免登录体验示范</span>
+                </button>
+              )}
+
               {onTour && (
                 <button type="button" className="intro-link" onClick={onTour} disabled={leaving}>
                   <AppIcon name="book" size={15} strokeWidth={1.65} aria-hidden="true" />
@@ -417,14 +436,23 @@ export default function WelcomePage({
 
         <footer className="intro-foot">
           <span className="intro-colophon">不凭空落笔，不回避分歧</span>
-          {reveal && (
+          {reveal ? (
             <span className="intro-scroll-cue" aria-hidden="true">
               <span>向下滚动或按 Enter 进入</span>
               <i className="intro-scroll-track">
                 <span ref={cueBarRef} className="intro-scroll-fill" />
               </i>
             </span>
-          )}
+          ) : scrollable ? (
+            <button
+              type="button"
+              className="intro-scroll-cue is-guest-cue"
+              onClick={onScrollToShowcase}
+            >
+              <span>向下滚动探索实证展厅</span>
+              <AppIcon name="arrow-down" size={13} aria-hidden="true" />
+            </button>
+          ) : null}
           <span className="intro-scope">
             课题调研 · 文献综述 · 论文精读 · 同行评审
             <span className="intro-coordinates" aria-hidden="true">

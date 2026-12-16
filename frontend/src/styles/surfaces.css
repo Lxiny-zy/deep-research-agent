@@ -92,23 +92,12 @@
 }
 
 /* Z3: Apple Liquid Glass 悬浮液态玻璃原语 */
-.liquid-pill,
-.atelier-loupe {
-  background: var(--glass-bg);
-}
-
 .liquid-pill {
   -webkit-backdrop-filter: saturate(190%) blur(20px);
   backdrop-filter: saturate(190%) blur(20px);
+  background: var(--glass-bg);
   border-radius: var(--radius-full);
   box-shadow: var(--glass-rim), var(--glass-shadow);
-}
-
-.atelier-loupe {
-  -webkit-backdrop-filter: saturate(180%) blur(22px);
-  backdrop-filter: saturate(180%) blur(22px);
-  border-radius: var(--radius-md);
-  box-shadow: var(--glass-rim), var(--shadow-popover);
 }
 
 @media (prefers-reduced-motion: reduce) {

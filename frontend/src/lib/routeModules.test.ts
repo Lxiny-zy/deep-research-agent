@@ -3,6 +3,10 @@ import { pageModuleForPath } from './routeModules'
 describe('pageModuleForPath', () => {
   it.each([
     ['/', 'home'],
+    ['/demo', 'demo'],
+    ['/demo/', 'demo'],
+    ['/demo/cassi-review', 'demoDetail'],
+    ['/demo/cassi-review/', 'demoDetail'],
     ['/runs/abc', 'run'],
     ['/runs/abc/', 'run'],
     ['/runs/abc/read', 'reader'],

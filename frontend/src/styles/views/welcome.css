@@ -21,15 +21,22 @@
   z-index: var(--z-welcome);
 }
 
-:root[data-theme='dark'] .intro {
-  background-color: var(--z0-desk);
-  background-image: none;
+.intro.is-scrollable {
+  inset: auto;
+  min-height: 100vh;
+  min-height: 100dvh;
+  position: relative;
+}
+
+.intro.is-scrollable .intro-shell {
+  min-height: 100vh;
+  min-height: 100dvh;
 }
 
 /* 工程蓝图精密网格 + 96px 十字星标底纹（与 base.css 统一，向边缘柔和淡出） */
 .intro::before {
   background-image:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='96' viewBox='0 0 96 96'%3E%3Cpath d='M48.5 44v9M44 48.5h9' stroke='%231d1d1f' stroke-opacity='0.24' stroke-width='1' fill='none'/%3E%3C/svg%3E"),
+    var(--blueprint-grid-svg),
     linear-gradient(to right, var(--grid-line) 1px, transparent 1px),
     linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px);
   background-position: -48px -48px, 0 0, 0 0;
@@ -45,10 +52,6 @@
 }
 
 :root[data-theme='dark'] .intro::before {
-  background-image:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='96' viewBox='0 0 96 96'%3E%3Cpath d='M48.5 44v9M44 48.5h9' stroke='%23fffaf0' stroke-opacity='0.24' stroke-width='1' fill='none'/%3E%3C/svg%3E"),
-    linear-gradient(to right, var(--grid-line) 1px, transparent 1px),
-    linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px);
   opacity: 0.78;
 }
 
@@ -456,6 +459,62 @@
   transform: scale(0.985);
 }
 
+.intro-demo-btn {
+  align-items: center;
+  backdrop-filter: blur(18px) saturate(170%);
+  -webkit-backdrop-filter: blur(18px) saturate(170%);
+  background: color-mix(in srgb, var(--z2-sheet) 78%, transparent);
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  box-shadow: inset 0 1px 0 var(--edge-top), var(--shadow-xs);
+  color: var(--text);
+  cursor: pointer;
+  display: inline-flex;
+  flex-shrink: 0;
+  font-family: var(--font-sans);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  gap: 8px;
+  height: 44px;
+  justify-content: center;
+  letter-spacing: 0.01em;
+  padding: 0 22px;
+  text-decoration: none;
+  transition:
+    background-color var(--dur-fast) var(--ease),
+    border-color var(--dur-fast) var(--ease),
+    box-shadow var(--dur-fast) var(--ease),
+    transform var(--dur-fast) var(--ease-out);
+}
+
+.intro-cta-bar .intro-demo-btn {
+  height: 48px;
+}
+
+.intro-top .intro-demo-btn {
+  font-size: var(--text-xs);
+  height: 36px;
+  padding: 0 14px;
+}
+
+.intro-demo-btn:hover {
+  background: var(--z2-sheet);
+  border-color: var(--control-border);
+  box-shadow: inset 0 1px 0 var(--edge-top), var(--shadow-sm);
+  text-decoration: none;
+  transform: translateY(-1.5px);
+}
+
+.intro-demo-btn:focus-visible {
+  box-shadow: var(--focus-ring);
+  outline: var(--focus-outline);
+  outline-offset: 2px;
+}
+
+.intro-demo-btn:active {
+  transform: translateY(0) scale(0.985);
+}
+
 /* ---- 三栏 Apple Bento 微倒角交互卡片（与三维星盘构型实时联动） ---- */
 .intro-pillars {
   animation: intro-arrive 760ms var(--ease-out) 600ms both;
@@ -686,6 +745,35 @@
   white-space: nowrap;
 }
 
+.intro-scroll-cue.is-guest-cue {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-full);
+  color: var(--text-2);
+  cursor: pointer;
+  flex-direction: row;
+  font-size: var(--text-xs);
+  font-weight: 500;
+  gap: 6px;
+  padding: 5px 12px;
+  transition:
+    background-color var(--dur-fast) var(--ease),
+    color var(--dur-fast) var(--ease),
+    transform var(--dur-fast) var(--ease-out);
+}
+
+.intro-scroll-cue.is-guest-cue:hover {
+  background: var(--surface-hover);
+  color: var(--mark-text, var(--mark));
+  transform: translateY(1px);
+}
+
+.intro-scroll-cue.is-guest-cue:focus-visible {
+  outline: var(--focus-outline);
+  outline-offset: 2px;
+}
+
 .intro-scroll-track {
   background: var(--hairline);
   border-radius: 999px;
@@ -853,7 +941,7 @@
   .intro-brand-edition,
   .intro-telemetry,
   .intro-coordinates,
-  .intro-scroll-cue {
+  .intro-scroll-cue:not(.is-guest-cue) {
     display: none;
   }
 }
@@ -886,7 +974,8 @@
   }
 
   .intro-enter,
-  .intro-link {
+  .intro-link,
+  .intro-cta-bar .intro-demo-btn {
     height: 46px;
     max-width: 280px;
     width: 100%;
@@ -962,7 +1051,8 @@
   }
 
   .intro-enter,
-  .intro-link {
+  .intro-link,
+  .intro-cta-bar .intro-demo-btn {
     height: 40px;
   }
 

@@ -8,6 +8,8 @@ type PageModule = { default: ComponentType }
 
 export const pageModules = {
   home: () => import('../pages/NewResearchPage'),
+  demo: () => import('../pages/DemoGalleryPage'),
+  demoDetail: () => import('../pages/DemoDetailPage'),
   run: () => import('../pages/RunPage'),
   reader: () => import('../pages/ReaderPage'),
   history: () => import('../pages/HistoryPage'),
@@ -27,6 +29,8 @@ export function lazyPage(key: PageModuleKey) {
 export function pageModuleForPath(pathname: string): PageModuleKey | null {
   const path = pathname.split(/[?#]/, 1)[0]
   if (path === '/' || path === '') return 'home'
+  if (/^\/demo\/?$/.test(path)) return 'demo'
+  if (/^\/demo\/[^/]+\/?$/.test(path)) return 'demoDetail'
   if (/^\/runs\/[^/]+\/read\/?$/.test(path)) return 'reader'
   if (/^\/runs\/[^/]+\/?$/.test(path)) return 'run'
   if (/^\/history(?:\/|$)/.test(path)) return 'history'

@@ -68,6 +68,14 @@ const router = createBrowserRouter([
         lazy: lazyPage('home'),
       },
       {
+        path: 'demo',
+        lazy: lazyPage('demo'),
+      },
+      {
+        path: 'demo/:slug',
+        lazy: lazyPage('demoDetail'),
+      },
+      {
         path: 'runs/:id',
         lazy: lazyPage('run'),
       },
