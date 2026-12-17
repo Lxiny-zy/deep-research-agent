@@ -91,3 +91,9 @@ output/
 *.gif
 *.webp
 .tmp-*/
+
+# Frontend public static assets (including /demo mindmap PNGs and offline deliverables)
+# are required by the Vite build stage inside Dockerfile.
+!frontend/
+!frontend/public/
+!frontend/public/**

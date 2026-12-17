@@ -90,6 +90,16 @@ def test_activation_only_retires_an_unused_previous_snapshot(
     (tmp_path / "archive.json").write_text(json.dumps({"snapshot_id": "b" * 64}))
     (tmp_path / "previous-compose.txt").write_text("./previous.yml\n")
     (tmp_path / "previous.yml").touch()
+    for idx in range(3):
+        old_dir = tmp_path / f"no-task-quota-old-{idx}"
+        old_dir.mkdir()
+        (old_dir / "image.yml").write_text("services:\n  api:\n    image: x\n")
+        (old_dir / "source.tar.gz").write_bytes(b"tar")
+        (old_dir / "deep_research").mkdir()
+        (old_dir / "deep_research" / "mod.py").write_text("x = 1\n")
+        db_bak = old_dir / "database-before.sql.gz"
+        db_bak.write_bytes(b"db")
+        os.utime(db_bak, (1_700_000_000 + idx * 60, 1_700_000_000 + idx * 60))
     scripts: list[str] = []
     monkeypatch.setattr(deploy, "ssh", lambda alias, script: scripts.append(script))
     monkeypatch.setattr(
@@ -138,3 +148,11 @@ def test_activation_only_retires_an_unused_previous_snapshot(
         assert (tmp_path / "previous-image.txt").exists()
         assert (tmp_path / "database-before.sql.gz").stat().st_size > 0
         assert any("python -B -" in line for line in calls)
+        if scenario != "stopped":
+            kept_dbs = sorted(tmp_path.glob("no-task-quota-old-*/database-before.sql.gz"))
+            assert len(kept_dbs) == 2
+            for idx in range(3):
+                old_dir = tmp_path / f"no-task-quota-old-{idx}"
+                assert (old_dir / "image.yml").is_file()
+                assert not (old_dir / "source.tar.gz").exists()
+                assert not (old_dir / "deep_research").exists()

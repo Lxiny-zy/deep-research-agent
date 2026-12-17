@@ -190,6 +190,24 @@ if [[ "$old_tag" =~ ^deep-research-agent:snapshot-[0-9a-f]{{12}}$ &&
         echo 'Previous snapshot tag changed or absent; skipped removal.'
     fi
 fi
+check_live
+deploy_root=$(dirname {staging})
+if [[ "$deploy_root" == /www/wwwroot/deep-research-agent-deploy || "$deploy_root" == . ]]; then
+    shopt -s nullglob
+    mapfile -t backups < <(
+        ls -1t "$deploy_root"/no-task-quota-*/database-before.sql.gz 2>/dev/null || true
+    )
+    if (( ${{#backups[@]}} > 2 )); then
+        rm -f -- "${{backups[@]:2}}"
+    fi
+    for old_dir in "$deploy_root"/no-task-quota-*; do
+        [[ -d "$old_dir" && ! -L "$old_dir" ]] || continue
+        rm -rf -- "$old_dir"/source.tar.gz \\
+            "$old_dir"/deep_research "$old_dir"/frontend "$old_dir"/tests \\
+            "$old_dir"/alembic "$old_dir"/scripts "$old_dir"/framework \\
+            "$old_dir"/docs "$old_dir"/eval "$old_dir"/models
+    done
+fi
 """,
     )
 
