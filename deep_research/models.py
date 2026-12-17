@@ -76,6 +76,18 @@ class ScholarlyMetadata(BaseModel):
     oa_pdf_url: str = Field("", description="可合法获取的开放全文 PDF；全文解析阶段消费")
     section: str = Field("", description="该证据取自哪一节；全文分节后填充")
 
+    @field_validator("doi", "work_id", "venue", "version", "oa_pdf_url", "section", mode="before")
+    @classmethod
+    def _strip_scholarly_nul(cls, value: Any) -> Any:
+        return value.replace("\x00", "") if isinstance(value, str) else value
+
+    @field_validator("authors", "affiliations", "referenced_works", mode="before")
+    @classmethod
+    def _strip_scholarly_list_nul(cls, value: Any) -> Any:
+        if isinstance(value, list):
+            return [item.replace("\x00", "") if isinstance(item, str) else item for item in value]
+        return value
+
 
 class Source(BaseModel):
     title: str = ""
@@ -100,6 +112,27 @@ class Source(BaseModel):
     # 非空即表示「这是一条学术来源」。通用网页后端保持 None，因此既有部署的
     # 行为与产物完全不变——学术元数据是增量信息，不是新的必填契约。
     scholarly: ScholarlyMetadata | None = None
+
+    @field_validator(
+        "title",
+        "url",
+        "content",
+        "content_hash",
+        "locator",
+        "section_title",
+        "document_content_hash",
+        mode="before",
+    )
+    @classmethod
+    def _strip_source_nul(cls, value: Any) -> Any:
+        return value.replace("\x00", "") if isinstance(value, str) else value
+
+    @field_validator("document_authors", mode="before")
+    @classmethod
+    def _strip_source_list_nul(cls, value: Any) -> Any:
+        if isinstance(value, list):
+            return [item.replace("\x00", "") if isinstance(item, str) else item for item in value]
+        return value
 
 
 class RunManifest(BaseModel):

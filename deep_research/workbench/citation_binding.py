@@ -6,6 +6,7 @@ import re
 from typing import Any
 
 from ..bibliography import Bibliography, CitationOccurrence, citation_runs, project_citations
+from .issue_tiers import REVISABLE_PROSE_CODES
 from .prose_review import ProseReviewer, body_text
 from .support import digest
 
@@ -19,10 +20,20 @@ def bind_review(
     catalog.body = project_citations(catalog.source_body, catalog)
     if reviewer is None or record is None:
         return False
-    bound, issues = reviewer.check(markdown, record)
-    if not bound or issues or record.get("status") != "pass":
+    bound, findings = reviewer.check_findings(markdown, record)
+    status = record.get("status") if isinstance(record, dict) else None
+    if (
+        not bound
+        or status not in {"pass", "fail"}
+        or (status == "pass" and findings)
+        or any(
+            not item.get("unit") or item.get("code") not in REVISABLE_PROSE_CODES
+            for item in findings
+        )
+    ):
         catalog.binding_status = "invalid"
         return False
+    problem_units = {item["unit"] for item in findings if isinstance(item.get("unit"), str)}
     checked_body = body_text(markdown)
     displayed_body = body_text(catalog.source_body)
     if displayed_body != checked_body:
@@ -61,11 +72,12 @@ def bind_review(
             group = groups.setdefault(documents[location], [])
             if location not in group:
                 group.append(location)
+        unit_verified = bool(decision) and uid not in problem_units
         for document, locations in groups.items():
             selected = []
             scope = "source_location"
             review_note = ""
-            if decision and decision["verdict"] == "supported":
+            if unit_verified and decision and decision["verdict"] == "supported":
                 selected = list(
                     dict.fromkeys(
                         eid
@@ -74,7 +86,7 @@ def bind_review(
                     )
                 )
                 scope = "reviewed_unit" if selected else "unused_location"
-            fulltext = decision.get("fulltext_review") if decision else None
+            fulltext = decision.get("fulltext_review") if unit_verified and decision else None
             if isinstance(fulltext, dict) and fulltext.get("status") in {
                 "absence_confirmed",
                 "critique_supported",
@@ -95,7 +107,7 @@ def bind_review(
                     )
                     if passages:
                         review_note += "；" + "；".join(passages)
-            formula_review = decision.get("formula_review") if decision else None
+            formula_review = decision.get("formula_review") if unit_verified and decision else None
             if isinstance(formula_review, dict) and formula_review.get("status") == "pass":
                 passages = list(
                     dict.fromkeys(
@@ -143,6 +155,14 @@ def bind_review(
                     review_note=review_note,
                 )
             )
+    if problem_units and not any(
+        item.scope in {"reviewed_unit", "fulltext_review", "unused_location"}
+        for item in catalog.occurrences
+    ):
+        catalog.occurrences = []
+        catalog.binding_status = "invalid"
+        catalog.body = project_citations(catalog.source_body, catalog)
+        return False
     catalog.binding_status = "bound"
     catalog.body = project_citations(catalog.source_body, catalog)
     return True

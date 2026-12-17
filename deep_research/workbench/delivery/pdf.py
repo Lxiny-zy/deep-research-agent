@@ -19,6 +19,7 @@ import re
 import unicodedata
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from functools import lru_cache
 from html import unescape
 from typing import Any
 
@@ -50,40 +51,56 @@ def _fitz():  # type: ignore[no-untyped-def]
     return pymupdf
 
 
+@lru_cache(maxsize=1)
+def _latin_no_gsub_fonts() -> tuple[tuple[str, str, bytes], ...]:
+    """Load lightweight TrueType Latin faces with GSUB disabled so ``fi``/digits stay literal.
+
+    Uses ``importlib.util.find_spec`` without importing ``matplotlib`` (~90 MiB RSS saved),
+    while CJK glyphs fall back to PyMuPDF's built-in shared-memory TrueType CJK font so
+    65,535-glyph CFF collections never trigger >350 MiB ``fontTools`` subsetting spikes.
+    """
+    import importlib.util
+    from pathlib import Path
+
+    from fontTools.ttLib import TTFont
+
+    spec = importlib.util.find_spec("matplotlib")
+    if spec is None or not spec.origin:
+        return ()
+    ttf_dir = Path(spec.origin).parent / "mpl-data" / "fonts" / "ttf"
+    loaded: list[tuple[str, str, bytes]] = []
+    for weight, filename, alias in (
+        ("normal", "DejaVuSans.ttf", "latin-regular.ttf"),
+        ("bold", "DejaVuSans-Bold.ttf", "latin-bold.ttf"),
+    ):
+        path = ttf_dir / filename
+        if not path.is_file():
+            continue
+        font = TTFont(path)
+        try:
+            if "GSUB" in font:
+                del font["GSUB"]
+            buf = io.BytesIO()
+            font.save(buf)
+            loaded.append((weight, alias, buf.getvalue()))
+        finally:
+            font.close()
+    return tuple(loaded)
+
+
 def _archive_fonts(pymupdf):  # type: ignore[no-untyped-def]
-    """把系统里可用的 CJK 字体注册进 Story 的字体档案（缺失时用 PyMuPDF 内置 CJK）。"""
+    """注册去连字轻量西文字体，中文回退至 PyMuPDF 内置 TrueType CJK（低内存且原生子集化）。"""
     archive = pymupdf.Archive()
-    css = ""
+    rules: list[str] = []
     try:
-        from matplotlib import font_manager
-
-        wanted = (
-            "Noto Serif CJK SC",
-            "Source Han Serif SC",
-            "SimSun",
-            "Noto Sans CJK SC",
-            "Source Han Sans SC",
-            "Microsoft YaHei",
-            "SimHei",
-            "WenQuanYi Zen Hei",
-        )
-        by_name = {
-            font.name: font.fname
-            for font in font_manager.fontManager.ttflist
-            if font.style == "normal" and font.weight in (400, "normal", "regular", "book")
-        }
-        for name in wanted:
-            path = by_name.get(name)
-            if path and path.lower().endswith((".ttf", ".otf", ".ttc")):
-                from .pdf_fonts import story_font
-
-                data, extension = story_font(path, name)
-                archive.add(data, "cjk" + extension)
-                css = f"@font-face{{font-family:cjk;src:url(cjk{extension});}}"
-                break
-    except Exception:  # 字体探测失败不影响出 PDF：退回 PyMuPDF 内置字体
-        css = ""
-    return archive, css
+        for weight, alias, data in _latin_no_gsub_fonts():
+            archive.add(data, alias)
+            rules.append(
+                f"@font-face{{font-family:cjk;font-weight:{weight};src:url({alias});}}"
+            )
+    except Exception:
+        rules = []
+    return archive, "".join(rules)
 
 
 # 省略号与引号在 PDF 文本抽取时可能变形（… → ...，引号换字形）；末段比对只看其余字符。
@@ -320,6 +337,7 @@ def _render_pdf(
             writer.end_page()
         writer.close()
     data = stream.getvalue()
+    stream.close()
     # 页码：在已排版的 PDF 上逐页写页脚
     document = pymupdf.open(stream=data, filetype="pdf")
     try:

@@ -180,3 +180,51 @@ def test_unadmitted_findings_have_no_support_id_in_report_wire_data():
     )
     assert document.evidence[0].support_id == evidence_id(results[0].findings[0])
     assert not document.evidence[1].support_id
+
+
+async def test_partial_flagged_review_binds_verified_units_and_keeps_flagged_unit_unbound():
+    results = material(["https://example.org/a", "https://example.org/b", "https://example.org/c"])
+    urls = ["https://example.org/a", "https://example.org/b"]
+    text = "CLAIM-A [1].\n\nUNSUPPORTED-B [2]."
+    checker = ProseReviewer.research(Judge(), results, {urls[0]: 1, urls[1]: 2}, 50000)
+    record = await checker.review(text)
+    # Mark second paragraph unsupported as in a single-paragraph flagged prose review
+    record["status"] = "fail"
+    record["decisions"][1]["verdict"] = "unsupported"
+    record["decisions"][1]["evidence_ids"] = []
+    record["decisions"][1]["reason"] = "second paragraph needs review"
+    record["issues"] = ["第 3 行：second paragraph needs review"]
+    catalog = build_bibliography(text, urls, results[0].findings)
+    assert bind_review(catalog, checker, text, record)
+    assert catalog.binding_status == "bound"
+    assert len(catalog.occurrences) == 2
+    assert catalog.occurrences[0].scope == "reviewed_unit"
+    assert catalog.occurrences[0].evidence_ids == [evidence_id(results[0].findings[0])]
+    assert catalog.occurrences[1].scope == "source_location"
+    assert catalog.occurrences[1].evidence_ids == []
+
+
+def test_source_and_scholarly_metadata_strip_nul_bytes():
+    from deep_research.models import ScholarlyMetadata, Source
+
+    src = Source(
+        title="Paper\x00Title",
+        url="https://arxiv.org/pdf/2311.12436\x00",
+        content="Line 1\x00Line 2",
+        locator="p.\x004",
+        document_authors=["Alice\x00Smith"],
+        scholarly=ScholarlyMetadata(
+            doi="10.1000/\x00abc",
+            venue="ICLR\x002021",
+            authors=["Bob\x00Jones"],
+        ),
+    )
+    assert "\x00" not in src.title
+    assert "\x00" not in src.url
+    assert src.content == "Line 1Line 2"
+    assert src.locator == "p.4"
+    assert src.document_authors == ["AliceSmith"]
+    assert src.scholarly is not None
+    assert src.scholarly.doi == "10.1000/abc"
+    assert src.scholarly.venue == "ICLR2021"
+    assert src.scholarly.authors == ["BobJones"]

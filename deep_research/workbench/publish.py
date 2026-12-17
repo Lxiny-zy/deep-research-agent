@@ -256,8 +256,8 @@ def delivery_fingerprint(detail: RunDetail) -> str:
     from .support import SUPPORT_POLICY_VERSION
 
     payload = {
-        # 77：正式交付保持页内 #cite 锚点，独立 Markdown 下载使用 #ref 锚点并保留待核标注。
-        "format_version": 77,
+        # 78：保留局部待核报告中已通过单元的引文绑定，并使用低内存内置 TrueType CJK 字体生成 PDF。
+        "format_version": 78,
         "support_policy": SUPPORT_POLICY_VERSION,
         "mindmap_policy": MINDMAP_POLICY_VERSION,
         "query": detail.query,

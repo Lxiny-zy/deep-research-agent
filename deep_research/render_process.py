@@ -197,8 +197,17 @@ def main() -> None:
     from .persistence.repository import LeaseLostError
     from .render_capacity import publication_guard, render_run_lock, rendering_capacity
 
+    nonce = request["nonce"]
+    parent_pid = request["parent"]
+    root = request["root"]
+    quota = request["quota"]
+    job = RenderJob(**request["job"])
+    request.clear()
+    if sys.platform.startswith("linux") and os.getppid() != parent_pid:
+        return
+
     def send(message: dict[str, Any]) -> None:
-        output.write(json.dumps({**message, "nonce": request["nonce"]}) + "\n")
+        output.write(json.dumps({**message, "nonce": nonce}) + "\n")
         output.flush()
 
     sequence = 0
@@ -211,18 +220,17 @@ def main() -> None:
         if not response:
             raise LeaseLostError("渲染执行权已失效")
         value = json.loads(response)
-        if value != {"nonce": request["nonce"], "sequence": sequence, "valid": True}:
+        if value != {"nonce": nonce, "sequence": sequence, "valid": True}:
             raise LeaseLostError("渲染执行权已失效")
 
-    job = RenderJob(**request["job"])
     try:
         with (
             contextlib.redirect_stdout(sys.stderr),
-            render_run_lock(request["root"], job.run_id),
-            rendering_capacity(request["root"]),
+            render_run_lock(root, job.run_id),
+            rendering_capacity(root),
             publication_guard(check),
         ):
-            result = render_tasks.execute_render(job, request["root"], request["quota"])
+            result = render_tasks.execute_render(job, root, quota)
         send({"result": result})
     except Exception as exc:
         send({

@@ -80,6 +80,17 @@ _SOURCE_CONTEXT_FIELDS = {
 }
 
 
+def _strip_pg_nul(value: Any) -> Any:
+    """Strip PostgreSQL-illegal UTF-8 NUL bytes (0x00) from strings and nested JSON values."""
+    if isinstance(value, str):
+        return value.replace("\x00", "") if "\x00" in value else value
+    if isinstance(value, list):
+        return [_strip_pg_nul(item) for item in value]
+    if isinstance(value, dict):
+        return {_strip_pg_nul(k): _strip_pg_nul(v) for k, v in value.items()}
+    return value
+
+
 def _sub_question_row(
     run_id: str,
     index: int,
@@ -716,24 +727,28 @@ class SqlRepository:
             values = []
             seen: set[tuple[str, str]] = set()
             for source in sources:
-                content_hash = hashlib.sha256(source.content.encode("utf-8")).hexdigest()
-                key = (source.url, content_hash)
+                clean_content = _strip_pg_nul(source.content)
+                clean_url = _strip_pg_nul(source.url)
+                content_hash = hashlib.sha256(clean_content.encode("utf-8")).hexdigest()
+                key = (clean_url, content_hash)
                 if key in seen:
                     continue
                 seen.add(key)
-                source_context = source.model_dump(mode="json", include=_SOURCE_CONTEXT_FIELDS)
+                source_context = _strip_pg_nul(
+                    source.model_dump(mode="json", include=_SOURCE_CONTEXT_FIELDS)
+                )
                 values.append(
                     {
                         "run_id": run_id,
-                        "title": source.title,
-                        "url": source.url,
-                        "content": source.content,
+                        "title": _strip_pg_nul(source.title),
+                        "url": clean_url,
+                        "content": clean_content,
                         "content_hash": content_hash,
-                        "locator": source.locator,
-                        "document_authors": source.document_authors,
+                        "locator": _strip_pg_nul(source.locator),
+                        "document_authors": _strip_pg_nul(source.document_authors),
                         "source_context": source_context if any(source_context.values()) else None,
                         "scholarly": (
-                            source.scholarly.model_dump(mode="json")
+                            _strip_pg_nul(source.scholarly.model_dump(mode="json"))
                             if source.scholarly is not None
                             else None
                         ),
