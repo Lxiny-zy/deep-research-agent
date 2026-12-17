@@ -60,6 +60,57 @@ async def expand_leading(
     return [*leading, *items[papers:]]
 
 
+class LightReading:
+    """Share each scholarly backend's usual reading depth across a question's queries."""
+
+    def __init__(self, queries: tuple[str, ...]) -> None:
+        self.queries = queries
+        self._read: dict[tuple[str, str], list[Source]] = {}
+
+    async def expand(
+        self,
+        items: list[Source],
+        fetch: Callable[[Source], Awaitable[list[Source]]],
+        query: str,
+        backend: str,
+        relevant: set[str],
+    ) -> list[Source]:
+        if query not in self.queries:
+            return await expand_leading(items, fetch, papers=SEARCH_FULLTEXT_PAPERS)
+        share, extra = divmod(SEARCH_FULLTEXT_PAPERS, len(self.queries))
+        target = max(1, share + (self.queries.index(query) < extra))
+        keys = [(backend, item.model_dump_json()) for item in items]
+        groups = [self._read.get(key, [item]) for key, item in zip(keys, items, strict=True)]
+
+        # Keep the original opportunity to obtain text when there is no abstract.
+        # Among other candidates prefer explicit relevance, then provider rank.
+        leading = range(min(len(items), SEARCH_FULLTEXT_PAPERS))
+        missing = [i for i in leading if not items[i].content.strip()]
+        ranked = sorted(
+            (i for i in range(len(items)) if items[i].content.strip()),
+            key=lambda i: items[i].url not in relevant,
+        )[: SEARCH_FULLTEXT_PAPERS - len(missing)]
+        while missing or (target and ranked):
+            batch = missing + ranked[:target]
+            missing, ranked = [], ranked[target:]
+            pending = [i for i in batch if keys[i] not in self._read]
+            results = await asyncio.gather(*(fetch(items[i]) for i in pending))
+            for i, sections in zip(pending, results, strict=True):
+                if any(section.content.strip() for section in sections):
+                    groups[i] = sections
+                # Download failures and abstract-only responses leave room for
+                # a different work. Never cache them as a completed reading.
+                if any(
+                    section.content.strip()
+                    and section.content != items[i].content
+                    and not (section.scholarly and section.scholarly.section == "abstract")
+                    for section in sections
+                ):
+                    self._read[keys[i]] = sections
+            target -= sum(keys[i] in self._read and bool(items[i].content.strip()) for i in batch)
+        return [source for group in groups for source in group]
+
+
 async def expand_in_order(
     items: Sequence[T],
     expand: Callable[[T], Awaitable[list[R]]],

@@ -29,12 +29,7 @@ import httpx
 from ..models import ScholarlyMetadata, Source
 from .arxiv_fulltext import ArxivEprintFetcher, ArxivFulltextError
 from .base import SearchTool, reading_question, required_sections
-from .fanout import (
-    SEARCH_FULLTEXT_CHARS,
-    SEARCH_FULLTEXT_PAPERS,
-    cap_fulltext,
-    expand_leading,
-)
+from .fanout import SEARCH_FULLTEXT_CHARS, cap_fulltext
 
 logger = logging.getLogger(__name__)
 
@@ -150,11 +145,7 @@ class ArxivSearch(SearchTool):
         if self._eprint_fetcher is None:
             return candidates[:requested]
 
-        from ..source_relevance import select_fulltext_candidates
-
-        candidates = await select_fulltext_candidates(
-            candidates[:requested], query, self.backend_name,
-        )
+        from ..source_relevance import read_search_candidates
 
         async def expand(source: Source) -> list[Source]:
             try:
@@ -165,7 +156,9 @@ class ArxivSearch(SearchTool):
                 logger.warning("arXiv full-text unavailable for %s: %s", source.url, exc)
                 return [source]
 
-        return await expand_leading(candidates, expand, papers=SEARCH_FULLTEXT_PAPERS)
+        return await read_search_candidates(
+            candidates[:requested], query, self.backend_name, expand
+        )
 
     async def lookup(self, identifier: str) -> list[Source]:
         """按 arXiv 编号精确取一篇论文（元数据 + 可用时的全文章节）。

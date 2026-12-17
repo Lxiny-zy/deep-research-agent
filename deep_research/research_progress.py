@@ -50,7 +50,9 @@ class ResearchProgress:
             }
         )
 
-    def retrieval_key(self, parent: str, request: str, backend: str, settings: Settings) -> str:
+    def retrieval_key(
+        self, parent: str, request: str, backend: str, settings: Settings, *, legacy: bool = False
+    ) -> str:
         """Include the resolved role's index and the frozen, non-secret catalog identity."""
         from .reproducibility import RUN_MANIFEST_CHECKPOINT_KEY
 
@@ -58,7 +60,8 @@ class ResearchProgress:
         manifest = scratch.get(RUN_MANIFEST_CHECKPOINT_KEY) or {}
         return _digest(
             {
-                "version": 1,
+                "version": 1 if legacy else 2,
+                **({} if legacy else {"reading_tier": settings.research_tier}),
                 "parent": parent,
                 "backend": backend,
                 "providers": settings.search_backends,
@@ -123,10 +126,17 @@ class QueryProgress:
     """Private snapshots for an unfinished multi-query question, before source policy."""
 
     def __init__(
-        self, progress: ResearchProgress, key: str, recorder: SearchTool, tracer: Tracer
+        self,
+        progress: ResearchProgress,
+        key: str,
+        recorder: SearchTool,
+        tracer: Tracer,
+        *,
+        legacy_key: str | None = None,
     ) -> None:
         self.progress = progress
         self.key = key
+        self.legacy_key = legacy_key
         self.recorder = recorder
         self.tracer = tracer
         self.complete = True
@@ -188,6 +198,11 @@ class QueryProgress:
 
         key = _digest({"retrieval": self.key, "query": query})
         saved = await run_blocking(self._load, key, question, query)
+        if saved is None and self.legacy_key is not None:
+            # Earlier snapshots predate tier-specific reading. They already contain
+            # frozen materials and must not trigger a replay of paid searches.
+            old_key = _digest({"retrieval": self.legacy_key, "query": query})
+            saved = await run_blocking(self._load, old_key, question, query)
         if saved is not None:
             sources, selections = saved
             if isinstance(self.recorder, RecordingSearchTool):

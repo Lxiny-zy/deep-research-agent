@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Literal
@@ -16,6 +16,7 @@ from .models import Source, SourceSelection
 from .observability import Tracer
 from .persistence.repository import LeaseLostError
 from .prompting import leaf_system_prompt
+from .tools.fanout import SEARCH_FULLTEXT_PAPERS, LightReading, expand_leading
 
 
 class SourceRelevanceDecision(BaseModel):
@@ -59,31 +60,65 @@ class SourceSelector:
         tracer: Tracer,
         *,
         context_rules: str | None = None,
+        light_queries: tuple[str, ...] = (),
     ) -> None:
         self.llm, self.question, self.tracer = llm, question, tracer
         self.context_rules = context_rules
         self.records: list[SourceSelection] = []
+        self.reading = LightReading(light_queries) if light_queries else None
+
+    def _previous(
+        self, snapshots: list[Source], backend: str, query: str
+    ) -> dict[str, SourceSelection]:
+        # The model sees the full question, not the individual search expression.
+        # Include restored query records but never carry over an uncertain fallback.
+        if self.reading is None:
+            return {}
+        previous = {
+            item.source.url: item
+            for item in self.records
+            if item.question == self.question
+            and item.backend == backend
+            and item.search_query != query
+            and item.policy_version == 1
+            and item.verdict != "uncertain"
+        }
+        return {
+            str(i): item
+            for i, source in enumerate(snapshots)
+            if (item := previous.get(source.url)) is not None and item.source == source
+        }
 
     async def select(self, sources: list[Source], query: str, backend: str) -> list[Source]:
         if not sources:
             return []
+        snapshots = [
+            source.model_copy(
+                deep=True,
+                update={"content_hash": hashlib.sha256(source.content.encode()).hexdigest()},
+            )
+            for source in sources
+        ]
+        previous = self._previous(snapshots, backend, query)
         inputs = [
             {"id": str(i), "title": source.title, "abstract": source.content, "url": source.url}
             for i, source in enumerate(sources)
+            if str(i) not in previous
         ]
         decisions: dict[str, SourceRelevanceDecision] = {}
         fallback = "相关性判断未完成，保留候选继续读取"
         system = leaf_system_prompt(SYSTEM, self.context_rules)
         try:
-            response = await self.llm.parse(
-                system,
-                json.dumps({"question": self.question, "sources": inputs}, ensure_ascii=False),
-                SourceRelevanceDecisions,
-            )
-            ids = [item.source_id for item in response.decisions]
-            if len(ids) != len(inputs) or set(ids) != {item["id"] for item in inputs}:
-                raise ValueError("incomplete or ambiguous source selection")
-            decisions = {item.source_id: item for item in response.decisions}
+            if inputs:
+                response = await self.llm.parse(
+                    system,
+                    json.dumps({"question": self.question, "sources": inputs}, ensure_ascii=False),
+                    SourceRelevanceDecisions,
+                )
+                ids = [item.source_id for item in response.decisions]
+                if len(ids) != len(inputs) or set(ids) != {item["id"] for item in inputs}:
+                    raise ValueError("incomplete or ambiguous source selection")
+                decisions = {item.source_id: item for item in response.decisions}
         except LeaseLostError:
             raise
         except Exception as exc:
@@ -95,7 +130,7 @@ class SourceSelector:
         kept: list[Source] = []
         records: list[SourceSelection] = []
         for i, source in enumerate(sources):
-            decision = decisions.get(str(i))
+            decision = previous.get(str(i)) or decisions.get(str(i))
             verdict = decision.verdict if decision else "uncertain"
             reason = decision.reason if decision else fallback
             quote = decision.evidence_quote if decision else ""
@@ -105,11 +140,8 @@ class SourceSelector:
             ):
                 verdict, reason = "uncertain", "离题判断缺少可核对的元数据依据，保留候选继续读取"
                 quote = ""
-            snapshot = source.model_copy(deep=True, update={
-                "content_hash": hashlib.sha256(source.content.encode("utf-8")).hexdigest(),
-            })
             records.append(SourceSelection(
-                question=self.question, search_query=query, backend=backend, source=snapshot,
+                question=self.question, search_query=query, backend=backend, source=snapshots[i],
                 verdict=verdict, reason=reason, evidence_quote=quote,
             ))
             if verdict != "irrelevant":
@@ -123,6 +155,7 @@ class SourceSelector:
             + (f"；其中 {uncertain} 篇相关性待定，继续读取" if uncertain else "")
             + "".join(f"；未读取「{r.source.title}」：{r.reason}" for r in skipped),
             data={"category": "source_relevance", "question": self.question, "backend": backend,
+                  "reused_count": len(previous),
                   "decisions": [r.model_dump(mode="json") for r in records]},
         )
         return kept
@@ -146,3 +179,22 @@ async def select_fulltext_candidates(
     selector = _SELECTOR.get()
     # Standalone tools and explicitly supplied papers have no inferred research intent.
     return await selector.select(sources, query, backend) if selector is not None else sources
+
+
+async def read_search_candidates(
+    sources: list[Source],
+    query: str,
+    backend: str,
+    expand: Callable[[Source], Awaitable[list[Source]]],
+) -> list[Source]:
+    """Screen before reading, with one independent reading plan per open subquestion."""
+    candidates = await select_fulltext_candidates(sources, query, backend)
+    selector = _SELECTOR.get()
+    if selector is None or selector.reading is None:
+        return await expand_leading(candidates, expand, papers=SEARCH_FULLTEXT_PAPERS)
+    relevant = {
+        item.source.url
+        for item in selector.records
+        if item.backend == backend and item.search_query == query and item.verdict == "relevant"
+    }
+    return await selector.reading.expand(candidates, expand, query, backend, relevant)

@@ -32,12 +32,7 @@ import httpx
 
 from ..models import ScholarlyMetadata, Source
 from .base import SearchTool, reading_question, required_sections
-from .fanout import (
-    SEARCH_FULLTEXT_CHARS,
-    SEARCH_FULLTEXT_PAPERS,
-    cap_fulltext,
-    expand_leading,
-)
+from .fanout import SEARCH_FULLTEXT_CHARS, cap_fulltext
 from .oa_pdf_fulltext import OaPdfFetcher, OaPdfFulltextError
 
 logger = logging.getLogger(__name__)
@@ -125,11 +120,7 @@ class OpenAlexSearch(SearchTool):
         if self._pdf_fetcher is None:
             return candidates[:requested]
 
-        from ..source_relevance import select_fulltext_candidates
-
-        candidates = await select_fulltext_candidates(
-            candidates[:requested], query, self.backend_name,
-        )
+        from ..source_relevance import read_search_candidates
 
         async def expand(source: Source) -> list[Source]:
             try:
@@ -140,7 +131,9 @@ class OpenAlexSearch(SearchTool):
                 logger.warning("OA PDF unavailable for %s: %s", source.url, exc)
                 return [source]
 
-        return await expand_leading(candidates, expand, papers=SEARCH_FULLTEXT_PAPERS)
+        return await read_search_candidates(
+            candidates[:requested], query, self.backend_name, expand
+        )
 
     async def aclose(self) -> None:
         try:

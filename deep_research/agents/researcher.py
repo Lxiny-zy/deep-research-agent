@@ -247,20 +247,28 @@ class Researcher:
                 role = extractor
                 query_progress = None
                 legacy_key = key
+                previous_keys: tuple[str, ...] = ()
                 if progress is not None and len(queries) > 1:
                     backend = getattr(self.search, "backend_name", "")
+                    old_retrieval = progress.retrieval_key(
+                        key, bb.query, backend, self.settings, legacy=True
+                    )
+                    previous_keys = (old_retrieval, legacy_key)
                     key = progress.retrieval_key(key, bb.query, backend, self.settings)
                     # Project overlays read a mutable corpus without a frozen index id.
                     if backend and "ProjectCorpus" not in backend.split("+"):
-                        query_progress = QueryProgress(progress, key, ctx.search_tool, ctx.tracer)
+                        query_progress = QueryProgress(
+                            progress, key, ctx.search_tool, ctx.tracer, legacy_key=old_retrieval
+                        )
                         role = copy(extractor)
                         role._query_progress = query_progress
                 saved = await progress_io(progress.load, key, question) if progress else None
-                if saved is None and progress is not None and key != legacy_key:
-                    # Older checkpoints only have the audited whole-question result.
-                    saved = await progress_io(progress.load, legacy_key, question)
-                    if saved is not None:
-                        key = legacy_key
+                if saved is None and progress is not None:
+                    for previous_key in previous_keys:
+                        saved = await progress_io(progress.load, previous_key, question)
+                        if saved is not None:
+                            key = previous_key
+                            break
                 if saved is not None:
                     from ..workbench.quote_recovery import repair_long_quotes
 
@@ -346,8 +354,14 @@ class Researcher:
     ) -> ResearchResult | None:
         from ..source_relevance import SourceSelector, source_selection_scope
 
+        queries = SubQuestion.clean_search_queries(search_queries or [])
+        light = self.settings.research_tier == "light" and self.source_context is None
         selector = SourceSelector(
-            self.verification_llm, sub_question, self.tracer, context_rules=self.global_rules
+            self.verification_llm,
+            sub_question,
+            self.tracer,
+            context_rules=self.global_rules,
+            light_queries=tuple(queries) if light and len(queries) > 1 else (),
         )
         with source_selection_scope(selector):
             result = await self._run(
@@ -355,7 +369,7 @@ class Researcher:
                 context_findings,
                 selections=selector.records,
                 require_corroboration=require_corroboration,
-                search_queries=search_queries,
+                search_queries=queries,
             )
         if result is not None and selector.records:
             audit = result.extraction_audit or ExtractionAudit(question=sub_question)
@@ -387,7 +401,7 @@ class Researcher:
                 max_quote_chars=policy_from(self.settings).max_evidence_quote_chars
             )
         self.tracer.emit("RESEARCHER", "start", f"检索：{sub_question}")
-        queries = list(dict.fromkeys(q.strip() for q in search_queries or [] if q.strip()))
+        queries = search_queries or []
         if queries:
             self.tracer.emit(
                 "RESEARCHER",
