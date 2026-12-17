@@ -70,7 +70,8 @@ async def test_writer_fixes_a_missing_section_while_one_paragraph_has_no_verdict
     template = replace(
         get_template("autoResearch"),
         sections=tuple(
-            section for section in get_template("autoResearch").sections
+            section
+            for section in get_template("autoResearch").sections
             if section.title in {"分析", "结论"}
         ),
         min_length=0,
@@ -102,8 +103,11 @@ async def test_writer_fixes_a_missing_section_while_one_paragraph_has_no_verdict
 async def test_confirmed_absence_with_unqualified_wording_gets_one_consistent_fix():
     claim = SupportUnit("u", "该论文未报告多次运行的方差 [1]。", kind="prose", citations=[1])
     reviewer = SupportReviewer(
-        Relaying("absence"), RELAYED_EVIDENCE, 50000,
-        fulltext_corpus=snippet_corpus(complete=True), open_evidence=False,
+        Relaying("absence"),
+        RELAYED_EVIDENCE,
+        50000,
+        fulltext_corpus=snippet_corpus(complete=True),
+        open_evidence=False,
     )
 
     result = (await reviewer.review([claim]))[0]
@@ -128,16 +132,27 @@ async def test_refuted_absence_keeps_the_delete_or_correct_instruction():
             if schema is FullTextChecks:
                 data = json.loads(user)
                 self.scans += 1
-                return FullTextChecks.model_validate({"checks": [
-                    {"part_id": p["id"], "verdict": "refutes",
-                     "quote": "End-to-end networks lack interpretability.", "reason": "原文有"}
-                    for p in data["parts"]
-                ]})
+                return FullTextChecks.model_validate(
+                    {
+                        "checks": [
+                            {
+                                "part_id": p["id"],
+                                "verdict": "refutes",
+                                "quote": "End-to-end networks lack interpretability.",
+                                "reason": "原文有",
+                            }
+                            for p in data["parts"]
+                        ]
+                    }
+                )
             return await super().parse(system, user, schema, **kwargs)
 
     reviewer = SupportReviewer(
-        Refuting("absence"), RELAYED_EVIDENCE, 50000,
-        fulltext_corpus=snippet_corpus(complete=True), open_evidence=False,
+        Refuting("absence"),
+        RELAYED_EVIDENCE,
+        50000,
+        fulltext_corpus=snippet_corpus(complete=True),
+        open_evidence=False,
     )
     result = (await reviewer.review([claim]))[0]
     assert result.verdict == "unsupported"
@@ -164,10 +179,12 @@ async def test_wording_only_absence_is_rewritten_not_withdrawn():
             if schema is ProseEdits:
                 units = json.loads(user.split("【只修订以下段落】\n", 1)[1])["paragraphs"]
                 offers.extend(unit.get("can_withdraw") for unit in units)
-                return ProseEdits(edits=[
-                    {"unit_id": u["unit_id"], "replacement": "改写后的限定句子 [1]。"}
-                    for u in units
-                ])
+                return ProseEdits(
+                    edits=[
+                        {"unit_id": u["unit_id"], "replacement": "改写后的限定句子 [1]。"}
+                        for u in units
+                    ]
+                )
             return await super().parse(system, user, schema, **kwargs)
 
     await repair_paragraphs(Recording(), check, BODY, record, allow_withdrawal=True)
@@ -205,8 +222,12 @@ def test_table_cell_stop_skips_the_flagged_repair_round(settings):
     from deep_research.persistence.repository import RunDetail
     from deep_research.workbench.completion_repair import _worth_revising_flagged
 
-    detail = RunDetail(id="r", query="Q", status="running",
-                       orchestration=create_initial_execution("Q", "quick", settings))
+    detail = RunDetail(
+        id="r",
+        query="Q",
+        status="running",
+        orchestration=create_initial_execution("Q", "quick", settings),
+    )
     scratch = detail.orchestration.checkpoint.setdefault("scratch", {})
     settings.quality = {"max_revisions": 2}
     scratch["workbench"] = {"extras": {"revision": {"stop_reason": "table_cells"}}}
@@ -240,7 +261,9 @@ async def test_writer_and_delivery_repair_share_one_definition_of_stalled(settin
     model = Writer(f"## 分析\n\n{GOOD}\n\n变量只观察到相关关系 [1]。")
 
     await write(
-        settings, model, max_revisions=0,
+        settings,
+        model,
+        max_revisions=0,
         bb=seeded(settings, DRAFT, record, record["issues"], "diminishing_returns"),
     )
 
@@ -259,13 +282,19 @@ def test_evidence_scope_clause_may_name_a_method_without_a_citation():
     text = "DAUHST 在 CAVE 上的 PSNR 为 38.1 dB [1]，本次核验的证据未给出 DAUHST 的运行时间。"
     unit = SupportUnit("u", text, kind="prose", citations=[1])
     assert not requires_fulltext(unit, open_evidence=True)
-    quote = {"id": "e", "citation": 1, "quote": "DAUHST reaches 38.1 dB PSNR on CAVE.",
-             "statement": "", "source": "url-1"}
+    quote = {
+        "id": "e",
+        "citation": 1,
+        "quote": "DAUHST reaches 38.1 dB PSNR on CAVE.",
+        "statement": "",
+        "source": "url-1",
+    }
     assert alignment_issue(text, [1], ["e"], [quote]) is None
     # 若给缺失分句加了角标，就成了针对文献的缺失判断，要回查全文
     cited = "本次核验的证据未给出 DAUHST 的运行时间 [1]。"
-    assert requires_fulltext(SupportUnit("u", cited, kind="prose", citations=[1]),
-                             open_evidence=True)
+    assert requires_fulltext(
+        SupportUnit("u", cited, kind="prose", citations=[1]), open_evidence=True
+    )
 
 
 # ---------------------------------------------------------------- 6. 归纳句与分析句
@@ -293,8 +322,9 @@ async def test_best_draft_ignores_unverified_items_like_progress_does():
     drafts = iter(["v1", "v2"])
     assessments = {
         "v1": Assessment(hard=["问题甲", "问题乙"]),
-        "v2": Assessment(hard=["问题丙", "未完成一", "未完成二"],
-                         unverified=["未完成一", "未完成二"]),
+        "v2": Assessment(
+            hard=["问题丙", "未完成一", "未完成二"], unverified=["未完成一", "未完成二"]
+        ),
     }
 
     async def draft(_revision):
@@ -312,9 +342,9 @@ def test_other_subquestions_need_report_eligible_findings():
     from deep_research.workbench.gates import blocking_processing_failures, processing_coverage
 
     rejected = verified_finding()
-    rejected = rejected.model_copy(update={
-        "verification": rejected.verification.model_copy(update={"status": "rejected"})
-    })
+    rejected = rejected.model_copy(
+        update={"verification": rejected.verification.model_copy(update={"status": "rejected"})}
+    )
     failed = ResearchResult(
         sub_question="失败子问题",
         extraction_audit=ExtractionAudit(
@@ -331,6 +361,7 @@ def test_other_subquestions_need_report_eligible_findings():
     results[2] = ResearchResult(sub_question="其余二", findings=[verified_finding()])
     assert processing_coverage(results)[3] is True
     assert blocking_processing_failures(results) == []
+
 
 # ---------------------------------------------------------------- 9. 表格挽救不吞掉控制流异常
 
@@ -419,10 +450,18 @@ def material_block(index: int, section: str) -> str:
     )
 
 
-MATERIAL = "\n".join([
-    "### 子问题甲", material_block(1, "甲"), material_block(2, "甲"), material_block(3, "甲"),
-    "\n### 子问题乙", material_block(4, "乙"), material_block(5, "乙"), material_block(6, "乙"),
-]).strip()
+MATERIAL = "\n".join(
+    [
+        "### 子问题甲",
+        material_block(1, "甲"),
+        material_block(2, "甲"),
+        material_block(3, "甲"),
+        "\n### 子问题乙",
+        material_block(4, "乙"),
+        material_block(5, "乙"),
+        material_block(6, "乙"),
+    ]
+).strip()
 
 
 class Tight(FakeLLM):
@@ -469,7 +508,8 @@ async def test_writer_trims_material_by_budget_and_retries_once(settings):
     assert sum(f"发现{n}\n" in retry for n in range(1, 7)) < 6
     assert any(
         event.data.get("category") == "material_trimmed"
-        for event in ctx.tracer.events if event.data
+        for event in ctx.tracer.events
+        if event.data
     )
 
 
@@ -516,3 +556,119 @@ async def test_writer_is_told_which_subquestions_have_no_material(settings):
         Blackboard(query="q", results=results[:2]), ctx, get_template("autoResearch"), None, "素材"
     )
     assert "失败的子问题标题" not in model.users[0] and "未覆盖" not in model.users[0]
+
+
+# ---------------------------------------------------------------- 13. 撤回不跌破引用下限
+
+
+async def test_settle_withdrawal_preserves_unit_needed_for_citation_floor(settings):
+    results = [
+        ResearchResult(
+            sub_question="多来源核验",
+            findings=[
+                verified_finding(statement="来源一观察到相关关系", source_url="https://a.com"),
+                verified_finding(statement="来源二记录了测量条件", source_url="https://b.com"),
+                verified_finding(statement="来源三补充了样本范围", source_url="https://c.com"),
+            ],
+        )
+    ]
+    url_to_idx = {"https://a.com": 1, "https://b.com": 2, "https://c.com": 3}
+    kept_para = "观察结果显示变量存在相关关系且记录了测量条件 [1, 2]。"
+    redundant_bad = "第一处没有依据的断言已经证明因果关系 [1]。"
+    floor_bad = "第二处没有依据的断言已经证明因果关系 [3]。"
+    draft = f"## 分析\n\n{kept_para}\n\n{redundant_bad}\n\n{floor_bad}"
+
+    model = Writer(draft)
+    ctx = RunContext(llm=model, search_tool=FakeSearch(), tracer=Tracer(), settings=settings)
+    template = replace(get_template("autoResearch"), sections=(), min_length=0)
+    policy = QualityPolicy(
+        max_revisions=0,
+        register_check=False,
+        require_limitations=False,
+        withdraw_unresolved=True,
+    )
+    body, log = await ResearchWriter()._write_checked(
+        Blackboard(query="q", results=results),
+        ctx,
+        template,
+        None,
+        "material",
+        url_to_idx,
+        policy=policy,
+        min_citations=3,
+        require_corroboration=False,
+    )
+    # 仅引用 [1] 的无据段落在不跌破引用下限（3）的前提下被撤回；
+    # 持有最后一个 [3] 的软问题段落保留给〔待核：…〕标注，不换出硬性的引用不足门禁失败。
+    assert kept_para in body
+    assert redundant_bad not in body
+    assert floor_bad in body
+    assert [item["text"] for item in log.withdrawn] == [redundant_bad]
+    assert not any("少于下限" in issue for issue in log.remaining)
+
+    # 两段无据段落分别持有 [2] 和 [3] 时，也不能用「2 个软问题换成 1 个引用不足硬错误」整批撤回。
+    two_floor_draft = (
+        "## 分析\n\n"
+        "观察结果显示变量存在相关关系 [1]。\n\n"
+        "甲段已经证明因果关系 [2]。\n\n"
+        "乙段已经证明因果关系 [3]。"
+    )
+    body_two, log_two = await ResearchWriter()._write_checked(
+        Blackboard(query="q", results=results),
+        RunContext(
+            llm=Writer(two_floor_draft),
+            search_tool=FakeSearch(),
+            tracer=Tracer(),
+            settings=settings,
+        ),
+        template,
+        None,
+        "material",
+        url_to_idx,
+        policy=policy,
+        min_citations=3,
+        require_corroboration=False,
+    )
+    assert "甲段已经证明因果关系 [2]。" in body_two
+    assert "乙段已经证明因果关系 [3]。" in body_two
+    assert log_two.withdrawn == []
+    assert not any("少于下限" in issue for issue in log_two.remaining)
+
+
+async def test_settle_withdrawal_never_protects_hard_validation_errors_with_citation_floor(
+    settings,
+):
+    results = [
+        ResearchResult(
+            sub_question="硬错误撤回",
+            findings=[
+                verified_finding(statement="来源一观察到相关关系", source_url="https://a.com"),
+                verified_finding(statement="来源二记录了样本范围", source_url="https://b.com"),
+            ],
+        )
+    ]
+    url_to_idx = {"https://a.com": 1, "https://b.com": 2}
+    supported = "观察结果显示变量存在相关关系 [1]。"
+    fabricated = "来源二报告相关系数为 0.87 [2]。"
+    draft = f"## 分析\n\n{supported}\n\n{fabricated}"
+
+    body, log = await ResearchWriter()._write_checked(
+        Blackboard(query="q", results=results),
+        RunContext(llm=Writer(draft), search_tool=FakeSearch(), tracer=Tracer(), settings=settings),
+        replace(get_template("autoResearch"), sections=(), min_length=0),
+        None,
+        "material",
+        url_to_idx,
+        policy=QualityPolicy(
+            max_revisions=0,
+            register_check=False,
+            require_limitations=False,
+            withdraw_unresolved=True,
+        ),
+        min_citations=2,
+        require_corroboration=False,
+    )
+    # 编造数值属于硬错误（validate_body），即使持有最后一个 [2] 也绝不能受引用下限保护而留在正文里。
+    assert fabricated not in body
+    assert supported in body
+    assert [item["text"] for item in log.withdrawn] == [fabricated]

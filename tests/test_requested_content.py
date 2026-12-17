@@ -39,6 +39,218 @@ def test_sc32_freezes_table_fields_and_all_three_named_comparison_targets():
     assert {"MST", "DGSMP", "MST++"} <= targets
 
 
+def test_source_urls_are_not_exact_names_required_in_the_authored_body():
+    from deep_research.workbench.requested_content import extract_requested_items
+
+    items = extract_requested_items("Compare https://example.org/a and https://example.net/b")
+    urls = [item for item in items if item.kind == "comparison"]
+    assert len(urls) == 2
+    assert all(not item.exact_name for item in urls)
+
+
+def _coverage_record(contract, body, location_by_item):
+    from deep_research.workbench.coverage_review import coverage_hash, regions
+
+    # The reviewed material is body plus a separate reference context; the
+    # record must bind the same regions, not only the prose section ids.
+    parts = regions(body)
+    available = {item["id"]: item for item in parts}
+    decisions = []
+    for item in contract.requested_items:
+        location = location_by_item.get(item.label, next(iter(available)))
+        decisions.append(
+            {
+                "requirement_id": item.id,
+                "status": "covered",
+                "locations": [{"region_id": location, "quote": available[location]["text"]}],
+                "reason": "合成证据定位",
+            }
+        )
+    return {"input_hash": coverage_hash(contract, body, []), "decisions": decisions}
+
+
+def test_distinct_comparison_objects_cannot_share_one_unrelated_paragraph():
+    from deep_research.workbench.coverage_review import coverage_issues
+
+    query = "请对比 Northstar、Asterion、Bluejay。"
+    contract = build_contract(get_template("autoResearch"), query)
+    body = "Northstar reduced the synthetic residual."
+    records = _coverage_record(contract, body, {})
+
+    issues = coverage_issues(contract, body, records, [])
+
+    assert any("Asterion" in issue and "比较对象" in issue for issue in issues)
+    assert any("Bluejay" in issue and "比较对象" in issue for issue in issues)
+
+
+def test_previous_coverage_policy_hash_is_not_reused_after_rule_change():
+    import json
+
+    from deep_research.document_corpus import content_hash
+    from deep_research.workbench.coverage_review import _SYSTEM, coverage_issues
+
+    contract = build_contract(get_template("autoResearch"), "比较 Cedar、Myrtle。")
+    body = "Cedar uses fewer units."
+    record = _coverage_record(contract, body, {})
+    record["input_hash"] = content_hash(
+        json.dumps(
+            {
+                "version": 1,
+                "rules": _SYSTEM,
+                "requirements": contract.requested_input_hash,
+                "items": [item.model_dump(mode="json") for item in contract.requested_items],
+                "body": body,
+                "bases": [],
+            },
+            ensure_ascii=False,
+            sort_keys=True,
+        )
+    )
+
+    assert "缺少与用户点名要求和当前正文一致" in coverage_issues(contract, body, record, [])[0]
+
+
+def test_each_explicit_comparison_object_can_be_cited_in_the_same_paragraph():
+    from deep_research.workbench.coverage_review import coverage_issues, regions
+
+    query = "请对比 Northstar、Asterion、Bluejay。"
+    contract = build_contract(get_template("autoResearch"), query)
+    body = (
+        "Northstar reduced the residual; Asterion retained calibration; "
+        "Bluejay improved stability under the synthetic protocol."
+    )
+    region = regions(body)[0]["id"]
+    assert not coverage_issues(
+        contract,
+        body,
+        _coverage_record(contract, body, {x.label: region for x in contract.requested_items}),
+        [],
+    )
+
+
+@pytest.mark.parametrize("variant", ["R2.1", "R2#", "R2-Pro", "R2++", "R20", "XR2"])
+def test_named_comparison_distinguishes_a_sentence_period_from_a_model_suffix(variant):
+    from deep_research.workbench.coverage_review import coverage_issues
+
+    contract = build_contract(get_template("autoResearch"), f"Compare R2 and {variant}.")
+    body = f"The fastest run used {variant}."
+    issues = coverage_issues(contract, body, _coverage_record(contract, body, {}), [])
+    assert len(issues) == 1 and "「R2」" in issues[0]
+    body += " Its output differed from R2."
+    assert not coverage_issues(contract, body, _coverage_record(contract, body, {}), [])
+
+
+def test_confirmed_comparison_link_does_not_require_copying_the_address():
+    from deep_research.workbench.coverage_review import contract_issue, coverage_issues
+
+    answers = {"comparison_targets": ["  HTTPS://example.com/a.pdf ", "Vela"]}
+    contract = build_contract(get_template("autoResearch"), "归纳实测差异。", answers=answers)
+    items = [i for i in contract.requested_items if i.kind == "comparison"]
+    assert [(i.label, i.exact_name) for i in items] == [
+        ("HTTPS://example.com/a.pdf", False),
+        ("Vela", True),
+    ]
+    assert contract.confirmed_choices == answers and not contract_issue(contract)
+    body = "Vela 的实测误差低于所给材料中的基准。"
+    assert not coverage_issues(contract, body, _coverage_record(contract, body, {}), [])
+
+
+def test_comparison_paragraph_can_use_its_immediate_heading_only():
+    from deep_research.workbench.coverage_review import coverage_issues
+
+    contract = build_contract(get_template("autoResearch"), "比较东港、西湾。")
+    body = "## 东港\n\n误差较高。\n\n### 西湾\n\n漂移更低。"
+    record = _coverage_record(contract, body, {"东港": "p1", "西湾": "p3"})
+    assert not coverage_issues(contract, body, record, [])
+    wrong = _coverage_record(contract, body, {"东港": "p3", "西湾": "p1"})
+    assert len(coverage_issues(contract, body, wrong, [])) == 2
+
+
+def test_comparison_table_cannot_borrow_a_name_from_the_paragraph_before_it():
+    from deep_research.workbench.coverage_review import coverage_issues
+
+    contract = build_contract(get_template("autoResearch"), "比较南台、北岗。")
+    body = "南台位于低海拔区。\n\n| 地点 | 温度 |\n|---|---|\n| 北岗 | 13 |"
+    record = _coverage_record(contract, body, {"南台": "t1", "北岗": "t1"})
+    issues = coverage_issues(contract, body, record, [])
+    assert len(issues) == 1 and "「南台」" in issues[0]
+
+
+@pytest.mark.parametrize(
+    ("query", "names"),
+    [
+        ("比较 岩松、深潭的吞吐量。", ["岩松", "深潭"]),
+        ("Compare Filo and Naru on response time.", ["Filo", "Naru"]),
+        ("Compare the accuracy of K39 and L40.", ["K39", "L40"]),
+        ("对比J7和K8、L9的耗时（时间范围：近五年）", ["J7", "K8", "L9"]),
+        ("对比 星瀚、青帆（关注侧面：延迟、内存）", ["星瀚", "青帆"]),
+        ("比较百度和腾讯。", ["百度", "腾讯"]),
+        ("Compare the University of Delft and Harvard.", ["the University of Delft", "Harvard"]),
+        ("Compare Delta, Marlin, and Atrium.", ["Delta", "Marlin", "Atrium"]),
+        ("比较 云谷、冰河的功耗、成本。", ["云谷", "冰河"]),
+        ("Compare Telemark and Focus on Fire.", ["Telemark", "Focus on Fire"]),
+        ("比较 MST、DGSMP 和 MST++ 的核心机制。", ["MST", "DGSMP", "MST++"]),
+        ("对比 DAUHST 与 PADUT 在高噪声下的优缺点。", ["DAUHST", "PADUT"]),
+        ("比较 A1、B2、C3 在 CASSI 基准上的重建精度与参数量。", ["A1", "B2", "C3"]),
+        (
+            "Compare MST, DGSMP, and DAUHST in terms of core mechanism.",
+            ["MST", "DGSMP", "DAUHST"],
+        ),
+    ],
+)
+def test_comparison_names_are_separate_from_shared_dimensions(query, names):
+    from deep_research.workbench.coverage_review import contract_issue, coverage_issues
+
+    contract = build_contract(get_template("autoResearch"), query)
+    items = [i for i in contract.requested_items if i.kind == "comparison"]
+    assert [i.label for i in items if i.exact_name] == names
+    assert query in contract.render() and not contract_issue(contract)
+    body = "、".join(names[:-1]) + " 的测量结果相近。"
+    issues = coverage_issues(contract, body, _coverage_record(contract, body, {}), [])
+    assert len(issues) == 1 and f"「{names[-1]}」" in issues[0]
+
+
+@pytest.mark.parametrize(
+    ("query", "labels"),
+    [
+        ("请比较启动耗时和存储开销。", ["启动耗时", "存储开销"]),
+        (
+            "Compare average throughput and energy consumption.",
+            ["average throughput", "energy consumption"],
+        ),
+    ],
+)
+def test_metric_phrases_still_need_individual_coverage_without_literal_repetition(query, labels):
+    from deep_research.workbench.coverage_review import coverage_issues
+
+    contract = build_contract(get_template("autoResearch"), query)
+    items = [i for i in contract.requested_items if i.kind == "comparison"]
+    assert [i.label for i in items] == labels
+    assert all(not item.exact_name for item in items)
+    body = "第一组在同一协议下更快，第二组所需资源更少。"
+    record = _coverage_record(contract, body, {})
+    assert not coverage_issues(contract, body, record, [])
+    record["decisions"][1]["status"] = "partial"
+    issues = coverage_issues(contract, body, record, [])
+    assert len(issues) == 1 and labels[1] in issues[0]
+
+
+def test_confirmed_target_takes_precedence_over_an_identical_metric_phrase():
+    contract = build_contract(
+        get_template("autoResearch"),
+        "Compare precision and recall.",
+        answers={"comparison_targets": ["precision"]},
+    )
+    items = [i for i in contract.requested_items if i.kind == "comparison"]
+    assert [(i.label, i.exact_name) for i in items] == [("precision", True), ("recall", False)]
+
+
+def test_comparison_repeated_separators_do_not_discard_the_remaining_request():
+    contract = build_contract(get_template("autoResearch"), "请比较、的表现和成本。")
+    assert contract.request_instructions == "请比较、的表现和成本。"
+    assert any(i.kind == "overall" for i in contract.requested_items)
+
+
 def test_sc82_preserves_all_three_topics_without_inventing_a_q3_question_column():
     contract = build_contract(get_template("autoResearch"), SC82_REQUEST)
     labels = [item.label for item in contract.requested_items]
@@ -67,11 +279,61 @@ def test_table_fields_do_not_swallow_a_following_content_instruction():
     assert any(item.label == "适用边界" and item.kind == "content" for item in items)
 
 
+def test_table_columns_distinguish_explicit_headers_from_trailing_prose_topics():
+    from deep_research.workbench.requested_content import extract_requested_items
+
+    explicit = extract_requested_items("表格包含方法、数据集、PSNR 以及参数量。")
+    assert {item.label for item in explicit if item.kind == "table_column"} == {
+        "方法",
+        "数据集",
+        "PSNR",
+        "参数量",
+    }
+
+    parenthetical = extract_requested_items(
+        "请给出各方法精度对比表（包含方法、数据集、PSNR）以及未来研究挑战。"
+    )
+    assert {item.label for item in parenthetical if item.kind == "table_column"} == {
+        "方法",
+        "数据集",
+        "PSNR",
+    }
+
+    for prose_clause in (
+        "包含各方法精度对比表以及未来研究挑战。",
+        "包含各方法精度对比表以及未来研究挑战，并列出关键开放问题。",
+    ):
+        extracted = extract_requested_items(prose_clause)
+        assert not any(item.kind == "table_column" for item in extracted), prose_clause
+        assert any("未来研究挑战" in item.label and item.kind == "content" for item in extracted)
+    assert not any(
+        item.kind == "table_column"
+        for item in extract_requested_items("报告需包含各方法精度对比表以及未来研究挑战。")
+    )
+
+
+def test_clause_shaped_comparison_items_do_not_require_verbatim_entity_name_match():
+    from deep_research.workbench.coverage_review import coverage_issues
+    from deep_research.workbench.requested_content import extract_requested_items
+
+    items = extract_requested_items("比较 MST 的注意力模块和 DGSMP 的先验模块。")
+    comparisons = [item for item in items if item.kind == "comparison"]
+    assert [item.label for item in comparisons] == ["MST 的注意力模块", "DGSMP 的先验模块"]
+    assert all(not item.exact_name for item in comparisons)
+    contract = build_contract(
+        get_template("autoResearch"), "比较 MST 的注意力模块和 DGSMP 的先验模块。"
+    )
+    body = "MST 采用光谱自注意力建模长程依赖，而 DGSMP 通过高斯尺度混合学习稀疏先验。"
+    assert not coverage_issues(contract, body, _coverage_record(contract, body, {}), [])
+
+
 def test_sc82_quartile_table_missing_q3_is_flagged_without_confusing_research_questions():
     from deep_research.workbench.coverage_review import table_scope_issues
 
-    table = ("表 1 四分位覆盖\n\n| 方法 | Q1 | Q2 | Q4 |\n"
-             "|---|---|---|---|\n| SCP | 0.97 | 0.96 | 0.75 |")
+    table = (
+        "表 1 四分位覆盖\n\n| 方法 | Q1 | Q2 | Q4 |\n"
+        "|---|---|---|---|\n| SCP | 0.97 | 0.96 | 0.75 |"
+    )
     assert "Q3" in table_scope_issues(table)[0]
     assert not table_scope_issues(table.replace("四分位覆盖", "研究问题回答"))
     assert not table_scope_issues(table.replace("表 1 四分位覆盖", "表 1 仅比较 Q1、Q2、Q4 四分位"))
@@ -165,9 +427,11 @@ async def test_sc32_missing_table_fields_cannot_be_satisfied_by_other_prose():
     from deep_research.workbench.coverage_review import CoverageReviewer
 
     contract = build_contract(get_template("litReview"), SC32_REQUEST, strategy="none")
-    body = ("核心机制与实验条件将在正文讨论。\n\n| 方法 | 输入与任务 | 证据 |\n"
-            "|---|---|---|\n| MST | CASSI | 来源一 |\n| DGSMP | CASSI | 来源二 |\n"
-            "| MST++ | RGB重建 | 来源三 |")
+    body = (
+        "核心机制与实验条件将在正文讨论。\n\n| 方法 | 输入与任务 | 证据 |\n"
+        "|---|---|---|\n| MST | CASSI | 来源一 |\n| DGSMP | CASSI | 来源二 |\n"
+        "| MST++ | RGB重建 | 来源三 |"
+    )
     record = await CoverageReviewer(CoverageJudge(), contract, 50000).review(body, [])
     assert record["status"] == "fail"
     assert "核心机制" in " ".join(record["issues"]) and "实验条件" in " ".join(record["issues"])
@@ -237,8 +501,10 @@ async def test_named_mindmap_branches_need_more_than_their_titles():
     assert (await CoverageReviewer(CoverageJudge(), contract, 50000).review(empty, []))[
         "status"
     ] == "fail"
-    full = ("# 主题\n\n- 方法\n  - 使用已知数据与先验分离的方式。\n"
-            "- 局限\n  - 适用范围需要受测试条件约束。")
+    full = (
+        "# 主题\n\n- 方法\n  - 使用已知数据与先验分离的方式。\n"
+        "- 局限\n  - 适用范围需要受测试条件约束。"
+    )
     assert (await CoverageReviewer(CoverageJudge(), contract, 50000).review(full, []))[
         "status"
     ] == "pass"
@@ -316,8 +582,11 @@ async def test_writer_repairs_named_content_and_delivery_blocks_an_unresolved_ga
     bundle = build_bundle(detail)
     assert next(g for g in bundle.gates if g.name == "prose_evidence").status == "pass"
     gate = next(g for g in bundle.gates if g.name == "user_requirements")
-    assert (gate.status == "pass") == bool(revisions)
-    if not revisions:
+    if revisions:
+        assert gate.status == "pass"
+        assert {"md", "html", "docx", "pdf"} <= {file.format for file in bundle.files}
+    else:
+        assert gate.status == "fail"
         assert {file.format for file in bundle.files} == {"md"}
 
 
@@ -482,3 +751,164 @@ async def test_coverage_quote_that_stays_unplaced_is_a_revisable_gap_not_a_faile
     record = await CoverageReviewer(judge, contract, 50000).review(COVERED_BODY, [])
     assert record["status"] == "fail" and record["can_revise"] and "error" not in record
     assert "对不上" in " ".join(record["issues"]) and len(judge.prompts) == 2
+
+
+@pytest.mark.asyncio
+async def test_open_retrieval_scope_basis_allows_explicit_gap_but_blocks_closed_or_silent():
+    from deep_research.workbench.contract import CONTRACT_SCRATCH_KEY
+    from deep_research.workbench.coverage_review import CoverageReviewer, material_bases
+    from deep_research.workbench.prose_review import prose_units
+
+    open_contract = build_contract(
+        get_template("autoResearch"), "请说明推理显存开销。", strategy="quick"
+    )
+    open_scratch = {CONTRACT_SCRATCH_KEY: open_contract.model_dump(mode="json")}
+    honest_body = "推理显存开销：本次核验的证据未给出该项定量报道 [1]。"
+    units, _ = prose_units(honest_body, [1])
+    bases = material_bases(open_scratch, {}, units)
+    assert [b["id"] for b in bases] == ["open-retrieval-scope"]
+
+    passed = await CoverageReviewer(
+        CoverageJudge(force="insufficient", basis_ids=["open-retrieval-scope"]),
+        open_contract,
+        50000,
+    ).review(honest_body, bases)
+    assert passed["status"] == "pass"
+
+    # Silent or placeholder prose without explicit limitation wording must still fail.
+    silent_body = "推理显存开销：待补充 [1]。"
+    silent_units, _ = prose_units(silent_body, [1])
+    silent_bases = material_bases(open_scratch, {}, silent_units)
+    failed_silent = await CoverageReviewer(
+        CoverageJudge(force="insufficient", basis_ids=["open-retrieval-scope"]),
+        open_contract,
+        50000,
+    ).review(silent_body, silent_bases)
+    assert failed_silent["status"] == "fail"
+    assert "具体材料限制" in " ".join(failed_silent["issues"])
+
+    # Closed-document runs (paperRead / peerReview / strategy="none") get no open-retrieval basis.
+    for template_key, strategy in (("paperRead", None), ("litReview", "none")):
+        closed_contract = build_contract(
+            get_template(template_key), "请说明推理显存开销。", strategy=strategy
+        )
+        closed_scratch = {CONTRACT_SCRATCH_KEY: closed_contract.model_dump(mode="json")}
+        assert material_bases(closed_scratch, {}, units) == []
+
+
+@pytest.mark.asyncio
+async def test_reference_context_stays_consistent_across_progress_restore_acceptance_and_publish(
+    settings,
+):
+    import hashlib
+
+    from deep_research.models import (
+        ExtractionAudit,
+        Report,
+        ResearchResult,
+        ScholarlyMetadata,
+        Source,
+    )
+    from deep_research.orchestrator import create_initial_execution
+    from deep_research.persistence.repository import RunDetail
+    from deep_research.report.assemble import assemble_document
+    from deep_research.report.versioning import stamp_document
+    from deep_research.workbench.acceptance_context import build_context
+    from deep_research.workbench.contract import CONTRACT_SCRATCH_KEY
+    from deep_research.workbench.prose_review import PROSE_REVIEW_KEY, ProseReviewer
+    from deep_research.workbench.publish import build_bundle
+    from deep_research.workbench.writing_progress import restore_prose
+    from tests.fakes import FakeLLM, verified_finding
+
+    class AllCoveredLLM(FakeLLM):
+        def __init__(self):
+            super().__init__()
+            self.coverage = CoverageJudge()
+
+        async def parse(self, system, user, schema, **kwargs):
+            from deep_research.workbench.coverage_review import CoverageDecisions
+
+            if schema is CoverageDecisions:
+                return await self.coverage.parse(system, user, schema, **kwargs)
+            return await super().parse(system, user, schema, **kwargs)
+
+    query = "请说明可借鉴的设计。"
+    settings.quality = {"research_min_citations": 1, "register_check": False}
+    contract = build_contract(get_template("autoResearch"), query, quality=settings.quality)
+    url = "https://arxiv.org/abs/2401.01234v1"
+    source = Source(
+        url=url,
+        title="Modular Prior Decoupling",
+        content="We separate data fidelity and learned priors.",
+        scholarly=ScholarlyMetadata(authors=["Alice Smith"], year=2024, venue="CVPR"),
+    )
+    finding = verified_finding(
+        "将数据保真项与先验解耦", url, "We separate data fidelity and learned priors."
+    )
+    finding.verification.source_content_hash = hashlib.sha256(source.content.encode()).hexdigest()
+    finding.verification.source_title = source.title
+    # Simulate a fresh run where ctx.evidence_sources is empty and source lives in extraction_audit,
+    # while publish/acceptance later also receives detail.sources from repo.save_sources.
+    results = [
+        ResearchResult(
+            sub_question="q",
+            findings=[finding],
+            extraction_audit=ExtractionAudit(question="q", sources=[source]),
+        )
+    ]
+    scratch = {
+        CONTRACT_SCRATCH_KEY: contract.model_dump(mode="json"),
+        "workbench": {"template": "autoResearch", "extras": {}},
+    }
+    body = (
+        "\n\n".join(
+            f"## {section.title}\n可借鉴的设计是将数据保真项与先验解耦 [1]。"
+            for section in get_template("autoResearch").sections
+        )
+        + "\n\n"
+        + ("可借鉴的设计是将数据保真项与先验解耦 [1]。" * 20)
+    )
+    llm = AllCoveredLLM()
+    writer_reviewer = ProseReviewer.research(
+        llm, results, {url: 1}, 50000, query=query, scratch=scratch, sources=[]
+    )
+    record = await writer_reviewer.review(body)
+    assert record["requirements_review"]["status"] == "pass"
+    assert not writer_reviewer.check_requirements(body, record)
+
+    # Restore into a fresh reviewer (WritingProgress path) -> reuses cached coverage without error.
+    fresh_reviewer = ProseReviewer.research(
+        llm, results, {url: 1}, 50000, query=query, scratch=scratch, sources=[]
+    )
+    assert restore_prose(fresh_reviewer, body, record)
+    calls_before = len(llm.coverage.calls)
+    reused = await fresh_reviewer.review(body + "\n\n## 参考来源\n[1] old")
+    assert len(llm.coverage.calls) == calls_before
+    assert reused["requirements_review"]["status"] == "pass"
+
+    scratch[PROSE_REVIEW_KEY] = reused
+    scratch["workbench"]["extras"][PROSE_REVIEW_KEY] = reused
+    execution = create_initial_execution(query, "research_quick", settings)
+    execution.checkpoint = {
+        "query": query,
+        "results": [r.model_dump(mode="json") for r in results],
+        "scratch": scratch,
+    }
+    report = Report(query=query, markdown=body + "\n\n## 参考来源\n[1] old", citations=[url])
+    detail = RunDetail(
+        id="consistent-ref-ctx",
+        query=query,
+        status="done",
+        results=results,
+        sources=[source],
+        report=report,
+        orchestration=execution,
+    )
+    bundle = build_bundle(detail)
+    req_gate = next(g for g in bundle.gates if g.name == "user_requirements")
+    assert req_gate.status == "pass", req_gate.issues
+
+    doc = stamp_document(assemble_document(report, results))
+    acc = build_context(detail, doc)
+    assert acc["coverage_review_bound"] is True
+    assert acc["coverage_issues"] == []

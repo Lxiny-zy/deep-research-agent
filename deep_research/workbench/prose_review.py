@@ -95,6 +95,25 @@ def body_text(markdown: str, *, strip_references: bool = True) -> str:
     return normalize((_body_without_references(text) if strip_references else text).strip())
 
 
+def bibliography_sources(
+    results: list[ResearchResult],
+    scratch: dict[str, Any] | None = None,
+    sources: list[Source] | None = None,
+) -> list[Source]:
+    from .reader import paper_sources_from_scratch
+
+    collected = [
+        source
+        for result in results
+        if result.extraction_audit
+        for source in result.extraction_audit.sources
+    ]
+    collected.extend(sources or [])
+    if scratch:
+        collected.extend(paper_sources_from_scratch(scratch))
+    return collected
+
+
 def prose_units(
     markdown: str,
     available: list[int],
@@ -376,8 +395,7 @@ def revisable(decisions: list[SupportDecision], *, other_problems: int = 0) -> b
     problems = [d for d in decisions if d.verdict not in {"supported", "non_factual"}]
     incomplete = sum(verification_incomplete(d.reason) for d in problems)
     return not incomplete or (
-        incomplete < len(problems) + max(0, other_problems)
-        and incomplete * 2 <= len(decisions)
+        incomplete < len(problems) + max(0, other_problems) and incomplete * 2 <= len(decisions)
     )
 
 
@@ -409,6 +427,10 @@ class ProseReviewer:
         material_scratch: dict[str, Any] | None = None,
         open_evidence: bool | None = None,
         accept_analysis: bool | None = None,
+        reference_context: str = "",
+        results: list[ResearchResult] | None = None,
+        citations: list[str] | None = None,
+        bibliography_sources: list[Source] | None = None,
     ) -> None:
         self.evidence = evidence
         self.source_version = source_version
@@ -423,6 +445,10 @@ class ProseReviewer:
 
         self.contract = effective_contract(contract, material_scratch)
         self.material_scratch = material_scratch or {}
+        self.reference_context = reference_context.strip()
+        self.results = list(results or [])
+        self.citations = list(citations or [])
+        self._bibliography_sources = list(bibliography_sources or [])
         self.coverage = (
             CoverageReviewer(llm, self.contract, capacity) if self.contract is not None else None
         )
@@ -433,9 +459,7 @@ class ProseReviewer:
             contract_open_evidence(self.contract) if open_evidence is None else open_evidence
         )
         effective_analysis = (
-            accepts_report_analysis(self.contract)
-            if accept_analysis is None
-            else accept_analysis
+            accepts_report_analysis(self.contract) if accept_analysis is None else accept_analysis
         )
         self.reviewer = SupportReviewer(
             llm,
@@ -457,10 +481,26 @@ class ProseReviewer:
             from .peer_review_items import PeerReviewChecker
 
             self.peer = PeerReviewChecker(
-                llm, evidence, capacity, query=query,
+                llm,
+                evidence,
+                capacity,
+                query=query,
                 fulltext_support=self.reviewer.fulltext_supports,
                 source_version=digest([source_version, self.reviewer.fulltext_corpus.fingerprint]),
             )
+
+    def reference_context_for(self, markdown: str) -> str:
+        if self.citations:
+            from ..bibliography import build_bibliography, reference_context
+
+            catalog = build_bibliography(
+                markdown,
+                self.citations,
+                [finding for result in self.results for finding in result.findings],
+                self._bibliography_sources,
+            )
+            return reference_context(catalog)
+        return self.reference_context
 
     def requirement_bases(self, markdown: str, record: dict[str, Any]) -> list[dict[str, Any]]:
         from .coverage_review import material_bases
@@ -470,7 +510,9 @@ class ProseReviewer:
     async def _with_requirements(self, markdown: str, record: dict[str, Any]) -> dict[str, Any]:
         if self.coverage is not None:
             bases = self.requirement_bases(markdown, record)
-            coverage = await self.coverage.review(markdown, bases)
+            coverage = await self.coverage.review(
+                markdown, bases, self.reference_context_for(markdown)
+            )
             record = {**record, "requirements_review": coverage}
         if self.peer is not None:
             units, locations = self.units(markdown)
@@ -478,19 +520,23 @@ class ProseReviewer:
             previous = record.get("peer_review")
             bound, _ = self.peer.bound_check(markdown, units, locations, decisions, previous)
             peer = (
-                previous if bound and isinstance(previous, dict)
+                previous
+                if bound and isinstance(previous, dict)
                 else await self.peer.review(markdown, units, locations, decisions)
             )
             original_issues = record.get("prose_issues", record["issues"])
             original_status = record.get("prose_status", record["status"])
             original_revise = record.get("prose_can_revise", record["can_revise"])
-            record = {**record, "peer_review": peer,
-                      "prose_issues": original_issues, "prose_status": original_status,
-                      "prose_can_revise": original_revise,
-                      "issues": list(dict.fromkeys([*original_issues, *peer["issues"]])),
-                      "status": "fail" if peer["status"] == "fail" else original_status,
-                      "can_revise": peer["can_revise"] and (
-                          original_status == "pass" or original_revise)}
+            record = {
+                **record,
+                "peer_review": peer,
+                "prose_issues": original_issues,
+                "prose_status": original_status,
+                "prose_can_revise": original_revise,
+                "issues": list(dict.fromkeys([*original_issues, *peer["issues"]])),
+                "status": "fail" if peer["status"] == "fail" else original_status,
+                "can_revise": peer["can_revise"] and (original_status == "pass" or original_revise),
+            }
             if not peer["can_revise"]:
                 record.pop("incomplete_only", None)
         return record
@@ -504,6 +550,7 @@ class ProseReviewer:
             markdown,
             raw.get("requirements_review"),
             self.requirement_bases(markdown, raw),
+            self.reference_context_for(markdown),
         )
 
     def prime(self, markdown: str, record: dict[str, Any] | None) -> bool:
@@ -516,7 +563,8 @@ class ProseReviewer:
         units, _ = self.units(markdown)
         if self.peer is not None and isinstance(record.get("peer_review"), dict):
             self.peer.prime(
-                markdown, *self.units(markdown),
+                markdown,
+                *self.units(markdown),
                 [SupportDecision.model_validate(d) for d in record.get("decisions", [])],
                 record["peer_review"],
             )
@@ -533,10 +581,15 @@ class ProseReviewer:
                 if decision.formula_review:
                     from .formula_review import validate_formula_record
 
-                    if validate_formula_record(
-                        unit, decision.formula_review, self.evidence,
-                        self.reviewer.fulltext_corpus,
-                    ) is None:
+                    if (
+                        validate_formula_record(
+                            unit,
+                            decision.formula_review,
+                            self.evidence,
+                            self.reviewer.fulltext_corpus,
+                        )
+                        is None
+                    ):
                         # Preserve a complete specialist witness independently
                         # of the unresolved general prose judgement.
                         self.reviewer.formula_records[unit.id] = decision.formula_review
@@ -551,9 +604,16 @@ class ProseReviewer:
                     and previous_ids
                     and all(isinstance(key, str) for key in previous_ids)
                     and set(previous_ids).issubset(allowed)
-                    and self.reviewer.alignment_issue(unit, decision.model_copy(update={
-                        "verdict": "supported", "evidence_ids": previous_ids,
-                    })) is None
+                    and self.reviewer.alignment_issue(
+                        unit,
+                        decision.model_copy(
+                            update={
+                                "verdict": "supported",
+                                "evidence_ids": previous_ids,
+                            }
+                        ),
+                    )
+                    is None
                 ):
                     # Rejudge only this resolved mechanical failure. Do not
                     # promote the discarded semantic verdict to supported.
@@ -600,6 +660,7 @@ class ProseReviewer:
         sources: list[Source] | None = None,
         open_evidence: bool | None = None,
         accept_analysis: bool | None = None,
+        reference_context: str = "",
     ) -> ProseReviewer:
         from .contract import contract_from_scratch
 
@@ -631,6 +692,10 @@ class ProseReviewer:
             material_scratch=scratch,
             open_evidence=open_evidence,
             accept_analysis=accept_analysis,
+            reference_context=reference_context,
+            results=results,
+            citations=[url for url, _ in sorted(mapping.items(), key=lambda kv: kv[1])],
+            bibliography_sources=bibliography_sources(results, scratch, sources),
         )
 
     def signature(self, markdown: str, *, policy_version: int | None = None) -> str:
@@ -644,8 +709,11 @@ class ProseReviewer:
             {
                 "version": 4 if self.translation_citations is not None else 3,
                 "support_policy": policy_version,
-                **({"peer_review_policy": self.peer.policy_version}
-                   if self.peer is not None else {}),
+                **(
+                    {"peer_review_policy": self.peer.policy_version}
+                    if self.peer is not None
+                    else {}
+                ),
                 "body": body_text(markdown, strip_references=False),
                 "evidence": self.evidence,
                 "source_version": self.source_version,
@@ -731,11 +799,14 @@ class ProseReviewer:
         from .statistic_bindings import STATISTIC_BINDINGS_VERSION, bind_statistics
 
         if (
-            self.statistics is None or not isinstance(record, dict)
+            self.statistics is None
+            or not isinstance(record, dict)
             or not self.record_matches(markdown, record)
             or record.get("model_review_skipped")
-            or record.get("scope") not in (
-                "model_assessed_final_prose_support", "model_assessed_partial_prose_support",
+            or record.get("scope")
+            not in (
+                "model_assessed_final_prose_support",
+                "model_assessed_partial_prose_support",
             )
         ):
             return record
@@ -744,20 +815,30 @@ class ProseReviewer:
         recorded_version = record.get("statistics_binding_version")
         if (
             not isinstance(previous, dict)
-            or not (previous_version is None or type(previous_version) is int
-                    and previous_version == 1)
-            or not (recorded_version is None or type(recorded_version) is int
-                    and recorded_version == 1)
+            or not (
+                previous_version is None or type(previous_version) is int and previous_version == 1
+            )
+            or not (
+                recorded_version is None or type(recorded_version) is int and recorded_version == 1
+            )
             or not isinstance(previous.get("claims"), list)
             or not previous["claims"]
             or not isinstance(previous.get("issues"), list)
             or not all(isinstance(item, str) for item in previous["issues"])
         ):
             return record
-        issues = list(dict.fromkeys([
-            *[issue for issue in record.get("issues", []) if issue not in previous["issues"]],
-            *statistic_scope_issues(markdown, self.statistics),
-        ]))
+        issues = list(
+            dict.fromkeys(
+                [
+                    *[
+                        issue
+                        for issue in record.get("issues", [])
+                        if issue not in previous["issues"]
+                    ],
+                    *statistic_scope_issues(markdown, self.statistics),
+                ]
+            )
+        )
         refreshed = {
             **record,
             "statistics_binding_version": STATISTIC_BINDINGS_VERSION,
@@ -772,9 +853,14 @@ class ProseReviewer:
         bound, findings = self.check_findings(markdown, refreshed)
         if not bound or findings:
             refreshed["status"] = "fail"
-            refreshed["issues"] = list(dict.fromkeys([
-                *issues, *[finding["message"] for finding in findings],
-            ]))
+            refreshed["issues"] = list(
+                dict.fromkeys(
+                    [
+                        *issues,
+                        *[finding["message"] for finding in findings],
+                    ]
+                )
+            )
         return refreshed
 
     def diagnostic_record(self, markdown: str) -> dict[str, Any]:
@@ -827,9 +913,7 @@ class ProseReviewer:
             "reviewer": self.reviewer.provenance,
             "units": locations,
             "decisions": [d.model_dump(mode="json") for d in decisions],
-            "issues": [
-                issue_line(positions[d.unit_id], by_id[d.unit_id], d) for d in problems
-            ],
+            "issues": [issue_line(positions[d.unit_id], by_id[d.unit_id], d) for d in problems],
             "can_revise": revisable(decisions),
             # 只因问题全是核验没跑完而不能修订：逐段核验之外另有问题时由写作者照常修订
             **({"incomplete_only": True} if incomplete_only(decisions) else {}),
@@ -1015,7 +1099,11 @@ class ProseReviewer:
                     problems.append(finding("record_issue", line + issue, d.unit_id))
         if self.peer is not None:
             bound, peer_issues = self.peer.bound_check(
-                markdown, units, locations, decisions, record.get("peer_review"),
+                markdown,
+                units,
+                locations,
+                decisions,
+                record.get("peer_review"),
             )
             if not bound:
                 return False, [finding("peer_record", issue) for issue in peer_issues]
@@ -1040,6 +1128,7 @@ def reviewer_for_report(
     *,
     corroboration: bool = False,
     sources: list[Source] | None = None,
+    reference_context: str = "",
 ) -> ProseReviewer | None:
     from .contract import contract_from_scratch
     from .paper_abstract import checked_abstracts
@@ -1113,6 +1202,7 @@ def reviewer_for_report(
         abstracts=checked_abstracts(scratch) if paper_read else None,
         scratch=scratch,
         sources=sources,
+        reference_context=reference_context,
     )
 
 

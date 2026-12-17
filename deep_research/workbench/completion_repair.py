@@ -52,6 +52,18 @@ def content_rank(detail: RunDetail) -> tuple[int, int, int]:
     return int(replaced or not text.strip()), len(issues), -len(text)
 
 
+def _repair_rank(
+    detail: RunDetail, assessment: dict[str, Any]
+) -> tuple[int, int, int, tuple[int, int, int]]:
+    rank = content_rank(detail)
+    return (
+        rank[0],
+        len(assessment.get("issues", [])),
+        len(assessment.get("flagged", [])),
+        rank,
+    )
+
+
 # 停滞（与写作者同一份定义），或只剩修订改不了的表格单元格：只剩待核条目时不再启动修复轮。
 _STALLED = STALLED_STOPS | UNREVISABLE_STOPS
 
@@ -121,13 +133,17 @@ async def repair_completion(
 
     await save()
 
-    async def bundle_for() -> DeliveryBundle:
+    async def bundle_for(target: RunDetail | None = None) -> DeliveryBundle:
         from ..render_service import service_for
 
-        return await service_for(repo, settings).build(working, automatic=True)
+        return await service_for(repo, settings).build(
+            working if target is None else target, automatic=True
+        )
 
     bundle = await bundle_for()
-    await run_rendering(assess_completion, working, bundle, render_root=settings.artifact_root)
+    baseline_assessment = await run_rendering(
+        assess_completion, working, bundle, render_root=settings.artifact_root
+    )
     content = state["content"]
     if content["status"] in {"pending", "running"}:
         used, limit, revision = _revision_budget(working, settings)
@@ -136,10 +152,16 @@ async def repair_completion(
         # Use the existing eligibility rules without changing the actual run's status.
         offered = revision_offer(
             replace(working, status="needs_review"),
-            [gate for gate in bundle.gates if (gate.blocking_issues or gate.flagged) and not (
-                gate.name == "citation" and gate.metrics.get("retrieval_shortfall", 0) > 0
-                and gate.metrics.get("used", 0) >= gate.metrics.get("available", 0)
-            )],
+            [
+                gate
+                for gate in bundle.gates
+                if (gate.blocking_issues or gate.flagged)
+                and not (
+                    gate.name == "citation"
+                    and gate.metrics.get("retrieval_shortfall", 0) > 0
+                    and gate.metrics.get("used", 0) >= gate.metrics.get("available", 0)
+                )
+            ],
         )
         if content["status"] == "pending":
             blocked = any(gate.blocking_issues for gate in bundle.gates)
@@ -181,6 +203,13 @@ async def repair_completion(
             )
             try:
                 candidate = await revise(deepcopy(working))
+                candidate_bundle = await bundle_for(candidate)
+                candidate_assessment = await run_rendering(
+                    assess_completion,
+                    candidate,
+                    candidate_bundle,
+                    render_root=settings.artifact_root,
+                )
             except (LeaseLostError, WritingProgressError):
                 raise
             except Exception as exc:
@@ -191,14 +220,16 @@ async def repair_completion(
                 content["status"] = "failed"
                 await save()
             else:
-                improved = content_rank(candidate) < content_rank(working)
+                improved = _repair_rank(candidate, candidate_assessment) < _repair_rank(
+                    working, baseline_assessment
+                )
                 if improved:
                     working = candidate
                     _scratch(working)[REPAIR_KEY] = state
+                    bundle = candidate_bundle
                 content.update(status="complete", improved=improved)
                 content["revisions_used"] = content["baseline_revisions"] + 1
                 await save(improved)
-                bundle = await bundle_for()
         else:
             content.update(status="skipped", reason=offered["reason"])
             await save()

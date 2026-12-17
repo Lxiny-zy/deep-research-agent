@@ -74,12 +74,20 @@ EVIDENCE_MODALITY_RULES = (
 )
 
 
+PROCESS_SCOPE_RULES = (
+    "逐步核对原文中每项操作的对象、输入、输出和条件。并列动作中，后一步的限定不自动适用于前一步。"
+    "例如「拟合模型并在独立样本上评估」只明确了评估样本，不能据此写成「在独立样本上拟合并评估」。"
+    "分别确认训练、调参和评估用了哪些数据，未说明的用途不补写。保留原文明示的复用、否定和反例。"
+)
+
+
 MEASUREMENT_SCOPE_RULES = (
     "数值必须保留统计范围：区分某一分组/子图的均值与跨分组汇总均值。"
     "一张图覆盖多个数据集，不代表某处图例的均值对全部数据集进行了汇总。"
     "只有原文明示汇总总体与计算口径时才能写‘全部数据集的平均值’；"
     "多个子图或列应分别核对，不能把一处数值当作整图唯一结果。"
     "无法确认数值与分组的对应关系时，明确限定为该处图例/子图，不猜测适用的数据集。"
+    + PROCESS_SCOPE_RULES
 )
 
 
@@ -398,6 +406,7 @@ def role_prompt_parts(behavior: str, custom: str = "", mode: str = "append") -> 
 __all__ = [
     "GENERIC_METRIC_TERMS",
     "GENERIC_TECH_TERMS",
+    "PROCESS_SCOPE_RULES",
     "REPORT_ANALYSIS_RULE",
     "STRICT_ANALYSIS_RULE",
     "SYNTHESIS_RULES",

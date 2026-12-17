@@ -256,8 +256,8 @@ def delivery_fingerprint(detail: RunDetail) -> str:
     from .support import SUPPORT_POLICY_VERSION
 
     payload = {
-        # 76：按冻结篇幅与数值单位重新检查当前交付，按版本下载的历史文件不变。
-        "format_version": 76,
+        # 77：正式交付保持页内 #cite 锚点，独立 Markdown 下载使用 #ref 锚点并保留待核标注。
+        "format_version": 77,
         "support_policy": SUPPORT_POLICY_VERSION,
         "mindmap_policy": MINDMAP_POLICY_VERSION,
         "query": detail.query,
@@ -323,15 +323,22 @@ def build_bundle(detail: RunDetail) -> DeliveryBundle:
         title = paper_report_title(markdown, title, detail.query, label=template.title)
     created_at = detail.created_at
     created = created_at.isoformat() if created_at is not None else ""
-    from ..bibliography import build_bibliography, present_markdown, project_citations, work_keys
-    from .reader import paper_sources
+    from ..bibliography import (
+        build_bibliography,
+        present_markdown,
+        project_citations,
+        reference_context,
+        work_keys,
+    )
+    from .prose_review import bibliography_sources
     from .scholarly import source_counts
 
+    catalog_sources = bibliography_sources(detail.results, scratch, detail.sources)
     catalog = build_bibliography(
         markdown,
         citations,
         [f for result in detail.results for f in result.findings],
-        [*detail.sources, *paper_sources(detail)],
+        catalog_sources,
     )
     # 终稿逐段核验只算一次：同一结果既用于验收门，也用于在展示稿上标注待核段落。
     prose_check: tuple[bool, list[dict[str, Any]]] | None = None
@@ -351,6 +358,7 @@ def build_bundle(detail: RunDetail) -> DeliveryBundle:
             0,
             corroboration=requires_corroboration(detail),
             sources=detail.sources,
+            reference_context=reference_context(catalog),
         )
         bind_review(catalog, citation_reviewer, report.markdown, stored_review(scratch))
         prose_record = stored_review(scratch)
@@ -365,7 +373,8 @@ def build_bundle(detail: RunDetail) -> DeliveryBundle:
                     extras["revision"] = {
                         **revision,
                         "remaining": [
-                            issue for issue in revision.get("remaining", [])
+                            issue
+                            for issue in revision.get("remaining", [])
                             if issue not in resolved
                         ],
                         "statistics_revalidated_issues": sorted(resolved),
@@ -397,7 +406,9 @@ def build_bundle(detail: RunDetail) -> DeliveryBundle:
 
     # 展示稿保留写作者原文，只在待核段落末尾追加标注；验收门仍检查未加标注的定稿。
     shown_markdown = mark_paragraphs(markdown, flag_targets)
-    display_markdown = present_markdown(shown_markdown, catalog) if citations else shown_markdown
+    display_markdown = (
+        present_markdown(shown_markdown, catalog, standalone=False) if citations else shown_markdown
+    )
     document_keys = work_keys(catalog)
     if template.key == "peerReview":
         from .titles import paper_report_title
@@ -447,7 +458,8 @@ def build_bundle(detail: RunDetail) -> DeliveryBundle:
                     corroboration=requires_corroboration(detail),
                     image_sources=extras.get("slide_image_sources"),
                     statement_citations=int(tables.get("statement_citations_version") or 0)
-                    if isinstance(tables, dict) else 0,
+                    if isinstance(tables, dict)
+                    else 0,
                     legacy=legacy,
                 )
             except ValueError:
@@ -931,19 +943,44 @@ def build_bundle(detail: RunDetail) -> DeliveryBundle:
 
             required_record = extras.get("node_review") or {}
             required_units = review_units(Mindmap.model_validate(extras["mindmap"]), detail.query)
+            required_ref_context = ""
         else:
             from .prose_review import reviewer_for_report, stored_review
 
             required_record = stored_review(scratch) or {}
             checker = reviewer_for_report(
-                None, detail.query, detail.results, citations, scratch, 0, sources=detail.sources
+                None,
+                detail.query,
+                detail.results,
+                citations,
+                scratch,
+                0,
+                sources=detail.sources,
             )
             required_units = checker.units(canonical_body)[0] if checker is not None else []
+            if template.key == "mindmap":
+                required_ref_context = ""
+            elif checker is not None:
+                required_ref_context = checker.reference_context_for(canonical_body)
+            elif citations:
+                required_ref_context = reference_context(
+                    build_bibliography(
+                        canonical_body,
+                        citations,
+                        [f for result in detail.results for f in result.findings],
+                        catalog_sources,
+                    )
+                )
+            else:
+                required_ref_context = ""
         required_issues = requested_coverage_issues(
             required_contract,
             canonical_body,
             required_record.get("requirements_review"),
             material_bases(scratch, required_record, required_units),
+            # The writer's record binds the canonical body; rendering may
+            # reorder or append presentation text afterwards.
+            required_ref_context,
         )
         gates.append(
             GateResult(
@@ -961,13 +998,23 @@ def build_bundle(detail: RunDetail) -> DeliveryBundle:
         if contract is not None and contract.strategy in {"quick", "deep"}:
             available = citations_checked.metrics["available"]
             shortfall = max(0, contract.min_citations - available)
-            gates.append(GateResult(
-                "research_sufficiency", "warn" if shortfall else "pass",
-                [f"检索证据不足：已核验 {available} 个来源，任务要求 {contract.min_citations} 个"]
-                if shortfall else [],
-                {"required": contract.min_citations, "available": available,
-                 "retrieval_shortfall": shortfall},
-            ))
+            gates.append(
+                GateResult(
+                    "research_sufficiency",
+                    "warn" if shortfall else "pass",
+                    [
+                        f"检索证据不足：已核验 {available} 个来源，"
+                        f"任务要求 {contract.min_citations} 个"
+                    ]
+                    if shortfall
+                    else [],
+                    {
+                        "required": contract.min_citations,
+                        "available": available,
+                        "retrieval_shortfall": shortfall,
+                    },
+                )
+            )
     if template.key not in {"slides", "mindmap"}:
         gates.append(
             scholarly_gate(

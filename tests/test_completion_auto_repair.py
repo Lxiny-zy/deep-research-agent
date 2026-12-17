@@ -27,11 +27,21 @@ class RepairModel(Judge):
 
 
 async def run_fixture(
-    settings, *, broken=True, repaired=True, formats=None, short=False, repo=None,
-    max_revisions=0, model_call_limit=0, withdraw=True,
+    settings,
+    *,
+    broken=True,
+    repaired=True,
+    formats=None,
+    short=False,
+    repo=None,
+    max_revisions=0,
+    model_call_limit=0,
+    withdraw=True,
 ):
     settings.quality = {
-        "max_revisions": max_revisions, "register_check": False, "require_limitations": False,
+        "max_revisions": max_revisions,
+        "register_check": False,
+        "require_limitations": False,
         "research_min_citations": 1,  # Repair fixture contains one verified source.
         "withdraw_unresolved": withdraw,
     }
@@ -296,3 +306,205 @@ async def test_unresolved_repair_is_not_repeated_when_the_process_resumes(settin
     await resumed.run(detail.query)
     assert (await repo.get_run(run_id)).status == "needs_review"
     assert model.stream_calls == 2
+
+
+async def test_repair_accepts_blocking_gate_fix_when_prose_review_issues_stay_equal(
+    settings, monkeypatch
+):
+    from deep_research.render_service import RenderService
+    from deep_research.workbench.completion_repair import content_rank
+
+    settings.quality = {
+        "max_revisions": 1,
+        "register_check": False,
+        "require_limitations": False,
+        "research_min_citations": 1,
+        "withdraw_unresolved": False,
+    }
+    settings.intent_enabled = False
+    query = "研究变量关系，不需要配套图示"
+    template = get_template("autoResearch")
+    assert template is not None
+    contract = build_contract(template, query, quality=settings.quality).model_copy(
+        update={"deliverables": ["md"]}
+    )
+    repeats = max(2, 2 * template.min_length // (len(GOOD) * len(template.sections)) + 2)
+    base_sections = "\n\n".join(
+        f"## {section.title}\n\n" + GOOD * repeats for section in template.sections
+    )
+    # Raw HTML blocks delivery via markdown_gate (checked in assess_completion, not writer loop).
+    # Removing the raw HTML makes candidate shorter while keeping the soft prose_review count equal!
+    with_blocking_html = base_sections + "\n\n<div>" + "冗余原始标签内容" * 30 + "</div>\n\n" + BAD
+    repaired_clean_html = base_sections + "\n\n" + BAD
+    model = RepairModel([with_blocking_html, repaired_clean_html])
+    workflow = Workflow(name="completion_upper_fixture", steps=[Step(agent="research_writer")])
+    execution = create_initial_execution(query, workflow.name, settings)
+    execution.definition = workflow.model_dump(mode="json")
+    execution.checkpoint = Blackboard(
+        query=query,
+        results=findings(),
+        scratch={CONTRACT_SCRATCH_KEY: contract.model_dump(mode="json")},
+    ).model_dump(mode="json")
+
+    builds: list[int] = []
+    original_build = RenderService.build
+
+    async def tracked_build(self, target, *args, **kwargs):
+        builds.append(len(target.report.markdown) if target.report else 0)
+        return await original_build(self, target, *args, **kwargs)
+
+    monkeypatch.setattr(RenderService, "build", tracked_build)
+
+    repo = InMemoryRepository()
+    run_id = await repo.create_run(query, execution=execution)
+    agent = DeepResearchAgent(
+        settings,
+        llm=model,
+        search_tool=CorrelationSearch(),
+        workflow=workflow.name,
+        repo=repo,
+        run_id=run_id,
+        initial_execution=execution,
+    )
+    await agent.run(query)
+    detail = await repo.get_run(run_id)
+    assert detail is not None
+    assert detail.status == "done", detail.orchestration.checkpoint["scratch"].get("_completion")
+    completion_record = detail.orchestration.checkpoint["scratch"]["_completion"]
+    assert completion_record["issues"] == []
+    assert completion_record["flagged"]
+    state = detail.orchestration.checkpoint["scratch"]["_completion_repair"]
+    assert state["content"]["status"] == "complete" and state["content"]["improved"] is True
+    # Old content_rank alone saw equal soft issues (1 == 1) and shorter text.
+    assert content_rank(detail)[1] >= 1
+    # Repaired candidate bundle (shorter than pre-repair) is built once and reused.
+    assert builds.count(builds[-1]) == 1 and builds[-1] < builds[0]
+
+
+async def test_seed_with_pruned_or_reordered_citations_remaps_without_touching_code_or_math(
+    settings,
+):
+    from dataclasses import replace as dc_replace
+
+    from deep_research.agents.base import RunContext
+    from deep_research.models import Report, ResearchResult
+    from deep_research.observability import Tracer
+    from deep_research.workbench.content_revision import REVISION_KEY
+    from deep_research.workbench.prose_review import ProseReviewer
+    from deep_research.workbench.quality import QualityPolicy
+    from deep_research.workbench.writers import ResearchWriter, _remap_seed_markdown
+    from tests.fakes import FakeLLM, FakeSearch, verified_finding
+
+    raw_with_code_and_math = (
+        "## 分析\n\n"
+        "结论 [1] 与合引 [1, 2]。行内代码 `arr[1]` 与公式 "
+        "$x_{[1]} + \\sqrt[2]{y}$ 保持不变。\n\n"
+        "```python\nvalue = table[1]\n```\n\n"
+        "## 参考来源\n[1] https://b.com\n[2] https://c.com\n"
+    )
+    url_to_idx = {"https://a.com": 1, "https://b.com": 2, "https://c.com": 3}
+    remapped = _remap_seed_markdown(
+        raw_with_code_and_math, ["https://b.com", "https://c.com"], url_to_idx
+    )
+    assert "结论 [2] 与合引 [2, 3]。" in remapped
+    assert "`arr[1]`" in remapped
+    assert "$x_{[1]} + \\sqrt[2]{y}$" in remapped
+    assert "value = table[1]" in remapped
+
+    results = [
+        ResearchResult(
+            sub_question="多来源比较",
+            findings=[
+                verified_finding(statement="来源甲报告误差下降", source_url="https://a.com"),
+                verified_finding(statement="来源乙报告速度提升", source_url="https://b.com"),
+                verified_finding(
+                    statement="在 1 组观测中变量存在相关关系",
+                    source_url="https://c.com",
+                    evidence_quote="原文确认在 1 组观测中变量存在相关关系，不能据此证明因果关系。",
+                ),
+            ],
+        )
+    ]
+    stale_reviewer = ProseReviewer.research(
+        Judge(), results, {"https://c.com": 1}, 50000, query="q"
+    )
+    stale_review = await stale_reviewer.review(
+        "## 分析\n\n变量存在相关关系，不能据此证明因果关系 [1]。"
+    )
+
+    class FailIfRewrittenFromScratch(FakeLLM):
+        async def stream(self, system, user, **kwargs):
+            raise AssertionError("Remapped clean seed must not rewrite from scratch")
+            yield ""  # pragma: no cover
+
+    # Seed only kept https://c.com as [1] after pruning unused URLs; also includes code block [1]
+    seed_md = (
+        "## 分析\n\n"
+        "变量存在相关关系，不能据此证明因果关系 [1, 1]。\n\n"
+        "```python\nvalue = table[1]\n```\n\n"
+        "## 参考来源\n[1] https://c.com\n"
+    )
+
+    bb = Blackboard(
+        query="q",
+        results=results,
+        report=Report(query="q", markdown=seed_md, citations=["https://c.com"]),
+        scratch={REVISION_KEY: {"parent_run_id": "p"}, "prose_review": stale_review},
+    )
+    ctx = RunContext(
+        llm=FailIfRewrittenFromScratch(),
+        search_tool=FakeSearch(),
+        tracer=Tracer(),
+        settings=settings,
+    )
+    template = dc_replace(get_template("autoResearch"), sections=(), min_length=0)
+    policy = QualityPolicy(max_revisions=0, register_check=False, require_limitations=False)
+    body, log = await ResearchWriter()._write_checked(
+        bb,
+        ctx,
+        template,
+        None,
+        "material",
+        url_to_idx,
+        policy=policy,
+        min_citations=1,
+        require_corroboration=False,
+    )
+    assert "变量存在相关关系，不能据此证明因果关系 [3, 3]。" in body
+    assert "value = table[1]" in body
+    assert log.stop_reason == "passed" and not log.remaining
+
+    # Unknown URL in seed.citations must still drop seed = None and rewrite cleanly.
+    rewritten_calls = []
+
+    class RewriteModel(FakeLLM):
+        async def stream(self, system, user, **kwargs):
+            rewritten_calls.append(str(user))
+            yield "## 分析\n\n变量存在相关关系 [3]。"
+
+    bb_unknown = Blackboard(
+        query="q",
+        results=results,
+        report=Report(
+            query="q",
+            markdown="## 分析\n\n旧稿 [1]。",
+            citations=["https://unknown.invalid/paper"],
+        ),
+        scratch={REVISION_KEY: {"parent_run_id": "p"}},
+    )
+    ctx_unknown = RunContext(
+        llm=RewriteModel(), search_tool=FakeSearch(), tracer=Tracer(), settings=settings
+    )
+    body_unknown, _ = await ResearchWriter()._write_checked(
+        bb_unknown,
+        ctx_unknown,
+        template,
+        None,
+        "material",
+        url_to_idx,
+        policy=policy,
+        min_citations=1,
+        require_corroboration=False,
+    )
+    assert len(rewritten_calls) == 1 and "## 上一版全文" not in rewritten_calls[0]
+    assert "变量存在相关关系 [3]。" in body_unknown

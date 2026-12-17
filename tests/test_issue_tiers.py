@@ -102,9 +102,7 @@ def test_finalize_report_keeps_revisable_paragraph_alongside_hard_rejections():
         ),
         citations=["https://a.com"],
     )
-    final, check = finalize_report(
-        report, findings(), preserve_valid=True, keep_revisable=True
-    )
+    final, check = finalize_report(report, findings(), preserve_valid=True, keep_revisable=True)
     # 无依据数值的段落照旧删去（硬门），未引用段落保留并记入待核。
     assert "unsupported_number" in check.issues and check.partial
     assert "0.93" not in final.markdown
@@ -205,8 +203,15 @@ def test_strict_quality_mode_keeps_revisable_items_blocking():
         ),
         (GateResult("table_evidence", "fail", ["表格数值在所引素材中找不到"]), "autoResearch"),
     ],
-    ids=["citation", "task_content", "statistic_binding", "statistic_scope", "version",
-         "node_citation", "table_number"],
+    ids=[
+        "citation",
+        "task_content",
+        "statistic_binding",
+        "statistic_scope",
+        "version",
+        "node_citation",
+        "table_number",
+    ],
 )
 def test_hard_families_stay_needs_review_and_refuse_formal_export(settings, gate, template):
     detail, value = subject(settings, gate)
@@ -231,8 +236,15 @@ def test_hard_families_stay_needs_review_and_refuse_formal_export(settings, gate
         GateResult("prose_evidence", "fail", ["第 3 行：引用只支持相关"]),
         GateResult("revision", "warn", ["修订未完成"]),
     ],
-    ids=["territory", "render", "consistency", "unbound", "not_reviewed", "legacy_prose",
-         "legacy_revision"],
+    ids=[
+        "territory",
+        "render",
+        "consistency",
+        "unbound",
+        "not_reviewed",
+        "legacy_prose",
+        "legacy_revision",
+    ],
 )
 def test_unverifiable_or_boundary_issues_stay_hard(settings, gate):
     detail, value = subject(settings, gate)
@@ -312,7 +324,9 @@ async def test_body_that_is_entirely_the_fallback_summary_stays_needs_review(set
     detail.report = detail.report.model_copy(update={"markdown": summary})
     scratch = detail.orchestration.checkpoint["scratch"]
     scratch["_report_validation"] = {
-        "scope": "citation_and_numbers", "issues": ["invalid_citation"], "fallback": True,
+        "scope": "citation_and_numbers",
+        "issues": ["invalid_citation"],
+        "fallback": True,
         "flagged": [{"code": "uncited_paragraph", "paragraph": "x", "message": "m"}],
     }
     bundle = build_bundle(detail)
@@ -352,8 +366,12 @@ def test_markers_keep_tables_and_code_blocks_intact():
 def test_flagged_repair_round_runs_unless_disabled_or_stalled(settings):
     from deep_research.orchestrator import create_initial_execution
 
-    detail = RunDetail(id="r", query="Q", status="running",
-                       orchestration=create_initial_execution("Q", "quick", settings))
+    detail = RunDetail(
+        id="r",
+        query="Q",
+        status="running",
+        orchestration=create_initial_execution("Q", "quick", settings),
+    )
     scratch = detail.orchestration.checkpoint.setdefault("scratch", {})
     settings.quality = {"max_revisions": 2}
     scratch["workbench"] = {"extras": {"revision": {"revisions_used": 1}}}
@@ -395,10 +413,16 @@ def test_mindmap_nodes_and_slide_notes_carry_markers():
         slide_targets,
     )
 
-    nodes = node_targets([
-        {"code": "node_unsupported", "message": "节点 0.0：来源只提到并列", "unit": "relation:0.0"},
-        {"code": "invalid_citation", "message": "越界", "unit": "0"},
-    ])
+    nodes = node_targets(
+        [
+            {
+                "code": "node_unsupported",
+                "message": "节点 0.0：来源只提到并列",
+                "unit": "relation:0.0",
+            },
+            {"code": "invalid_citation", "message": "越界", "unit": "0"},
+        ]
+    )
     assert nodes == {"0.0": "节点 0.0：来源只提到并列"}
     value = mark_mindmap(
         {"root": "主题", "branches": [{"label": "方法", "children": [{"label": "编码"}]}]}, nodes
@@ -406,8 +430,12 @@ def test_mindmap_nodes_and_slide_notes_carry_markers():
     assert value["branches"][0]["label"] == "方法"
     assert value["branches"][0]["children"][0]["label"] == "编码〔待核：来源只提到并列〕"
 
-    deck = {"slides": [{"title": "背景", "bullets": ["相关不等于因果 [1]"], "notes": "讲稿"},
-                       {"title": "方法", "bullets": ["编码孔径设计 [1]"]}]}
+    deck = {
+        "slides": [
+            {"title": "背景", "bullets": ["相关不等于因果 [1]"], "notes": "讲稿"},
+            {"title": "方法", "bullets": ["编码孔径设计 [1]"]},
+        ]
+    }
     flagged = slide_targets(deck, [("- 编码孔径设计 [1]", "所选摘录缺少对应句中的数值或专名")])
     assert flagged == {"1": "所选摘录缺少对应句中的数值或专名"}
     marked = mark_slides(deck, flagged)
@@ -463,3 +491,58 @@ def test_table_cell_support_is_revisable_but_structure_and_scope_are_hard() -> N
     gate = GateResult("table_evidence", "fail", [cell, scope, structure], {"findings": findings})
     hard, revisable = split_blocked(gate, [cell, scope, structure])
     assert revisable == [cell] and hard == [scope, structure]
+
+
+def test_citation_shortfall_is_revisable_while_out_of_range_stays_hard(settings) -> None:
+    from deep_research.workbench.gates import citation_gate
+    from deep_research.workbench.templates import get_template
+
+    template = get_template("autoResearch")
+    urls = [f"https://example.org/{i}" for i in range(1, 9)]
+    shortfall_gate = citation_gate("结论 [1][2][3][4][5][6][7]。", urls, template, min_citations=8)
+    assert shortfall_gate.status == "warn"
+    detail, value = subject(settings, shortfall_gate)
+    record = assess_completion(detail, value)
+    assert record["status"] == "done" and record["issues"] == []
+    assert any(item["gate"] == "citation" for item in record["flagged"])
+    assert not blocks_formal_export(shortfall_gate, "autoResearch")
+
+    # Strict quality mode still treats citation shortfall as blocking.
+    strict_copy = GateResult(**shortfall_gate.to_dict())
+    classify_gates([strict_copy], strict=True)
+    assert strict_copy.blocking_issues and not strict_copy.flagged
+
+    # Out-of-range citation [99] remains a hard gate blocking formal export.
+    bad_gate = citation_gate("结论 [1][99]。", urls, template, min_citations=1)
+    assert bad_gate.status == "fail"
+    detail, value = subject(settings, bad_gate)
+    bad_record = assess_completion(detail, value)
+    assert bad_record["status"] == "needs_review"
+    assert any("99" in issue for issue in bad_record["issues"])
+    assert blocks_formal_export(bad_gate, "autoResearch")
+
+
+def test_missing_abstract_source_and_analysis_warn_are_revisable_but_analysis_fail_is_hard(
+    settings,
+) -> None:
+    abstract_gate = _prose_gate(
+        _row("missing_abstract_source", "缺少完整摘要原文，不能核验摘要翻译", None)
+    )
+    detail, value = subject(settings, abstract_gate)
+    record = assess_completion(detail, value)
+    assert record["status"] == "done" and record["issues"] == []
+    assert any("缺少完整摘要原文" in item["issue"] for item in record["flagged"])
+
+    analysis_warn = GateResult(
+        "analysis", "warn", ["score 按 group 的检验未执行：至少两组，且每组至少两条有效观测"]
+    )
+    detail, value = subject(settings, analysis_warn)
+    warn_record = assess_completion(detail, value)
+    assert warn_record["status"] == "done" and warn_record["issues"] == []
+    assert any(item["gate"] == "analysis" for item in warn_record["flagged"])
+
+    analysis_fail = GateResult("analysis", "fail", ["数据表缺少可分析的数值列"])
+    detail, value = subject(settings, analysis_fail)
+    fail_record = assess_completion(detail, value)
+    assert fail_record["status"] == "needs_review"
+    assert "数据表缺少可分析的数值列" in fail_record["issues"]

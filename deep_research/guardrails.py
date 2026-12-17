@@ -20,6 +20,7 @@ import tldextract
 from pydantic import BaseModel, Field
 
 from .citation import format_reference
+from .evidence_roles import data_role_issue
 from .independence import cluster_sources
 from .models import (
     EvidenceVerification,
@@ -435,6 +436,8 @@ class SemanticEvidenceVerifier:
         + EVIDENCE_MODALITY_RULES
         + "\n"
         + MEASUREMENT_SCOPE_RULES
+        + "核对 statement 和 conditions.train_data 各自的依据。步骤或用途不明判 uncertain，"
+        "与引句明确冲突判 unsupported。"
     )
 
     def __init__(self, *, global_rules: str | None = None) -> None:
@@ -605,18 +608,23 @@ class SemanticEvidenceVerifier:
                 for index, finding in group
             ]
         decisions = {decision.index: decision for decision in response.decisions}
-        return [
-            (
-                index,
-                _with_semantic_status(
-                    finding,
-                    decisions[index].verdict,
-                    decisions[index].confidence,
-                    decisions[index].reason,
-                ),
+        checked = []
+        for index, finding in group:
+            decision = decisions[index]
+            if decision.verdict == "supported":
+                issue = data_role_issue(
+                    finding.statement,
+                    [finding.evidence_quote],
+                    train_data=finding.conditions.train_data if finding.conditions else "",
+                )
+                if issue:
+                    checked.append((index, _with_semantic_status(finding, "uncertain", 0.0, issue)))
+                    continue
+            result = _with_semantic_status(
+                finding, decision.verdict, decision.confidence, decision.reason
             )
-            for index, finding in group
-        ]
+            checked.append((index, result))
+        return checked
 
 
 class ContradictionPair(BaseModel):

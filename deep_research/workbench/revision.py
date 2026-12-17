@@ -163,9 +163,12 @@ def assess_draft(
         hard += describe_problems(check)
         for code, excerpt, message in check.problems:
             if (
-                code not in {
-                    "uncited_paragraph", "invalid_citation",
-                    "unsupported_number", "invalid_calculation",
+                code
+                not in {
+                    "uncited_paragraph",
+                    "invalid_citation",
+                    "unsupported_number",
+                    "invalid_calculation",
                 }
                 or not excerpt
             ):
@@ -440,6 +443,64 @@ def countable_issues(assessment: Assessment) -> int:
 
 _countable = countable_issues
 
+_HARD_VALIDATION_CODES = frozenset(
+    {
+        "no_eligible_evidence",
+        "invalid_citation",
+        "unrendered_table",
+        "unsupported_number",
+        "invalid_calculation",
+        "empty_report",
+    }
+)
+_UNSUPPORTED_NUMBER_RE = re.compile(
+    r"^(?:未引用段落中的)?数字 .+ 在(?:本节原文|素材|所引素材)中找不到$"
+)
+_TABLE_SCOPE_OUT_OF_BOUNDS_RE = re.compile(r"^表格 \S+ 的依据越出本格可用发现：")
+
+
+def _is_mechanical_hard_issue(issue: str) -> bool:
+    """是否为确定性结构/机械硬错误（``validate_body`` 硬错误代码或 ``table_issues``）。"""
+    head = issue.split("：「", 1)[0].strip()
+    if head in _HARD_VALIDATION_CODES:
+        return True
+    if head in {
+        "没有通过证据门禁的可用素材，无法生成事实性结论。",
+        "正文为空",
+        "复杂算式需拆为逐步可核对的二元计算",
+        "算式数值过长，未验证",
+        "正文含未绑定规格的 HTML/LaTeX 表格",
+        "表格缺少代码渲染规格，不能交付模型直接写出的表格",
+        "表格内容与代码按已核验发现渲染的结果不同",
+        "表格标题、单位或口径脚注已被改写",
+        "缺少与当前表格和来源一致的逐格核验",
+        "表格逐格核验记录无法解析",
+        "表格核验未处理每一个有依据的单元格",
+    }:
+        return True
+    if head.startswith(
+        (
+            "引用了不存在的素材编号",
+            "表格规格未能渲染，规格原文不能交付",
+            "算式结果不正确或无法精确验证：",
+            "表格规格尚未成功渲染",
+            "表格规格不能从当前已核验发现重建：",
+        )
+    ):
+        return True
+    if _UNSUPPORTED_NUMBER_RE.match(head) or _TABLE_SCOPE_OUT_OF_BOUNDS_RE.match(head):
+        return True
+    return "声明汇总四分位覆盖，但缺少 " in head
+
+
+def mechanical_hard_issues(assessment: Assessment) -> int:
+    """确定性机械/表格硬错误计数（不计核验未完成项），用于防止硬错误改善时提前中止。"""
+    skipped = set(assessment.unverified)
+    return sum(
+        1 for item in assessment.hard if item not in skipped and _is_mechanical_hard_issue(item)
+    )
+
+
 # 修订已经停滞的停止原因：再做一遍同样的局部修订不会有新结果。写作者（交付前修复改用
 # 整篇重写）与交付前修复（只剩待核条目时不再启动）共用这一份定义。
 STALLED_STOPS = frozenset({"no_progress", "revision_failed", "diminishing_returns"})
@@ -506,7 +567,9 @@ async def write_with_revisions(
     if state.drafts and state.drafts[-1].assessment is not None:
         previous = state.drafts[-1].assessment
         if (
-            previous.hard and not previous.can_revise and state.final is None
+            previous.hard
+            and not previous.can_revise
+            and state.final is None
             and state.stop_reason in {"", "verification_incomplete"}
         ):
             state.drafts[-1].assessment = None
@@ -517,6 +580,7 @@ async def write_with_revisions(
     revision: str | None = None
     previous_issues: tuple[str, ...] | None = None
     previous_count: int | None = None
+    previous_mechanical: int | None = None
 
     def issue_signature(assessment: Assessment) -> tuple[str, ...]:
         return tuple(sorted({re.sub(r"\s+", " ", item).strip() for item in assessment.hard}))
@@ -541,6 +605,7 @@ async def write_with_revisions(
         revision = revision_prompt(draft.body, assessment)
         previous_issues = issue_signature(assessment)
         previous_count = _countable(assessment)
+        previous_mechanical = mechanical_hard_issues(assessment)
     start = len(state.drafts)
     if state.drafts and state.drafts[-1].assessment is None:
         start -= 1
@@ -585,20 +650,30 @@ async def write_with_revisions(
         issues = issue_signature(assessment)
         no_progress = bool(issues and previous_issues == issues)
         count = _countable(assessment)
-        # 保底轮数之后只在上一轮有明显进展时继续：29→16 继续，20→17、28→28 停下。
+        mechanical = mechanical_hard_issues(assessment)
+        mechanical_improved = previous_mechanical is not None and mechanical < previous_mechanical
+        # 保底轮数之后只在上一轮有明显进展时继续：29→16 继续，20→17、28→28 停下；
+        # 若确定性结构/机械硬错误（引用越界、无据数值、算式或表格硬错误）减少，则继续修订。
         diminishing = (
             min_revisions is not None
             and attempt >= max(1, min_revisions)
             and previous_count is not None
             and count > previous_count * (1 - ratio)
+            and not mechanical_improved
         )
         state.stop_reason = (
-            "passed" if assessment.clean
-            else assessment.stop_reason if assessment.stop_reason
-            else "verification_incomplete" if not assessment.can_revise
-            else "no_progress" if no_progress
-            else "revision_limit" if attempt == max_revisions
-            else "diminishing_returns" if diminishing
+            "passed"
+            if assessment.clean
+            else assessment.stop_reason
+            if assessment.stop_reason
+            else "verification_incomplete"
+            if not assessment.can_revise
+            else "no_progress"
+            if no_progress
+            else "revision_limit"
+            if attempt == max_revisions
+            else "diminishing_returns"
+            if diminishing
             else ""
         )
         state.complete = bool(state.stop_reason)
@@ -618,6 +693,7 @@ async def write_with_revisions(
         revision = revision_prompt(body, assessment)
         previous_issues = issues
         previous_count = count
+        previous_mechanical = mechanical
     assert best is not None
     if progress:
         await progress.restore_draft(state.drafts[best_index])
@@ -636,6 +712,7 @@ __all__ = [
     "assess_draft",
     "countable_issues",
     "formula_markup_issues",
+    "mechanical_hard_issues",
     "revision_prompt",
     "write_with_revisions",
 ]

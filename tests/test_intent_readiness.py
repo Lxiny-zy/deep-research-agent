@@ -244,6 +244,56 @@ def test_compose_query_does_not_duplicate_a_mentioned_entity() -> None:
     assert composed.count("Kafka") == 1
 
 
+def test_compose_query_merges_partial_answers_in_order_without_mutating_slots() -> None:
+    answers = ["羽杉", " 海桐 ", "海桐", "", "  ", "蓝楹"]
+    slots = IntentSlots(entities=answers)
+    composed = readiness.compose_query("请比较羽杉", slots)
+    assert composed == "请比较羽杉、海桐、蓝楹"
+    assert slots.entities == answers
+    assert readiness.compose_query(composed, slots) == composed
+
+
+def test_compose_query_keeps_all_eight_comparison_targets_in_the_contract() -> None:
+    from deep_research.workbench.contract import build_contract
+    from deep_research.workbench.templates import AUTO_RESEARCH
+
+    names = [f"Channel {i}" for i in range(1, 9)]
+    query = readiness.compose_query("对比一下", IntentSlots(entities=names))
+    assert query == "对比 " + "、".join(names)
+    contract = build_contract(AUTO_RESEARCH, query)
+    assert [i.label for i in contract.requested_items if i.kind == "comparison"] == names
+
+
+@pytest.mark.parametrize(
+    ("present", "missing"),
+    [("Axis10", "Axis1"), ("Axis-Pro", "Axis"), ("SkyView", "View"), ("C++", "C")],
+)
+def test_shorter_name_is_not_implied_by_a_different_product(present: str, missing: str) -> None:
+    query = f"Compare {present}"
+    slots = IntentSlots(entities=[present, missing])
+    assert readiness.compose_query(query, slots) == f"{query}、{missing}"
+
+
+def test_compose_query_keeps_known_names_next_to_chinese_and_modifiers() -> None:
+    slots = IntentSlots(entities=["A9", "B5", "C7"], time_range="近三年")
+    query = "对比A9和B5的误差"
+    composed = readiness.compose_query(query, slots)
+    assert composed == "对比A9和B5、C7的误差（时间范围：近三年）"
+    assert all(composed.count(name) == 1 for name in slots.entities)
+    assert "近三年" in composed
+
+
+def test_compose_query_never_truncates_an_added_name_into_another_model() -> None:
+    original = "问" * 1994
+    assert readiness.compose_query(original, IntentSlots(entities=["DV-42-Pro"])) == original
+    assert readiness.compose_query(original, IntentSlots(entities=["DV-42"])) == original + " DV-42"
+    query = readiness.compose_query(
+        "问" * 1985, IntentSlots(entities=["PV-42-Pro"], time_range="十年")
+    )
+    assert "PV-42-Pro" not in query and "PV-42" not in query
+    assert query.endswith("（时间范围：十年）")
+
+
 def test_compose_query_puts_modifiers_in_parentheses() -> None:
     composed = readiness.compose_query("帮我看看", IntentSlots(domain="医疗", time_range="近三年"))
     assert "医疗" in composed and "近三年" in composed

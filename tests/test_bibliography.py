@@ -27,8 +27,29 @@ def test_documents_are_grouped_but_every_location_and_hash_survives():
     assert "A 结果 [[2]](#cite-1-3)" in catalog.body
     assert "B [[1]](#cite-4)" in catalog.body
     projected = present_markdown(original, catalog)
+    assert "B [[1]](#ref-1)" in projected
+    assert "A 方法 [[2]](#ref-2)" in projected
+    assert "A 结果 [[2]](#ref-2)" in projected
     assert projected.count("## 参考文献") == 1 and "old" not in projected
     assert present_markdown(projected, catalog) == projected
+    inline = present_markdown(original, catalog, standalone=False)
+    assert '<a id="ref-' not in inline and "#ref-" not in inline
+    assert "B [[1]](#cite-4)" in inline and "\n\n[1] " in inline
+
+
+def test_standalone_markdown_citation_links_resolve_to_printed_entries():
+    import re
+
+    urls = [f"https://workspace.invalid/attachments/p?chunk={i}" for i in (1, 2, 3)]
+    catalog = build_bibliography("One [2]. Combined [1,3].", urls, [])
+    shown = present_markdown(catalog.source_body, catalog)
+    assert "#cite-" not in shown
+    targets = set(re.findall(r"\]\(#ref-([^)]+)\)", shown))
+    anchors = set(re.findall(r'<a id="ref-([^"]+)"></a>', shown))
+    assert targets == anchors == {"1"}
+    # An unknown number stays visible and unlinked; it never borrows a target.
+    unknown = present_markdown("Only [1]. And [9].", catalog)
+    assert "And [9]" in unknown and "(#ref-9)" not in unknown
 
 
 def test_numeric_interval_is_not_counted_or_rewritten_as_a_bibliographic_location():
@@ -214,7 +235,9 @@ def test_offline_html_links_reveal_only_the_requested_locations_without_scripts(
         for i in (1, 2, 3)
     ]
     html = render_html(
-        present_markdown(catalog.source_body, catalog),
+        # HTML keeps in-place cite anchors; the standalone Markdown export
+        # is what gets reference-target links.
+        present_markdown(catalog.source_body, catalog, standalone=False),
         title="Report",
         bibliography=catalog,
         evidence=evidence,
@@ -366,3 +389,31 @@ def test_line_broken_doi_is_not_silently_published_as_a_different_identifier():
     finding.verification.source_content_hash = hashlib.sha256(source.content.encode()).hexdigest()
     catalog = build_bibliography("A [1]", [url], [finding], [source])
     assert "10.1234/long" not in catalog.documents[0].reference
+
+
+def test_reference_context_maps_grouped_location_indices_and_standalone_keeps_appendices():
+    from deep_research.bibliography import reference_context, standalone_markdown
+
+    urls = [f"https://example.org/paper-a#chunk-{i}" for i in (1, 2)]
+    other = "https://example.org/paper-b"
+    findings = [verified_finding(source_url=u) for u in [*urls, other]]
+    findings[0].verification.source_reference = "Paper A"
+    findings[1].verification.source_reference = "Paper A"
+    findings[2].verification.source_reference = "Paper B"
+    catalog = build_bibliography("First [3]。Second [2]。", [*urls, other], findings)
+    ctx = reference_context(catalog)
+    assert "[1]（正文引用编号：[3]） Paper B" in ctx
+    assert "[2]（正文引用编号：[1], [2]） Paper A" in ctx
+
+    display = present_markdown(
+        "First [3]〔待核：示例原因〕。Second [2]。", catalog, standalone=False
+    )
+    display += "\n## 阅读与核验说明\n\n补充说明 [[1]](#cite-3)。\n\n## 待核事项\n\n- 待核项\n"
+    assert '<a id="ref-' not in display
+    standalone = standalone_markdown(display, catalog)
+    assert "#cite-" not in standalone
+    assert "First [[1]](#ref-1)〔待核：示例原因〕。Second [[2]](#ref-2)。" in standalone
+    assert '<a id="ref-1"></a>[1] ' in standalone
+    assert '<a id="ref-2"></a>[2] ' in standalone
+    assert "补充说明 [[1]](#ref-1)。" in standalone
+    assert "## 待核事项\n\n- 待核项" in standalone

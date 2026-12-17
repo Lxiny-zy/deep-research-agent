@@ -296,31 +296,45 @@ async def test_coverage_mapping_reuses_frozen_review_and_rejects_stale_mapping(a
     from deep_research.report.service import ReportService
     from deep_research.workbench.contract import contract_from_scratch
     from deep_research.workbench.coverage_review import coverage_hash, effective_contract, regions
+    from deep_research.workbench.prose_review import reviewer_for_report
 
     api, repo = api_repo
     run = await seed(api, repo, tmp_path)
     detail = await repo.get_run(run)
     scratch = detail.orchestration.checkpoint["scratch"]
     contract = effective_contract(contract_from_scratch(scratch), scratch)
+    checker = reviewer_for_report(
+        None,
+        detail.query,
+        detail.results,
+        detail.report.citations,
+        scratch,
+        0,
+        sources=detail.sources,
+    )
+    assert checker is not None
+    bases = checker.requirement_bases(detail.report.markdown, {})
+    ref_context = checker.reference_context_for(detail.report.markdown)
     region = next(
         row
         for row in regions(detail.report.markdown)
         if row["kind"] == "paragraph" and "Alpha" in row["text"]
     )
+    decisions = [
+        {
+            "requirement_id": item.id,
+            "status": "covered" if index == 0 else "missing",
+            "locations": [{"region_id": region["id"], "quote": "Alpha scored 95"}]
+            if index == 0
+            else [],
+            "basis_ids": [],
+            "reason": "controlled coverage fixture",
+        }
+        for index, item in enumerate(contract.requested_items)
+    ]
     coverage = {
-        "input_hash": coverage_hash(contract, detail.report.markdown, []),
-        "decisions": [
-            {
-                "requirement_id": item.id,
-                "status": "covered" if index == 0 else "missing",
-                "locations": [{"region_id": region["id"], "quote": "Alpha scored 95"}]
-                if index == 0
-                else [],
-                "basis_ids": [],
-                "reason": "controlled coverage fixture",
-            }
-            for index, item in enumerate(contract.requested_items)
-        ],
+        "input_hash": coverage_hash(contract, detail.report.markdown, bases, ref_context),
+        "decisions": decisions,
     }
     scratch["prose_review"] = {"requirements_review": coverage}
     await repo.save_orchestration(run, detail.orchestration)
@@ -330,12 +344,25 @@ async def test_coverage_mapping_reuses_frozen_review_and_rejects_stale_mapping(a
         snapshot = await context(client, run)
         covered = snapshot["requirements"][0]
         assert snapshot["coverage_review_bound"]
+        assert any(limit["id"] == "open-retrieval-scope" for limit in snapshot["material_limits"])
         location = next(
             row for row in snapshot["locations"] if row["id"] == covered["location_ids"][0]
         )
         assert location["source_ids"] and location["evidence_ids"]
         assert any(row["gap_kind"] == "writing_omission" for row in snapshot["requirements"])
         assert snapshot["human_conclusion"] == "pending"
+        # A coverage record hashed without reference_context must not bind a cited report.
+        scratch["prose_review"] = {
+            "requirements_review": {
+                "input_hash": coverage_hash(contract, detail.report.markdown, bases, ""),
+                "decisions": decisions,
+            }
+        }
+        await repo.save_orchestration(run, detail.orchestration)
+        unbound_ref = await context(client, run)
+        assert not unbound_ref["coverage_review_bound"]
+        scratch["prose_review"] = {"requirements_review": coverage}
+        await repo.save_orchestration(run, detail.orchestration)
         await repo.save_report(
             run, Report(query="new", markdown="Completely new body", citations=[])
         )

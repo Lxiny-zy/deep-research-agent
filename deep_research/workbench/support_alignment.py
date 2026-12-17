@@ -227,6 +227,21 @@ def _segments(text: str) -> list[str]:
     return expanded
 
 
+def citation_sentences(text: str) -> list[tuple[str, set[int]]]:
+    """Bind each assertion to its own printed citations before checking the selected quotes."""
+    return [
+        (
+            sentence,
+            {
+                int(n)
+                for match in _CITATIONS.finditer(sentence)
+                for n in re.findall(r"\d+", match[1])
+            },
+        )
+        for sentence in _segments(text)
+    ]
+
+
 def numeric_fact(text: str) -> bool:
     """A cited numerical assertion cannot be exempted as report layout.
 
@@ -307,17 +322,7 @@ def alignment_issue(
             )
         )
     }
-    sentences = [
-        (
-            sentence,
-            {
-                int(n)
-                for match in _CITATIONS.finditer(sentence)
-                for n in re.findall(r"\d+", match[1])
-            },
-        )
-        for sentence in _segments(text)
-    ]
+    sentences = citation_sentences(text)
     implicit_unit = not any(explicit for _, explicit in sentences)
     explicit_entities = {
         record["entity"].strip().casefold()

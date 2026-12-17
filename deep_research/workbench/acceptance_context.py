@@ -303,12 +303,33 @@ def build_context(detail: RunDetail, document: ReportDocument) -> dict[str, Any]
                 "not_checked",
             )
     bases = material_bases(scratch, review if bound else {}, units)
+    is_mindmap = (contract is not None and contract.template == "mindmap") or scratch.get(
+        "workbench", {}
+    ).get("template") == "mindmap"
+    if is_mindmap:
+        ref_context = ""
+    elif checker is not None:
+        ref_context = checker.reference_context_for(markdown)
+    elif citations:
+        from ..bibliography import build_bibliography, reference_context
+        from .prose_review import bibliography_sources
+
+        ref_context = reference_context(
+            build_bibliography(
+                markdown,
+                citations,
+                [f for r in detail.results for f in r.findings],
+                bibliography_sources(detail.results, scratch, detail.sources),
+            )
+        )
+    else:
+        ref_context = ""
     coverage = review.get("requirements_review", {}) if isinstance(review, dict) else {}
     coverage = coverage if isinstance(coverage, dict) else {}
     coverage_bound = bool(
         contract
         and not contract_issue(contract)
-        and coverage.get("input_hash") == coverage_hash(contract, markdown, bases)
+        and coverage.get("input_hash") == coverage_hash(contract, markdown, bases, ref_context)
     )
     coverage_decisions = (
         {item["requirement_id"]: item for item in coverage.get("decisions", [])}
@@ -347,9 +368,12 @@ def build_context(detail: RunDetail, document: ReportDocument) -> dict[str, Any]
 
     for section in presentation_sections(detail):
         add_location(
-            "presentation_note", section["id"], section["markdown"],
+            "presentation_note",
+            section["id"],
+            section["markdown"],
             {"origin": section["origin"], "section_id": section["id"], "title": section["title"]},
-            [], section["verification_status"],
+            [],
+            section["verification_status"],
         )
     return {
         "schema_version": 1,
@@ -365,7 +389,7 @@ def build_context(detail: RunDetail, document: ReportDocument) -> dict[str, Any]
         "sources": list(sources.values()),
         "evidence": evidence,
         "material_status": "material_unread"
-        if not sources and bases
+        if not sources and any(b.get("kind") != "open_retrieval_scope" for b in bases)
         else "no_material"
         if not sources
         else "material_unread"
@@ -375,7 +399,8 @@ def build_context(detail: RunDetail, document: ReportDocument) -> dict[str, Any]
         "prose_review_bound": bound,
         "prose_review_issues": [safe_text(issue)[:300] for issue in review_problems],
         "coverage_issues": [
-            safe_text(x)[:300] for x in coverage_issues(contract, markdown, coverage, bases)
+            safe_text(x)[:300]
+            for x in coverage_issues(contract, markdown, coverage, bases, ref_context)
         ]
         if contract
         else [],

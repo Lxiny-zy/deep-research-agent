@@ -85,10 +85,15 @@ def citation_gate(
     used = {
         int(number) for match in _CITE.findall(body) for number in re.split(r"\s*[,，]\s*", match)
     }
-    issues: list[str] = []
+    findings: list[dict[str, str]] = []
     out_of_range = sorted(i for i in used if i < 1 or i > len(citations))
     if out_of_range:
-        issues.append(f"引用编号越界：{out_of_range}（共 {len(citations)} 个已核验来源）")
+        findings.append(
+            {
+                "code": "out_of_range",
+                "message": f"引用编号越界：{out_of_range}（共 {len(citations)} 个已核验来源）",
+            }
+        )
     unused = [i for i in range(1, len(citations) + 1) if i not in used]
     anchor_count = len(used - set(out_of_range))
     distinct = source_counts(
@@ -98,13 +103,24 @@ def citation_gate(
     requested = template.min_citations if min_citations is None else min_citations
     minimum = effective_citation_minimum(requested, available)
     if minimum and distinct < minimum:
-        issues.append(f"已核验引用 {distinct} 个，少于要求的 {minimum} 个")
-    status: Status = "fail" if out_of_range else ("warn" if issues else "pass")
-    if requested > available:
-        issues.append(
-            f"（检索提示）可用已核验来源只有 {available} 个，低于目标 {requested} 个；"
-            f"本次引用下限按可用来源调整为 {minimum} 个，可继续补充独立来源。"
+        findings.append(
+            {
+                "code": "citation_shortfall",
+                "message": f"已核验引用 {distinct} 个，少于要求的 {minimum} 个",
+            }
         )
+    status: Status = "fail" if out_of_range else ("warn" if findings else "pass")
+    if requested > available:
+        findings.append(
+            {
+                "code": "retrieval_shortfall",
+                "message": (
+                    f"（检索提示）可用已核验来源只有 {available} 个，低于目标 {requested} 个；"
+                    f"本次引用下限按可用来源调整为 {minimum} 个，可继续补充独立来源。"
+                ),
+            }
+        )
+    issues = [item["message"] for item in findings]
     return GateResult(
         "citation",
         status,
@@ -118,6 +134,7 @@ def citation_gate(
             "required": minimum,
             "requested": requested,
             "retrieval_shortfall": max(0, requested - available),
+            **({"findings": findings} if findings else {}),
         },
     )
 
@@ -565,9 +582,9 @@ def missing_subquestions(results: list[Any]) -> list[str]:
 
     if not processing_failures(results) or blocking_processing_failures(results):
         return []
-    return list(dict.fromkeys(
-        result.sub_question for result in results if processing_failures([result])
-    ))
+    return list(
+        dict.fromkeys(result.sub_question for result in results if processing_failures([result]))
+    )
 
 
 def blocking_processing_failures(results: list[Any]) -> list[str]:

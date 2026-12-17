@@ -95,10 +95,15 @@ def render_bundle(
             failed(fmt, label, [f"生成失败：{type(exc).__name__}: {exc}"[:300]])
 
     if not any(file.format == "md" for file in files):
+        # The Markdown download is read on its own: link in-text citations to
+        # printed reference entries while keeping inline flag markers and appendices.
+        from ..bibliography import standalone_markdown
+
+        standalone = standalone_markdown(markdown, bibliography) if bibliography else markdown
         source = (
-            f"# {title}\n\n{markdown}"
-            if context["template"] == "dataAnalysis" and not markdown.lstrip().startswith("# ")
-            else markdown
+            f"# {title}\n\n{standalone}"
+            if context["template"] == "dataAnalysis" and not standalone.lstrip().startswith("# ")
+            else standalone
         )
         files.insert(
             0,
@@ -181,9 +186,10 @@ def render_bundle(
                     visual["markdown"] = project_citations(
                         visual["markdown"], bibliography, links=False
                     )
-                    spec["citations"] = sorted(set(spec["citations"]) | {
-                        document_by_location.get(i, i) for i in visual["citations"]
-                    })
+                    spec["citations"] = sorted(
+                        set(spec["citations"])
+                        | {document_by_location.get(i, i) for i in visual["citations"]}
+                    )
         # Only already admitted, frozen assets enter PPTX. No URL fetches or
         # model-authored image paths are used by the renderer.
         import hashlib
@@ -212,7 +218,8 @@ def render_bundle(
                 found: set[int] = set()
                 if isinstance(item, dict):
                     found.update(
-                        i for i in item.get("citations", [])
+                        i
+                        for i in item.get("citations", [])
                         if isinstance(i, int) and not isinstance(i, bool)
                     )
                     for child in item.values():
@@ -222,19 +229,31 @@ def render_bundle(
                         found.update(image_citations(child))
                 return found
 
-            used = sorted({
-                document_by_location.get(i, i)
-                for i in image_citations(extras.get("concept_figure"))
-            })
+            used = sorted(
+                {
+                    document_by_location.get(i, i)
+                    for i in image_citations(extras.get("concept_figure"))
+                }
+            )
             if not used:
                 raise ValueError("幻灯片图片缺少冻结引用")
             caption = block.text or "配套图示"
-            value["slides"].append({
-                "title": "配套图示", "bullets": [], "notes": caption, "citations": used,
-                "visual_data": {"kind": "image", "id": f"asset-{index}", "asset": asset,
-                                "sha256": hashlib.sha256(images[asset]).hexdigest(),
-                                "caption": caption, "citations": used},
-            })
+            value["slides"].append(
+                {
+                    "title": "配套图示",
+                    "bullets": [],
+                    "notes": caption,
+                    "citations": used,
+                    "visual_data": {
+                        "kind": "image",
+                        "id": f"asset-{index}",
+                        "asset": asset,
+                        "sha256": hashlib.sha256(images[asset]).hexdigest(),
+                        "caption": caption,
+                        "citations": used,
+                    },
+                }
+            )
         return value
 
     def pptx() -> bytes:
@@ -289,9 +308,9 @@ def render_bundle(
 
             label(value.get("branches", []))
             for link in value.get("links", []):
-                link["display_citations"] = list(dict.fromkeys(
-                    document_by_location.get(i, i) for i in link.get("citations", [])
-                ))
+                link["display_citations"] = list(
+                    dict.fromkeys(document_by_location.get(i, i) for i in link.get("citations", []))
+                )
         if context.get("flagged_nodes"):
             from .flag_markers import mark_mindmap
 
@@ -336,7 +355,10 @@ def render_bundle(
         render("png", "-mindmap.png", f"{title}（一级分支总览）", "figure", map_png)
         if not context["blocked"]:
             render(
-                "json", "-mindmap-index.json", f"{title}（节点与关系索引）", "data",
+                "json",
+                "-mindmap-index.json",
+                f"{title}（节点与关系索引）",
+                "data",
                 lambda: json.dumps(
                     delivery_index(mindmap()), ensure_ascii=False, indent=2
                 ).encode(),
@@ -345,19 +367,26 @@ def render_bundle(
             try:
                 for page, (suffix, data) in enumerate(map_overviews()[1:], 2):
                     render(
-                        "png", suffix, f"{title}（总览第 {page} 页）", "figure",
+                        "png",
+                        suffix,
+                        f"{title}（总览第 {page} 页）",
+                        "figure",
                         partial(bytes, data),
                     )
                 pages = len(map_overviews())
                 raw_map = mindmap()
                 for branch in range(len(raw_map.get("branches", []))):
                     for page, (suffix, data) in enumerate(
-                        branch_png_pages(raw_map, branch, max_pages=MAX_PNG_PAGES-pages), 1,
+                        branch_png_pages(raw_map, branch, max_pages=MAX_PNG_PAGES - pages),
+                        1,
                     ):
                         pages += 1
                         render(
-                            "png", suffix, f"{title}（分支 {branch+1} · 第 {page} 页）",
-                            "figure", partial(bytes, data),
+                            "png",
+                            suffix,
+                            f"{title}（分支 {branch + 1} · 第 {page} 页）",
+                            "figure",
+                            partial(bytes, data),
                         )
             except MindmapImageLimit as exc:
                 failed("png", "分支图片", [str(exc)], retryable=False)
@@ -376,13 +405,21 @@ def render_bundle(
     peer = (extras.get("prose_review") or {}).get("peer_review")
     if context["template"] == "peerReview" and isinstance(peer, dict):
         render(
-            "json", "-review-items.json", "评审条目与严重度", "data",
-            lambda: json.dumps({
-                "review": peer, "evidence": context.get("evidence", []),
-                "delivery_blocked": context["blocked"],
-                "review_bound": context.get("review_bound", False),
-                "reading_notes": context.get("presentation_notes", ""),
-            }, ensure_ascii=False, indent=2).encode("utf-8"),
+            "json",
+            "-review-items.json",
+            "评审条目与严重度",
+            "data",
+            lambda: json.dumps(
+                {
+                    "review": peer,
+                    "evidence": context.get("evidence", []),
+                    "delivery_blocked": context["blocked"],
+                    "review_bound": context.get("review_bound", False),
+                    "reading_notes": context.get("presentation_notes", ""),
+                },
+                ensure_ascii=False,
+                indent=2,
+            ).encode("utf-8"),
         )
 
     # Keep a consistency record even when content quality needs repair.  This
@@ -448,12 +485,20 @@ def render_bundle(
                 # default repair-friendly mode. Strict mode keeps the old
                 # fail-closed behaviour.
                 hard_format_gate = gate.name in {
-                    "citation", "source_processing", "markdown", "consistency",
-                    "territory", "render", "file_readability", "slides",
+                    "citation",
+                    "source_processing",
+                    "markdown",
+                    "consistency",
+                    "territory",
+                    "render",
+                    "file_readability",
+                    "slides",
                 } or blocks_formal_export(gate, context["template"])
-                status = "fail" if gate.status == "fail" and (
-                    context["fail_on_quality"] or hard_format_gate
-                ) else "warn"
+                status = (
+                    "fail"
+                    if gate.status == "fail" and (context["fail_on_quality"] or hard_format_gate)
+                    else "warn"
+                )
                 if rank[status] > rank[file.status]:
                     file.status = status
                 file.issues = list(dict.fromkeys([*file.issues, *(gate.blocking_issues or [])]))

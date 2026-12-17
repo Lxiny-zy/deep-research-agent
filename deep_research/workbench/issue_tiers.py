@@ -49,6 +49,7 @@ REVISABLE_PROSE_CODES = frozenset(
         "alignment",
         "record_issue",  # 公式、全文核查与字段缺失说明
         "missing_translation",
+        "missing_abstract_source",
         "peer_review",
     }
 )
@@ -85,6 +86,7 @@ QUOTE_EXCLUDED = "quote_excluded"  # 超长摘录未进入交付物（quote_reco
 
 # 逐条问题记录门：门名 → 可修订代码。
 _FINDING_GATES = {
+    "citation": frozenset({"citation_shortfall", "retrieval_shortfall"}),
     "prose_evidence": REVISABLE_PROSE_CODES,
     "node_evidence": REVISABLE_NODE_CODES,
     "scholarly": REVISABLE_SCHOLARLY_CODES,
@@ -145,16 +147,13 @@ def split_blocked(gate: GateResult, blocked: list[str]) -> tuple[list[str], list
             return list(blocked), []
         allowed = _FINDING_GATES[gate.name]
         advisory = _ADVISORY_FINDING_GATES.get(gate.name, frozenset())
-        non_advisory = [
-            m for m in blocked if not (codes.get(m) and codes[m] <= advisory)
-        ]
-        hard = [
-            m for m in non_advisory if not codes.get(m) or not codes[m] <= (allowed | advisory)
-        ]
+        non_advisory = [m for m in blocked if not (codes.get(m) and codes[m] <= advisory)]
+        hard = [m for m in non_advisory if not codes.get(m) or not codes[m] <= (allowed | advisory)]
         return hard, [m for m in non_advisory if m not in hard]
     revisable_gate = (
         gate.name in REVISABLE_GATES
         or (gate.name == "figure_evidence" and gate.status == "warn")
+        or (gate.name == "analysis" and gate.status == "warn")
         # 幻灯片 warn 只含要点密度、讲稿与时长等版式问题（图表与数据不一致时为 fail，仍是硬门）。
         # 第十四轮线上幻灯片正文与 PPTX 均已生成，仅因 3 页要点偏密、1 页缺备注停在待复核。
         or (gate.name == "slides" and gate.status == "warn")

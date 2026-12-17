@@ -133,7 +133,7 @@ def document_identity(url: str, doi: str = "") -> tuple[str, str]:
     return canonical, clickable
 
 
-def source_body(markdown: str) -> str:
+def _reference_spans(markdown: str) -> list[tuple[int, int]]:
     from .workbench.delivery.math_markdown import citation_text
 
     masked = citation_text(markdown)
@@ -148,6 +148,11 @@ def source_body(markdown: str) -> str:
             spans[-1] = (spans[-1][0], max(spans[-1][1], end))
         else:
             spans.append((start, end))
+    return spans
+
+
+def source_body(markdown: str) -> str:
+    spans = _reference_spans(markdown)
     kept: list[str] = []
     cursor = 0
     for start, end in spans:
@@ -532,10 +537,65 @@ def bibliography_markdown(catalog: Bibliography) -> str:
     )
 
 
-def present_markdown(markdown: str, catalog: Bibliography, *, links: bool = True) -> str:
+def standalone_markdown(markdown: str, catalog: Bibliography) -> str:
+    """Point in-text citation links at printed reference anchors while keeping appendices."""
+    printed = {doc.index for doc in cited_references(catalog)}
+    if not printed:
+        return markdown if markdown.endswith("\n") else markdown + "\n"
+    spans = _reference_spans(markdown)
+    if not spans:
+        return present_markdown(markdown, catalog, links=True, standalone=True)
+
+    def add_anchor(match: re.Match[str]) -> str:
+        index = int(match[1])
+        return f'<a id="ref-{index}"></a>[{index}]' if index in printed else match[0]
+
+    parts: list[str] = []
+    cursor = 0
+    for start, end in spans:
+        parts.append(markdown[cursor:start])
+        section = re.sub(r"(?m)^\[(\d+)\](?=[ \t])", add_anchor, markdown[start:end])
+        parts.append(section)
+        cursor = end
+    parts.append(markdown[cursor:])
+    shown = "".join(parts)
+
+    def target(match: re.Match[str]) -> str:
+        documents = [int(n) for n in re.findall(r"\d+", match[1])]
+        if not documents or any(document not in printed for document in documents):
+            return match[0]
+        label = ", ".join(str(document) for document in documents)
+        return f"[[{label}]](#ref-{documents[0]})"
+
+    linked = re.sub(r"\[\[(\d+(?:, \d+)*)\]\]\(#cite-[^)]+\)", target, shown)
+    return linked if linked.endswith("\n") else linked + "\n"
+
+
+def present_markdown(
+    markdown: str, catalog: Bibliography, *, links: bool = True, standalone: bool = True
+) -> str:
     body = project_citations(source_body(markdown), catalog, links=links)
     references = bibliography_markdown(catalog)
-    return body + ("\n\n" + references if references else "") + "\n"
+    shown = body + ("\n\n" + references if references else "") + "\n"
+    if not links or not standalone:
+        return shown
+    return standalone_markdown(shown, catalog)
+
+
+def reference_context(catalog: Bibliography) -> str:
+    """Printed entries for documents the body actually cites, without a heading."""
+    references = cited_references(catalog)
+    if not references:
+        return ""
+    entries = []
+    for doc in references:
+        text = " ".join(doc.reference.split())
+        if doc.locations and doc.locations != [doc.index]:
+            locs = ", ".join(f"[{index}]" for index in doc.locations)
+            entries.append(f"[{doc.index}]（正文引用编号：{locs}） {text}")
+        else:
+            entries.append(f"[{doc.index}] {text}")
+    return "\n\n".join(entries)
 
 
 def work_keys(catalog: Bibliography) -> dict[str, str]:

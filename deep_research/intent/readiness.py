@@ -39,6 +39,7 @@ from pydantic import BaseModel, Field
 
 from ..generation_policy import generation_options
 from ..prompting import leaf_system_prompt
+from .entity_names import entity_name_pattern
 from .model import normalize
 from .types import IntentDecision, IntentSlots
 
@@ -344,6 +345,42 @@ def merge_slots_for_assess(answers: IntentSlots, extracted: IntentSlots) -> Inte
     )
 
 
+_QUERY_LIMIT = 2000
+
+
+def _with_entities(stem: str, entities: Sequence[str], *, limit: int) -> str:
+    """按回答顺序补全对象。型号的前缀、后缀不能代替独立对象。"""
+    names = list(dict.fromkeys(name.strip() for name in entities if name.strip()))
+    if not names:
+        return stem
+
+    # 优先匹配长名称，允许英文型号紧邻中文。限制正则大小，超长输入不可能已在原句中。
+    alternatives = [
+        entity_name_pattern(name)
+        for name in sorted(names, key=len, reverse=True)
+        if len(name) <= len(stem)
+    ]
+    found: set[str] = set()
+    end = 0
+    if alternatives:
+        for match in re.finditer("|".join(alternatives), stem):
+            found.add(match[0])
+            end = match.end()
+
+    # 对「比较甲的误差」把乙补在甲之后，保留原来的共同修饰语。
+    prefix = stem[:end] if found else _strip_dangling(stem)
+    suffix = stem[end:] if found else ""
+    separator = "、" if found else " " if prefix else ""
+    for name in names:
+        if name in found:
+            continue
+        if len(prefix) + len(separator) + len(name) + len(suffix) > limit:
+            break  # 保留完整名称，避免把长型号截成另一款产品。
+        prefix += separator + name
+        separator = "、"
+    return prefix + suffix if found or separator == "、" else stem
+
+
 def compose_query(original: str, slots: IntentSlots) -> str:
     """把原始提问与累积到的约束合成一个可以直接研究的问题。
 
@@ -358,12 +395,6 @@ def compose_query(original: str, slots: IntentSlots) -> str:
 
     槽位为空时原样返回——绝不给一个本来就完整的问题画蛇添足。
     """
-    subject = "、".join(slots.entities[:4])
-    stem = original.strip()
-    if subject:
-        # 原句已经提到某个实体，说明主干不缺宾语，不再重复补。
-        if not any(entity in stem for entity in slots.entities[:4]):
-            stem = f"{_strip_dangling(stem)} {subject}".strip()
     modifiers = IntentSlots(
         time_range=slots.time_range,
         domain=slots.domain,
@@ -376,8 +407,12 @@ def compose_query(original: str, slots: IntentSlots) -> str:
         freshness=slots.freshness,
         evidence_level=slots.evidence_level,
     ).describe()
-    composed = f"{stem}（{modifiers}）" if modifiers else stem
-    return composed[:2000]
+    modifier_suffix = f"（{modifiers}）" if modifiers else ""
+    stem = _with_entities(
+        original.strip(), slots.entities, limit=_QUERY_LIMIT - len(modifier_suffix)
+    )
+    composed = f"{stem}{modifier_suffix}"
+    return composed[:_QUERY_LIMIT]
 
 
 # 残句尾部的虚词：「对比一下」补上宾语后应是「对比 Kafka、RabbitMQ」而不是

@@ -18,7 +18,13 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, replace
 
-from ..prompting import SCIENTIFIC_MARKDOWN, VERBATIM_RULE, absence_rule, synthesis_rules
+from ..prompting import (
+    PROCESS_SCOPE_RULES,
+    SCIENTIFIC_MARKDOWN,
+    VERBATIM_RULE,
+    absence_rule,
+    synthesis_rules,
+)
 from .templates import TaskTemplate
 
 
@@ -67,6 +73,7 @@ HARD_RULES: tuple[WritingRule, ...] = (
         "数值写明它对应的数据集、分组或子图；只有原文给出汇总口径时才写整体或平均结论。",
         ("measurement_scope",),
     ),
+    WritingRule("process_scope", PROCESS_SCOPE_RULES, ("unsupported", "prose_evidence")),
     WritingRule(
         "modality",
         "保留原文的确定程度与适用条件：原文说「可能」「在…条件下」，正文同样限定；"
@@ -84,8 +91,11 @@ HARD_RULES: tuple[WritingRule, ...] = (
         "absence",
         absence_rule(False),
         (
-            "全文回查已确认本次取得的全文文本中未见", "全文回查未见所查信息", "缺失类断言",
-            "未经限定的缺失断言", "全文来源不完整",
+            "全文回查已确认本次取得的全文文本中未见",
+            "全文回查未见所查信息",
+            "缺失类断言",
+            "未经限定的缺失断言",
+            "全文来源不完整",
         ),
     ),
     WritingRule(
@@ -98,6 +108,7 @@ HARD_RULES: tuple[WritingRule, ...] = (
         ("unsupported", "prose_evidence"),
     ),
 )
+
 
 def hard_rules(
     *, open_evidence: bool = False, accept_analysis: bool = True
@@ -135,7 +146,7 @@ _STYLE = (
     "不写「本系统」「素材」「用户上传」等生产过程用语。"
 )
 
-_TABLE_TEMPLATES = frozenset({"autoResearch", "litReview", "paperRead"})
+_TABLE_TEMPLATES = frozenset({"autoResearch", "litReview", "paperRead", "peerReview"})
 
 
 def _sections(template: TaskTemplate) -> str:
@@ -181,7 +192,10 @@ def compose_writer_prompt(
     if template.key in {"autoResearch", "litReview"}:
         output.append("正文以概括研究主题的简短一级标题（# ）开头，不复述任务指令。")
     if table_instructions and template.key in _TABLE_TEMPLATES:
-        output.append("需要对比多项数值时用表格：\n" + table_instructions)
+        output.append(
+            "需要使用表格汇总或对比（无论定量数值还是定性机制）时，"
+            "一律使用以下受控表格格式，不写普通 Markdown 竖线表：\n" + table_instructions
+        )
     style = _STYLE + ("\n" + style_rules if style_rules else "")
     blocks = [
         ("任务", task),

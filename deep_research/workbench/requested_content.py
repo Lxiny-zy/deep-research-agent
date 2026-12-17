@@ -134,11 +134,190 @@ def _items(text: str, *, explicit_list_only: bool = False) -> list[str]:
     return _can_split_conjunction(primary[0], allow_internal=True)
 
 
+_METRIC_PHRASE = re.compile(
+    r"[\u4e00-\u9fff]*(?:准确率|召回率|效率|功率|吞吐量|耗时|时长|时间|延迟|开销|占用|"
+    r"功耗|能耗|成本|价格|性能|容量|误差|速度|精度|内存|显存|耗电量)"
+    r"|(?:[a-z]+ )*(?:rates?|time|duration|latency|throughput|accuracy|precision|recall|cost|price|"
+    r"performance|efficiency|usage|use|consumption|capacity|life|error|speed)",
+    re.I,
+)
+
+
+def _split_entity_head(head: str) -> list[str]:
+    primary = [_clean_piece(part) for part in _EXPLICIT_LIST_SEP.split(head)]
+    primary = [part for part in primary if part]
+    if not primary:
+        return []
+    items: list[str] = []
+    for index, part in enumerate(primary):
+        if index == len(primary) - 1:
+            items.extend(_can_split_conjunction(part, allow_internal=True))
+        elif re.fullmatch(
+            r"[a-zA-Z0-9_+#.-]+\s*(?:和|与|及|and\b)\s*[a-zA-Z0-9_+#.-]+", part, re.I
+        ) or re.search(r"\s+(?:和|与|及|and)\s+", part, re.I):
+            items.extend(_can_split_conjunction(part, allow_internal=True))
+        else:
+            items.append(part)
+    if items:
+        items[-1] = re.sub(r"^and\s+", "", items[-1], flags=re.I).strip()
+    return [item for item in items if item]
+
+
+def _is_bare_entity(label: str) -> bool:
+    stripped = label.strip()
+    if not stripped or len(stripped) > 32:
+        return False
+    if (
+        _PREPOSITION_START.search(stripped)
+        or _PRONOUN_START.search(stripped)
+        or _QUESTION_MARKER.search(stripped)
+        or _METRIC_PHRASE.fullmatch(stripped)
+        or re.search(
+            r"的|在.+(?:上|下|中|内|里|方面)|(?:以及|并且|或者|还是)|\s+(?:和|与|及)\s+",
+            stripped,
+        )
+    ):
+        return False
+    return True
+
+
+def _comparison_labels(content: str) -> list[str]:
+    """Keep shared dimensions in the request without making them part of a model name."""
+    # compose_query can append a list of constraints with its own separators.
+    names = re.split(
+        r"（(?:时间范围|领域|语料语言|关注侧面|输出格式|面向读者|地域范围|来源类型|新鲜度|证据要求)：",
+        content,
+        maxsplit=1,
+    )[0].strip()
+    if _QUESTION_MARKER.search(names):
+        return _items(names)  # Preserve compound academic clauses and questions.
+
+    scoped = re.match(
+        r"^(?P<head>.+?)\s*在[^、，,|]{1,30}?(?:上|下|中|内|里|方面)(?:的)?(?P<dim>.+)$",
+        names,
+    )
+    if scoped and _clean_piece(scoped.group("dim")):
+        targets = _split_entity_head(scoped.group("head"))
+        if len(targets) >= 2 and all(_is_bare_entity(t) for t in targets):
+            return targets
+
+    head, sep, dimension = names.partition("的")
+    if sep and _clean_piece(dimension):
+        targets = _split_entity_head(head)
+        if len(targets) >= 2 and all(_is_bare_entity(t) for t in targets):
+            return targets
+
+    labels = _items(names)
+    if len(labels) < 2:
+        return labels
+    # A clarification can extend an existing pair, e.g. “J7和K8、L9的耗时”.
+    if re.fullmatch(r"[a-zA-Z0-9_+#.-]+\s*(?:和|与|及|and\b)\s*[a-zA-Z0-9_+#.-]+", labels[0]):
+        labels = [*_can_split_conjunction(labels[0], allow_internal=True), *labels[1:]]
+    prefix = re.fullmatch(r"the (.+?) of (.+)", labels[0], re.I)
+    if prefix and _METRIC_PHRASE.fullmatch(prefix[1]):
+        labels[0] = prefix[2]
+    labels[-1] = re.sub(r"^and\s+", "", labels[-1], flags=re.I)
+    explicit_dim = re.fullmatch(r"(.+?) (?:in terms of|with respect to) (.+)", labels[-1], re.I)
+    if explicit_dim and explicit_dim[2].strip():
+        labels[-1] = explicit_dim[1]
+    else:
+        suffix = re.fullmatch(r"(.+?) on (.+)", labels[-1], re.I)
+        if suffix and _METRIC_PHRASE.fullmatch(suffix[2]):
+            labels[-1] = suffix[1]
+    return labels
+
+
+def _comparison_name(label: str, *, confirmed: bool = False) -> bool:
+    # Explicit choices outrank a metric interpretation. Links identify sources only.
+    stripped = label.strip()
+    if not stripped or re.match(r"https?://", stripped, re.I):
+        return False
+    if confirmed:
+        return True
+    return _is_bare_entity(stripped)
+
+
+_COLUMN_HEADER_CUE = re.compile(
+    r"(?:(?:表(?:格)?的?)?(?:字段|列名|表头)(?:为|包括|包含|有|是|[:：])"
+    r"|columns?(?:\s+(?:are|include))?\s*[:：]?)\s*",
+    re.I,
+)
+_TABLE_INCLUDE_CUE = re.compile(
+    rf"(?:{_TABLE.pattern})(?:中|内|里)?\s*(?P<paren>[（(]\s*)?"
+    r"(?:应|需|要|须|必须|至少|分别|主要|依次)?\s*"
+    r"(?P<verb>包含|包括|\bincludes?\b)\s*[:：]?\s*",
+    re.I,
+)
+_TABLE_LIST_VERB = re.compile(r"(?P<verb>写清|列出|\blists?\b)\s*[:：]?\s*", re.I)
+_TRAILING_CLAUSE_BREAK = re.compile(
+    rf"[，,]\s*(?:以及|并且|同时|并|此外|另外)?\s*{_PREFIX}"
+    rf"(?:{_ACTIONS}|给出|探讨|展望|指出|提出|补充|撰写)"
+    rf"|\s+(?:以及|并且|同时)\s*{_PREFIX}"
+    rf"(?:{_ACTIONS}|给出|探讨|展望|指出|提出|补充|撰写)",
+    re.I,
+)
+
+
+def _explicit_table_columns(
+    sentence: str, commands: list[re.Match[str]]
+) -> tuple[list[str], set[int]]:
+    table = _TABLE.search(sentence)
+    if not table:
+        return [], set()
+    cues: list[tuple[int, int, bool]] = [
+        (m.start(), m.end(), False) for m in _COLUMN_HEADER_CUE.finditer(sentence)
+    ]
+    if not cues:
+        for m in _TABLE_LIST_VERB.finditer(sentence, table.end()):
+            between = sentence[table.end() : m.start()]
+            if re.match(r"^\s*(?:以及|和|与|及|、)", between):
+                continue
+            in_paren = bool(re.search(r"[（(][^）)]*$", between))
+            cues.append((m.start("verb"), m.end(), in_paren))
+    if not cues:
+        for m in _TABLE_INCLUDE_CUE.finditer(sentence):
+            cues.append((m.start("verb"), m.end(), bool(m.group("paren"))))
+    if not cues:
+        return [], set()
+    columns: list[str] = []
+    handled: set[int] = set()
+    for verb_start, field_end, in_paren in cues:
+        end = min(
+            (command.start() for command in commands if command.start("action") >= field_end),
+            default=len(sentence),
+        )
+        if in_paren:
+            close = re.search(r"[）)]", sentence[field_end:end])
+            if close:
+                end = field_end + close.start()
+        if clause_break := _TRAILING_CLAUSE_BREAK.search(sentence[field_end:end]):
+            end = field_end + clause_break.start()
+        for label in _items(sentence[field_end:end]):
+            if not _TABLE.search(label):
+                columns.append(label)
+        handled.update(
+            command.start("action")
+            for command in commands
+            if verb_start <= command.start("action") < field_end
+        )
+    return columns, handled
+
+
+def _choice_labels(value: Any) -> list[str]:
+    if isinstance(value, str):
+        return _items(value)
+    if isinstance(value, list):
+        return [label for label in value if isinstance(label, str) and label.strip()]
+    return []
+
+
 def extract_requested_items(
     request: str, choices: dict[str, Any] | None = None
 ) -> list[RequestedItem]:
     result: list[RequestedItem] = []
     seen: set[tuple[str, str, str]] = set()
+    targets = _choice_labels((choices or {}).get("comparison_targets"))
+    confirmed = {target.strip().casefold() for target in targets}
 
     def add(kind: str, label: str, quote: str, **options: Any) -> None:
         label = label.strip()
@@ -172,46 +351,23 @@ def extract_requested_items(
             continue
         commands = list(_COMMAND.finditer(sentence))
         handled_actions: set[int] = set()
-        table = _TABLE.search(sentence)
         table_hint = ""
         if number := re.search(r"(?:表|Table)\s*(\d+)", sentence, re.I):
             table_hint = "表" + number[1]
-        if table:
-            fields = list(
-                re.finditer(
-                    r"(?:写清|列出|\blist\b|(?:字段|列名)(?:为|包括|包含|[:：])|columns?(?:\s+(?:are|include))?)\s*[:：]?\s*",
-                    sentence,
-                    re.I,
+        table_columns, table_handled = _explicit_table_columns(sentence, commands)
+        if table_columns:
+            group = "t-" + _hash(raw)[:12]
+            table_groups.append((group, table_hint))
+            for label in table_columns:
+                add(
+                    "table_column",
+                    label,
+                    raw,
+                    group=group,
+                    table_hint=table_hint,
+                    table_only=True,
                 )
-            )
-            if not fields:
-                fields = list(re.finditer(r"(?:包含|包括|include)\s*[:：]?\s*", sentence, re.I))
-            if fields:
-                group = "t-" + _hash(raw)[:12]
-                table_groups.append((group, table_hint))
-                for field in fields:
-                    end = min(
-                        (
-                            command.start()
-                            for command in commands
-                            if command.start("action") >= field.end()
-                        ),
-                        default=len(sentence),
-                    )
-                    for label in _items(sentence[field.end() : end]):
-                        add(
-                            "table_column",
-                            label,
-                            raw,
-                            group=group,
-                            table_hint=table_hint,
-                            table_only=True,
-                        )
-                    handled_actions.update(
-                        command.start("action")
-                        for command in commands
-                        if field.start() <= command.start("action") < field.end()
-                    )
+            handled_actions.update(table_handled)
         if re.search(r"章节|小节|分支|\b(?:sections?|branches)\b", sentence, re.I):
             section_kind = (
                 "branch" if re.search(r"分支|\bbranches\b", sentence, re.I) else "section"
@@ -253,7 +409,8 @@ def extract_requested_items(
                 if command["action"].casefold() in {"比较", "对比", "compare"}
                 else "content"
             )
-            for label in _items(content):
+            labels = _comparison_labels(content) if kind == "comparison" else _items(content)
+            for label in labels:
                 item_kind = (
                     "question"
                     if re.search(
@@ -263,7 +420,15 @@ def extract_requested_items(
                     )
                     else kind
                 )
-                add(item_kind, label, raw)
+                chosen = label.casefold() in confirmed
+                if (
+                    item_kind == "comparison"
+                    and (chosen or len(labels) > 1)
+                    and _comparison_name(label, confirmed=chosen)
+                ):
+                    add(item_kind, label, raw, exact_name=True)
+                else:
+                    add(item_kind, label, raw)
         if not commands and re.match(
             r"(?:Q\d+\s*[:：]|如何|为何|为什么|什么|是否|能否|what\b|why\b|how\b)", sentence, re.I
         ):
@@ -299,21 +464,18 @@ def extract_requested_items(
         "questions": "question",
     }
     for key, kind in kinds.items():
-        value = (choices or {}).get(key)
-        values = (
-            value if isinstance(value, list) else _items(value) if isinstance(value, str) else []
-        )
+        values = targets if kind == "comparison" else _choice_labels((choices or {}).get(key))
         for label in values:
-            if isinstance(label, str) and label.strip():
-                add(
-                    kind,
-                    label,
-                    label,
-                    origin="confirmed_choice",
-                    choice_key=key,
-                    table_only=kind == "table_column",
-                    exact_name=kind == "section",
-                )
+            add(
+                kind,
+                label,
+                label,
+                origin="confirmed_choice",
+                choice_key=key,
+                table_only=kind == "table_column",
+                exact_name=kind == "section"
+                or (kind == "comparison" and _comparison_name(label, confirmed=True)),
+            )
     if result and request.strip():
         add("overall", "整体内容目标", request)
     return result
@@ -351,7 +513,8 @@ def instruction_text(request: str, *, document: bool = False) -> str:
 def render_requested_items(items: list[RequestedItem]) -> list[str]:
     return [
         f"- [{_KIND_LABEL[item.kind]}] "
-        + (item.table_hint + "：" if item.table_hint else "") + item.label
+        + (item.table_hint + "：" if item.table_hint else "")
+        + item.label
         for item in items
         if item.kind != "overall"
     ]

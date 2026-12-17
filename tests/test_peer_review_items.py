@@ -452,10 +452,12 @@ async def test_a_truncated_structure_check_is_split_and_retried():
             self.sizes.append(len(pairs))
             if len(pairs) > 3:
                 raise ModelOutputTruncated(1024)
-            return schema(pairs=[
-                {"pair_id": p["id"], "verdict": "consistent", "reason": "same scope"}
-                for p in pairs
-            ])
+            return schema(
+                pairs=[
+                    {"pair_id": p["id"], "verdict": "consistent", "reason": "same scope"}
+                    for p in pairs
+                ]
+            )
 
     llm = Truncating()
     checker = PeerReviewChecker(llm, [], 1_000_000, query="q")
@@ -465,3 +467,48 @@ async def test_a_truncated_structure_check_is_split_and_retried():
     )
     assert [v.pair_id for v in values] == [e["id"] for e in entries]
     assert max(llm.sizes) <= 16 and min(llm.sizes) >= 2
+
+
+@pytest.mark.parametrize(
+    "text,expected",
+    [
+        ("评分：8/10", 8),
+        ("综合评分：8 / 10", 8),
+        ("总评得分：8/10", 8),
+        ("**评分**：8/10", 8),
+        ("Rating: 8/10", 8),
+        ("Score: 8 / 10", 8),
+        ("- **Overall Rating**: 10 / 10", 10),
+        ("The F1 score 0.91 improves.\nScore: 8 datasets tested.\n综合评分：9 / 10", 9),
+    ],
+)
+def test_extract_review_score_accepts_academic_variants(text, expected):
+    from deep_research.workbench.writers import extract_review_score
+
+    assert extract_review_score(text) == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "评分：7.5/10",
+        "综合评分：8.0 / 10",
+        "Rating: 0/10",
+        "Score: 11 / 10",
+        "Rating: -7/10",
+        "评分：-7/10\n评分：8/10",
+        "Score: 8/10/2026",
+        "Score: 8",
+    ],
+)
+def test_extract_review_score_rejects_decimals_dates_and_non_ten_denominators(text):
+    from deep_research.workbench.writers import extract_review_score
+
+    assert extract_review_score(text) is None
+
+
+def test_strip_review_scores_handles_bold_label_variants():
+    from deep_research.workbench.writers import strip_review_scores
+
+    assert strip_review_scores("**评分**：8/10，核心推导错误 [1]。") == "核心推导错误 [1]。"
+    assert strip_review_scores("综合评分：8 / 10") == ""

@@ -160,9 +160,7 @@ def _open_evidence_for(template: TaskTemplate, contract: TaskContract | None) ->
     return template.key in {"autoResearch", "litReview"}
 
 
-def _accept_analysis_for(
-    contract: TaskContract | None, settings_quality: Any = None
-) -> bool:
+def _accept_analysis_for(contract: TaskContract | None, settings_quality: Any = None) -> bool:
     # 写作者、核验者、局部修订者的分析句口径必须来自同一次判定：
     # 已有冻结契约时严格按契约记录判定；无契约但处于真实运行时按 settings.quality 判定；
     # 仅在无契约、无运行配置的角色提示词预览时按默认 QualityPolicy() 校准。
@@ -645,8 +643,12 @@ class TemplateWriter:
             except InputCapacityError:
                 # 写作或修订的输入超过模型上下文容量：按预算裁剪素材后重试一次，优先保留问题清单
                 # 涉及与上一版引用过的素材；仍放不下（或已裁剪过）就按原方式报错。
-                fitted = None if trimmed else _fit_material(
-                    llm, system, material, compose, revision, ctx.settings.llm_max_input_chars
+                fitted = (
+                    None
+                    if trimmed
+                    else _fit_material(
+                        llm, system, material, compose, revision, ctx.settings.llm_max_input_chars
+                    )
                 )
                 if fitted is None:
                     raise
@@ -738,10 +740,10 @@ class TemplateWriter:
         from .content_revision import revision_seed
 
         seed, seed_review = revision_seed(bb)
-        if template.key not in {"autoResearch", "litReview", "paperRead", "peerReview"} or (
-            seed is not None and seed.citations != list(url_to_idx)
-        ):
-            seed = None
+        if template.key not in {"autoResearch", "litReview", "paperRead", "peerReview"}:
+            seed, seed_review = None, None
+        elif seed is not None:
+            seed, seed_review = _align_seed_citations(seed, seed_review, url_to_idx, reviewer)
         seed_pending = seed is not None
         if seed is not None and template.key == "peerReview":
             bb.scratch["_review_score"] = extract_review_score(seed.markdown)
@@ -1175,7 +1177,50 @@ class TemplateWriter:
             章节或任务要求出现新缺口）就保留原稿，剩余问题交给交付前修复。每一轮都严格
             减少问题数，所以一定会停下。
             """
-            from .prose_edit import withdraw_units
+            from ..bibliography import build_bibliography, work_keys
+            from .prose_edit import _pointer_only, _wording_only, withdraw_units
+            from .quality import effective_citation_minimum
+            from .revision import _used_indices
+            from .scholarly import source_counts
+
+            document_keys = work_keys(
+                build_bibliography(
+                    "",
+                    list(url_to_idx),
+                    [finding for result in bb.results for finding in result.findings],
+                )
+            )
+            available_sources = source_counts(list(url_to_idx), document_keys=document_keys)[0]
+            citation_floor = effective_citation_minimum(min_citations, available_sources)
+            idx_to_url = {index: url for url, index in url_to_idx.items()}
+
+            def distinct_sources(text: str) -> int:
+                factual = peer_factual_body(text) if template.key == "peerReview" else text
+                cited = [idx_to_url[i] for i in sorted(_used_indices(factual)) if i in idx_to_url]
+                return source_counts(cited, document_keys=document_keys)[0]
+
+            def below_citation_floor(candidate: str, current: str) -> bool:
+                if not (self.check_citations and url_to_idx and citation_floor > 0):
+                    return False
+                before = distinct_sources(current)
+                if before <= 0:
+                    return False
+                return distinct_sources(candidate) < min(citation_floor, before)
+
+            def scoped_soft_audit(
+                audit_record: dict[str, Any], allowed_uids: set[str]
+            ) -> dict[str, Any]:
+                return {
+                    **audit_record,
+                    "decisions": [
+                        decision
+                        if not isinstance(decision, dict)
+                        or decision.get("unit_id") in allowed_uids
+                        or decision.get("verdict") in {"supported", "non_factual"}
+                        else {**decision, "alignment_review": {"status": "fail"}}
+                        for decision in audit_record.get("decisions", [])
+                    ],
+                }
 
             def evidence_problems(text: str) -> list[tuple[str, str]]:
                 """引用越界、数值无依据、算式错误所在的段落；文体与排版问题不算。"""
@@ -1206,28 +1251,32 @@ class TemplateWriter:
                     "minimum", 0
                 )
 
-            assert isinstance(reviewer, ProseReviewer)
-            while log.remaining:
-                if last_body != body or last_audit is None:
-                    # 选中的是较早的一稿：把核验记录绑回这一稿（结论取自缓存）。
-                    await assess(body)
-                    if last_body != body or last_audit is None:
-                        break
-                result = withdraw_units(
-                    reviewer, body, last_audit, evidence_problems=evidence_problems(body)
-                )
-                if result is None:
-                    break
-                candidate, removed = result
+            async def try_accept(
+                candidate: str,
+                removed: list[dict[str, str]],
+                *,
+                protect_citation_floor: bool,
+                prior_hard_count: int = 0,
+            ) -> bool:
+                nonlocal body
+                if not candidate.strip():
+                    return False
                 if too_short(candidate) and not too_short(body):
-                    break
+                    return False
+                if protect_citation_floor and below_citation_floor(candidate, body):
+                    return False
                 # 表格由程序按证据渲染，撤回段落不动表格：结构化输出与表格记录原样沿用。
                 versions[candidate] = versions.get(body, {})
                 table_records[candidate] = deepcopy(table_records.get(body, {}))
                 kept = [*log.withdrawn, *removed]
                 assessment = await assess(candidate)
-                if len(assessment.hard) >= len(log.remaining):
-                    break
+                hard_reduced = (
+                    not protect_citation_floor
+                    and prior_hard_count > 0
+                    and len(evidence_problems(candidate)) < prior_hard_count
+                )
+                if len(assessment.hard) >= len(log.remaining) and not hard_reduced:
+                    return False
                 ctx.tracer.emit(
                     "SYNTHESIZER",
                     "info",
@@ -1242,6 +1291,55 @@ class TemplateWriter:
                     assessment.soft,
                     kept,
                 )
+                return True
+
+            assert isinstance(reviewer, ProseReviewer)
+            while log.remaining:
+                if last_body != body or last_audit is None:
+                    # 选中的是较早的一稿：把核验记录绑回这一稿（结论取自缓存）。
+                    await assess(body)
+                    if last_body != body or last_audit is None:
+                        break
+                current_audit = last_audit
+                hard_problems = evidence_problems(body)
+                if hard_problems:
+                    hard_result = withdraw_units(
+                        reviewer,
+                        body,
+                        scoped_soft_audit(current_audit, set()),
+                        evidence_problems=hard_problems,
+                    )
+                    if hard_result is not None and await try_accept(
+                        *hard_result,
+                        protect_citation_floor=False,
+                        prior_hard_count=len(hard_problems),
+                    ):
+                        continue
+                result = withdraw_units(reviewer, body, current_audit)
+                if result is None:
+                    break
+                if await try_accept(*result, protect_citation_floor=True):
+                    continue
+                excluded = _pointer_only(current_audit) | _wording_only(current_audit)
+                soft_uids = [
+                    str(decision["unit_id"])
+                    for decision in current_audit.get("decisions", [])
+                    if isinstance(decision, dict)
+                    and decision.get("verdict") in {"unsupported", "uncertain"}
+                    and decision.get("unit_id") not in excluded
+                ]
+                if len(soft_uids) <= 1:
+                    break
+                progressed = False
+                for uid in soft_uids:
+                    single = withdraw_units(reviewer, body, scoped_soft_audit(current_audit, {uid}))
+                    if single is not None and await try_accept(
+                        *single, protect_citation_floor=True
+                    ):
+                        progressed = True
+                        break
+                if not progressed:
+                    break
             return body
 
         if progress:
@@ -1425,9 +1523,7 @@ class TemplateWriter:
                     revision_log.remaining = [
                         item for item in revision_log.remaining if item not in typography
                     ]
-                    revision_log.advisories = list(
-                        dict.fromkeys([*revision_log.advisories, note])
-                    )
+                    revision_log.advisories = list(dict.fromkeys([*revision_log.advisories, note]))
                     ctx.tracer.emit(
                         "SYNTHESIZER",
                         "info",
@@ -1750,25 +1846,134 @@ _EVIDENCE_CODES = frozenset({"invalid_citation", "unsupported_number", "invalid_
 
 # 逐段核验给出的问题都以所在行开头；交付前修复据此区分「重新核验说了算」的条目。
 _LINE_ANCHORED = re.compile(r"^第\s*\d+\s*行[：:]")
+_SEED_CITE_MARKER = re.compile(r"\[(\d+(?:\s*[,，]\s*\d+)*)\]")
 
+
+def _remap_seed_markdown(
+    markdown: str,
+    seed_citations: list[str],
+    url_to_idx: dict[str, int],
+) -> str:
+    """将正文中受保护范围外的 [n] / [n, m] 引用编号从旧列表重映射到当前 url_to_idx。"""
+    from ..bibliography import citation_runs, source_body
+
+    body = source_body(markdown)
+    total = len(seed_citations)
+    max_target = len(url_to_idx)
+
+    def remap_marker(marker: re.Match[str]) -> str:
+        old_numbers = [int(n) for n in re.split(r"\s*[,，]\s*", marker.group(1))]
+        new_numbers = [
+            url_to_idx[seed_citations[old_idx - 1]]
+            if 1 <= old_idx <= total
+            else max(old_idx, max_target + 1)
+            for old_idx in old_numbers
+        ]
+        if new_numbers == old_numbers:
+            return marker.group(0)
+        return "[" + ", ".join(str(n) for n in new_numbers) + "]"
+
+    parts: list[str] = []
+    cursor = 0
+    for run in citation_runs(body):
+        segment = body[run.start() : run.end()]
+        parts.extend((body[cursor : run.start()], _SEED_CITE_MARKER.sub(remap_marker, segment)))
+        cursor = run.end()
+    remapped_body = "".join(parts) + body[cursor:]
+    return markdown if remapped_body == body else remapped_body
+
+
+def _align_seed_citations(
+    seed: Report,
+    seed_review: dict[str, Any] | None,
+    url_to_idx: dict[str, int],
+    reviewer: ProseReviewer | None = None,
+) -> tuple[Report | None, dict[str, Any] | None]:
+    target_citations = list(url_to_idx)
+    if seed.citations == target_citations:
+        return seed, seed_review
+    if not all(url in url_to_idx for url in seed.citations):
+        return None, None
+    if (
+        reviewer is not None
+        and isinstance(seed_review, dict)
+        and reviewer.check(seed.markdown, seed_review)[0]
+    ):
+        return seed.model_copy(update={"citations": target_citations}), seed_review
+    remapped_markdown = _remap_seed_markdown(seed.markdown, seed.citations, url_to_idx)
+    updated_seed = seed.model_copy(
+        update={"markdown": remapped_markdown, "citations": target_citations}
+    )
+    return updated_seed, (None if remapped_markdown != seed.markdown else seed_review)
+
+
+def _remap_mindmap_citations(
+    mindmap: Mindmap,
+    seed_citations: list[str],
+    url_to_idx: dict[str, int],
+) -> tuple[Mindmap, bool]:
+    total = len(seed_citations)
+    max_target = len(url_to_idx)
+    changed = False
+
+    def remap_list(indices: list[int]) -> list[int]:
+        nonlocal changed
+        mapped = list(
+            dict.fromkeys(
+                url_to_idx[seed_citations[idx - 1]]
+                if 1 <= idx <= total
+                else max(idx, max_target + 1)
+                for idx in indices
+            )
+        )
+        if mapped != indices:
+            changed = True
+        return mapped
+
+    def remap_node(node: MindmapNode) -> MindmapNode:
+        return node.model_copy(
+            update={
+                "citations": remap_list(node.citations),
+                "children": [remap_node(child) for child in node.children],
+            }
+        )
+
+    remapped = mindmap.model_copy(
+        update={
+            "branches": [remap_node(branch) for branch in mindmap.branches],
+            "links": [
+                link.model_copy(update={"citations": remap_list(link.citations)})
+                for link in mindmap.links
+            ],
+        }
+    )
+    return remapped, changed
+
+
+_SCORE_LABEL_RE = (
+    r"(?:(?:综合|总体|总评|整体|审稿)?(?:评分|得分|总分)|总评"
+    r"|(?:(?:overall|final|review)\s+)?(?:rating|score))"
+)
 _SCORE_RE = re.compile(
-    r"(?:评分|总分|Score|score)\s*[:：]?\s*\**\s*"
-    r"(?P<number>\d+(?:\.\d+)?)(?:\s*/\s*(?P<denominator>\d+(?:\.\d+)?))?"
+    rf"{_SCORE_LABEL_RE}\s*\**\s*[:：]?\s*\**\s*"
+    r"(?<![\d.])(?P<number>-?\d+(?:\.\d+)?)\s*/\s*(?P<denominator>-?\d+(?:\.\d+)?)(?![\d.]|\s*/)",
+    re.I,
 )
 _SCORE_LINE_RE = re.compile(
-    r"(?m)^[ \t>*-]*\**(?:评分|总分|Score|score)\s*[:：]?\s*\**\s*"
-    r"\d[^\n]*$\n?"
+    rf"(?m)^[ \t>*-]*\**{_SCORE_LABEL_RE}\s*\**\s*[:：]?\s*\**\s*"
+    r"-?\d+(?:\.\d+)?\s*/\s*-?\d+(?:\.\d+)?(?![\d.]|\s*/)[^\n]*$\n?",
+    re.I,
 )
 
 
 def extract_review_score(markdown: str) -> int | None:
-    # 只认「评分：N/10」单独成行的评分行；正文里的「F1 score 0.91」「BLEU score: 27」
-    # 是论文指标，不能让审稿评分作废或被冲突判空。
+    # 只认单独成行的「评分：N/10」类评分行（N 为 1–10 的整数且显式以 /10 给出）；
+    # 正文里的「F1 score 0.91」「BLEU score: 27」是论文指标，不能让审稿评分作废或被冲突判空。
     scores = set()
     lines = "".join(line[0] for line in _SCORE_LINE_RE.finditer(markdown))
     for match in _SCORE_RE.finditer(lines):
         number = match.group("number")
-        if not number.isdecimal() or match.group("denominator") not in {None, "10"}:
+        if not number.isdecimal() or match.group("denominator") != "10":
             return None
         value = int(number)
         if not 1 <= value <= 10:
@@ -2124,8 +2329,11 @@ class SlideWriter(TemplateWriter):
             user += "\n\n可选择的本任务原文图页（只读素材）：\n" + json.dumps(
                 [
                     {
-                        **({"short_id": short_map[item["finding_id"]]}
-                           if item.get("finding_id") in short_map else {}),
+                        **(
+                            {"short_id": short_map[item["finding_id"]]}
+                            if item.get("finding_id") in short_map
+                            else {}
+                        ),
                         **{key: value for key, value in item.items() if key != "quote"},
                     }
                     for item in catalog
@@ -2396,13 +2604,20 @@ class MindmapWriter(TemplateWriter):
             REVISION_KEY in bb.scratch
             and not saved_drafts
             and bb.report is not None
-            and bb.report.citations == citations
+            and all(url in url_to_idx for url in bb.report.citations)
         ):
             extras = bb.scratch.get("workbench", {}).get("extras", {})
             try:
                 prior_model = Mindmap.model_validate(extras.get("mindmap"))
             except ValueError:
                 prior_model = None
+            prior_node_review = extras.get("node_review")
+            if prior_model is not None and bb.report.citations != citations:
+                prior_model, mindmap_remapped = _remap_mindmap_citations(
+                    prior_model, bb.report.citations, url_to_idx
+                )
+                if mindmap_remapped:
+                    prior_node_review = None
             if prior_model is not None and not structural_issues(prior_model, len(citations)):
                 prime_review(
                     reviewer,
@@ -2410,7 +2625,7 @@ class MindmapWriter(TemplateWriter):
                     bb.query,
                     citations,
                     bb.results,
-                    extras.get("node_review"),
+                    prior_node_review,
                 )
                 decisions = await reviewer.review(review_units(prior_model, bb.query))
                 last_record = review_record(

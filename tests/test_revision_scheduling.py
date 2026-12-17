@@ -133,12 +133,18 @@ async def test_writer_progress_carries_the_floor_without_changing_old_identities
     quality, scratch = contract_scratch("litReview", {"max_revisions": 2})
     legacy = {key: value for key, value in quality.items() if key != "progressive_revisions"}
     ctx = RunContext(
-        llm=FakeLLM(), search_tool=FakeSearch(), tracer=Tracer(), settings=settings,
-        artifact_store=ArtifactStore(tmp_path), run_id="run",
+        llm=FakeLLM(),
+        search_tool=FakeSearch(),
+        tracer=Tracer(),
+        settings=settings,
+        artifact_store=ArtifactStore(tmp_path),
+        run_id="run",
     )
     new = for_writer(
         Blackboard(query="q", scratch={**scratch, RUN_SETTINGS_KEY: {"quality": quality}}),
-        ctx, "survey_writer", "system",
+        ctx,
+        "survey_writer",
+        "system",
     )
     old_scratch = {
         CONTRACT_SCRATCH_KEY: {**scratch[CONTRACT_SCRATCH_KEY], "quality": legacy},
@@ -234,3 +240,34 @@ def test_majority_or_materialless_failures_still_block(results):
 
 def test_no_failures_means_no_gate():
     assert source_processing_gate([result("甲"), result("乙")]) is None
+
+
+async def test_diminishing_returns_does_not_abort_when_mechanical_or_table_hard_errors_decrease():
+    # 总问题数 20 → 19 → 18（降幅均小于 1/3），但每一轮都消除了确定性机械/表格硬错误：
+    # 不应在保底轮数后以 diminishing_returns 提前中止，而应继续修到第 3 轮通过。
+    rounds = [
+        [
+            "数字 42 在所引素材中找不到：「段落甲」",
+            "表格缺少代码渲染规格，不能交付模型直接写出的表格",
+            *[f"第 {n} 行：语义支持不足" for n in range(1, 19)],
+        ],
+        [
+            "表格缺少代码渲染规格，不能交付模型直接写出的表格",
+            *[f"第 {n} 行：语义支持不足" for n in range(1, 19)],
+        ],
+        [f"第 {n} 行：语义支持不足" for n in range(1, 19)],
+        [],
+    ]
+    calls: list[str | None] = []
+
+    async def write(revision):
+        calls.append(revision)
+        return f"draft {len(calls) - 1}"
+
+    def assess(body):
+        idx = int(body.split()[-1])
+        return Assessment(hard=list(rounds[idx]))
+
+    body, log = await write_with_revisions(write, assess, max_revisions=3, min_revisions=1)
+    assert len(calls) == 4
+    assert body == "draft 3" and log.stop_reason == "passed"

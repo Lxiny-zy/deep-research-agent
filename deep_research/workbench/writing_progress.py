@@ -349,7 +349,8 @@ def for_writer(
     frozen = bb.scratch.get(RUN_SETTINGS_KEY, {})
     declared_quality = (
         frozen.get("quality", ctx.settings.quality)
-        if isinstance(frozen, dict) else ctx.settings.quality
+        if isinstance(frozen, dict)
+        else ctx.settings.quality
     )
     # Keep the identity of saved drafts made under the removed task quota.
     # Its frozen value is metadata only; execution never reads it as a limit.
@@ -360,7 +361,10 @@ def for_writer(
     # Fields added after a run froze its settings must not change the identity
     # of drafts that run has already paid for.
     for key in (
-        "adaptive_review", "task_max_model_calls", "withdraw_unresolved", "accept_analysis",
+        "adaptive_review",
+        "task_max_model_calls",
+        "withdraw_unresolved",
+        "accept_analysis",
         "progressive_revisions",
     ):
         if not isinstance(declared_quality, dict) or key not in declared_quality:
@@ -455,7 +459,9 @@ async def finish(progress: WritingProgress | None, bb: Any, max_revisions: int) 
         return
     last = state.drafts[-1].assessment
     if (
-        last is not None and last.hard and not last.can_revise
+        last is not None
+        and last.hard
+        and not last.can_revise
         and state.stop_reason in {"", "verification_incomplete"}
     ):
         return
@@ -483,7 +489,14 @@ def restore_prose(reviewer: Any, body: str, record: Any) -> bool:
         reviewer.records[key] = deepcopy(record)
     coverage = record.get("requirements_review")
     if reviewer.coverage and isinstance(coverage, dict) and not coverage.get("error"):
-        signature = coverage_hash(reviewer.contract, body, reviewer.requirement_bases(body, record))
+        ref_context = (
+            reviewer.reference_context_for(body)
+            if hasattr(reviewer, "reference_context_for")
+            else ""
+        )
+        signature = coverage_hash(
+            reviewer.contract, body, reviewer.requirement_bases(body, record), ref_context
+        )
         if signature == coverage.get("input_hash"):
             reviewer.coverage.records[signature] = deepcopy(coverage)
     return True

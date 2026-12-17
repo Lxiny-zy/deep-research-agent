@@ -19,11 +19,16 @@ def test_v2_prompt_orders_sections_and_lists_every_hard_rule() -> None:
 
 
 def test_v2_table_spec_only_for_table_templates() -> None:
-    assert "需要对比多项数值时用表格" in compose_writer_prompt(
-        _template("litReview"), brief="", table_instructions="规格"
+    expected = (
+        "需要使用表格汇总或对比（无论定量数值还是定性机制）时，"
+        "一律使用以下受控表格格式，不写普通 Markdown 竖线表："
     )
-    for key in ("peerReview", "slides", "mindmap"):
-        assert "需要对比多项数值时用表格" not in compose_writer_prompt(
+    for key in ("autoResearch", "litReview", "paperRead", "peerReview"):
+        assert expected in compose_writer_prompt(
+            _template(key), brief="", table_instructions="规格"
+        )
+    for key in ("slides", "mindmap"):
+        assert expected not in compose_writer_prompt(
             _template(key), brief="", table_instructions="规格"
         )
 

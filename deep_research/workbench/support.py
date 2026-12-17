@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field
 from pydantic.json_schema import SkipJsonSchema
 
 from ..document_corpus import FullTextCorpus, content_hash
+from ..evidence_roles import data_role_issue, mentions_fitting_data
 from ..guardrails import report_eligible
 from ..models import Finding, ResearchResult
 from ..persistence.repository import LeaseLostError
@@ -37,6 +38,7 @@ from .support_alignment import (
     MISSING_ANCHOR,
     alignment_diagnostics,
     alignment_issue,
+    citation_sentences,
     mismatched_sentences,
     names_elsewhere,
     numeric_fact,
@@ -254,6 +256,8 @@ _SYSTEM = (
     + EVIDENCE_MODALITY_RULES
     + "\n"
     + MEASUREMENT_SCOPE_RULES
+    + "逐句回到所选 quote 核对，不能用提取的 statement 自证。步骤与对象的对应属于来源事实，"
+    "不能作为作者分析或编排说明免检。对应不明判 uncertain，明确冲突判 unsupported。"
     + "\n"
     + _LOCATE_RULES
 )
@@ -544,6 +548,20 @@ class SupportReviewer:
     def record_issue(self, unit: SupportUnit, decision: SupportDecision) -> str | None:
         if unit.kind != "translation" and (issue := field_absence_issue(unit.text)):
             return issue
+        if mentions_fitting_data(unit.text):
+            selected = set(decision.evidence_ids)
+            records = [item for item in self.evidence_for(unit) if item["id"] in selected]
+            for sentence, citations in citation_sentences(unit.text):
+                quotes = (
+                    str(item.get("quote", ""))
+                    for item in records
+                    if not citations or item["citation"] in citations
+                )
+                issue = data_role_issue(
+                    sentence, quotes, non_factual=decision.verdict == "non_factual"
+                )
+                if issue:
+                    return issue
         return self.fulltext_issue(unit, decision) or self.formula_issue(unit, decision)
 
     def alignment_issue(self, unit: SupportUnit, decision: SupportDecision) -> str | None:
