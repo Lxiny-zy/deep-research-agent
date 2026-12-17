@@ -256,8 +256,8 @@ def delivery_fingerprint(detail: RunDetail) -> str:
     from .support import SUPPORT_POLICY_VERSION
 
     payload = {
-        # 78：保留局部待核报告中已通过单元的引文绑定，并使用低内存内置 TrueType CJK 字体生成 PDF。
-        "format_version": 78,
+        # 79：保持已持久化 Source 原始指纹不变，仅在 PDF 解析与 SQL 落库处清理 NUL 字节。
+        "format_version": 79,
         "support_policy": SUPPORT_POLICY_VERSION,
         "mindmap_policy": MINDMAP_POLICY_VERSION,
         "query": detail.query,

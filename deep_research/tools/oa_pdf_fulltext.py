@@ -309,7 +309,7 @@ def _sections_from_pages(
     line_pages: list[int] = []
     hints: list[PdfLine | None] = []
     for page_index, page in enumerate(pages):
-        page_lines = page.splitlines()
+        page_lines = page.replace("\x00", "").splitlines()
         if page_index and lines and lines[-1].strip():
             lines.append("")
             line_pages.append(page_index)
@@ -404,14 +404,14 @@ def _page_text(
                     end = index
                     superscript = ""
                     while end < len(spans) and spans[end].get("flags", 0) & 1:
-                        superscript += spans[end].get("text", "")
+                        superscript += spans[end].get("text", "").replace("\x00", "")
                         end += 1
                     exponent = superscript.strip().replace("−", "-")
                     if re.fullmatch(r"[-+]?\d+", exponent):
                         text = text.rstrip() + "^" + exponent
                         index = end
                         continue
-                text += span.get("text", "")
+                text += span.get("text", "").replace("\x00", "")
                 index += 1
             size += len(text) + 1
             if size > max_chars:

@@ -204,27 +204,23 @@ async def test_partial_flagged_review_binds_verified_units_and_keeps_flagged_uni
     assert catalog.occurrences[1].evidence_ids == []
 
 
-def test_source_and_scholarly_metadata_strip_nul_bytes():
+def test_oa_pdf_sections_and_sql_nul_sanitizer_preserve_frozen_source_fingerprints():
     from deep_research.models import ScholarlyMetadata, Source
+    from deep_research.persistence.sql_repository import _strip_pg_nul
+    from deep_research.tools.oa_pdf_fulltext import _sections_from_pages
 
-    src = Source(
-        title="Paper\x00Title",
-        url="https://arxiv.org/pdf/2311.12436\x00",
-        content="Line 1\x00Line 2",
-        locator="p.\x004",
-        document_authors=["Alice\x00Smith"],
-        scholarly=ScholarlyMetadata(
-            doi="10.1000/\x00abc",
-            venue="ICLR\x002021",
-            authors=["Bob\x00Jones"],
-        ),
+    # Frozen deserialized Source keeps raw content so existing input_hash stays bound
+    frozen = Source(url="https://arxiv.org/pdf/2311.12436", content="Frozen\x00Text")
+    assert frozen.content == "Frozen\x00Text"
+    # Newly parsed OA PDF pages strip NUL at ingestion before hash computation
+    sections = _sections_from_pages(["1 Introduction\nClean\x00Line"])
+    assert sections and "\x00" not in sections[0].text
+    # SQL write boundary strips NUL for PostgreSQL VARCHAR/TEXT/JSON safety
+    cleaned = _strip_pg_nul(
+        {
+            "title": "Paper\x00Title",
+            "scholarly": ScholarlyMetadata(doi="10.1000/\x00abc").model_dump(mode="json"),
+        }
     )
-    assert "\x00" not in src.title
-    assert "\x00" not in src.url
-    assert src.content == "Line 1Line 2"
-    assert src.locator == "p.4"
-    assert src.document_authors == ["AliceSmith"]
-    assert src.scholarly is not None
-    assert src.scholarly.doi == "10.1000/abc"
-    assert src.scholarly.venue == "ICLR2021"
-    assert src.scholarly.authors == ["BobJones"]
+    assert cleaned["title"] == "PaperTitle"
+    assert cleaned["scholarly"]["doi"] == "10.1000/abc"
