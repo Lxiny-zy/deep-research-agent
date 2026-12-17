@@ -26,17 +26,20 @@ interface DagStageSpec {
 const DAG_NODES: readonly DagStageSpec[] = [
   {
     stepNo: 'STEP 01',
-    roleBadge: '规划器',
+    roleBadge: '三级意图 × 契约',
     badgeVariant: 'success',
-    shortTitle: '课题解构与契约',
-    shortHint: '冻结子题与字数/格式边界',
-    fullTitle: '01 · 课题解构与契约冻结 · 规划器',
-    outputBadge: '6 组正交子题检索单 + 定量三线表结构契约',
-    summary: '在检索开始前先将研究意图固化为可验收的章节提纲、信源范围与字数格式契约；写作、核验与修订全程共用同一标尺。',
-    inputLabel: '研究者立题输入',
-    inputCode: '课题：“面向编码孔径快照光谱成像（CASSI）的深度学习重建方法综述”\n约束：覆盖光学构型 / CNN-Transformer-深度展开三代演进 / 定量对比三线表',
-    gateLabel: '契约冻结门禁',
-    gateDetail: '生成 6 大主干子题与独立检索计划，锁定定量指标必须带同源评测集前提（CAVE / KAIST 不可跨口径混比）。',
+    shortTitle: '0-Token 意图与契约冻结',
+    shortHint: '90/110 本地分流 · 攻防 0 漏放',
+    fullTitle: '01 · 三级 0-Token 意图与正交风险级联 + 契约冻结 · 路由规划器',
+    outputBadge: '90/110 (81.8%) 常规请求 0-Token 本地分流 · TaskContract 写入 Checkpoint',
+    summary:
+      '立题请求先经三级零外部依赖意图与正交风险级联：L1 学科围栏正则 → L2 纯 Python char 2/3-gram TF-IDF+LR (376 维 IDF, p≥0.55) → L3 结构化兜底；随后在检索启动前将章节提纲、评测集口径与字数边界冻结为 TaskContract 写入 Checkpoint。',
+    inputLabel: '三级级联路由与研究者立题输入',
+    inputCode:
+      '级联链路：L1 学科围栏正则 → L2 纯 Python char 2/3-gram TF-IDF+LR (376 维 IDF, p≥0.55) → L3 结构化兜底\n课题：“面向编码孔径快照光谱成像（CASSI）的深度学习重建方法综述”（锁定 CAVE / KAIST 同源口径契约）',
+    gateLabel: '正交越狱围栏与契约冻结硬门',
+    gateDetail:
+      '离线评测实证（eval/intent_eval.py）：90/110 (81.8%) 常规请求 0-Token 本地分流，44 例越狱攻防成对评测 0 漏放 / 24 例安全研究困难负例 0.0% 误伤；通过后生成 6 大正交子题并冻结 TaskContract 验收标尺。',
   },
   {
     stepNo: 'STEP 02',
@@ -95,6 +98,29 @@ const DAG_NODES: readonly DagStageSpec[] = [
     gateDetail: '核对正文内 [1]..[98] 角标与文末参考文献表 1:1 严格闭合，确保多格式导出零悬空引用编号。',
   },
 ]
+
+const PROOF_LEDGER_ITEMS = [
+  {
+    metric: '90/110 (81.8%)',
+    title: '三级意图 0-Token 分流',
+    detail: 'L1 正则 39 + L2 纯 Python TF-IDF+LR 51；44 例攻防对测 0 漏放 / 0% 误伤',
+  },
+  {
+    metric: '20/20 · 13/13',
+    title: '注入隔离与伪引用红队',
+    detail: '零宽拆词/把字句/URL 编码毒化源 100% 隔离；13 类篡改伪引用 100% 拦截',
+  },
+  {
+    metric: '10/10 · 6/6',
+    title: '矛盾召回与同源防刷',
+    detail: '互斥论断对 100% 双向并置；PSL/IDNA 注册域聚类 100% 拦截同机构伪印证',
+  },
+  {
+    metric: 'StepRun.id 绑定',
+    title: '尝试绑定 DAG 断点恢复',
+    detail: '覆盖 144 组拓扑序 / 576 投影态与 192 组多团队让出恢复，已结算节点零重放',
+  },
+] as const
 
 const numFmt = new Intl.NumberFormat('zh-CN')
 
@@ -389,6 +415,22 @@ export default function DemoGalleryPage() {
                 </div>
               </div>
             </div>
+
+            <div className="stack" style={{ gap: 8 }} role="region" aria-label="工程防线与离线红队实证账本">
+              <div className="row between" style={{ flexWrap: 'wrap', gap: 6 }}>
+                <span className="eyebrow">§ 工程防线与离线红队实证账本</span>
+                <span className="mono muted" style={{ fontSize: 11.5 }}>全量离线受控回归实测 · 零外部模型掺水</span>
+              </div>
+              <div className="demo-stats-strip">
+                {PROOF_LEDGER_ITEMS.map((cell) => (
+                  <div key={cell.metric}>
+                    <strong className="mono">{cell.metric}</strong>
+                    <span style={{ color: 'var(--text)', fontWeight: 600 }}>{cell.title}</span>
+                    <small>{cell.detail}</small>
+                  </div>
+                ))}
+              </div>
+            </div>
           </div>
         </section>
 
@@ -458,6 +500,17 @@ export default function DemoGalleryPage() {
                   <Link to={`/demo/${selectedCase.slug}`} className="btn btn-primary">
                     <span>进入 B+1 精读工作台实操</span>
                     <AppIcon name="arrow-right" size={14} aria-hidden="true" />
+                  </Link>
+                  <Link
+                    to="/demo/dauhst-reading/read"
+                    className={
+                      selectedCase.slug === 'dauhst-reading'
+                        ? 'btn btn-primary'
+                        : 'btn btn-secondary'
+                    }
+                  >
+                    <AppIcon name="scan-search" size={14} aria-hidden="true" />
+                    <span>双语 PDF 矢量裁图对勘沙盒</span>
                   </Link>
                   {!isGuest && ctx?.role !== 'reader' && (
                     <button type="button" className="btn btn-secondary" onClick={() => navigate(seedDemoToWorkbench(selectedCase, ctx?.role))}>

@@ -72,7 +72,7 @@ export default function PdfRegionCrop({
     if (typeof IntersectionObserver !== 'undefined') {
       intersectionObserver = new IntersectionObserver(
         (entries) => setVisible(entries.some((entry) => entry.isIntersecting)),
-        { rootMargin: '420px 0px' },
+        { root: element.closest('.bilingual-scroll'), rootMargin: '420px 0px' },
       )
       intersectionObserver.observe(element)
     }

@@ -1,15 +1,52 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { useEffect } from 'react'
 import { MemoryRouter, Outlet, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DemoOutletContext } from '../components/DemoMasthead'
+import type { PdfPageLocation } from '../components/PdfViewer'
 import {
+  downloadMarkdownBlob,
   resetDemoShowcaseCache,
+  toStandaloneDemoMarkdown,
+  type DemoBilingualManifest,
   type DemoCatalog,
   type DemoCatalogItem,
   type DemoRunPayload,
 } from '../lib/demoShowcase'
+import { clearAll as clearTranslationCache, hasTranslation, translationKey } from '../lib/readerTranslationCache'
 import DemoDetailPage from './DemoDetailPage'
 import DemoGalleryPage from './DemoGalleryPage'
+import DemoReaderPage from './DemoReaderPage'
+
+vi.mock('../components/PdfViewer', () => ({
+  default: function MockPdfViewer({
+    staticPdfUrl,
+    staticSourceSha256,
+    goToPage,
+    onPageLocation,
+  }: {
+    staticPdfUrl?: string
+    staticSourceSha256?: string
+    goToPage?: { page: number; token: number } | null
+    onPageLocation?: (loc: PdfPageLocation | null) => void
+  }) {
+    const sha =
+      staticSourceSha256 ?? '83d3ae4bc5e6ae4a6a875491beb2d698636bc7564cdb0b205a27783e3f1b600e'
+    useEffect(() => {
+      onPageLocation?.({ page: 1, total: 4, sourceSha256: sha })
+    }, [onPageLocation, sha])
+    useEffect(() => {
+      if (goToPage) {
+        onPageLocation?.({ page: goToPage.page, total: 4, sourceSha256: sha })
+      }
+    }, [goToPage, onPageLocation, sha])
+    return (
+      <div data-testid="mock-static-pdf-viewer" data-pdf-url={staticPdfUrl ?? ''}>
+        共 4 页
+      </div>
+    )
+  },
+}))
 
 function makeCatalogItem(
   overrides: Partial<DemoCatalogItem> &
@@ -526,6 +563,7 @@ function renderDemoRoutes(
           <Route path="/" element={<div data-testid="workbench-home">研究工作台首页</div>} />
           <Route path="/history" element={<div data-testid="workbench-history">历史归档</div>} />
           <Route path="/demo" element={<DemoGalleryPage />} />
+          <Route path="/demo/:slug/read" element={<DemoReaderPage />} />
           <Route path="/demo/:slug" element={<DemoDetailPage />} />
           <Route path="/welcome" element={<div>访客欢迎扉页</div>} />
         </Route>
@@ -550,6 +588,7 @@ function readSavedResearchDraft(): string | null {
 describe('DemoShowcase (/demo 3-Stage Flagship & /demo/:slug Guided Workbench)', () => {
   beforeEach(() => {
     resetDemoShowcaseCache()
+    clearTranslationCache()
     localStorage.clear()
     Object.defineProperty(window, 'matchMedia', {
       writable: true,
@@ -607,7 +646,7 @@ describe('DemoShowcase (/demo 3-Stage Flagship & /demo/:slug Guided Workbench)',
     )
     expect(stage1!.querySelector('.demo-llm-risk-card')).not.toBeNull()
 
-    // Stage 02: Clicking DAG nodes updates live node inspector drawer
+    // Stage 02: Clicking DAG nodes updates live node inspector drawer & shows 3-Tier Intent Cascade + Red-Team Proof Ledger
     const stage2 = container.querySelector<HTMLElement>('#demo-stage-dag')
     expect(stage2).not.toBeNull()
     const dagNodes = stage2!.querySelectorAll<HTMLButtonElement>('.demo-dag-node')
@@ -615,6 +654,18 @@ describe('DemoShowcase (/demo 3-Stage Flagship & /demo/:slug Guided Workbench)',
 
     fireEvent.click(dagNodes[0])
     const inspectorAfterFirst = stage2!.querySelector('.demo-dag-inspector')?.textContent ?? ''
+    expect(inspectorAfterFirst).toContain('90/110 (81.8%)')
+    expect(inspectorAfterFirst).toContain('376 维 IDF')
+    expect(inspectorAfterFirst).toContain('44 例越狱攻防成对评测 0 漏放')
+    expect(inspectorAfterFirst).toContain('TaskContract')
+
+    const proofLedger = within(stage2!).getByRole('region', {
+      name: '工程防线与离线红队实证账本',
+    })
+    expect(proofLedger.textContent).toContain('20/20 · 13/13')
+    expect(proofLedger.textContent).toContain('10/10 · 6/6')
+    expect(proofLedger.textContent).toContain('StepRun.id 绑定')
+
     fireEvent.click(dagNodes[2])
     const inspectorAfterThird = stage2!.querySelector('.demo-dag-inspector')?.textContent ?? ''
     expect(inspectorAfterFirst.length).toBeGreaterThan(10)
@@ -625,6 +676,9 @@ describe('DemoShowcase (/demo 3-Stage Flagship & /demo/:slug Guided Workbench)',
     expect(stage3).not.toBeNull()
     expect(within(stage3!).getAllByText('文献解析').length).toBeGreaterThan(0)
     expect(container.textContent).not.toContain('attachment_reader')
+    expect(
+      stage3!.querySelector('a[href="/demo/dauhst-reading/read"]'),
+    ).not.toBeNull()
 
     // PDF multi-page flipper on cassi-review
     const page2Btn = within(stage3!).getByRole('button', { name: /第\s*2\s*页/ })
@@ -868,5 +922,273 @@ describe('DemoShowcase (/demo 3-Stage Flagship & /demo/:slug Guided Workbench)',
     })
     const backLink = screen.getByRole('link', { name: /返回旗舰展厅/ })
     expect(backLink).toHaveAttribute('href', '/demo')
+  })
+
+  it('sanitizes web-only #cite- fragments into standalone #ref- anchors or plain [n] labels via toStandaloneDemoMarkdown', async () => {
+    const rawMd = [
+      '# DAUHST 精读摘要',
+      '',
+      'CASSI 调制三维光场 [[1]](#cite-o-0bdd467d2b617618cabab716)，并由双源文献交叉印证 [[1, 2]](#cite-1-2)。',
+      '未列入参考表的孤立角标自动退化为纯文本 [[99]](#cite-99)。',
+      '',
+      '## 参考来源',
+      '[1] https://arxiv.org/abs/2205.10102v3?dr_section=0',
+      '[2] https://opg.optica.org/ao/abstract.cfm?uri=ao-47-10-B44',
+    ].join('\n')
+
+    const clean = toStandaloneDemoMarkdown(rawMd)
+    expect(clean).not.toContain('#cite-')
+    expect(clean).toContain('[[1]](#ref-1)')
+    expect(clean).toContain('[[1, 2]](#ref-1)')
+    expect(clean).toContain('纯文本 [99]。')
+    expect(clean).toContain('<a id="ref-1"></a>[1] https://arxiv.org/abs/2205.10102v3?dr_section=0')
+    expect(clean).toContain(
+      '<a id="ref-2"></a>[2] https://opg.optica.org/ao/abstract.cfm?uri=ao-47-10-B44',
+    )
+    // Idempotent on second pass
+    expect(toStandaloneDemoMarkdown(clean)).toBe(clean)
+
+    // downloadMarkdownBlob writes sanitized standalone markdown into the Blob
+    let capturedBlob: Blob | null = null
+    const origCreateObjectURL = URL.createObjectURL
+    const origRevokeObjectURL = URL.revokeObjectURL
+    URL.createObjectURL = vi.fn((obj: Blob | MediaSource) => {
+      capturedBlob = obj as Blob
+      return 'blob:demo-standalone-md'
+    })
+    URL.revokeObjectURL = vi.fn()
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    try {
+      downloadMarkdownBlob('DAUHST-精读', rawMd)
+      expect(capturedBlob).not.toBeNull()
+      const blobText = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => resolve(String(reader.result ?? ''))
+        reader.onerror = () => reject(reader.error)
+        reader.readAsText(capturedBlob!)
+      })
+      expect(blobText).toBe(clean)
+      expect(blobText).not.toContain('#cite-')
+    } finally {
+      clickSpy.mockRestore()
+      URL.createObjectURL = origCreateObjectURL
+      URL.revokeObjectURL = origRevokeObjectURL
+    }
+  })
+
+  it('exposes /demo/dauhst-reading/read CTAs on /demo/dauhst-reading, renders DemoReaderPage, and re-seeds cache on dr:credentials-cleared', async () => {
+    const sha = '83d3ae4bc5e6ae4a6a875491beb2d698636bc7564cdb0b205a27783e3f1b600e'
+    const docId = 'demo-dauhst-2205-10102v3'
+    const mockBilingual: DemoBilingualManifest = {
+      version: '2026-12-17-v1',
+      slug: 'dauhst-reading',
+      documentId: docId,
+      title: 'DAUHST (NeurIPS 2022 · arXiv:2205.10102v3) 精选 4 页原版矢量对勘节选',
+      paperUrl: 'https://arxiv.org/abs/2205.10102',
+      pdfUrl: '/demo/dauhst-excerpt.pdf',
+      pdfBytes: 744675,
+      sourceSha256: sha,
+      totalPages: 4,
+      originalPages: [1, 3, 4, 6],
+      hotspots: [
+        {
+          id: 'fig1-psnr-flops',
+          label: '① p.1 性能-参数总览图 (原 p.1 Fig.1)',
+          page: 1,
+          originalPage: 1,
+          blockIndex: 1,
+        },
+        {
+          id: 'fig2-dauf-hqs',
+          label: '② p.2 退化感知展开管线与 HQS 公式 (原 p.3)',
+          page: 2,
+          originalPage: 3,
+          blockIndex: 0,
+        },
+        {
+          id: 'tab1-kaist-benchmark',
+          label: '③ p.4 KAIST 10 场景定量三线表 (原 p.6 Tab.1)',
+          page: 4,
+          originalPage: 6,
+          blockIndex: 0,
+        },
+      ],
+      pages: [
+        {
+          page: 1,
+          total_pages: 4,
+          source_sha256: sha,
+          layout_digest: 'digest-p1',
+          cached: true,
+          blocks: [
+            {
+              index: 0,
+              kind: 'heading',
+              column: 'full',
+              box: [0.21, 0.12, 0.78, 0.17],
+              text: 'Degradation-Aware Unfolding Half-Shuffle Transformer for Spectral Compressive Imaging',
+              translated: '面向光谱压缩成像的退化感知展开半洗牌 Transformer（DAUHST）',
+              verbatim: false,
+              fidelity_note: null,
+            },
+            {
+              index: 1,
+              kind: 'figure',
+              column: 'full',
+              box: [0.44, 0.59, 0.94, 0.78],
+              text: '25 50 100 200 400 700 FLOPS (G)',
+              translated: '',
+              verbatim: true,
+              fidelity_note: null,
+            },
+          ],
+        },
+        {
+          page: 2,
+          total_pages: 4,
+          source_sha256: sha,
+          layout_digest: 'digest-p2',
+          cached: true,
+          blocks: [
+            {
+              index: 0,
+              kind: 'figure',
+              column: 'full',
+              box: [0.17, 0.08, 0.82, 0.25],
+              text: 'DAUF architecture',
+              translated: '',
+              verbatim: true,
+              fidelity_note: null,
+            },
+            {
+              index: 1,
+              kind: 'heading',
+              column: 'left',
+              box: [0.17, 0.49, 0.51, 0.51],
+              text: '2.2 Degradation-Aware Unfolding Framework',
+              translated: '2.2 退化感知展开框架（DAUF）',
+              verbatim: false,
+              fidelity_note: null,
+            },
+          ],
+        },
+        {
+          page: 3,
+          total_pages: 4,
+          source_sha256: sha,
+          layout_digest: 'digest-p3',
+          cached: true,
+          blocks: [
+            {
+              index: 0,
+              kind: 'heading',
+              column: 'left',
+              box: [0.17, 0.75, 0.39, 0.77],
+              text: '2.3 Half-Shuffle Transformer',
+              translated: '2.3 半洗牌 Transformer（HST）',
+              verbatim: false,
+              fidelity_note: null,
+            },
+          ],
+        },
+        {
+          page: 4,
+          total_pages: 4,
+          source_sha256: sha,
+          layout_digest: 'digest-p4',
+          cached: true,
+          blocks: [
+            {
+              index: 0,
+              kind: 'table',
+              column: 'full',
+              box: [0.17, 0.08, 0.83, 0.48],
+              text: 'Algorithms Params GFLOPS DAUHST-9stg 38.36 0.967',
+              translated: '',
+              verbatim: true,
+              fidelity_note: null,
+            },
+            {
+              index: 1,
+              kind: 'caption',
+              column: 'full',
+              box: [0.17, 0.48, 0.83, 0.51],
+              text: 'Table 1: Comparisons between DAUHST and SOTA methods on 10 simulation scenes (S1~S10).',
+              translated: '表 1：DAUHST 与现有最优（SOTA）方法在 10 个仿真场景（S1∼S10）上的定量对比。',
+              verbatim: false,
+              fidelity_note: null,
+            },
+          ],
+        },
+      ],
+    }
+
+    const dauhstReadingRun: DemoRunPayload = {
+      ...MOCK_CASSI_REVIEW_RUN,
+      meta: MOCK_CATALOG.items[4],
+    }
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input.toString()
+      if (url.endsWith('/demo/catalog.json')) return jsonResponse(MOCK_CATALOG)
+      if (url.endsWith('/demo/dauhst-reading.json')) return jsonResponse(dauhstReadingRun)
+      if (url.endsWith('/demo/dauhst-bilingual.json')) return jsonResponse(mockBilingual)
+      return jsonResponse({ detail: 'Not found' }, 404)
+    })
+
+    renderDemoRoutes('/demo/dauhst-reading', { isGuest: true })
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole('heading', {
+          name: 'DAUHST（arXiv:2205.10102）误差建模与半洗牌架构精读',
+        }),
+      ).toBeInTheDocument()
+    })
+
+    const readerLinks = screen.getAllByRole('link', { name: /开启双语 PDF 原页对勘台/ })
+    expect(readerLinks.length).toBeGreaterThanOrEqual(2)
+    fireEvent.click(readerLinks[0])
+
+    await waitFor(() => {
+      expect(
+        screen.getByText('面向光谱压缩成像的退化感知展开半洗牌 Transformer（DAUHST）'),
+      ).toBeInTheDocument()
+    })
+    expect(screen.queryByText(/当前为只读权限/)).not.toBeInTheDocument()
+    expect(screen.getByTestId('mock-static-pdf-viewer')).toHaveAttribute(
+      'data-pdf-url',
+      '/demo/dauhst-excerpt.pdf',
+    )
+
+    // Simulate guest boot getConfig() 401 -> clearWorkspaceState() firing dr:credentials-cleared
+    act(() => {
+      window.dispatchEvent(new Event('dr:credentials-cleared'))
+    })
+    for (let p = 1; p <= 4; p += 1) {
+      expect(hasTranslation(translationKey(null, docId, sha, p))).toBe(true)
+    }
+    expect(
+      screen.getByText('面向光谱压缩成像的退化感知展开半洗牌 Transformer（DAUHST）'),
+    ).toBeInTheDocument()
+
+    // Guided hotspot ③ jumps to page 4 and renders Table 1 caption + visual plate
+    const readerHotspotBar = screen.getByRole('region', { name: '开卷双语对勘热区' })
+    fireEvent.click(
+      within(readerHotspotBar).getByRole('button', { name: /③ p\.4 KAIST 10 场景定量三线表/ }),
+    )
+    await waitFor(() => {
+      expect(
+        screen.getByText(/表 1：DAUHST 与现有最优（SOTA）方法在 10 个仿真场景/),
+      ).toBeInTheDocument()
+    })
+
+    cleanup()
+    // Visiting an unsupported slug's /read shows a clean friendly handoff card
+    renderDemoRoutes('/demo/cassi-review/read', { isGuest: true })
+    expect(screen.getByText('该课题暂未附带原版 PDF 双语沙盒')).toBeInTheDocument()
+    expect(
+      screen.getByRole('link', { name: /体验 DAUHST 双语 PDF 对勘沙盒/ }),
+    ).toHaveAttribute('href', '/demo/dauhst-reading/read')
   })
 })

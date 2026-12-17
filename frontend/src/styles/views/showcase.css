@@ -1338,6 +1338,7 @@ div.demo-preview-table table {
   height: 28px;
   max-width: 100%;
   padding: 0 12px;
+  text-decoration: none;
   transition:
     border-color var(--dur-fast) var(--ease),
     transform var(--dur-fast) var(--ease-out);
@@ -1346,6 +1347,7 @@ div.demo-preview-table table {
 
 .demo-hotspot-pill:hover {
   border-color: var(--accent);
+  text-decoration: none;
   transform: translateY(-1px);
 }
 
@@ -1578,6 +1580,16 @@ div.demo-preview-table table {
   padding: 6px 12px;
   position: sticky;
   z-index: var(--z-dock);
+}
+
+.demo-page.is-demo-reader {
+  gap: 10px;
+  padding-bottom: 18px;
+}
+
+.demo-bilingual-reader {
+  height: calc(100dvh - 154px);
+  min-height: 480px;
 }
 
 /* ============================================================================

@@ -1,6 +1,11 @@
 import { Fragment, useEffect, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { formatBytes, type DemoCatalogItem, type DemoMindmapImage } from '../lib/demoShowcase'
+import {
+  formatBytes,
+  hasDemoBilingualSandbox,
+  type DemoCatalogItem,
+  type DemoMindmapImage,
+} from '../lib/demoShowcase'
 import { AppIcon } from './AppIcon'
 
 interface LoupeSentenceSpec {
@@ -582,6 +587,14 @@ export function DemoStagePreview({ item }: { item: DemoCatalogItem }) {
           </div>
         </div>
       </div>
+      {hasDemoBilingualSandbox(item.slug) && (
+        <div className="demo-paper-verdict">
+          <span>附 NeurIPS 2022 原版 4 页矢量 PDF · 2× 公式/三线表原貌裁图与中英双向定位</span>
+          <Link to={`/demo/${item.slug}/read`} className="demo-inline-cta">
+            开启双语 PDF 矢量裁图对勘沙盒 →
+          </Link>
+        </div>
+      )}
     </article>
   )
 }

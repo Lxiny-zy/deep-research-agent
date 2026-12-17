@@ -4,7 +4,7 @@ import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist'
 import type { TextContent } from 'pdfjs-dist/types/src/display/api'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import '../styles/views/dialogue.css'
-import { fetchReaderPdf } from '../api/client'
+import { ApiError, fetchReaderPdf } from '../api/client'
 import { findQuote, normalizeForMatch } from '../lib/pdfMatch'
 import { quoteRects, type PdfRect as Rect } from '../lib/pdfHighlight'
 import { clearPageBitmaps } from '../lib/pdfPageBitmap'
@@ -305,14 +305,55 @@ const PdfPage = memo(function PdfPage({
   )
 })
 
+async function fetchStaticPdfBytes(
+  url: string,
+  signal: AbortSignal,
+  onProgress: (loaded: number, total: number | null) => void,
+): Promise<ArrayBuffer> {
+  const res = await fetch(url, { signal })
+  if (!res.ok) {
+    throw new Error(`原版 PDF 加载失败 (HTTP ${res.status})`)
+  }
+  const totalHeader = res.headers?.get?.('content-length')
+  const parsedTotal = totalHeader ? Number(totalHeader) : NaN
+  const total = Number.isFinite(parsedTotal) && parsedTotal > 0 ? parsedTotal : null
+  if (!res.body || typeof res.body.getReader !== 'function') {
+    const buffer = await res.arrayBuffer()
+    onProgress(buffer.byteLength, total ?? buffer.byteLength)
+    return buffer
+  }
+  const reader = res.body.getReader()
+  const chunks: Uint8Array[] = []
+  let loaded = 0
+  while (true) {
+    const { done, value } = await reader.read()
+    if (done) break
+    if (value) {
+      chunks.push(value)
+      loaded += value.byteLength
+      onProgress(loaded, total)
+    }
+  }
+  const merged = new Uint8Array(loaded)
+  let offset = 0
+  for (const chunk of chunks) {
+    merged.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return merged.buffer
+}
+
 export default function PdfViewer({
   runId,
   documentId,
+  staticPdfUrl,
+  staticSourceSha256,
   highlight,
   goToPage,
   onPageLocation,
   onPageLocationError,
   onDocumentLoaded,
+  onPdfUnavailable,
   activeRegion,
   interactiveBoxes,
   onBoxHover,
@@ -322,11 +363,14 @@ export default function PdfViewer({
 }: {
   runId: string | null
   documentId: string
+  staticPdfUrl?: string
+  staticSourceSha256?: string
   highlight?: PdfHighlight | null
   goToPage?: { page: number; token: number } | null
   onPageLocation?: (value: PdfPageLocation | null) => void
   onPageLocationError?: (message: string | null) => void
   onDocumentLoaded?: (doc: PDFDocumentProxy | null) => void
+  onPdfUnavailable?: () => void
   activeRegion?: PdfRegionHighlight | null
   interactiveBoxes?: { page: number; blocks: PdfInteractiveBlock[] } | null
   onBoxHover?: (index: number | null) => void
@@ -342,6 +386,7 @@ export default function PdfViewer({
   const [loaded, setLoaded] = useState<{
     runId: string | null
     documentId: string
+    staticPdfUrl?: string
     attempt: number
     pdf: PDFDocumentProxy
   } | null>(null)
@@ -359,7 +404,10 @@ export default function PdfViewer({
   const [phase, setPhase] = useState<'download' | 'parse'>('download')
   const [download, setDownload] = useState({ loaded: 0, total: null as number | null })
   const doc =
-    loaded?.runId === runId && loaded.documentId === documentId && loaded.attempt === attempt
+    loaded?.runId === runId &&
+    loaded.documentId === documentId &&
+    loaded.staticPdfUrl === staticPdfUrl &&
+    loaded.attempt === attempt
       ? loaded.pdf
       : null
   const [currentPage, setCurrentPage] = useState<number | null>(null)
@@ -373,7 +421,15 @@ export default function PdfViewer({
         : undefined,
     [onPageLocation],
   )
-  usePdfPageLocation(doc, error, scroller, pageRefs, locationCallback, onPageLocationError)
+  usePdfPageLocation(
+    doc,
+    error,
+    scroller,
+    pageRefs,
+    locationCallback,
+    onPageLocationError,
+    staticSourceSha256,
+  )
 
   useEffect(() => {
     onDocumentLoaded?.(doc)
@@ -396,9 +452,13 @@ export default function PdfViewer({
     pendingGoToRef.current = null
     handledGoToTokenRef.current = null
     texts.current = new Map()
-    fetchReaderPdf(runId, documentId, controller.signal, (loaded, total) => {
-      if (!controller.signal.aborted) setDownload({ loaded, total })
-    })
+    const onProgress = (loadedBytes: number, totalBytes: number | null) => {
+      if (!controller.signal.aborted) setDownload({ loaded: loadedBytes, total: totalBytes })
+    }
+    const loadBytes = staticPdfUrl
+      ? fetchStaticPdfBytes(staticPdfUrl, controller.signal, onProgress)
+      : fetchReaderPdf(runId, documentId, controller.signal, onProgress)
+    loadBytes
       .then((buffer) => {
         controller.signal.throwIfAborted()
         setPhase('parse')
@@ -428,11 +488,18 @@ export default function PdfViewer({
         if (controller.signal.aborted) return
         clearTimeout(parseTimer)
         setSizes(list)
-        setLoaded({ runId, documentId, attempt, pdf })
+        setLoaded({ runId, documentId, staticPdfUrl, attempt, pdf })
       })
       .catch((reason: unknown) => {
         if (controller.signal.aborted) return
         clearTimeout(parseTimer)
+        if (
+          !task && onPdfUnavailable && reason instanceof ApiError &&
+          reason.status === 404 && reason.code === 'pdf_unavailable'
+        ) {
+          onPdfUnavailable()
+          return
+        }
         setError(reason instanceof Error ? reason.message : '原版 PDF 加载失败')
       })
     return () => {
@@ -441,7 +508,7 @@ export default function PdfViewer({
       void task?.promise.then((pdf) => clearPageBitmaps(pdf)).catch(() => {})
       void task?.destroy().catch(() => {})
     }
-  }, [runId, documentId, attempt])
+  }, [runId, documentId, staticPdfUrl, attempt, onPdfUnavailable])
 
   const flushPendingGoTo = useCallback((deferred: boolean): boolean => {
     const pending = pendingGoToRef.current

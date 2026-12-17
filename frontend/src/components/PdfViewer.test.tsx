@@ -8,7 +8,10 @@ const mocks = vi.hoisted(() => ({
   getDocument: vi.fn(),
   quoteRects: vi.fn(),
 }))
-vi.mock('../api/client', () => ({ fetchReaderPdf: mocks.fetchReaderPdf }))
+vi.mock('../api/client', async () => ({
+  ...(await vi.importActual('../api/client')),
+  fetchReaderPdf: mocks.fetchReaderPdf,
+}))
 vi.mock('../lib/pdfHighlight', () => ({ quoteRects: mocks.quoteRects }))
 vi.mock('pdfjs-dist', () => ({
   GlobalWorkerOptions: {},
@@ -43,6 +46,25 @@ afterEach(() => {
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
   vi.useRealTimers()
+})
+
+it.each([
+  [404, 'pdf_unavailable', true],
+  [404, 'run_not_found', false],
+  [403, 'pdf_unavailable', false],
+  [503, 'service_busy', false],
+] as const)('only reports an unavailable PDF for an explicit response (%i, %s)', async (status, code, unavailable) => {
+  const { ApiError } = await import('../api/client')
+  mocks.fetchReaderPdf.mockRejectedValue(Object.assign(new ApiError(status, '原版读取失败'), { code }))
+  const fallback = vi.fn()
+  render(<PdfViewer runId="run" documentId="att-paper" onPdfUnavailable={fallback} />)
+  if (unavailable) await waitFor(() => expect(fallback).toHaveBeenCalledOnce())
+  else {
+    expect(await screen.findByRole('alert')).toHaveTextContent('原版读取失败')
+    expect(screen.getByRole('button', { name: '重新加载' })).toBeEnabled()
+    expect(fallback).not.toHaveBeenCalled()
+  }
+  expect(mocks.getDocument).not.toHaveBeenCalled()
 })
 
 it.each([false, true])('centers cited text with reduced motion set to %s', async (reducedMotion) => {

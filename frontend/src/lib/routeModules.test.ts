@@ -7,6 +7,8 @@ describe('pageModuleForPath', () => {
     ['/demo/', 'demo'],
     ['/demo/cassi-review', 'demoDetail'],
     ['/demo/cassi-review/', 'demoDetail'],
+    ['/demo/dauhst-reading/read', 'demoReader'],
+    ['/demo/dauhst-reading/read/', 'demoReader'],
     ['/runs/abc', 'run'],
     ['/runs/abc/', 'run'],
     ['/runs/abc/read', 'reader'],

@@ -61,6 +61,7 @@ export function usePdfPageLocation(
   pageRefs: RefObject<(HTMLDivElement | null)[]>,
   onLocation?: (value: PdfPageLocation | null) => void,
   onError?: (message: string | null) => void,
+  fallbackSha256?: string,
 ) {
   const enabled = Boolean(onLocation)
   const callbacks = useRef({ onLocation, onError })
@@ -76,7 +77,7 @@ export function usePdfPageLocation(
     const pages = pageRefs.current
     if (!pdf || loadError || !scroller || !pages) return
     const subtle = globalThis.crypto?.subtle
-    if (!subtle) {
+    if (!subtle && !fallbackSha256) {
       callbacks.current.onError?.(
         '当前浏览器无法核对原版 PDF，请使用 HTTPS 或 localhost 打开后再进行页范围问答。',
       )
@@ -84,7 +85,7 @@ export function usePdfPageLocation(
     }
 
     let active = true
-    let hash: string | undefined
+    let hash: string | undefined = subtle ? undefined : fallbackSha256
     let current: number | null = null
     let reported: number | null = null
     let frame: number | undefined
@@ -108,23 +109,25 @@ export function usePdfPageLocation(
     observer?.observe(scroller)
     // Real page dimensions can arrive lazily, shifting all following pages.
     if (observer) for (const page of pages) if (page) observer.observe(page)
-    void sourceDigest(pdf, subtle).then(
-      (result) => {
-        if (!active) return
-        hash = result
-        // No second animation frame needed to publish a ready digest.
-        if (frame !== undefined) window.cancelAnimationFrame(frame)
-        measure()
-      },
-      () => {
-        if (active) callbacks.current.onError?.('无法核对原版 PDF，可切换到精读报告再返回原文，重新校验。')
-      },
-    )
+    if (subtle) {
+      void sourceDigest(pdf, subtle).then(
+        (result) => {
+          if (!active) return
+          hash = result
+          // No second animation frame needed to publish a ready digest.
+          if (frame !== undefined) window.cancelAnimationFrame(frame)
+          measure()
+        },
+        () => {
+          if (active) callbacks.current.onError?.('无法核对原版 PDF，可切换到精读报告再返回原文，重新校验。')
+        },
+      )
+    }
     return () => {
       active = false
       if (frame !== undefined) window.cancelAnimationFrame(frame)
       observer?.disconnect()
       scroller.removeEventListener('scroll', schedule)
     }
-  }, [enabled, pdf, loadError, container, pageRefs])
+  }, [enabled, pdf, loadError, container, pageRefs, fallbackSha256])
 }

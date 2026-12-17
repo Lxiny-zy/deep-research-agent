@@ -1,6 +1,7 @@
 import { saveResearchDraft } from './researchDraft'
 import type {
   Finding,
+  ReaderPageTranslation,
   ReportBibliography,
   ReportDocument,
   ResearchEvent,
@@ -96,6 +97,37 @@ export interface DemoRunPayload {
   events: ResearchEvent[]
   mindmapImages: DemoMindmapImage[]
   reviewItems: DemoReviewItem[]
+}
+
+export interface DemoBilingualHotspot {
+  id: string
+  label: string
+  page: number
+  originalPage: number
+  blockIndex: number
+}
+
+export interface DemoBilingualManifest {
+  version: string
+  slug: string
+  documentId: string
+  title: string
+  paperUrl: string
+  pdfUrl: string
+  pdfBytes: number
+  sourceSha256: string
+  totalPages: number
+  originalPages: number[]
+  hotspots: DemoBilingualHotspot[]
+  pages: ReaderPageTranslation[]
+}
+
+export const DEMO_BILINGUAL_URL_BY_SLUG: Readonly<Record<string, string>> = {
+  'dauhst-reading': '/demo/dauhst-bilingual.json',
+}
+
+export function hasDemoBilingualSandbox(slug: string): boolean {
+  return Boolean(DEMO_BILINGUAL_URL_BY_SLUG[slug])
 }
 
 const STEP_LABEL_CN: Record<string, string> = {
@@ -411,6 +443,7 @@ export const FALLBACK_DEMO_CATALOG: DemoCatalog = {
 
 let catalogPromise: Promise<DemoCatalog> | null = null
 const runCache = new Map<string, Promise<DemoRunPayload>>()
+const bilingualCache = new Map<string, Promise<DemoBilingualManifest>>()
 
 export function fetchDemoCatalog(signal?: AbortSignal): Promise<DemoCatalog> {
   if (!catalogPromise) {
@@ -448,9 +481,34 @@ export function fetchDemoRun(slug: string, signal?: AbortSignal): Promise<DemoRu
   return promise
 }
 
+export function fetchDemoBilingual(
+  slug: string,
+  signal?: AbortSignal,
+): Promise<DemoBilingualManifest> {
+  const safe = slug.replace(/[^a-z0-9-]/gi, '')
+  const url = DEMO_BILINGUAL_URL_BY_SLUG[safe]
+  if (!url) {
+    return Promise.reject(new Error('当前示范课题暂未附带原版 PDF 双语沙盒'))
+  }
+  const existing = bilingualCache.get(safe)
+  if (existing) return existing
+  const promise = fetch(url, { signal })
+    .then((res) => {
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
+      return res.json() as Promise<DemoBilingualManifest>
+    })
+    .catch((err) => {
+      bilingualCache.delete(safe)
+      throw err
+    })
+  bilingualCache.set(safe, promise)
+  return promise
+}
+
 export function resetDemoShowcaseCache() {
   catalogPromise = null
   runCache.clear()
+  bilingualCache.clear()
 }
 
 export function formatBytes(bytes: number): string {
@@ -459,8 +517,81 @@ export function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
 }
 
+const REF_HEADING_RE = /^#{1,3}\s*(?:参考来源|参考文献|References)\s*$/i
+const ANCHORED_REF_LINE_RE = /^<a\s+id=["']ref-(\d+)["']\s*><\/a>\s*\[(\d+)\]\s+/
+const PLAIN_REF_LINE_RE = /^\[(\d+)\](\s+.*)$/
+
+/**
+ * 将含有 Web 界面内部锚点（`#cite-o-...` / `#cite-1-2`）的 Markdown 清洗为可独立离线阅读的标准 Markdown：
+ * - 为末尾参考来源/参考文献区的 `[n] ...` 条目补齐 `<a id="ref-n"></a>` 锚点（幂等不重复插入）；
+ * - 将正文中的 `[[label]](#cite-...)` 改写为指向已打印参考条目的 `[[label]](#ref-d)`，若未匹配则退化为纯文本 `[label]`。
+ */
+export function toStandaloneDemoMarkdown(markdown: string): string {
+  if (!markdown) return ''
+  const eol = markdown.includes('\r\n') ? '\r\n' : '\n'
+  const lines = markdown.split(/\r?\n/)
+
+  let inFence = false
+  let refHeadingIdx = -1
+  for (let i = 0; i < lines.length; i += 1) {
+    const trimmed = lines[i].trim()
+    if (/^(```|~~~)/.test(trimmed)) {
+      inFence = !inFence
+      continue
+    }
+    if (!inFence && REF_HEADING_RE.test(trimmed)) {
+      refHeadingIdx = i
+    }
+  }
+
+  const refNumbers = new Set<string>()
+  const nextLines = [...lines]
+  if (refHeadingIdx >= 0) {
+    for (let i = refHeadingIdx + 1; i < nextLines.length; i += 1) {
+      const line = nextLines[i]
+      const anchored = ANCHORED_REF_LINE_RE.exec(line)
+      if (anchored) {
+        refNumbers.add(anchored[2])
+        continue
+      }
+      const plain = PLAIN_REF_LINE_RE.exec(line)
+      if (plain) {
+        const num = plain[1]
+        refNumbers.add(num)
+        nextLines[i] = `<a id="ref-${num}"></a>[${num}]${plain[2]}`
+      }
+    }
+  }
+
+  const rewriteCiteLinks = (segment: string): string =>
+    segment
+      .replace(/\[\[([^[\]\r\n]+)\]\]\(#cite-[^)\s]+\)/g, (_full, rawLabel: string) => {
+        const firstDoc = /(\d+)/.exec(rawLabel)?.[1]
+        if (firstDoc && refNumbers.has(firstDoc)) {
+          return `[[${rawLabel}]](#ref-${firstDoc})`
+        }
+        return `[${rawLabel}]`
+      })
+      .replace(/\[([^[\]\r\n]+)\]\(#cite-[^)\s]+\)/g, (_full, rawLabel: string) => {
+        const firstDoc = /(\d+)/.exec(rawLabel)?.[1]
+        if (firstDoc && refNumbers.has(firstDoc)) {
+          return `[[${rawLabel}]](#ref-${firstDoc})`
+        }
+        return `[${rawLabel}]`
+      })
+
+  if (refHeadingIdx < 0) {
+    return rewriteCiteLinks(nextLines.join(eol))
+  }
+
+  const bodyPart = rewriteCiteLinks(nextLines.slice(0, refHeadingIdx).join(eol))
+  const refPart = rewriteCiteLinks(nextLines.slice(refHeadingIdx).join(eol))
+  return `${bodyPart}${eol}${refPart}`
+}
+
 export function downloadMarkdownBlob(filename: string, markdown: string) {
-  const blob = new Blob([markdown], { type: 'text/markdown;charset=utf-8' })
+  const standalone = toStandaloneDemoMarkdown(markdown)
+  const blob = new Blob([standalone], { type: 'text/markdown;charset=utf-8' })
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
   link.href = url

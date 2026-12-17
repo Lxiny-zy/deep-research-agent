@@ -1,0 +1,1833 @@
+{
+  "version": "2026-12-17-v1",
+  "slug": "dauhst-reading",
+  "documentId": "demo-dauhst-2205-10102v3",
+  "title": "DAUHST (NeurIPS 2022 · arXiv:2205.10102v3) 精选 4 页原版矢量对勘节选",
+  "paperUrl": "https://arxiv.org/abs/2205.10102",
+  "pdfUrl": "/demo/dauhst-excerpt.pdf",
+  "pdfBytes": 744675,
+  "sourceSha256": "83d3ae4bc5e6ae4a6a875491beb2d698636bc7564cdb0b205a27783e3f1b600e",
+  "totalPages": 4,
+  "originalPages": [
+    1,
+    3,
+    4,
+    6
+  ],
+  "hotspots": [
+    {
+      "id": "fig1-psnr-flops",
+      "label": "① p.1 性能-参数总览图 (原 p.1 Fig.1)",
+      "page": 1,
+      "originalPage": 1,
+      "blockIndex": 10
+    },
+    {
+      "id": "fig2-dauf-hqs",
+      "label": "② p.2 退化感知展开管线与 HQS 公式 (原 p.3)",
+      "page": 2,
+      "originalPage": 3,
+      "blockIndex": 0
+    },
+    {
+      "id": "tab1-kaist-benchmark",
+      "label": "③ p.4 KAIST 10 场景定量三线表 (原 p.6 Tab.1)",
+      "page": 4,
+      "originalPage": 6,
+      "blockIndex": 0
+    }
+  ],
+  "pages": [
+    {
+      "page": 1,
+      "total_pages": 4,
+      "source_sha256": "83d3ae4bc5e6ae4a6a875491beb2d698636bc7564cdb0b205a27783e3f1b600e",
+      "layout_digest": "5f0d021b8579fdd5a92ad6692cede96a356c4bf753705be2f347f89bd176eee2",
+      "cached": true,
+      "blocks": [
+        {
+          "index": 0,
+          "kind": "heading",
+          "column": "full",
+          "box": [
+            0.211,
+            0.1242,
+            0.788,
+            0.1748
+          ],
+          "text": "Degradation-Aware Unfolding Half-Shufﬂe Transformer for Spectral Compressive Imaging",
+          "translated": "面向光谱压缩成像的退化感知展开半洗牌 Transformer（DAUHST）",
+          "verbatim": false,
+          "fidelity_note": null
+        },
+        {
+          "index": 1,
+          "kind": "prose",
+          "column": "full",
+          "box": [
+            0.2686,
+            0.2248,
+            0.7314,
+            0.2431
+          ],
+          "text": "Yuanhao Cai 1,2,∗, Jing Lin 1,2,∗, Haoqian Wang 1,2,†, Xin Yuan 3,",
+          "translated": "蔡元浩（Yuanhao Cai） 1,2,∗，林静（Jing Lin） 1,2,∗，王好谦（Haoqian Wang） 1,2,†，袁鑫（Xin Yuan） 3，",
+          "verbatim": false,
+          "fidelity_note": null
+        },
+        {
+          "index": 2,
+          "kind": "heading",
+          "column": "full",
+          "box": [
+            0.2658,
+            0.2393,
+            0.7334,
+            0.2576
+          ],
+          "text": "Henghui Ding 4, Yulun Zhang 4, Radu Timofte 4,5, Luc Van Gool 4",
+          "translated": "丁恒辉（Henghui Ding） 4，张宇伦（Yulun Zhang） 4，Radu Timofte 4,5，Luc Van Gool 4",
+          "verbatim": false,
+          "fidelity_note": null
+        },
+        {
+          "index": 3,
+          "kind": "prose",
+          "column": "full",
+          "box": [
+            0.2873,
+            0.251,
+            0.7127,
+            0.272
+          ],
+          "text": "1 Shenzhen International Graduate School, Tsinghua University,",
+          "translated": "1 清华大学深圳国际研究生院，",
+          "verbatim": false,
+          "fidelity_note": null
+        },
+        {
+          "index": 4,
+          "kind": "prose",
+          "column": "full",
+          "box": [
+            0.3339,
+            0.2654,
+            0.6661,
+            0.2863
+          ],
+          "text": "2 Shenzhen Institute of Future Media Technology,",
+          "translated": "2 深圳未来媒体技术研究院，",
+          "verbatim": false,
+          "fidelity_note": null
+        },
+        {
+          "index": 5,
+          "kind": "heading",
+          "column": "full",
+          "box": [
+            0.0146,
+            0.2661,
+            0.0647,
+            0.7216
+          ],
+          "text": "arXiv:2205.10102v3  [eess.IV]  17 Oct 2022",
+          "translated": "arXiv:2205.10102v3 [eess.IV] 预印本（2022 年十月 17 日）",
+          "verbatim": false,
+          "fidelity_note": null
+        },
+        {
+          "index": 6,
+          "kind": "prose",
+          "column": "full",
+          "box": [
+            0.2893,
+            0.2798,
+            0.7107,
+            0.3007
+          ],
+          "text": "3 Westlake University, 4 ETH Zürich, 5 University of Würzburg",
+          "translated": "3 西湖大学，4 苏黎世联邦理工学院（ETH Zürich），5 维尔茨堡大学",
+          "verbatim": false,
+          "fidelity_note": null
+        },
+        {
+          "index": 7,
+          "kind": "heading",
+          "column": "full",
+          "box": [
+            0.4604,
+            0.3146,
+            0.5396,
+            0.3335
+          ],
+          "text": "Abstract",
+          "translated": "摘要",
+          "verbatim": false,
+          "fidelity_note": null
+        },
+        {
+          "index": 8,
+          "kind": "prose",
+          "column": "full",
+          "box": [
+            0.2313,
+            0.3339,
+            0.771,
+            0.5571
+          ],
+          "text": "In coded aperture snapshot spectral compressive imaging (CASSI) systems, hyperspectral image (HSI) reconstruction methods are employed to recover the spatialspectral signal from a compressed measurement. Among these algorithms, deep unfolding methods demonstrate promising performance but suffer from two issues. Firstly, they do not estimate the degradation patterns and ill-posedness degree from CASSI to guide the iterative learning. Secondly, they are mainly CNN-based, showing limitations in capturing long-range dependencies. In this paper, we propose a principled Degradation-Aware Unfolding Framework (DAUF) that estimates parameters from the compressed image and physical mask, and then uses these parameters to control each iteration. Moreover, we customize a novel Half-Shufﬂe Transformer (HST) that simultaneously captures local contents and non-local dependencies. By plugging HST into DAUF, we establish the ﬁrst Transformer-based deep unfolding method, Degradation-Aware Unfolding Half-Shufﬂe Transformer (DAUHST), for HSI reconstruction. Experiments show that DAUHST surpasses state-of-the-art methods while requiring cheaper computational and memory costs. Code and models are publicly available at https://github.com/caiyuanhao1998/MST",
+          "translated": "在编码孔径快照光谱压缩成像（CASSI）系统中，高光谱图像（HSI）重建方法被用于从单次压缩测量中恢复空间-光谱信号。在现有算法中，深度展开方法展现出优异的性能潜力，但仍存在两方面局限：第一，它们未从 CASSI 系统中估计物理退化模式与逆问题病态程度来指导迭代学习；第二，现有方法主要基于卷积神经网络（CNN），在捕获长程依赖关系上存在瓶颈。本文提出一种原理性的退化感知展开框架（DAUF），从压缩图像与物理掩膜中估计退化参数，并用这些参数调控每一轮迭代求解。此外，我们定制了一种新型半洗牌 Transformer（HST），能够同时捕获局部上下文特征与非局部长程依赖。通过将 HST 嵌入 DAUF，我们建立了首个面向 HSI 重建的 Transformer 深度展开方法——退化感知展开半洗牌 Transformer（DAUHST）。实验表明，DAUHST 在计算开销与显存占用更低的前提下超越了当前最优方法。代码与预训练模型已公开于 https://github.com/caiyuanhao1998/MST",
+          "verbatim": false,
+          "fidelity_note": null
+        },
+        {
+          "index": 9,
+          "kind": "heading",
+          "column": "full",
+          "box": [
+            0.1732,
+            0.58,
+            0.3151,
+            0.5988
+          ],
+          "text": "1 Introduction",
+          "translated": "1 引言",
+          "verbatim": false,
+          "fidelity_note": null
+        },
+        {
+          "index": 10,
+          "kind": "figure",
+          "column": "full",
+          "box": [
+            0.4465,
+            0.592,
+            0.9448,
+            0.7871
+          ],
+          "text": "25 50 100 200 400 700 FLOPS (G) 28",
+          "translated": "",
+          "verbatim": true,
+          "fidelity_note": null
+        },
+        {
+          "index": 11,
+          "kind": "prose",
+          "column": "full",
+          "box": [
+            0.1727,
+            0.5997,
+            0.574,
+            0.7814
+          ],
+          "text": "Hyperspectral images (HSIs) have more spectral bands than normal RGB images to store more detailed information. Thus, HSIs are widely applied in image recognition [1, 2, 3], object detection [4, 5, 6], tracking [7, 8, 9], medical image processing [10, 11, 12], remote sensing [13, 14, 15, 16], etc. To obtain HSIs, traditional imaging systems use spectrometers to scan the scenes along the spectral or spatial dimensions, usually requiring a long time. These imaging systems fail to capture dynamic objects. Recently, snapshot compressive imaging (SCI) systems [17, 18, 19, 20, 21, 22, 23] have been developed to capture HSIs at video rate. Among these SCI systems, coded aperture snapshot spectral imaging (CASSI) [18, 24, 25] stands out for its impressive perfor-",
+          "translated": "高光谱图像（HSI）相比普通 RGB 图像拥有更多光谱波段，能够存储更为详尽的光谱信息，因此广泛应用于图像识别 [1, 2, 3]、目标检测 [4, 5, 6]、目标跟踪 [7, 8, 9]、医学图像处理 [10, 11, 12] 与遥感观测 [13, 14, 15, 16] 等领域。为获取高光谱图像，传统成像系统通常利用光谱仪沿光谱维或空间维扫描场景，采集耗时较长，无法捕获动态目标。近年来，快照压缩成像（SCI）系统 [17, 18, 19, 20, 21, 22, 23] 得以发展，可按视频帧率采集高光谱图像。在这些 SCI 系统中，编码孔径快照光谱成像（CASSI）[18, 24, 25] 凭借出色的性能脱颖而出：",
+          "verbatim": false,
+          "fidelity_note": null
+        },
+        {
+          "index": 12,
+          "kind": "caption",
+          "column": "full",
+          "box": [
+            0.1732,
+            0.7785,
+            0.8268,
+            0.7952
+          ],
+          "text": "Figure 1: PSNR-FLOPS comparisons of mance. CASSI uses a coded aperture and a disperser to",
+          "translated": "图 1：PSNR-FLOPS 性能-算力对比（接左栏正文：CASSI 利用编码孔径与色散器对",
+          "verbatim": false,
+          "fidelity_note": null
+        },
+        {
+          "index": 13,
+          "kind": "prose",
+          "column": "full",
+          "box": [
+            0.5809,
+            0.792,
+            0.8268,
+            0.8071
+          ],
+          "text": "DAUHST and SOTA unfolding methods.",
+          "translated": "DAUHST 与现有最优（SOTA）深度展开方法对比。",
+          "verbatim": false,
+          "fidelity_note": null
+        },
+        {
+          "index": 14,
+          "kind": "prose",
+          "column": "full",
+          "box": [
+            0.1727,
+            0.7925,
+            0.8288,
+            0.8848
+          ],
+          "text": "modulate the HSI signal at different wavelengths, and then mixes all modulated signal to generate a 2D compressed measurement. Subsequently, HSI restoration methods are employed to solve the CASSI inverse problem, i.e., restore the HSIs from the measurement. These methods are divided into four categories. (i) Model-based methods [18, 26, 27, 28, 29, 30, 31, 32] rely on hand-crafted image priors, e.g., total variation [30], sparsity [18, 26], low-rank [27], etc. These methods have theoretically proven",
+          "translated": "不同波长的高光谱信号进行调制，再将全部调制信号混叠积分以生成单幅 2D 压缩测量图）。随后，采用 HSI 复原算法求解 CASSI 逆问题，即从压缩测量中恢复高光谱图像。现有方法可分为四类：（i）基于物理模型的方法 [18, 26, 27, 28, 29, 30, 31, 32] 依赖手工设计的图像先验，例如全变分（TV）[30]、稀疏性 [18, 26] 与低秩先验 [27] 等；这类方法具备良好的理论可解释性保证",
+          "verbatim": false,
+          "fidelity_note": null
+        },
+        {
+          "index": 15,
+          "kind": "prose",
+          "column": "full",
+          "box": [
+            0.1925,
+            0.888,
+            0.4685,
+            0.9053
+          ],
+          "text": "∗Equal Contribution, † Corresponding Author",
+          "translated": "∗ 共同第一作者（同等贡献），† 通讯作者",
+          "verbatim": false,
+          "fidelity_note": null
+        },
+        {
+          "index": 16,
+          "kind": "prose",
+          "column": "full",
+          "box": [
+            0.1732,
+            0.9237,
+            0.6326,
+            0.9388
+          ],
+          "text": "36th Conference on Neural Information Processing Systems (NeurIPS 2022).",
+          "translated": "第 36 届神经信息处理系统大会（NeurIPS 2022）。",
+          "verbatim": false,
+          "fidelity_note": null
+        }
+      ]
+    },
+    {
+      "page": 2,
+      "total_pages": 4,
+      "source_sha256": "83d3ae4bc5e6ae4a6a875491beb2d698636bc7564cdb0b205a27783e3f1b600e",
+      "layout_digest": "f1279d34c499303c55b3634be7aa209b00e3257dc1523d502162c642b7c6359b",
+      "cached": true,
+      "blocks": [
+        {
+          "index": 0,
+          "kind": "figure",
+          "column": "full",
+          "box": [
+            0.1696,
+            0.0833,
+            0.8232,
+            0.2492
+          ],
+          "text": "… shift conv1×1 Fully Connected Layer Global Average",
+          "translated": "",
+          "verbatim": true,
+          "fidelity_note": null
+        },
+        {
+          "index": 1,
+          "kind": "caption",
+          "column": "full",
+          "box": [
+            0.1732,
+            0.2482,
+            0.8268,
+            0.2647
+          ],
+          "text": "Figure 2: The architecture of our DAUF with K stages (iterations). E estimates informative parameters from",
+          "translated": "图 2：包含 K 个阶段（迭代步）的 DAUF 框架架构图。参数估计器 E 从",
+          "verbatim": false,
+          "fidelity_note": null
+        },
+        {
+          "index": 2,
+          "kind": "prose",
+          "column": "full",
+          "box": [
+            0.1732,
+            0.2616,
+            0.8268,
+            0.2895
+          ],
+          "text": "the compressed measurement y and sensing matrix Φ. The estimated parameters α and β are fed into each stage of subsequent iterative learning. P and D denote the linear projection and denoising network in each stage.",
+          "translated": "压缩测量 y 与感知矩阵 Φ 中估计关键退化参数；估计得到的参数 α 与 β 被送入后续迭代学习的每一个阶段。P 与 D 分别表示每一阶段中的线性投影模块与去噪网络。",
+          "verbatim": false,
+          "fidelity_note": null
+        },
+        {
+          "index": 3,
+          "kind": "heading",
+          "column": "left",
+          "box": [
+            0.1732,
+            0.3,
+            0.3568,
+            0.3189
+          ],
+          "text": "2 Proposed Method",
+          "translated": "2 本文方法",
+          "verbatim": false,
+          "fidelity_note": null
+        },
+        {
+          "index": 4,
+          "kind": "heading",
+          "column": "left",
+          "box": [
+            0.1732,
+            0.3235,
+            0.4212,
+            0.3399
+          ],
+          "text": "2.1 Degradation Model of CASSI",
+          "translated": "2.1 CASSI 物理退化模型",
+          "verbatim": false,
+          "fidelity_note": null
+        },
+        {
+          "index": 5,
+          "kind": "prose",
+          "column": "full",
+          "box": [
+            0.1732,
+            0.3422,
+            0.8296,
+            0.403
+          ],
+          "text": "In CASSI, we denote the vectorized measurement as y ∈Rn, where n = H(W +d(Nλ −1)). H, W, d, and Nλ denote the HSI’s height, width, shifting step in dispersion, and total number of wavelengths. Given the vectorized shifted HSI signal x ∈RnNλ and the sensing matrix Φ ∈Rn×nNλ that is determined by the physical mask, the degradation model of CASSI can be formulated as",
+          "translated": "在 CASSI 系统中，我们将向量化压缩测量记为 y ∈ R^n，其中 n = H(W + d(Nλ − 1))；H、W、d 与 Nλ 分别表示高光谱图像的高度、宽度、色散位移步长与波长总数。给定向量化色散移位后的 HSI 信号 x ∈ R^(nNλ) 以及由物理编码掩膜决定的感知矩阵 Φ ∈ R^(n×nNλ)，CASSI 的前向退化模型可表述为：",
+          "verbatim": false,
+          "fidelity_note": null
+        },
+        {
+          "index": 6,
+          "kind": "formula",
+          "column": "full",
+          "box": [
+            0.4452,
+            0.4018,
+            0.8333,
+            0.4273
+          ],
+          "text": "y = Φx + n, (1)",
+          "translated": "",
+          "verbatim": true,
+          "fidelity_note": null
+        },
+        {
+          "index": 7,
+          "kind": "prose",
+          "column": "full",
+          "box": [
+            0.1726,
+            0.4217,
+            0.8296,
+            0.4841
+          ],
+          "text": "where n ∈Rn represents the vectorized imaging noise on the measurement. As analyzed in [86, 87, 88], Φ is a fat, sparse, and highly structured matrix that is hard to handle. Please refer to the supplementary material for details about the mathematical model of CASSI. Then the task of HSI reconstruction is given y (captured by the camera) and Φ (calibrated based on pre-design), solving x.",
+          "translated": "其中 n ∈ R^n 表示测量图上的向量化成像噪声。如文献 [86, 87, 88] 分析所示，Φ 是一个宽扁（fat）、稀疏且高度结构化的矩阵，难以直接求逆处理（CASSI 数学模型细节请参阅补充材料）。因此，HSI 重建的任务即是在给定相机采集测量 y 与预先标定矩阵 Φ 的条件下求解原始信号 x。",
+          "verbatim": false,
+          "fidelity_note": null
+        },
+        {
+          "index": 8,
+          "kind": "heading",
+          "column": "left",
+          "box": [
+            0.1732,
+            0.4944,
+            0.5124,
+            0.5108
+          ],
+          "text": "2.2 Degradation-Aware Unfolding Framework",
+          "translated": "2.2 退化感知展开框架（DAUF）",
+          "verbatim": false,
+          "fidelity_note": null
+        },
+        {
+          "index": 9,
+          "kind": "prose",
+          "column": "full",
+          "box": [
+            0.1732,
+            0.5161,
+            0.8288,
+            0.5739
+          ],
+          "text": "Previous unfolding frameworks [43, 44, 45, 46] do not estimate the CASSI degradation patterns to adjust the iterative learning. To alleviate this limitation, we formulate a principled Degradation-Aware Unfolding Framework (DAUF) as depicted in Fig. 2. DAUF starts from the MAP theory. In particular, the original HSI signal could be estimated by minimizing the following energy function as",
+          "translated": "既往深度展开框架 [43, 44, 45, 46] 未估计 CASSI 的退化模式来动态调节迭代学习。为缓解这一局限，我们构建了如 Fig. 2 所示的原理性退化感知展开框架（DAUF）。DAUF 从最大后验（MAP）理论出发，通过最小化如下能量泛函来估计原始 HSI 信号：",
+          "verbatim": false,
+          "fidelity_note": null
+        },
+        {
+          "index": 10,
+          "kind": "formula",
+          "column": "full",
+          "box": [
+            0.4573,
+            0.5743,
+            0.6343,
+            0.6141
+          ],
+          "text": "2||y −Φx||2 + τR(x),",
+          "translated": "",
+          "verbatim": true,
+          "fidelity_note": null
+        },
+        {
+          "index": 11,
+          "kind": "formula",
+          "column": "full",
+          "box": [
+            0.3657,
+            0.5795,
+            0.8333,
+            0.605
+          ],
+          "text": "ˆx = arg min (2)",
+          "translated": "",
+          "verbatim": true,
+          "fidelity_note": null
+        },
+        {
+          "index": 12,
+          "kind": "prose",
+          "column": "full",
+          "box": [
+            0.2175,
+            0.6066,
+            0.8271,
+            0.6365
+          ],
+          "text": "2||y −Φx||2 is the data ﬁdelity term, R(x) is the image prior term, and τ is a hyperparameter",
+          "translated": "分母为 2 的 ||y − Φx||^2 项为数据保真项，R(x) 为图像先验项，τ 为超参数",
+          "verbatim": false,
+          "fidelity_note": null
+        },
+        {
+          "index": 13,
+          "kind": "prose",
+          "column": "full",
+          "box": [
+            0.1726,
+            0.6088,
+            0.8066,
+            0.6412
+          ],
+          "text": "where 1 balancing the importance. By introducing an auxiliary variable z, Eq. (2) can be reformulated as",
+          "translated": "其中系数分子为 1，用于平衡两项的重要性。通过引入辅助变量 z，式 Eq. (2) 可等价重述为：",
+          "verbatim": false,
+          "fidelity_note": null
+        },
+        {
+          "index": 14,
+          "kind": "formula",
+          "column": "full",
+          "box": [
+            0.411,
+            0.6417,
+            0.5864,
+            0.6814
+          ],
+          "text": "2||y −Φx||2 + τR(z),",
+          "translated": "",
+          "verbatim": true,
+          "fidelity_note": null
+        },
+        {
+          "index": 15,
+          "kind": "formula",
+          "column": "full",
+          "box": [
+            0.3195,
+            0.6469,
+            0.8333,
+            0.6724
+          ],
+          "text": "ˆx = arg min (3)",
+          "translated": "",
+          "verbatim": true,
+          "fidelity_note": null
+        },
+        {
+          "index": 16,
+          "kind": "formula",
+          "column": "right",
+          "box": [
+            0.5858,
+            0.6469,
+            0.6805,
+            0.6721
+          ],
+          "text": "s.t. z = x.",
+          "translated": "",
+          "verbatim": true,
+          "fidelity_note": null
+        },
+        {
+          "index": 17,
+          "kind": "prose",
+          "column": "full",
+          "box": [
+            0.1727,
+            0.6764,
+            0.8268,
+            0.7064
+          ],
+          "text": "This is a constrained optimization problem. To obtain an unfolding inference, we adopt half-quadratic splitting (HQS) algorithm for its simplicity and fast convergence. Then Eq. (3) is solved by minimizing",
+          "translated": "这是一个带约束优化问题。为获得可展开的推理迭代结构，我们采用简洁且收敛迅速的半二次分裂（HQS）算法，将式 Eq. (3) 转化为最小化如下目标函数：",
+          "verbatim": false,
+          "fidelity_note": null
+        },
+        {
+          "index": 18,
+          "kind": "formula",
+          "column": "full",
+          "box": [
+            0.3229,
+            0.7036,
+            0.8333,
+            0.7466
+          ],
+          "text": "Lµ(x, z) = 1 (4)\n2||y −Φx||2 + τR(z) + µ",
+          "translated": "",
+          "verbatim": true,
+          "fidelity_note": null
+        },
+        {
+          "index": 19,
+          "kind": "prose",
+          "column": "full",
+          "box": [
+            0.1726,
+            0.7411,
+            0.8288,
+            0.7715
+          ],
+          "text": "where µ is a penalty parameter that forces x and z to approach the same ﬁxed point. Subsequently, Eq. (4) can be solved by decoupling x and z into the following two iterative sub-problems as",
+          "translated": "其中 µ 为惩罚参数，迫使 x 与 z 逼近同一不动点。随后，式 Eq. (4) 可通过解耦 x 与 z 拆分为如下两个交替求解的迭代子问题：",
+          "verbatim": false,
+          "fidelity_note": null
+        },
+        {
+          "index": 20,
+          "kind": "formula",
+          "column": "left",
+          "box": [
+            0.2954,
+            0.7693,
+            0.5037,
+            0.809
+          ],
+          "text": "||y −Φx||2 + µ||x −zk||2 ,",
+          "translated": "",
+          "verbatim": true,
+          "fidelity_note": null
+        },
+        {
+          "index": 21,
+          "kind": "formula",
+          "column": "right",
+          "box": [
+            0.6143,
+            0.7693,
+            0.7997,
+            0.8176
+          ],
+          "text": "2 ||z −xk+1||2 + τR(z),",
+          "translated": "",
+          "verbatim": true,
+          "fidelity_note": null
+        },
+        {
+          "index": 22,
+          "kind": "formula",
+          "column": "full",
+          "box": [
+            0.1813,
+            0.7745,
+            0.8333,
+            0.8016
+          ],
+          "text": "xk+1 = arg min (5)",
+          "translated": "",
+          "verbatim": true,
+          "fidelity_note": null
+        },
+        {
+          "index": 23,
+          "kind": "formula",
+          "column": "right",
+          "box": [
+            0.499,
+            0.7745,
+            0.623,
+            0.8016
+          ],
+          "text": "zk+1 = arg min",
+          "translated": "",
+          "verbatim": true,
+          "fidelity_note": null
+        },
+        {
+          "index": 24,
+          "kind": "prose",
+          "column": "full",
+          "box": [
+            0.1726,
+            0.8038,
+            0.8268,
+            0.8361
+          ],
+          "text": "where k = 0, 1, ... , K −1 indexes the iteration. Note that the data ﬁdelity term is associated with a quadratic regularized least-squares problem, i.e., xk+1 in Eq. (5). It has a closed-form solution as",
+          "translated": "其中 k = 0, 1, ... , K − 1 为迭代阶段索引。注意到数据保真项对应一个二次正则化最小二乘子问题（即式 Eq. (5) 中的 x_(k+1)），其具有如下闭式精确解：",
+          "verbatim": false,
+          "fidelity_note": null
+        },
+        {
+          "index": 25,
+          "kind": "formula",
+          "column": "full",
+          "box": [
+            0.3626,
+            0.8324,
+            0.8333,
+            0.8619
+          ],
+          "text": "xk+1 = (ΦTΦ + µI)−1(ΦTy + µzk), (6)",
+          "translated": "",
+          "verbatim": true,
+          "fidelity_note": null
+        },
+        {
+          "index": 26,
+          "kind": "prose",
+          "column": "full",
+          "box": [
+            0.1726,
+            0.8588,
+            0.8274,
+            0.8922
+          ],
+          "text": "where I is an identity matrix. Since Φ is a fat matrix, (ΦTΦ + µI) will be large and thus we simplify the computation of the inverse problem (ΦTΦ + µI)−1 by the matrix inversion formula as",
+          "translated": "其中 I 为单位矩阵。由于 Φ 是宽扁矩阵，(Φ^T Φ + µI) 维度极大，因此我们利用矩阵求逆公式将逆算子 (Φ^T Φ + µI)^(−1) 的计算化简为：",
+          "verbatim": false,
+          "fidelity_note": null
+        },
+        {
+          "index": 27,
+          "kind": "formula",
+          "column": "full",
+          "box": [
+            0.2928,
+            0.8878,
+            0.8333,
+            0.9275
+          ],
+          "text": "(ΦTΦ + µI)−1 = µ−1I −µ−1ΦT(I + Φµ−1ΦT)−1Φµ−1. (7)",
+          "translated": "",
+          "verbatim": true,
+          "fidelity_note": null
+        }
+      ]
+    },
+    {
+      "page": 3,
+      "total_pages": 4,
+      "source_sha256": "83d3ae4bc5e6ae4a6a875491beb2d698636bc7564cdb0b205a27783e3f1b600e",
+      "layout_digest": "2908a21ae814dbac34e3b536c113801608fa37e1f624d026ffda3f8be8fcf3e6",
+      "cached": true,
+      "blocks": [
+        {
+          "index": 0,
+          "kind": "prose",
+          "column": "full",
+          "box": [
+            0.1732,
+            0.0921,
+            0.5893,
+            0.1084
+          ],
+          "text": "By plugging Eq. (7) into Eq. (6), we can reformulate Eq. (6) as",
+          "translated": "将式 Eq. (7) 代入式 Eq. (6)，可将式 Eq. (6) 进一步改写为：",
+          "verbatim": false,
+          "fidelity_note": null
+        },
+        {
+          "index": 1,
+          "kind": "formula",
+          "column": "full",
+          "box": [
+            0.3539,
+            0.1081,
+            0.5809,
+            0.1529
+          ],
+          "text": "−ΦT(I + Φµ−1ΦT)−1ΦΦTy",
+          "translated": "",
+          "verbatim": true,
+          "fidelity_note": null
+        },
+        {
+          "index": 2,
+          "kind": "formula",
+          "column": "right",
+          "box": [
+            0.5671,
+            0.1081,
+            0.7769,
+            0.1529
+          ],
+          "text": "−ΦT(I + Φµ−1ΦT)−1Φzk",
+          "translated": "",
+          "verbatim": true,
+          "fidelity_note": null
+        },
+        {
+          "index": 3,
+          "kind": "formula",
+          "column": "full",
+          "box": [
+            0.2115,
+            0.1083,
+            0.8333,
+            0.1455
+          ],
+          "text": "xk+1 = ΦTy + µzk (8)",
+          "translated": "",
+          "verbatim": true,
+          "fidelity_note": null
+        },
+        {
+          "index": 4,
+          "kind": "prose",
+          "column": "full",
+          "box": [
+            0.1732,
+            0.1532,
+            0.7002,
+            0.1742
+          ],
+          "text": "In CASSI systems, ΦΦT is a diagonal matrix which can be deﬁned as ΦΦT def",
+          "translated": "在 CASSI 系统中，ΦΦ^T 恰好为对角矩阵，可按定义记为 ΦΦ^T def",
+          "verbatim": false,
+          "fidelity_note": null
+        },
+        {
+          "index": 5,
+          "kind": "formula",
+          "column": "right",
+          "box": [
+            0.6728,
+            0.1531,
+            0.8362,
+            0.1876
+          ],
+          "text": "= diag{ψ1, . . . , ψn}.",
+          "translated": "",
+          "verbatim": true,
+          "fidelity_note": null
+        },
+        {
+          "index": 6,
+          "kind": "prose",
+          "column": "full",
+          "box": [
+            0.1732,
+            0.1683,
+            0.7196,
+            0.1892
+          ],
+          "text": "By plugging ΦΦT into (I + Φµ−1ΦT)−1 and (I + Φµ−1ΦT)−1ΦΦT, we obtain:",
+          "translated": "将 ΦΦ^T 代入 (I + Φµ^(−1)Φ^T)^(−1) 与 (I + Φµ^(−1)Φ^T)^(−1)ΦΦ^T，可推得：",
+          "verbatim": false,
+          "fidelity_note": null
+        },
+        {
+          "index": 7,
+          "kind": "table",
+          "column": "full",
+          "box": [
+            0.254,
+            0.1851,
+            0.8333,
+            0.3646
+          ],
+          "text": "µ\nµ\n(I + Φµ−1ΦT)−1 = diag\nn\no\n, ... ,\n,\nµ + ψ1\nµ + ψn\nn µψ1 (9)\nµψn\n(I + Φµ−1ΦT)−1ΦΦT = diag\no\n, ... ,\nµ + ψ1\nµ + ψn\nxk+1 = ΦTy\n+ zk −1\nµΦThy1ψ1 + µ[Φzk]1\n, ... , ynψn + µ[Φzk]n\niT\nµ\nµ + ψ1\nµ + ψn\n= zk + ΦThy1 −[Φzk]1\n, ... , yn −[Φzk]n\niT\nµ + ψ1\nµ + ψn",
+          "translated": "",
+          "verbatim": true,
+          "fidelity_note": null
+        },
+        {
+          "index": 8,
+          "kind": "prose",
+          "column": "left",
+          "box": [
+            0.2136,
+            0.2632,
+            0.2372,
+            0.2758
+          ],
+          "text": "def",
+          "translated": "按定义（def）",
+          "verbatim": false,
+          "fidelity_note": null
+        },
+        {
+          "index": 9,
+          "kind": "prose",
+          "column": "full",
+          "box": [
+            0.2163,
+            0.2631,
+            0.8267,
+            0.2859
+          ],
+          "text": "= [y1, . . . , yn]T and [Φzk]i denotes the i-th element of Φzk. We plug Eq. (9) into Eq. (8) as",
+          "translated": "= [y1, . . . , yn]^T，且 [Φz_k]_i 表示向量 Φz_k 的第 i 个分量。将式 Eq. (9) 代入式 Eq. (8) 可得：",
+          "verbatim": false,
+          "fidelity_note": null
+        },
+        {
+          "index": 10,
+          "kind": "prose",
+          "column": "left",
+          "box": [
+            0.1732,
+            0.2674,
+            0.2154,
+            0.284
+          ],
+          "text": "Let y",
+          "translated": "令测量向量 y",
+          "verbatim": false,
+          "fidelity_note": null
+        },
+        {
+          "index": 11,
+          "kind": "formula",
+          "column": "left",
+          "box": [
+            0.1667,
+            0.3565,
+            0.3522,
+            0.3945
+          ],
+          "text": "Note that {yi −[Φzk]i}n",
+          "translated": "",
+          "verbatim": true,
+          "fidelity_note": null
+        },
+        {
+          "index": 12,
+          "kind": "formula",
+          "column": "right",
+          "box": [
+            0.7866,
+            0.3108,
+            0.8333,
+            0.336
+          ],
+          "text": "(10)",
+          "translated": "",
+          "verbatim": true,
+          "fidelity_note": null
+        },
+        {
+          "index": 13,
+          "kind": "prose",
+          "column": "full",
+          "box": [
+            0.3311,
+            0.3609,
+            0.6747,
+            0.3882
+          ],
+          "text": "i=1 can be directly updated by y −Φzk, and {ψi}n",
+          "translated": "（i=1 至 n）可直接由测量残差 y − Φz_k 更新，且对角元素 {ψ_i}^n",
+          "verbatim": false,
+          "fidelity_note": null
+        },
+        {
+          "index": 14,
+          "kind": "formula",
+          "column": "right",
+          "box": [
+            0.6536,
+            0.3584,
+            0.8333,
+            0.3869
+          ],
+          "text": "i=1 is pre-calculated and",
+          "translated": "",
+          "verbatim": true,
+          "fidelity_note": null
+        },
+        {
+          "index": 15,
+          "kind": "prose",
+          "column": "full",
+          "box": [
+            0.1726,
+            0.3761,
+            0.8297,
+            0.4721
+          ],
+          "text": "stored in ΦΦT. Thus, by element-wise computation in Eq. (10), xk+1 can be updated very efﬁciently. According to Eq. (5), the penalty parameter µ should be large enough so that x and z can approach approximately the same ﬁxed point. This indicates that µ controls the convergence and output of each iteration. Thus, instead of manually tweaking µ, we set µ as a series of iteration-speciﬁc parameters to be automatically estimated from the CASSI system. We denote µ in the k-th iteration as µk. Returning to Eq. (5), we also set τ as iteration-speciﬁc parameters and zk+1 can be reformulated as",
+          "translated": "预先计算并存储于 ΦΦ^T 中。因此，通过式 Eq. (10) 中的逐元素运算即可极高效地更新 x_(k+1)。根据式 Eq. (5)，惩罚参数 µ 应足够大以使 x 与 z 逼近同一不动点，这表明 µ 控制着每一轮迭代的收敛轨迹与输出。因此，我们不再手工微调 µ，而是将其设为一组从 CASSI 系统中自动估计的阶段专属参数，记第 k 轮迭代中的 µ 为 µ_k。回到式 Eq. (5)，我们同样将 τ 设为阶段专属参数，从而将 z_(k+1) 子问题重述为：",
+          "verbatim": false,
+          "fidelity_note": null
+        },
+        {
+          "index": 16,
+          "kind": "formula",
+          "column": "full",
+          "box": [
+            0.443,
+            0.4726,
+            0.7022,
+            0.519
+          ],
+          "text": "τk+1/µk+1)2 ||z −xk+1||2 + R(z).",
+          "translated": "",
+          "verbatim": true,
+          "fidelity_note": null
+        },
+        {
+          "index": 17,
+          "kind": "formula",
+          "column": "full",
+          "box": [
+            0.2978,
+            0.4778,
+            0.8333,
+            0.5049
+          ],
+          "text": "zk+1 = arg min (11)",
+          "translated": "",
+          "verbatim": true,
+          "fidelity_note": null
+        },
+        {
+          "index": 18,
+          "kind": "prose",
+          "column": "full",
+          "box": [
+            0.1732,
+            0.514,
+            0.8268,
+            0.5326
+          ],
+          "text": "From the perspective of Bayesian probability, Eq. (11) is equivalent to denoising image xk+1 with a",
+          "translated": "从贝叶斯概率视角看，式 Eq. (11) 等价于对图像 x_(k+1) 执行如下指定噪声水平的高斯去噪：",
+          "verbatim": false,
+          "fidelity_note": null
+        },
+        {
+          "index": 19,
+          "kind": "table",
+          "column": "full",
+          "box": [
+            0.1667,
+            0.5223,
+            0.8333,
+            0.5796
+          ],
+          "text": "1\np\n(√\nτk+1/µk+1 [33]. To conveniently solve Eq. (11), we set\nτk+1/µk+1)2 =\nGaussian noise at level\ndef\ndef\ndef\n= µk, α\n= [α1, ..., αK], βk\n=",
+          "translated": "",
+          "verbatim": true,
+          "fidelity_note": null
+        },
+        {
+          "index": 20,
+          "kind": "prose",
+          "column": "full",
+          "box": [
+            0.1732,
+            0.5565,
+            0.599,
+            0.575
+          ],
+          "text": "µk+1/τk+1 as parameters to be estimated from CASSI. Let αk",
+          "translated": "将 µ_(k+1)/τ_(k+1) 设为待从 CASSI 系统中估计的参数。令 α_k",
+          "verbatim": false,
+          "fidelity_note": null
+        },
+        {
+          "index": 21,
+          "kind": "prose",
+          "column": "left",
+          "box": [
+            0.2658,
+            0.5712,
+            0.2894,
+            0.5838
+          ],
+          "text": "def",
+          "translated": "定义为（def）",
+          "verbatim": false,
+          "fidelity_note": null
+        },
+        {
+          "index": 22,
+          "kind": "formula",
+          "column": "left",
+          "box": [
+            0.1667,
+            0.5709,
+            0.2738,
+            0.5972
+          ],
+          "text": "µk/τk, and β",
+          "translated": "",
+          "verbatim": true,
+          "fidelity_note": null
+        },
+        {
+          "index": 23,
+          "kind": "prose",
+          "column": "full",
+          "box": [
+            0.2684,
+            0.5754,
+            0.7536,
+            0.5928
+          ],
+          "text": "= [β1, ..., βK]. Then we can formulate our DAUF as an iterative scheme:",
+          "translated": "= [β1, ..., βK]。由此，我们的 DAUF 框架可统一表示为如下迭代格式：",
+          "verbatim": false,
+          "fidelity_note": null
+        },
+        {
+          "index": 24,
+          "kind": "formula",
+          "column": "full",
+          "box": [
+            0.2382,
+            0.5926,
+            0.8333,
+            0.6271
+          ],
+          "text": "(α, β) = E(y, Φ), (12)\nxk+1 = P(y, zk, αk+1, Φ),\nzk+1 = D(xk+1, βk+1),",
+          "translated": "",
+          "verbatim": true,
+          "fidelity_note": null
+        },
+        {
+          "index": 25,
+          "kind": "prose",
+          "column": "full",
+          "box": [
+            0.1726,
+            0.6186,
+            0.8296,
+            0.7455
+          ],
+          "text": "where E denotes the parameter estimator that takes the compressed measurement y and the sensing matrix Φ of the CASSI system as inputs, P equivalent to Eq. (10) denotes the linear projection, and D represents the Gaussian denoiser solving Eq. (11). z0 is initialized by passing the shifted y concatenated with Φ through a conv1 × 1 (convolution with 1×1 kernel). Fig. 2 shows the architecture of E. It consists of a conv1 × 1, a strided conv3 × 3, a global average pooling, and three fully connected layers. Through E, DAUF captures critical cues from CASSI by learning the degradation patterns and ill-posedness degree caused by the mask-modulation and dispersionintegration. Parameters α and β estimated by E direct the iterative learning by adaptively scaling the linear projection in Eq. (10) and providing noise level information for the denoiser prior in Eq. (11).",
+          "translated": "其中 E 表示以 CASSI 系统压缩测量 y 与感知矩阵 Φ 为输入的参数估计器，P 表示等价于式 Eq. (10) 的线性投影模块，D 表示求解式 Eq. (11) 的高斯去噪器。初始值 z0 通过将移位后的 y 与 Φ 拼接后输入 conv1 × 1（即 1×1 卷积核）初始化得到。Fig. 2 展示了参数估计器 E 的结构：由一层 conv1 × 1、一层带步长的 conv3 × 3、全局平均池化以及三层全连接层组成。借助 E，DAUF 能够学习掩膜调制与色散积分所造成的退化模式与病态程度，从 CASSI 系统中捕获关键物理线索。由 E 估计出的参数 α 与 β 通过在式 Eq. (10) 中自适应缩放线性投影、并在式 Eq. (11) 中为去噪先验网络提供噪声水平信息来指导迭代学习。",
+          "verbatim": false,
+          "fidelity_note": null
+        },
+        {
+          "index": 26,
+          "kind": "heading",
+          "column": "left",
+          "box": [
+            0.1732,
+            0.7544,
+            0.3943,
+            0.7707
+          ],
+          "text": "2.3 Half-Shufﬂe Transformer",
+          "translated": "2.3 半洗牌 Transformer（HST）",
+          "verbatim": false,
+          "fidelity_note": null
+        },
+        {
+          "index": 27,
+          "kind": "prose",
+          "column": "full",
+          "box": [
+            0.1724,
+            0.7743,
+            0.8295,
+            0.8943
+          ],
+          "text": "When designing the denoiser prior, previous deep unfolding methods [43, 44, 45, 46] mainly adopt CNNs, showing limitations in capturing long-range dependencies. Directly applying local and global Transformers will encounter two problems, i.e., limited receptive ﬁelds and nontrivial computational costs. To address these challenges, we propose Half-Shufﬂe Transformer (HST) to play the role of D. Network Architecture. As shown in Fig. 3 (a), HST adopts a three-level U-shaped structure built by the basic unit Half-Shufﬂe Attention Block (HSAB). Firstly, HST uses a conv3 × 3 to map reshaped xk concatenated with stretched βk into feature X0 ∈RH× ˆ",
+          "translated": "在设计去噪先验网络时，既有深度展开方法 [43, 44, 45, 46] 主要采用 CNN，在捕获长程依赖方面存在局限；而直接套用局部或全局 Transformer 又会遭遇感受野受限与计算成本高昂两大问题。为应对这些挑战，我们提出半洗牌 Transformer（HST）以承担去噪器 D 的角色。网络架构：如 Fig. 3 (a) 所示，HST 采用由基本单元半洗牌注意力块（HSAB）构建的三级 U 形结构。首先，HST 使用一层 conv3 × 3 将重排后的 x_k 与拉伸后的 β_k 拼接映射为浅层特征 X0 ∈ R^(H × ˆ",
+          "verbatim": false,
+          "fidelity_note": null
+        },
+        {
+          "index": 28,
+          "kind": "formula",
+          "column": "right",
+          "box": [
+            0.5696,
+            0.8591,
+            0.8362,
+            0.8987
+          ],
+          "text": "W ×C, where ˆW = W + d(Nλ −1).",
+          "translated": "",
+          "verbatim": true,
+          "fidelity_note": null
+        },
+        {
+          "index": 29,
+          "kind": "prose",
+          "column": "full",
+          "box": [
+            0.1732,
+            0.8805,
+            0.8268,
+            0.899
+          ],
+          "text": "Secondly, X0 passes through the encoder, bottleneck, and decoder to be embedded into deep feature",
+          "translated": "其次，特征 X0 依次经过编码器、瓶颈层与解码器，嵌入为深层特征",
+          "verbatim": false,
+          "fidelity_note": null
+        },
+        {
+          "index": 30,
+          "kind": "formula",
+          "column": "left",
+          "box": [
+            0.166,
+            0.8891,
+            0.2723,
+            0.9294
+          ],
+          "text": "Xd ∈RH× ˆ",
+          "translated": "",
+          "verbatim": true,
+          "fidelity_note": null
+        },
+        {
+          "index": 31,
+          "kind": "prose",
+          "column": "full",
+          "box": [
+            0.249,
+            0.8956,
+            0.8297,
+            0.9141
+          ],
+          "text": "W ×C. Each level of the encoder or decoder contains an HSAB and a resizing module.",
+          "translated": "W × C)。编码器或解码器的每一层级均包含一个 HSAB 模块与一个尺度缩放模块。",
+          "verbatim": false,
+          "fidelity_note": null
+        }
+      ]
+    },
+    {
+      "page": 4,
+      "total_pages": 4,
+      "source_sha256": "83d3ae4bc5e6ae4a6a875491beb2d698636bc7564cdb0b205a27783e3f1b600e",
+      "layout_digest": "7461dacde2a35f5d70c3089e61aa267914548c7bb63ee263224684da972fb33c",
+      "cached": true,
+      "blocks": [
+        {
+          "index": 0,
+          "kind": "table",
+          "column": "full",
+          "box": [
+            0.1701,
+            0.0833,
+            0.8259,
+            0.4812
+          ],
+          "text": "Algorithms\nParams\nGFLOPS\nS1\nS2\nS3\nS4\nS5\nS6\nS7\nS8\nS9\nS10\nAvg\n25.16\n23.02\n21.40\n30.19\n21.41\n20.95\n22.20\n21.82\n22.42\n22.67\n23.12\nTwIST [90]\n-\n-\n0.700\n0.604\n0.711\n0.851\n0.635\n0.644\n0.643\n0.650\n0.690\n0.569\n0.669\n26.82\n22.89\n26.31\n30.65\n23.64\n21.85\n23.76\n21.98\n22.63\n23.10\n24.36\n0.754\n0.610\n0.802\n0.852\n0.703\n0.663\n0.688\n0.655\n0.682\n0.584\n0.669\n27.13\n23.04\n26.62\n34.96\n23.94\n22.38\n24.45\n22.03\n24.56\n23.59\n25.27\n0.748\n0.620\n0.818\n0.897\n0.706\n0.683\n0.743\n0.673\n0.732\n0.587\n0.721\n30.10\n28.49\n27.73\n37.01\n26.19\n28.64\n26.47\n26.09\n27.50\n27.13\n28.53\nλ-Net [41]\n62.64M\n117.98\n0.849\n0.805\n0.870\n0.934\n0.817\n0.853\n0.806\n0.831\n0.826\n0.816\n0.841\n31.48\n31.09\n28.96\n34.56\n28.53\n30.83\n28.71\n30.09\n30.43\n28.78\n30.35\n0.858\n0.842\n0.823\n0.902\n0.808\n0.877\n0.824\n0.881\n0.868\n0.842\n0.852\n31.72\n31.13\n29.99\n35.34\n29.03\n30.87\n28.99\n30.13\n31.03\n29.14\n30.74\n1.19M\nDNU [43]\n163.48\n0.863\n0.846\n0.845\n0.908\n0.833\n0.887\n0.839\n0.885\n0.876\n0.849\n0.863\n32.68\n27.26\n31.30\n40.54\n29.79\n30.39\n28.18\n29.44\n34.51\n28.51\n31.26\nDIP-HSI [36]\n33.85M\n64.42\n0.890\n0.833\n0.914\n0.962\n0.900\n0.877\n0.913\n0.874\n0.927\n0.851\n0.894\n32.03\n31.00\n32.25\n39.19\n29.39\n31.44\n30.32\n29.35\n30.01\n29.59\n31.46\nTSA-Net [24]\n44.25M\n110.06\n0.892\n0.858\n0.915\n0.953\n0.884\n0.908\n0.878\n0.888\n0.890\n0.874\n0.894\n33.26\n32.09\n33.06\n40.54\n28.86\n33.08\n30.74\n31.55\n31.66\n31.44\n32.63\nDGSMP [47]\n3.76M\n646.65\n0.915\n0.898\n0.925\n0.964\n0.882\n0.937\n0.886\n0.923\n0.911\n0.925\n0.917\n33.74\n33.26\n34.28\n41.03\n31.44\n32.40\n32.27\n30.46\n33.51\n30.24\n33.26\nGAP-Net [45]\n4.27M\n78.58\n0.911\n0.900\n0.929\n0.967\n0.919\n0.925\n0.902\n0.905\n0.915\n0.895\n0.917\n34.12\n33.62\n35.04\n41.15\n31.82\n32.54\n32.42\n30.74\n33.75\n30.68\n33.58\nADMM-Net [46]\n4.27M\n78.58\n0.918\n0.902\n0.931\n0.966\n0.922\n0.924\n0.896\n0.907\n0.915\n0.895\n0.918\n35.14\n35.67\n36.03\n42.30\n32.69\n34.46\n33.67\n32.48\n34.89\n32.38\n34.97\nHDNet [40]\n2.37M\n154.76\n0.935\n0.940\n0.943\n0.969\n0.946\n0.952\n0.926\n0.941\n0.942\n0.937\n0.943\n35.40\n35.87\n36.51\n42.27\n32.77\n34.80\n33.66\n32.67\n35.39\n32.50\n35.18\nMST-L [81]\n2.03M\n28.15\n0.941\n0.944\n0.953\n0.973\n0.947\n0.955\n0.925\n0.948\n0.949\n0.941\n0.948\n35.80\n36.23\n37.34\n42.63\n33.38\n35.38\n34.35\n33.71\n36.67\n33.38\n35.99\nMST++ [82]\n1.33M\n19.42\n0.943\n0.947\n0.957\n0.973\n0.952\n0.957\n0.934\n0.953\n0.953\n0.945\n0.951\n35.96\n36.84\n38.16\n42.44\n33.25\n35.72\n34.86\n34.34\n36.51\n33.09\n36.12\nCST-L [82]\n3.00M\n40.01\n0.949\n0.955\n0.962\n0.975\n0.955\n0.963\n0.944\n0.961\n0.957\n0.945\n0.957\n46.94\n36.79\n37.89\n40.61\n35.42\n35.30\n36.58\n33.96\n39.47\n32.80\n37.58\nBIRNAT [91]\n4.40M\n2122.66\n0.985\n0.951\n0.957\n0.971\n0.964\n0.959\n0.955\n0.956\n0.970\n0.938\n0.960\n35.93\n36.70\n37.96\n44.38\n34.13\n35.43\n34.78\n33.65\n37.42\n33.07\n36.34\nDAUHST-2stg\n1.40M\n18.44\n0.943\n0.946\n0.959\n0.978\n0.954\n0.957\n0.940\n0.950\n0.955\n0.941\n0.952\n36.59\n37.93\n39.32\n44.77\n34.82\n36.19\n36.02\n34.28\n38.54\n33.67\n37.21\nDAUHST-3stg\n2.08M\n27.17\n0.949\n0.958\n0.964\n0.980\n0.961\n0.963\n0.950\n0.956\n0.963\n0.947\n0.959\n36.92\n38.52\n40.51\n45.09\n35.33\n36.56\n36.82\n34.74\n38.71\n34.27\n37.75\nDAUHST-5stg\n3.44M\n44.61\n0.955\n0.962\n0.967\n0.980\n0.964\n0.965\n0.958\n0.959\n0.963\n0.952\n0.962\n37.25\n39.02\n41.05\n35.80\n37.08\n37.57\n35.10\n40.02\n34.59\n38.36\n46.15\nDAUHST-9stg\n6.15M\n79.50\n0.958\n0.967\n0.971\n0.969\n0.970\n0.963\n0.966\n0.970\n0.956\n0.967\n0.983",
+          "translated": "",
+          "verbatim": true,
+          "fidelity_note": null
+        },
+        {
+          "index": 1,
+          "kind": "prose",
+          "column": "left",
+          "box": [
+            0.1884,
+            0.1258,
+            0.2441,
+            0.1364
+          ],
+          "text": "GAP-TV [30]",
+          "translated": "GAP-TV 方法 [30]",
+          "verbatim": false,
+          "fidelity_note": null
+        },
+        {
+          "index": 2,
+          "kind": "prose",
+          "column": "left",
+          "box": [
+            0.1925,
+            0.1443,
+            0.2399,
+            0.1549
+          ],
+          "text": "DeSCI [27]",
+          "translated": "DeSCI 方法 [27]",
+          "verbatim": false,
+          "fidelity_note": null
+        },
+        {
+          "index": 3,
+          "kind": "prose",
+          "column": "left",
+          "box": [
+            0.194,
+            0.1812,
+            0.2385,
+            0.1918
+          ],
+          "text": "HSSP [44]",
+          "translated": "HSSP 方法 [44]",
+          "verbatim": false,
+          "fidelity_note": null
+        },
+        {
+          "index": 4,
+          "kind": "caption",
+          "column": "full",
+          "box": [
+            0.1727,
+            0.4768,
+            0.8296,
+            0.5072
+          ],
+          "text": "Table 1: Comparisons between DAUHST and SOTA methods on 10 simulation scenes (S1∼S10). Params, FLOPS, PSNR (upper entry in each cell), and SSIM (lower entry in each cell) are reported.",
+          "translated": "表 1：DAUHST 与现有最优（SOTA）方法在 10 个仿真场景（S1∼S10）上的定量对比；汇报指标包括参数量（Params）、算力（FLOPS）、PSNR（各单元格上行）与 SSIM（各单元格下行）。",
+          "verbatim": false,
+          "fidelity_note": null
+        },
+        {
+          "index": 5,
+          "kind": "formula",
+          "column": "left",
+          "box": [
+            0.1667,
+            0.5142,
+            0.2923,
+            0.543
+          ],
+          "text": "and Vnl = [ V1",
+          "translated": "",
+          "verbatim": true,
+          "fidelity_note": null
+        },
+        {
+          "index": 6,
+          "kind": "prose",
+          "column": "left",
+          "box": [
+            0.2724,
+            0.5187,
+            0.3502,
+            0.5394
+          ],
+          "text": "nl, . . . , Vh",
+          "translated": "非局部值矩阵分量 nl, . . . , V^h",
+          "verbatim": false,
+          "fidelity_note": null
+        },
+        {
+          "index": 7,
+          "kind": "prose",
+          "column": "full",
+          "box": [
+            0.3358,
+            0.5187,
+            0.6089,
+            0.5402
+          ],
+          "text": "nl ]. Then the non-local self-attention Ai",
+          "translated": "_nl ]。随后，非局部自注意力 A^i",
+          "verbatim": false,
+          "fidelity_note": null
+        },
+        {
+          "index": 8,
+          "kind": "prose",
+          "column": "right",
+          "box": [
+            0.5977,
+            0.5206,
+            0.8036,
+            0.5405
+          ],
+          "text": "nl is computed in each head as",
+          "translated": "_nl 在每个注意力头内按如下公式计算：",
+          "verbatim": false,
+          "fidelity_note": null
+        },
+        {
+          "index": 9,
+          "kind": "formula",
+          "column": "full",
+          "box": [
+            0.3204,
+            0.5396,
+            0.8333,
+            0.578
+          ],
+          "text": "nl = softmax(Qi (16)",
+          "translated": "",
+          "verbatim": true,
+          "fidelity_note": null
+        },
+        {
+          "index": 10,
+          "kind": "prose",
+          "column": "left",
+          "box": [
+            0.4365,
+            0.544,
+            0.4794,
+            0.5655
+          ],
+          "text": "nl Ki",
+          "translated": "非局部查询与键乘积项 nl K^i",
+          "verbatim": false,
+          "fidelity_note": null
+        },
+        {
+          "index": 11,
+          "kind": "table",
+          "column": "full",
+          "box": [
+            0.3063,
+            0.5462,
+            0.6938,
+            0.5866
+          ],
+          "text": "Ai\n+ Pi\n√dh\ni = 1, . . . , h,",
+          "translated": "",
+          "verbatim": true,
+          "fidelity_note": null
+        },
+        {
+          "index": 12,
+          "kind": "prose",
+          "column": "left",
+          "box": [
+            0.4683,
+            0.5521,
+            0.487,
+            0.5647
+          ],
+          "text": "nl",
+          "translated": "非局部分支下标（nl）",
+          "verbatim": false,
+          "fidelity_note": null
+        },
+        {
+          "index": 13,
+          "kind": "formula",
+          "column": "left",
+          "box": [
+            0.2695,
+            0.579,
+            0.3411,
+            0.6073
+          ],
+          "text": "M2 × H ˆ",
+          "translated": "",
+          "verbatim": true,
+          "fidelity_note": null
+        },
+        {
+          "index": 14,
+          "kind": "prose",
+          "column": "right",
+          "box": [
+            0.5251,
+            0.5519,
+            0.5741,
+            0.5728
+          ],
+          "text": "nl) Vi",
+          "translated": "_nl) 与值矩阵 V^i",
+          "verbatim": false,
+          "fidelity_note": null
+        },
+        {
+          "index": 15,
+          "kind": "prose",
+          "column": "right",
+          "box": [
+            0.5627,
+            0.5541,
+            0.5868,
+            0.5728
+          ],
+          "text": "nl,",
+          "translated": "_nl 相乘，",
+          "verbatim": false,
+          "fidelity_note": null
+        },
+        {
+          "index": 16,
+          "kind": "prose",
+          "column": "full",
+          "box": [
+            0.3116,
+            0.5864,
+            0.8288,
+            0.6058
+          ],
+          "text": "M2 are learnable parameters representing the position embedding. Subsequently,",
+          "translated": "（窗口大小 M^2 维）为表征相对位置编码的可学习参数。随后，",
+          "verbatim": false,
+          "fidelity_note": null
+        },
+        {
+          "index": 17,
+          "kind": "formula",
+          "column": "left",
+          "box": [
+            0.221,
+            0.582,
+            0.2853,
+            0.6229
+          ],
+          "text": "nl ∈R",
+          "translated": "",
+          "verbatim": true,
+          "fidelity_note": null
+        },
+        {
+          "index": 18,
+          "kind": "prose",
+          "column": "left",
+          "box": [
+            0.1726,
+            0.5876,
+            0.2387,
+            0.6058
+          ],
+          "text": "where Pi",
+          "translated": "其中位置偏置项 P^i",
+          "verbatim": false,
+          "fidelity_note": null
+        },
+        {
+          "index": 19,
+          "kind": "formula",
+          "column": "left",
+          "box": [
+            0.1801,
+            0.5989,
+            0.2949,
+            0.6427
+          ],
+          "text": "nl ∈RM 2× H ˆ",
+          "translated": "",
+          "verbatim": true,
+          "fidelity_note": null
+        },
+        {
+          "index": 20,
+          "kind": "prose",
+          "column": "right",
+          "box": [
+            0.6084,
+            0.6045,
+            0.8268,
+            0.6257
+          ],
+          "text": "M2 ×M 2×dh. Then the outputs of",
+          "translated": "M^2 × M^2 × d_h。随后，将",
+          "verbatim": false,
+          "fidelity_note": null
+        },
+        {
+          "index": 21,
+          "kind": "prose",
+          "column": "full",
+          "box": [
+            0.2654,
+            0.605,
+            0.6111,
+            0.6257
+          ],
+          "text": "M2 ×dh is unshufﬂed by being transposed to shape R",
+          "translated": "（M^2 × d_h 维张量）通过转置完成逆洗牌（unshuffle）并恢复至形状 R",
+          "verbatim": false,
+          "fidelity_note": null
+        },
+        {
+          "index": 22,
+          "kind": "prose",
+          "column": "left",
+          "box": [
+            0.1725,
+            0.6074,
+            0.1978,
+            0.6254
+          ],
+          "text": "Ai",
+          "translated": "注意力分支输出 A^i",
+          "verbatim": false,
+          "fidelity_note": null
+        },
+        {
+          "index": 23,
+          "kind": "prose",
+          "column": "full",
+          "box": [
+            0.1732,
+            0.6228,
+            0.8268,
+            0.6395
+          ],
+          "text": "local branch in Eq. (15) and non-local branch in Eq. (16) are aggregated by a linear projection as",
+          "translated": "式 Eq. (15) 中的局部分支输出与式 Eq. (16) 中的非局部分支输出经由线性投影聚合为：",
+          "verbatim": false,
+          "fidelity_note": null
+        },
+        {
+          "index": 24,
+          "kind": "prose",
+          "column": "left",
+          "box": [
+            0.446,
+            0.643,
+            0.4837,
+            0.6636
+          ],
+          "text": "Xh",
+          "translated": "对各局部分支头求和（∑^h）",
+          "verbatim": false,
+          "fidelity_note": null
+        },
+        {
+          "index": 25,
+          "kind": "formula",
+          "column": "left",
+          "box": [
+            0.463,
+            0.6435,
+            0.526,
+            0.6785
+          ],
+          "text": "i=1 Ai",
+          "translated": "",
+          "verbatim": true,
+          "fidelity_note": null
+        },
+        {
+          "index": 26,
+          "kind": "prose",
+          "column": "right",
+          "box": [
+            0.5587,
+            0.643,
+            0.5963,
+            0.6636
+          ],
+          "text": "Xh",
+          "translated": "对各非局部分支头求和（∑^h）",
+          "verbatim": false,
+          "fidelity_note": null
+        },
+        {
+          "index": 27,
+          "kind": "prose",
+          "column": "right",
+          "box": [
+            0.5083,
+            0.6479,
+            0.5445,
+            0.6688
+          ],
+          "text": "lWi",
+          "translated": "局部分支投影项 _l W^i",
+          "verbatim": false,
+          "fidelity_note": null
+        },
+        {
+          "index": 28,
+          "kind": "formula",
+          "column": "right",
+          "box": [
+            0.5756,
+            0.6435,
+            0.6386,
+            0.6785
+          ],
+          "text": "i=1 Ai",
+          "translated": "",
+          "verbatim": true,
+          "fidelity_note": null
+        },
+        {
+          "index": 29,
+          "kind": "prose",
+          "column": "right",
+          "box": [
+            0.621,
+            0.6479,
+            0.6647,
+            0.6688
+          ],
+          "text": "nlWi",
+          "translated": "非局部分支投影项 _nl W^i",
+          "verbatim": false,
+          "fidelity_note": null
+        },
+        {
+          "index": 30,
+          "kind": "prose",
+          "column": "full",
+          "box": [
+            0.2677,
+            0.6501,
+            0.8268,
+            0.706
+          ],
+          "text": "nl, nl ∈Rdh×C refer to learnable parameters. We reshape the result of Eq. (17) to obtain",
+          "translated": "_nl, _nl ∈ R^(d_h × C) 表示可学习线性投影参数。对式 Eq. (17) 的结果重排维度后即可获得",
+          "verbatim": false,
+          "fidelity_note": null
+        },
+        {
+          "index": 31,
+          "kind": "formula",
+          "column": "full",
+          "box": [
+            0.316,
+            0.6457,
+            0.8333,
+            0.672
+          ],
+          "text": "HS-MSA(Xin) = (17)",
+          "translated": "",
+          "verbatim": true,
+          "fidelity_note": null
+        },
+        {
+          "index": 32,
+          "kind": "prose",
+          "column": "left",
+          "box": [
+            0.1726,
+            0.6751,
+            0.2469,
+            0.6934
+          ],
+          "text": "where Wi",
+          "translated": "其中投影权重 W^i",
+          "verbatim": false,
+          "fidelity_note": null
+        },
+        {
+          "index": 33,
+          "kind": "prose",
+          "column": "left",
+          "box": [
+            0.2355,
+            0.6751,
+            0.2791,
+            0.6958
+          ],
+          "text": "l, Wi",
+          "translated": "_l 与 W^i",
+          "verbatim": false,
+          "fidelity_note": null
+        },
+        {
+          "index": 34,
+          "kind": "prose",
+          "column": "left",
+          "box": [
+            0.1732,
+            0.6906,
+            0.3456,
+            0.722
+          ],
+          "text": "the output Xout ∈RH× ˆ",
+          "translated": "输出特征张量 X_out ∈ R^(H × ˆ",
+          "verbatim": false,
+          "fidelity_note": null
+        },
+        {
+          "index": 35,
+          "kind": "prose",
+          "column": "full",
+          "box": [
+            0.3289,
+            0.6927,
+            0.8274,
+            0.7111
+          ],
+          "text": "W ×C. Instead of globally sampling all tokens, HS-MSA builds inter-window",
+          "translated": "W × C)。HS-MSA 无需对全部 token 进行全局采样，而是通过通道洗牌（shuffle）操作建立跨窗口",
+          "verbatim": false,
+          "fidelity_note": null
+        },
+        {
+          "index": 36,
+          "kind": "prose",
+          "column": "full",
+          "box": [
+            0.1732,
+            0.7086,
+            0.8268,
+            0.7386
+          ],
+          "text": "correlations by shufﬂe operations. The self-attention is calculated in the local window but with tokens from non-local regions. Therefore, HS-MSA is much computationally cheaper than global MSA.",
+          "translated": "特征关联：自注意力仍在局部窗口内计算，但参与交互的 token 来自非局部空间区域。因此，HS-MSA 的计算开销远低于全局多头自注意力（MSA）。",
+          "verbatim": false,
+          "fidelity_note": null
+        },
+        {
+          "index": 37,
+          "kind": "heading",
+          "column": "left",
+          "box": [
+            0.1732,
+            0.7522,
+            0.3078,
+            0.7711
+          ],
+          "text": "3 Experiment",
+          "translated": "3 实验",
+          "verbatim": false,
+          "fidelity_note": null
+        },
+        {
+          "index": 38,
+          "kind": "heading",
+          "column": "left",
+          "box": [
+            0.1732,
+            0.7776,
+            0.3425,
+            0.794
+          ],
+          "text": "3.1 Experiment Setup",
+          "translated": "3.1 实验设置",
+          "verbatim": false,
+          "fidelity_note": null
+        },
+        {
+          "index": 39,
+          "kind": "prose",
+          "column": "full",
+          "box": [
+            0.1732,
+            0.8011,
+            0.8296,
+            0.914
+          ],
+          "text": "Similar to [24, 40, 45, 47, 81], 28 wavelengths are selected from 450nm to 650nm and derived by spectral interpolation manipulation for the HSI data. Simulation and real experiments are conducted. Simulation Dataset. We adopt two datasets, i.e., CAVE [92] and KAIST [93] for simulation experiments. The CAVE dataset consists of 32 HSIs with spatial size 512×512. The KAIST dataset contains 30 HSIs of spatial size 2704×3376. Following the settings of [24, 40, 45, 47, 81], the CAVE dataset is adopted as the training set while 10 scenes from the KAIST dataset are selected for testing. Real Dataset. Five real HSIs collected by the CASSI system developed in [24] are used for testing.",
+          "translated": "与文献 [24, 40, 45, 47, 81] 一致，我们在 450nm 至 650nm 波段范围内通过光谱插值选取 28 个波长构建高光谱图像数据，并同时开展仿真与真实光学实验。仿真数据集：采用 CAVE [92] 与 KAIST [93] 两个数据集进行仿真实验；其中 CAVE 数据集包含 32 幅空间尺寸为 512×512 的高光谱图像，KAIST 数据集包含 30 幅空间尺寸为 2704×3376 的高光谱图像。遵循文献 [24, 40, 45, 47, 81] 的实验设置，以 CAVE 数据集作为训练集，并从 KAIST 数据集中选取 10 个场景用于测试。真实数据集：采用由文献 [24] 研制的 CASSI 光学相机实拍采集的五幅真实高光谱测量图像进行测试。",
+          "verbatim": false,
+          "fidelity_note": null
+        }
+      ]
+    }
+  ]
+}

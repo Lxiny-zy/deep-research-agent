@@ -28,6 +28,7 @@ import {
   fetchDemoRun,
   formatBytes,
   formatStepLabelCn,
+  hasDemoBilingualSandbox,
   seedDemoToWorkbench,
   type DemoCatalog,
   type DemoMindmapImage,
@@ -880,10 +881,19 @@ export default function DemoDetailPage() {
         )}
 
         <div className="demo-detail-actions">
+          {hasDemoBilingualSandbox(slug) && (
+            <Link
+              to={`/demo/${slug}/read`}
+              className="btn btn-primary btn-sm"
+            >
+              <AppIcon name="scan-search" size={14} aria-hidden="true" />
+              <span>开启双语 PDF 原页对勘台</span>
+            </Link>
+          )}
           {!isGuest ? (
             <button
               type="button"
-              className="btn btn-primary btn-sm"
+              className={`btn ${hasDemoBilingualSandbox(slug) ? 'btn-secondary' : 'btn-primary'} btn-sm`}
               onClick={handleTemplateHandoff}
             >
               <AppIcon name="arrow-right" size={14} aria-hidden="true" />
@@ -892,7 +902,7 @@ export default function DemoDetailPage() {
           ) : (
             <button
               type="button"
-              className="btn btn-primary btn-sm"
+              className={`btn ${hasDemoBilingualSandbox(slug) ? 'btn-secondary' : 'btn-primary'} btn-sm`}
               onClick={handleOpenLogin}
             >
               <AppIcon name="key" size={14} aria-hidden="true" />
@@ -1141,6 +1151,14 @@ export default function DemoDetailPage() {
                 >
                   {thirdHotspot.label}
                 </button>
+                {hasDemoBilingualSandbox(slug) && (
+                  <Link
+                    to={`/demo/${slug}/read`}
+                    className="demo-hotspot-pill is-corroborated"
+                  >
+                    ④ 开启双语 PDF 原页对勘台 →
+                  </Link>
+                )}
                 <button
                   type="button"
                   className="btn btn-ghost btn-sm icon-button"

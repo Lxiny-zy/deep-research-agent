@@ -53,12 +53,16 @@ test.describe('Pure 100dvh /welcome frontispiece, 3-Stage Flagship /demo & Guide
     await expect(stage1).toContainText('bird')
     await maybeShot(page, '02-demo-stage1-loupe-light.png')
 
-    // 3. Stage 2: Interactive Multi-Agent DAG Sandbox (#demo-stage-dag)
+    // 3. Stage 2: Interactive Multi-Agent DAG Sandbox + Proof-Chain Ledger (#demo-stage-dag)
     const stage2 = page.locator('#demo-stage-dag')
     await stage2.scrollIntoViewIfNeeded()
     await expect(stage2).toBeVisible()
     await stage2.locator('.demo-dag-node').first().click()
     await expect(stage2.locator('.demo-dag-inspector')).toBeVisible()
+    await expect(stage2.locator('.demo-dag-inspector')).toContainText('90/110 (81.8%)')
+    await expect(
+      stage2.getByRole('region', { name: '工程防线与离线红队实证账本' }),
+    ).toContainText('20/20 · 13/13')
     await maybeShot(page, '03-demo-stage2-dag-light.png')
 
     // 4. Stage 3: 5-Modality Artifacts Studio (#demo-stage-studio)
@@ -142,7 +146,79 @@ test.describe('Pure 100dvh /welcome frontispiece, 3-Stage Flagship /demo & Guide
     await maybeShot(page, '08-demo-mindmap-dark.png')
   })
 
-  test('has zero horizontal overflow on 390x844 mobile across /welcome, /demo, and /demo/cassi-review', async ({
+  test('renders read-only /demo/dauhst-reading/read bilingual PDF vector crop sandbox with hotspot jumps and zero horizontal overflow', async ({
+    page,
+    api,
+  }) => {
+    api.role = null
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.addInitScript(() => {
+      localStorage.setItem('sr_theme', 'light')
+    })
+
+    await page.goto('/demo/dauhst-reading')
+    const openSandboxLink = page
+      .locator('.demo-detail-actions')
+      .getByRole('link', { name: /开启双语 PDF 原页对勘台/ })
+    await expect(openSandboxLink).toBeVisible()
+    await openSandboxLink.click()
+    await page.waitForURL('**/demo/dauhst-reading/read')
+
+    // Left static vector PDF canvas & right seeded Chinese translation + 2x HiDPI vector crop render cleanly
+    await expect(page.getByText('共 4 页')).toBeVisible()
+    await expect
+      .poll(() =>
+        page
+          .locator('.pdf-page-shell canvas')
+          .first()
+          .evaluate((c: HTMLCanvasElement) => c.width),
+      )
+      .toBeGreaterThan(200)
+
+    await expect(
+      page.getByText('面向光谱压缩成像的退化感知展开半洗牌 Transformer（DAUHST）'),
+    ).toBeVisible()
+
+    const hotspotBar = page.getByRole('region', { name: '开卷双语对勘热区' })
+    await hotspotBar
+      .getByRole('button', { name: /① p\.1 性能-参数总览图/ })
+      .click()
+    await expect(page.locator('.bilingual-block.is-figure.is-pinned')).toBeVisible()
+    await expect
+      .poll(() =>
+        page
+          .locator('.pdf-crop-canvas')
+          .first()
+          .evaluate((c: HTMLCanvasElement) => c.width),
+      )
+      .toBeGreaterThan(100)
+
+    // Hotspot ③ jumps to page 4 and pins Table 1 KAIST 10-scene quantitative benchmark vector crop
+    await hotspotBar
+      .getByRole('button', { name: /③ p\.4 KAIST 10 场景定量三线表/ })
+      .click()
+    await expect(page.locator('.bilingual-page-pill')).toContainText('第 4 / 4 页')
+    await expect(
+      page.getByText(/表 1：DAUHST 与现有最优（SOTA）方法在 10 个仿真场景/),
+    ).toBeVisible()
+    await expect(page.locator('.bilingual-block.is-table.is-pinned')).toBeVisible()
+    await expect
+      .poll(() =>
+        page
+          .locator('.bilingual-block.is-table .pdf-crop-canvas')
+          .first()
+          .evaluate((c: HTMLCanvasElement) => c.width),
+      )
+      .toBeGreaterThan(100)
+
+    const desktopOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth - window.innerWidth,
+    )
+    expect(desktopOverflow).toBeLessThanOrEqual(1)
+    await maybeShot(page, '10-demo-dauhst-bilingual-reader.png')
+  })
+
+  test('has zero horizontal overflow on 390x844 mobile across /welcome, /demo, /demo/cassi-review, and /demo/dauhst-reading/read', async ({
     page,
     api,
   }) => {
@@ -152,7 +228,7 @@ test.describe('Pure 100dvh /welcome frontispiece, 3-Stage Flagship /demo & Guide
       localStorage.setItem('sr_theme', 'light')
     })
 
-    for (const route of ['/welcome', '/demo', '/demo/cassi-review']) {
+    for (const route of ['/welcome', '/demo', '/demo/cassi-review', '/demo/dauhst-reading/read']) {
       await page.goto(route)
       if (route === '/welcome') {
         await expect(page.getByTestId('welcome')).toBeVisible()
@@ -160,6 +236,12 @@ test.describe('Pure 100dvh /welcome frontispiece, 3-Stage Flagship /demo & Guide
       } else if (route === '/demo') {
         await expect(page.locator('#demo-stage-loupe')).toBeVisible()
         await expect(page.locator('#demo-stage-studio')).toBeVisible()
+      } else if (route === '/demo/dauhst-reading/read') {
+        await expect(page.getByText('共 4 页')).toBeVisible()
+        await page.getByRole('button', { name: '对照译文', exact: true }).first().click()
+        await expect(
+          page.getByText('面向光谱压缩成像的退化感知展开半洗牌 Transformer（DAUHST）'),
+        ).toBeVisible()
       } else {
         await expect(page.locator('.demo-manuscript')).toBeVisible()
       }

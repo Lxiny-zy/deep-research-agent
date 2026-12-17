@@ -72,6 +72,7 @@ const ADVANCED_NAV: NavItem[] = [
 
 const PAGE_TITLE: [RegExp, string][] = [
   [/^\/$/, '工作台'],
+  [/^\/demo\/[^/]+\/read/, '双语原文对勘'],
   [/^\/demo/, '公开示范展厅'],
   [/^\/runs\/[^/]+\/read/, '文献精读'],
   [/^\/runs\//, '任务详情'],
