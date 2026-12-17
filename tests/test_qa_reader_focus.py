@@ -96,7 +96,7 @@ async def bound(reader_client, monkeypatch):
     async def build(_app, settings, **_):
         return DeepResearchAgent(settings, llm=model, search_tool=FakeSearch()), None
 
-    monkeypatch.setattr(api, "_build_agent", build)
+    monkeypatch.setattr(qa_api, "_build_agent", build)
     context = {
         "document_id": path.rsplit("/", 1)[1],
         "source_sha256": hashlib.sha256(raw).hexdigest(),
@@ -168,7 +168,7 @@ async def test_snapshot_and_note_reach_right_parts_of_actual_model_input(
 async def test_no_arbitrary_digest_page_segment_or_unbound_conversation(bound, monkeypatch):
     client, path, ctx, _ = bound
     spend = AsyncMock(side_effect=AssertionError("must reject before model construction"))
-    monkeypatch.setattr(api, "_build_agent", spend)
+    monkeypatch.setattr(qa_api, "_build_agent", spend)
     for delta, status in [
         ({"source_sha256": "b" * 64}, 409),
         ({"paragraph_index": 0, "layout_sha256": "c" * 64}, 409),

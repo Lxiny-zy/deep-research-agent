@@ -12,7 +12,6 @@ import httpx
 import pytest
 from openai import InternalServerError
 
-from deep_research import api
 from deep_research.agents.base import RunContext
 from deep_research.call_budget import ModelCallBudget
 from deep_research.llm import LLM
@@ -20,6 +19,7 @@ from deep_research.models import Source
 from deep_research.observability import Tracer
 from deep_research.orchestrator import DeepResearchAgent
 from deep_research.token_budget import TokenBudget
+from deep_research.workbench import qa_api
 from deep_research.workbench.attachments import Attachment
 from deep_research.workbench.qa import answer_question
 from tests.fakes import FakeLLM, FakeSearch
@@ -248,7 +248,7 @@ async def _wire_setup(reader_client, monkeypatch, *, failures=0):
         monkeypatch.setattr(model.client.chat.completions, "create", create)
         return agent, None
 
-    monkeypatch.setattr(api, "_build_agent", build)
+    monkeypatch.setattr(qa_api, "_build_agent", build)
     return client, cid, requests, models
 
 

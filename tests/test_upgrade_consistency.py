@@ -9,6 +9,7 @@ from sqlalchemy import event
 
 from deep_research import api
 from deep_research.config import Settings
+from deep_research.http import admission
 from deep_research.library.repository import SqlLibraryRepository
 from deep_research.observability import Event
 from deep_research.persistence.db import create_all, make_engine, make_sessionmaker
@@ -34,7 +35,7 @@ async def repository(request, tmp_path):
 
 @pytest.mark.parametrize("template,strategy", [("autoResearch", "quick"), ("litReview", "quick")])
 async def test_template_retry_keeps_submitted_hash(repository, template, strategy, monkeypatch):
-    monkeypatch.setattr(api, "_run_limiter", api._RateLimiter(100, 60))
+    monkeypatch.setattr(admission, "run_limiter", api._RateLimiter(100, 60))
     app = FastAPI()
     app.post("/api/runs", status_code=202)(api.create_run)
     app.state.repo = repository

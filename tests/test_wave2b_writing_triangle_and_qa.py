@@ -8,7 +8,6 @@ from typing import Any, cast
 
 import pytest
 
-from deep_research import api as api_module
 from deep_research.agents.aggregator import SYSTEM as AGGREGATOR_SYSTEM
 from deep_research.agents.base import Blackboard, RunContext
 from deep_research.agents.synthesizer import SYSTEM as SYNTHESIZER_SYSTEM
@@ -28,6 +27,7 @@ from deep_research.prompting import (
     role_prompt_parts,
 )
 from deep_research.provider_limits import ProviderBusyError
+from deep_research.workbench import qa_api
 from deep_research.workbench.contract import build_contract
 from deep_research.workbench.fulltext_review import (
     _FULLTEXT_WORDING,
@@ -718,7 +718,7 @@ async def test_p1_7_qa_api_surfaces_429_and_retry_after_on_provider_busy(
             None,
         )
 
-    monkeypatch.setattr(api_module, "_build_agent", busy_build_agent)
+    monkeypatch.setattr(qa_api, "_build_agent", busy_build_agent)
 
     conv = await client.post("/api/qa/conversations", headers=_headers(ALICE), json={})
     assert conv.status_code == 201

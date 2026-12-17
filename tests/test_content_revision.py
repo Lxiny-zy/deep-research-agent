@@ -10,6 +10,7 @@ from deep_research import api
 from deep_research.access import ApiCredential, Principal
 from deep_research.agents.base import Blackboard
 from deep_research.config import Settings
+from deep_research.http import admission
 from deep_research.models import Report, ResearchResult, Source
 from deep_research.orchestrator import DeepResearchAgent, create_initial_execution
 from deep_research.persistence.memory_repository import InMemoryRepository
@@ -70,7 +71,7 @@ async def service(monkeypatch, tmp_path, request):
         "run_admission": api.RunAdmission(2, 2),
     }.items():
         monkeypatch.setattr(api.app.state, name, value, raising=False)
-    monkeypatch.setattr(api, "_run_limiter", api._RateLimiter(1000, 60))
+    monkeypatch.setattr(admission, "run_limiter", api._RateLimiter(1000, 60))
     async with render_worker(repo, settings):
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=api.app),

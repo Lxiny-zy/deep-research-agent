@@ -10,6 +10,7 @@ import httpx
 import pytest
 from httpx import ASGITransport
 
+from deep_research.http import admission
 from deep_research.persistence.memory_repository import InMemoryRepository
 from deep_research.workbench.analysis import DatasetError, analyse
 from deep_research.workbench.contract import CONTRACT_SCRATCH_KEY, DATASET_MAX_CHARS
@@ -121,7 +122,9 @@ def api_repo(monkeypatch):  # type: ignore[no-untyped-def]
         return None
 
     monkeypatch.setattr(api, "_execute", _noop)
-    monkeypatch.setattr(api, "_run_limiter", api._RateLimiter(max_calls=1000, window_seconds=60.0))
+    monkeypatch.setattr(
+        admission, "run_limiter", api._RateLimiter(max_calls=1000, window_seconds=60.0)
+    )
     return api, repo
 
 

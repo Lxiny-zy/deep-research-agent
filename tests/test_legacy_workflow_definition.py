@@ -26,6 +26,7 @@ from deep_research import api
 from deep_research.agents.base import Blackboard
 from deep_research.catalog.repository import CatalogRepository
 from deep_research.config import Settings
+from deep_research.http import admission
 from deep_research.models import Report, ResearchPlan, SubQuestion
 from deep_research.orchestration import OrchestrationRuntime, RunStatus, StepStatus, WorkflowRun
 from deep_research.orchestrator import DeepResearchAgent, create_initial_execution
@@ -358,7 +359,7 @@ async def test_create_run_freezes_builtin_definition_for_leftover_name(
         return None
 
     monkeypatch.setattr(api, "_execute", noop_execute)
-    monkeypatch.setattr(api, "_check_rate_limit", AsyncMock(return_value=None))
+    monkeypatch.setattr(admission, "check_rate_limit", AsyncMock(return_value=None))
     async with _client() as client:
         response = await client.post(
             "/api/runs", json={"query": "比较两种方法的差异", "workflow": "my-quick"}

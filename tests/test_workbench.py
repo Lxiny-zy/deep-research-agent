@@ -9,10 +9,11 @@ import pytest
 from httpx import ASGITransport
 
 from deep_research.agents.base import Blackboard
+from deep_research.http import admission
 from deep_research.models import Report, ResearchResult, Source
 from deep_research.orchestrator import DeepResearchAgent, create_initial_execution
 from deep_research.persistence.memory_repository import InMemoryRepository
-from deep_research.workbench import gates
+from deep_research.workbench import gates, qa_api
 from deep_research.workbench.analysis import analyse, check_numbers
 from deep_research.workbench.contract import CONTRACT_SCRATCH_KEY, build_contract, extract_papers
 from deep_research.workbench.delivery.docx import docx_stats, render_docx
@@ -856,7 +857,9 @@ def api_repo(monkeypatch):  # type: ignore[no-untyped-def]
 
     monkeypatch.setattr(api, "_execute", _noop)
     # 限流器是进程级单例：本文件的请求不得耗掉后续测试文件的配额
-    monkeypatch.setattr(api, "_run_limiter", api._RateLimiter(max_calls=1000, window_seconds=60.0))
+    monkeypatch.setattr(
+        admission, "run_limiter", api._RateLimiter(max_calls=1000, window_seconds=60.0)
+    )
     return api, repo
 
 
@@ -1273,7 +1276,7 @@ async def test_qa_endpoints_round_trip_and_isolate_owners(api_repo, monkeypatch)
         agent = DeepResearchAgent(settings, llm=QaLLM(), search_tool=FakeSearch())
         return agent, None
 
-    monkeypatch.setattr(api, "_build_agent", fake_build_agent)
+    monkeypatch.setattr(qa_api, "_build_agent", fake_build_agent)
     async with _client(api.app) as client:
         created = (await client.post("/api/qa/conversations", json={"title": "误差文献"})).json()
         cid = created["id"]
@@ -1321,7 +1324,7 @@ async def test_qa_preserves_evidence_beyond_thirtieth_finding(api_repo, monkeypa
             findings=findings,
         )
 
-    monkeypatch.setattr(api, "_build_agent", fake_build_agent)
+    monkeypatch.setattr(qa_api, "_build_agent", fake_build_agent)
     monkeypatch.setattr(qa_api, "answer_question", answer)
     async with _client(api.app) as client:
         cid = (await client.post("/api/qa/conversations", json={})).json()["id"]
@@ -1346,7 +1349,7 @@ async def test_qa_stream_keeps_source_free_turn_on_model_knowledge_path(
         agent = DeepResearchAgent(settings, llm=QaLLM(), search_tool=FakeSearch())
         return agent, None
 
-    monkeypatch.setattr(api, "_build_agent", fake_build_agent)
+    monkeypatch.setattr(qa_api, "_build_agent", fake_build_agent)
     async with _client(api.app) as client:
         created = await client.post("/api/qa/conversations", json={"title": "无检索问答"})
         cid = created.json()["id"]
@@ -1389,7 +1392,7 @@ async def test_qa_reasoning_is_streamed_and_saved_with_the_message(api_repo, mon
         monkeypatch.setattr(agent.llm, "stream", stream)
         return agent, None
 
-    monkeypatch.setattr(api, "_build_agent", fake_build_agent)
+    monkeypatch.setattr(qa_api, "_build_agent", fake_build_agent)
     async with _client(api.app) as client:
         created = await client.post("/api/qa/conversations", json={"title": "流式活动"})
         cid = created.json()["id"]

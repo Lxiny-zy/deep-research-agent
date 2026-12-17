@@ -4,9 +4,9 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from deep_research import api
 from deep_research.models import ResearchResult
 from deep_research.orchestrator import DeepResearchAgent, create_initial_execution
+from deep_research.workbench import qa_api
 from deep_research.workbench.contract import CONTRACT_SCRATCH_KEY, build_contract
 from deep_research.workbench.templates import get_template
 from tests.fakes import FakeSearch
@@ -55,7 +55,7 @@ async def test_research_followup_uses_saved_sources_and_findings(
     async def build(app, settings, **kwargs):
         return DeepResearchAgent(settings, llm=model, search_tool=search), None
 
-    monkeypatch.setattr(api, "_build_agent", build)
+    monkeypatch.setattr(qa_api, "_build_agent", build)
     reader = await client.get(f"/api/runs/{run_id}/reader", headers=_headers(ALICE))
     assert reader.json()["can_ask"] is True
     assert reader.json()["qa_scope"] == "research" and reader.json()["source_count"] == 2
@@ -97,7 +97,7 @@ async def test_research_followup_is_owned_and_cannot_use_report_text_as_evidence
     # In-memory repository exposes this fixture's run; no external data is used.
     repo._runs[run_id] = detail
     builder = AsyncMock()
-    monkeypatch.setattr(api, "_build_agent", builder)
+    monkeypatch.setattr(qa_api, "_build_agent", builder)
     created = await client.post(
         "/api/qa/conversations", headers=_headers(ALICE), json={"run_id": run_id}
     )
@@ -172,7 +172,7 @@ async def test_unready_research_is_blocked_before_model_creation(
     client, repo, settings = reader_client
     run_id = await research_run(repo, settings, status=status)
     builder = AsyncMock()
-    monkeypatch.setattr(api, "_build_agent", builder)
+    monkeypatch.setattr(qa_api, "_build_agent", builder)
     created = await client.post(
         "/api/qa/conversations", headers=_headers(ALICE), json={"run_id": run_id}
     )

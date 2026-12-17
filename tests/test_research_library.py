@@ -11,6 +11,7 @@ from sqlalchemy.pool import StaticPool
 from deep_research import api
 from deep_research.access import ApiCredential, Principal
 from deep_research.config import Settings
+from deep_research.http import admission
 from deep_research.library.ingestion import SourceImportError, normalize_doi, prepare_source
 from deep_research.library.models import SearchChunk
 from deep_research.library.repository import (
@@ -327,7 +328,7 @@ async def test_ingestion_extracts_html_and_validates_doi() -> None:
 
 @pytest.fixture
 async def library_client(monkeypatch):  # type: ignore[no-untyped-def]
-    monkeypatch.setattr(api, "_run_limiter", api._RateLimiter(max_calls=10, window_seconds=60))
+    monkeypatch.setattr(admission, "run_limiter", api._RateLimiter(max_calls=10, window_seconds=60))
     run_repo = InMemoryRepository()
     library = InMemoryLibraryRepository()
     settings = Settings(

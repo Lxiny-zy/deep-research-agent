@@ -9,6 +9,7 @@ import pytest
 from starlette.requests import Request
 
 from deep_research.config import Settings
+from deep_research.http import admission
 from deep_research.workbench import qa_api
 from tests.test_qa_requests import api_application
 
@@ -28,11 +29,10 @@ async def test_qa_deltas_arrive_before_final_answer(monkeypatch, disconnect) -> 
         return {"id": "m1", "answer": saved[0], "citations": []}
 
     monkeypatch.setattr(qa_api, "_answer", answer)
-    from deep_research import api
 
     store = qa_api.InMemoryQaStore()
     conversation = await store.create("local", "test")
-    monkeypatch.setattr(api, "_check_rate_limit", AsyncMock())
+    monkeypatch.setattr(admission, "check_rate_limit", AsyncMock())
     request = Request(
         {
             "type": "http",
@@ -64,7 +64,6 @@ async def test_qa_deltas_arrive_before_final_answer(monkeypatch, disconnect) -> 
 
 
 async def test_reconnect_replays_snapshot_and_shares_the_original_model_task(monkeypatch):
-    from deep_research import api
 
     release = asyncio.Event()
     calls = 0
@@ -86,7 +85,7 @@ async def test_reconnect_replays_snapshot_and_shares_the_original_model_task(mon
             "app": api_application(store, Settings()),
         }
     )
-    monkeypatch.setattr(api, "_check_rate_limit", AsyncMock())
+    monkeypatch.setattr(admission, "check_rate_limit", AsyncMock())
     monkeypatch.setattr(qa_api, "_answer", answer)
     body = qa_api.AskRequest(query="q", request_id="request-one")
     response = await qa_api.ask_stream(cid, body, request)

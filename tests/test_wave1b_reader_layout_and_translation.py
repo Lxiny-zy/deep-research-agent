@@ -12,7 +12,6 @@ from unittest.mock import AsyncMock, MagicMock
 import pymupdf
 import pytest
 
-from deep_research import api
 from deep_research.catalog.model_pool import ModelKeyPool
 from deep_research.config import Settings
 from deep_research.llm import LLM, ModelOutputTruncated
@@ -20,6 +19,7 @@ from deep_research.models import ExtractedFindingList
 from deep_research.observability import Tracer
 from deep_research.orchestrator import DeepResearchAgent
 from deep_research.tools.pdf_headings import PdfLine
+from deep_research.workbench import qa_api
 from deep_research.workbench import reader_translation as translation
 from deep_research.workbench.attachments import Attachment
 from deep_research.workbench.qa_reader_focus import (
@@ -302,7 +302,7 @@ async def test_qa_reader_focus_aligns_with_scheme_b_layout_and_pure_figure_pages
     async def _build_agent(_app, s, **_):  # type: ignore[no-untyped-def]
         return DeepResearchAgent(s, llm=model, search_tool=FakeSearch()), None
 
-    monkeypatch.setattr(api, "_build_agent", _build_agent)
+    monkeypatch.setattr(qa_api, "_build_agent", _build_agent)
     conv = await client.post(
         "/api/qa/conversations", headers=_headers(ALICE), json={"run_id": run_id}
     )

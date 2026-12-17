@@ -12,7 +12,6 @@ import logging
 import re
 from typing import Any, Literal
 from urllib.parse import quote
-from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import Response
@@ -155,7 +154,7 @@ async def get_render_operation_result(run_id: str, operation_id: str, request: R
     import hashlib
 
     from .. import render_tasks
-    from ..api import _download_headers
+    from ..http.report_delivery import download_headers
     from ..report.document import ReportDocument
     from .render_operations import owned_job
 
@@ -185,7 +184,7 @@ async def get_render_operation_result(run_id: str, operation_id: str, request: R
     if fmt == "csv" and content:
         content = "\ufeff" + content
     data = content.encode("utf-8") if isinstance(content, str) else content
-    headers = _download_headers(
+    headers = download_headers(
         run_id, ReportDocument.model_validate(job.payload["document"]), suffix
     )
     headers["X-Content-SHA256"] = hashlib.sha256(data).hexdigest()
@@ -349,11 +348,11 @@ async def _stored_bundle(
 
     async def generate() -> DeliveryBundle:
         try:
-            from ..api import _render_retry_token
+            from ..http.report_delivery import render_retry_token
             from ..render_service import service_for
 
             generated = await service_for(repo, settings).build(
-                detail, retry_token=_render_retry_token(request)
+                detail, retry_token=render_retry_token(request)
             )
             if len(cache) >= 32:
                 cache.pop(next(iter(cache)))
@@ -422,8 +421,9 @@ async def get_deliverables(
 async def revise_content(
     run_id: str, body: ContentRevisionRequest, request: Request, response: Response
 ) -> dict[str, str]:
-    from .. import api as api_module
+    from ..http import admission
     from ..http.auth import principal_for
+    from ..http.run_submission import submit_prepared_run
     from ..orchestrator import snapshot_catalog_for_execution
     from ..persistence.repository import IdempotencyConflictError
     from .content_revision import prepare_revision, revision_offer, source_version
@@ -465,7 +465,7 @@ async def revise_content(
         offer = offer_fn(detail, bundle.gates)
         if not offer["available"]:
             raise HTTPException(409, offer["reason"])
-    await api_module._check_rate_limit(request)
+    await admission.check_rate_limit(request)
     settings = request.app.state.settings
     if settings.daily_run_quota is not None:
         from .usage import quota_view, usage_today
@@ -509,21 +509,16 @@ async def revise_content(
         or source_version(latest) != body.source_version
     ):
         raise HTTPException(409, "原任务已变化，请刷新后再继续修订")
-    result = await api_module._submit_prepared_run(
+    result = await submit_prepared_run(
         request,
         response,
-        api_module.CreateRunRequest(
-            query=detail.query, workflow=execution.workflow_name, project_id=detail.project_id
-        ),
-        execution,
-        current,
-        str(execution.input.get("query") or detail.query),
-        execution.workflow_name,
-        normalized_key=key,
-        lease_owner=uuid4().hex,
+        query=detail.query,
+        project_id=detail.project_id,
+        execution=execution,
+        idempotency_key=key,
         request_hash=request_hash,
     )
-    return {"run_id": result.run_id}
+    return {"run_id": result}
 
 
 @router.post("/runs/{run_id}/deliverables/retry")

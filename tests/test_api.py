@@ -17,12 +17,14 @@ from deep_research import api
 from deep_research import execution as execution_module
 from deep_research import report as report_renderers
 from deep_research.config import Settings
+from deep_research.http import admission
 from deep_research.http import sse as sse_module
 from deep_research.models import Report, ResearchPlan, SubQuestion
 from deep_research.observability import Event, EventHub, EventStreamGap, Tracer
 from deep_research.orchestration import OrchestrationRuntime
 from deep_research.orchestrator import RUN_SETTINGS_CHECKPOINT_KEY
 from deep_research.persistence.memory_repository import InMemoryRepository
+from deep_research.workbench import qa_api
 from tests.queue_helpers import drain_inline
 
 
@@ -189,7 +191,7 @@ async def test_create_run(repo):
 @pytest.mark.asyncio
 async def test_create_run_rejects_when_admission_capacity_is_full(repo, monkeypatch):
     api.app.state.settings = Settings(max_active_runs=1, max_queued_runs=0)
-    monkeypatch.setattr(api, "_check_rate_limit", AsyncMock(return_value=None))
+    monkeypatch.setattr(admission, "check_rate_limit", AsyncMock(return_value=None))
     started = asyncio.Event()
     release = asyncio.Event()
 
@@ -608,7 +610,7 @@ async def test_legacy_research_creates_persisted_run_and_streams_it(repo, monkey
             await app.state.repo.release_lease(run_id, lease_owner)
 
     monkeypatch.setattr(api, "_execute", fake_execute)
-    monkeypatch.setattr(api, "_check_rate_limit", AsyncMock(return_value=None))
+    monkeypatch.setattr(admission, "check_rate_limit", AsyncMock(return_value=None))
 
     async with _running_consumer(api.app), _client() as c:
         resp = await c.get("/api/research", params={"q": "Q"})
@@ -648,7 +650,7 @@ async def test_build_agent_uses_search_key_pool(repo, monkeypatch):
             return None
 
     monkeypatch.setattr(execution_module, "DeepResearchAgent", FakeAgent)
-    agent, search_tool = await api._build_agent(api.app, api.app.state.settings)
+    agent, search_tool = await qa_api._build_agent(api.app, api.app.state.settings)
     try:
         assert isinstance(search_tool, TavilyKeyPoolSearch)
         assert captured["search_tool"] is search_tool
@@ -1141,7 +1143,7 @@ def test_rate_limiter_prunes_stale_entries(monkeypatch) -> None:
     limiter = api._RateLimiter(max_calls=2, window_seconds=10.0)
     monkeypatch.setattr(limiter, "_MAX_KEYS", 3)
     now = [0.0]
-    monkeypatch.setattr(api.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(admission.time, "monotonic", lambda: now[0])
 
     for i in range(3):
         assert limiter.check(f"ip-{i}") is True
@@ -1153,7 +1155,7 @@ def test_rate_limiter_prunes_stale_entries(monkeypatch) -> None:
 def test_rate_limiter_enforces_key_cap_for_live_clients(monkeypatch) -> None:
     limiter = api._RateLimiter(max_calls=5, window_seconds=60.0)
     monkeypatch.setattr(limiter, "_MAX_KEYS", 2)
-    monkeypatch.setattr(api.time, "monotonic", lambda: 1.0)
+    monkeypatch.setattr(admission.time, "monotonic", lambda: 1.0)
 
     assert limiter.check("first") is True
     assert limiter.check("second") is True

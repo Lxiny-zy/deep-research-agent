@@ -257,8 +257,9 @@ async def submit(request: Request, run_id: str, body: RenderOperationRequest) ->
             else [service.pool, run_id, "retry-operation", body.version, body.format, payload]
         )
     else:
-        from ..api import _enrich_run_detail, _require_supported_report
+        from ..http.report_delivery import require_supported_report
         from ..report.service import ReportService
+        from .run_detail import enrich_run_detail
 
         assert body.format is not None  # Validated by RenderOperationRequest.
         document = await ReportService(repo).document(
@@ -282,7 +283,7 @@ async def submit(request: Request, run_id: str, body: RenderOperationRequest) ->
                 },
             )
         if body.format in {"pdf", "paper-pdf"}:
-            _require_supported_report(document)
+            require_supported_report(document)
         options: dict[str, Any] = {}
         if body.format in {"csv", "xlsx"}:
             options["table_id"] = body.table_id
@@ -291,7 +292,7 @@ async def submit(request: Request, run_id: str, body: RenderOperationRequest) ->
         if body.format in {"bib", "bundle"}:
             options["sources"] = detail.sources
         if body.format == "bundle":
-            detail = await _enrich_run_detail(repo, detail)
+            detail = await enrich_run_detail(repo, detail)
             options["manifest"] = detail.manifest
         payload = render_tasks.export_payload(detail, document, body.format, options, service.quota)
         key = render_tasks.digest([service.pool, run_id, "export", payload])

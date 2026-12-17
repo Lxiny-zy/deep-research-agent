@@ -12,9 +12,11 @@ import pytest
 from deep_research import api
 from deep_research.access import ApiCredential, Principal
 from deep_research.config import Settings
+from deep_research.http import admission
 from deep_research.models import ExtractedFindingList
 from deep_research.orchestrator import create_initial_execution
 from deep_research.persistence.memory_repository import InMemoryRepository
+from deep_research.workbench import qa_api
 from deep_research.workbench.attachments import (
     ATTACHMENT_URL_PREFIX,
     ATTACHMENTS_SCRATCH_KEY,
@@ -49,7 +51,7 @@ def _headers(key: str) -> dict[str, str]:
 async def reader_client(monkeypatch, tmp_path):  # type: ignore[no-untyped-def]
     from deep_research.workbench.qa_store import InMemoryQaStore
 
-    monkeypatch.setattr(api, "_run_limiter", api._RateLimiter(max_calls=10, window_seconds=60))
+    monkeypatch.setattr(admission, "run_limiter", api._RateLimiter(max_calls=10, window_seconds=60))
     repo = InMemoryRepository()
     settings = Settings(
         api_key=ADMIN,
@@ -170,7 +172,7 @@ async def test_reader_blocks_unready_or_missing_paper_before_building_agent(
     run_id = await _paper_run(repo, settings)
     await repo.set_status(run_id, status)
     build_agent = AsyncMock()
-    monkeypatch.setattr(api, "_build_agent", build_agent)
+    monkeypatch.setattr(qa_api, "_build_agent", build_agent)
     reader = await client.get(f"/api/runs/{run_id}/reader", headers=_headers(ALICE))
     assert reader.json()["can_ask"] is False
     conversation = await client.post(
@@ -216,7 +218,7 @@ async def test_reader_enables_paper_only_questions_after_run_completion(
     async def fake_build_agent(app, settings, **kwargs):  # type: ignore[no-untyped-def]
         return DeepResearchAgent(settings, llm=_PaperLLM(), search_tool=search), None
 
-    monkeypatch.setattr(api, "_build_agent", fake_build_agent)
+    monkeypatch.setattr(qa_api, "_build_agent", fake_build_agent)
     reader = await client.get(f"/api/runs/{run_id}/reader", headers=_headers(ALICE))
     assert reader.json()["can_ask"] is True
     conversation = await client.post(

@@ -21,6 +21,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field, field_validator
 from starlette.responses import StreamingResponse
 
+from ..config import Settings
 from ..http.auth import principal_for
 from ..http.user_text import clean_user_text
 from ..observability import Event
@@ -55,6 +56,14 @@ from .qa_store import (
 
 router = APIRouter(prefix="/api/qa", tags=["qa"])
 _SSE_HEARTBEAT_SECONDS = 15.0
+
+
+async def _build_agent(app: Any, settings: Settings, **agent_kwargs: object) -> Any:
+    """Build the QA agent from the app's process-local executor."""
+
+    from ..execution import executor_for_app
+
+    return await executor_for_app(app).build_agent(settings, **agent_kwargs)
 
 
 class CreateConversation(BaseModel):
@@ -287,7 +296,7 @@ async def ask(conversation_id: str, body: AskRequest, request: Request) -> dict[
 
 
 async def _prepare_turn(cid: str, body: AskRequest, request: Request) -> Any:
-    from .. import api as api_module
+    from ..http import admission
 
     principal = principal_for(request)
     if not principal.can_research:
@@ -336,7 +345,7 @@ async def _prepare_turn(cid: str, body: AskRequest, request: Request) -> Any:
         json.dumps({"actor": principal.id, **payload}, ensure_ascii=False, sort_keys=True).encode()
     ).hexdigest()
     if existing is None:
-        await api_module._check_rate_limit(request)
+        await admission.check_rate_limit(request)
         if (
             body.answer_mode == "verified"
             and not body.sources
@@ -431,8 +440,6 @@ async def _answer(
     on_event: Callable[[dict[str, Any]], None] | None = None,
     on_checkpoint: CheckpointWriter | None = None,
 ) -> dict[str, Any]:
-    from .. import api as api_module
-
     principal = principal_for(request)
     if not principal.can_research:
         raise HTTPException(403, "当前身份为只读，无法发起问答")
@@ -518,7 +525,7 @@ async def _answer(
             cache = PaperEvidenceCache()
             request.app.state.paper_evidence_cache = cache
         scope.update(paper_cache=cache, cache_scope=f"{principal.id}/{conversation.run_id}")
-    agent, search_tool = await api_module._build_agent(request.app, settings)
+    agent, search_tool = await _build_agent(request.app, settings)
     from ..call_budget import ModelCallBudget
 
     # Count requests across roles and retries without a per-turn quota.

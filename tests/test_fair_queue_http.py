@@ -10,6 +10,7 @@ from deep_research import api
 from deep_research.access import ApiCredential, Principal
 from deep_research.config import Settings
 from deep_research.execution import ExecutionContext, RunExecutor
+from deep_research.http import admission
 from deep_research.persistence.db import create_all, make_engine, make_sessionmaker
 from deep_research.persistence.sql_repository import SqlRepository
 from deep_research.worker import Worker
@@ -48,7 +49,7 @@ async def service(request, monkeypatch, tmp_path):
         "inline_worker_task": None,
     }.items():
         monkeypatch.setattr(api.app.state, name, value, raising=False)
-    monkeypatch.setattr(api, "_run_limiter", api._RateLimiter(1000, 60))
+    monkeypatch.setattr(admission, "run_limiter", api._RateLimiter(1000, 60))
     try:
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=api.app), base_url="http://test"

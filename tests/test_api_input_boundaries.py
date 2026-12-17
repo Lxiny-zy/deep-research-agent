@@ -10,6 +10,7 @@ from httpx import ASGITransport
 
 from deep_research import api
 from deep_research.config import Settings
+from deep_research.http import admission
 from deep_research.http.user_text import clean_question, clean_user_text
 from deep_research.persistence.memory_repository import InMemoryRepository
 
@@ -27,7 +28,7 @@ def repo(monkeypatch) -> InMemoryRepository:
         return None
 
     monkeypatch.setattr(api, "_execute", _noop)
-    monkeypatch.setattr(api, "_check_rate_limit", AsyncMock(return_value=None))
+    monkeypatch.setattr(admission, "check_rate_limit", AsyncMock(return_value=None))
     return r
 
 
@@ -80,6 +81,34 @@ async def test_control_characters_never_reach_the_stored_run(repo):
     detail = await repo.get_run(response.json()["run_id"])
     assert detail is not None
     assert detail.query == "CASSI 重建 方法综述"
+
+
+async def test_invalid_attachment_with_history_is_rejected_before_intent_model_scope(
+    repo, monkeypatch
+):
+    entered_intent_scope = False
+
+    from contextlib import asynccontextmanager
+
+    @asynccontextmanager
+    async def intent_llm_must_not_be_opened(*_args, **_kwargs):
+        nonlocal entered_intent_scope
+        entered_intent_scope = True
+        yield None
+
+    monkeypatch.setattr(api, "_intent_llm", intent_llm_must_not_be_opened)
+    response = await _post(
+        "/api/runs",
+        {
+            "query": "继续分析",
+            "history": [{"query": "先前问题", "intent": "research"}],
+            "attachments": [{}],
+        },
+    )
+
+    assert response.status_code == 422
+    assert response.json()["detail"]["code"] == "invalid_attachment"
+    assert not entered_intent_scope
 
 
 async def test_numeric_limits_are_explained(repo):

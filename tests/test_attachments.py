@@ -10,6 +10,7 @@ import httpx
 import pytest
 from httpx import ASGITransport
 
+from deep_research.http import admission
 from deep_research.models import ExtractedFindingList
 from deep_research.workbench.attachments import (
     ATTACHMENT_URL_PREFIX,
@@ -215,7 +216,7 @@ async def test_upload_endpoint_and_run_creation_freeze_attachments(monkeypatch):
 
     repo = InMemoryRepository()
     monkeypatch.setattr(api.app.state, "catalog", None, raising=False)
-    monkeypatch.setattr(api, "_run_limiter", api._RateLimiter(1000, 60), raising=False)
+    monkeypatch.setattr(admission, "run_limiter", api._RateLimiter(1000, 60), raising=False)
     api.app.state.settings = Settings()
     api.app.state.repo = repo
     api.app.state.live, api.app.state.tasks = {}, set()

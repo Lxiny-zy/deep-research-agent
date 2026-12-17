@@ -51,7 +51,10 @@ def serve(database: str, directory: str, identity: str, ports: Any) -> None:
 
     # Only inference/admission is simulated. HTTP, jobs, SQL leases, event
     # persistence, routing and disconnect/reconnect use application code.
+    from deep_research.http import admission
+
     qa_api._answer = generated
+    admission.check_rate_limit = no_external_admission
     api._check_rate_limit = no_external_admission
 
     @asynccontextmanager

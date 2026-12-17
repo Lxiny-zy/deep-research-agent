@@ -8,6 +8,7 @@ from starlette.requests import Request
 
 from deep_research import api
 from deep_research.orchestrator import DeepResearchAgent
+from deep_research.workbench import qa_api
 from deep_research.workbench.conversation_memory import (
     ConversationMemory,
     SummaryDraft,
@@ -66,7 +67,7 @@ def install_model(monkeypatch):
     async def build(app, settings, **kwargs):
         return DeepResearchAgent(settings, llm=model, search_tool=NoSearch()), None
 
-    monkeypatch.setattr(api, "_build_agent", build)
+    monkeypatch.setattr(qa_api, "_build_agent", build)
     return model
 
 

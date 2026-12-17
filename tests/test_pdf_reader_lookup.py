@@ -11,6 +11,7 @@ import pytest
 
 from deep_research import api
 from deep_research.config import Settings
+from deep_research.http import admission
 from deep_research.llm import LLM
 from deep_research.workbench import reader_translation as translation
 from deep_research.workbench.attachments import Attachment
@@ -137,7 +138,7 @@ def test_openapi_exposes_visual_fidelity_page_translation_routes():
 @pytest.mark.asyncio
 async def test_reader_lookup_quota_is_separate_from_research_creation(reader_client, monkeypatch):
     client, _repo, _settings = reader_client
-    monkeypatch.setattr(api, "_reader_lookup_limiter", api._RateLimiter(1, 60))
+    monkeypatch.setattr(admission, "reader_lookup_limiter", api._RateLimiter(1, 60))
     completion = AsyncMock(
         return_value=json.dumps(
             {
@@ -606,7 +607,7 @@ async def test_translation_quota_counts_only_model_work(reader_client, monkeypat
     translation.clear_page_translation_cache()
     client, repo, settings = reader_client
     monkeypatch.setattr(
-        api, "_reader_translate_limiter", api._RateLimiter(max_calls=2, window_seconds=60)
+        admission, "reader_translate_limiter", api._RateLimiter(max_calls=2, window_seconds=60)
     )
 
     with pymupdf.open() as doc:

@@ -6,6 +6,7 @@ import pytest
 
 from deep_research import api
 from deep_research.orchestrator import DeepResearchAgent
+from deep_research.workbench import qa_api
 from deep_research.workbench.qa_requests import MemoryQaRequests
 from tests.test_paper_reader import ALICE, BOB, _headers
 from tests.test_paper_reader import reader_client as reader_client
@@ -22,7 +23,7 @@ async def _interrupted(client, settings, monkeypatch):
         builds.append(True)
         return DeepResearchAgent(configured, llm=model, search_tool=CorrelationSearch()), None
 
-    monkeypatch.setattr(api, "_build_agent", build)
+    monkeypatch.setattr(qa_api, "_build_agent", build)
     cid = (await client.post("/api/qa/conversations", headers=_headers(ALICE), json={})).json()[
         "id"
     ]

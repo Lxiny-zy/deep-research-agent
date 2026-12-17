@@ -11,6 +11,7 @@ from fastapi import FastAPI
 
 from deep_research import api
 from deep_research.execution import RunExecutor
+from deep_research.http import admission
 from deep_research.orchestrator import DeepResearchAgent, create_initial_execution
 from tests.fakes import FakeLLM, FakeSearch
 from tests.queue_helpers import drain_inline
@@ -91,7 +92,7 @@ async def test_two_http_instances_share_admission_and_idempotent_execution(repo,
             await _finish_stub(app, run_id, kwargs["lease_owner"])
 
     monkeypatch.setattr(api, "_execute", execute)
-    monkeypatch.setattr(api, "_check_rate_limit", AsyncMock(return_value=None))
+    monkeypatch.setattr(admission, "check_rate_limit", AsyncMock(return_value=None))
     headers = {"Idempotency-Key": "same-across-replicas"}
     body = {"query": "Q", "workflow": "quick"}
     async with (

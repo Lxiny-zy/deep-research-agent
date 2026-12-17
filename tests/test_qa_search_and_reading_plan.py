@@ -4,7 +4,6 @@ import json
 
 import pytest
 
-from deep_research import api
 from deep_research.agents.base import RunContext
 from deep_research.agents.planner import SearchQueryPlan
 from deep_research.agents.researcher import Researcher
@@ -12,6 +11,7 @@ from deep_research.models import ExtractedFindingList, Source
 from deep_research.observability import Tracer
 from deep_research.orchestrator import DeepResearchAgent
 from deep_research.persistence.repository import LeaseLostError
+from deep_research.workbench import qa_api
 from deep_research.workbench.paper_evidence import PaperEvidenceSelection, plan_findings
 from deep_research.workbench.qa import answer_verified_question as answer_question
 from tests.fakes import FakeLLM, FakeSearch, verified_finding
@@ -185,7 +185,7 @@ async def test_product_qa_persists_actual_search_queries(reader_client, monkeypa
     async def build(app, settings, **kwargs):
         return DeepResearchAgent(settings, llm=llm, search_tool=search), None
 
-    monkeypatch.setattr(api, "_build_agent", build)
+    monkeypatch.setattr(qa_api, "_build_agent", build)
     created = await client.post("/api/qa/conversations", headers=_headers(ALICE), json={})
     cid = created.json()["id"]
     path = f"/api/qa/conversations/{cid}/messages" + ("/stream" if stream else "")
@@ -222,7 +222,7 @@ async def test_followup_stream_keeps_contextual_search_prompt_out_of_status(
         agent.tracer.add_sink(traces.append)
         return agent, None
 
-    monkeypatch.setattr(api, "_build_agent", build)
+    monkeypatch.setattr(qa_api, "_build_agent", build)
     created = await client.post("/api/qa/conversations", headers=_headers(ALICE), json={})
     cid = created.json()["id"]
     first = await client.post(

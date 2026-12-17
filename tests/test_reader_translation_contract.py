@@ -23,6 +23,7 @@ import pytest
 from deep_research import api
 from deep_research.access import ApiCredential, Principal
 from deep_research.config import Settings
+from deep_research.http import admission
 from deep_research.workbench import reader_translation as translation
 from deep_research.workbench.attachments import Attachment
 from deep_research.workbench.reader_translation import (
@@ -222,9 +223,9 @@ async def test_translation_quota_independent_from_research_creation(
     endpoint = f"/api/runs/{run_id}/reader/att-{att.id}/translation"
 
     monkeypatch.setattr(
-        api, "_reader_translate_limiter", api._RateLimiter(max_calls=1, window_seconds=60)
+        admission, "reader_translate_limiter", api._RateLimiter(max_calls=1, window_seconds=60)
     )
-    monkeypatch.setattr(api, "_run_limiter", api._RateLimiter(max_calls=1, window_seconds=60))
+    monkeypatch.setattr(admission, "run_limiter", api._RateLimiter(max_calls=1, window_seconds=60))
 
     async def _ok_translate(_system: str, user: str, *_args: object, **_kwargs: object) -> str:
         payload = json.loads(user)

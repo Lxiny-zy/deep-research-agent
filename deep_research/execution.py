@@ -148,6 +148,32 @@ class ExecutionContext:
             self.live.pop(run_id, None)
 
 
+def executor_for_app(app: Any) -> RunExecutor:
+    """Return the process-local executor wired to the app's current services.
+
+    The configuration center can replace the repository or catalog at runtime,
+    so an existing executor is refreshed instead of keeping stale references.
+    """
+
+    executor = getattr(app.state, "executor", None)
+    if not isinstance(executor, RunExecutor):
+        executor = RunExecutor(
+            ExecutionContext(
+                repo=app.state.repo,
+                catalog=getattr(app.state, "catalog", None),
+                library=getattr(app.state, "library", None),
+                live=app.state.live,
+            )
+        )
+        app.state.executor = executor
+    else:
+        executor.ctx.repo = app.state.repo
+        executor.ctx.catalog = getattr(app.state, "catalog", None)
+        executor.ctx.library = getattr(app.state, "library", None)
+        executor.ctx.live = app.state.live
+    return executor
+
+
 async def validate_runtime_provider_url(settings: Settings) -> None:
     await validate_provider_url_resolved(
         settings.llm_base_url,

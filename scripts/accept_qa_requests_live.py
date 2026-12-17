@@ -71,8 +71,10 @@ async def main() -> None:
         )
         return agent, None
 
-    original = api._build_agent
-    api._build_agent = local_agent
+    from deep_research.workbench import qa_api
+
+    original = qa_api._build_agent
+    qa_api._build_agent = local_agent
     try:
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=api.app), base_url="http://local", timeout=None
@@ -151,7 +153,7 @@ async def main() -> None:
                 flush=True,
             )
     finally:
-        api._build_agent = original
+        qa_api._build_agent = original
         await engine.dispose()
 
 

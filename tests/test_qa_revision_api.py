@@ -6,6 +6,7 @@ import pytest
 
 from deep_research import api
 from deep_research.orchestrator import DeepResearchAgent
+from deep_research.workbench import qa_api
 from tests.test_paper_reader import ALICE, BOB, _headers
 from tests.test_paper_reader import reader_client as reader_client
 from tests.test_prose_review import CorrelationSearch
@@ -26,7 +27,7 @@ async def test_explicit_revision_is_private_owned_and_idempotent(
         builds.append(True)
         return DeepResearchAgent(settings, llm=model, search_tool=CorrelationSearch()), None
 
-    monkeypatch.setattr(api, "_build_agent", build)
+    monkeypatch.setattr(qa_api, "_build_agent", build)
     conversation = (
         await client.post("/api/qa/conversations", headers=_headers(ALICE), json={})
     ).json()
@@ -99,7 +100,7 @@ async def test_pending_request_from_before_revision_support_keeps_its_identity(
     async def build(app, settings, **kwargs):
         return DeepResearchAgent(settings, llm=model, search_tool=CorrelationSearch()), None
 
-    monkeypatch.setattr(api, "_build_agent", build)
+    monkeypatch.setattr(qa_api, "_build_agent", build)
     cid = (await client.post("/api/qa/conversations", headers=_headers(ALICE), json={})).json()[
         "id"
     ]

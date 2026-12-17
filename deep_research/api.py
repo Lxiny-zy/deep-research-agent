@@ -31,7 +31,6 @@ from functools import lru_cache
 from importlib.metadata import PackageNotFoundError, distribution
 from pathlib import Path
 from typing import Any, Literal, cast
-from urllib.parse import quote
 from uuid import uuid4
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
@@ -65,15 +64,16 @@ from .config_service import (
     effective_settings,
 )
 from .execution import (
-    ExecutionContext,
     RunExecutor,
     build_demo_backends,
     demo_fake_backends_enabled,
+    executor_for_app,
     validate_runtime_provider_url,
 )
 from .execution import (
     settings_for_resume as _settings_for_resume,
 )
+from .http import admission as _admission
 from .http.admission import (
     RunAdmission,
     RunAdmissionLease,
@@ -88,6 +88,17 @@ from .http.admission import (
 from .http.auth import principal_for, require_api_key, sync_app_settings
 from .http.errors import install_error_handlers
 from .http.paper_input import QUESTION_LIMIT, PaperInput
+from .http.report_delivery import (
+    download_headers as _download_headers,
+)
+from .http.report_delivery import (
+    render_retry_token as _render_retry_token,
+)
+from .http.report_delivery import (
+    require_supported_report as _require_supported_report,
+)
+from .http.run_queries import router as run_queries_router
+from .http.run_submission import enqueue_run, submit_prepared_run, wake_inline_worker
 from .http.sse import (
     _SSE_EVENT_BATCH_SIZE,  # noqa: F401  经 api 命名空间再导出（既有测试依赖）
     _stream_run_sse,
@@ -100,7 +111,6 @@ from .intent.routing import RoutingPlan, preroute_workflow
 from .intent.types import ConversationTurn, IntentDecision, IntentSlots
 from .llm import LLM
 from .metrics import metrics
-from .models import RunManifest
 from .observability import Event, EventHub, Tracer
 from .orchestration import WorkflowRun
 from .orchestrator import (
@@ -116,13 +126,10 @@ from .persistence.repository import (
     RunDetail,
     RunHasActiveChildren,
     RunQueueFullError,
-    RunQuotaExceeded,
-    RunSummary,
-    TagCount,
 )
 from .persistence.sql_repository import SqlRepository
 from .planner_runtime import coerce_execution_plan
-from .provider_limits import coordinator_for, current_coordinator, provider_scope
+from .provider_limits import coordinator_for, provider_scope
 from .report import (
     ChartDataError,
     CsvTableNotFoundError,
@@ -140,11 +147,10 @@ from .report import (
     assemble_document,
 )
 from .report.service import ReportNotFoundError, ReportService
-from .report.service import requires_corroboration as _run_requires_corroboration
-from .reproducibility import RUN_MANIFEST_CHECKPOINT_KEY, quality_metrics
 from .security import ProviderURLPolicyError, validate_provider_url_resolved
 from .tools.base import SearchTool
 from .workbench.dataset_merge import DatasetMerge
+from .workbench.run_detail import enrich_run_detail as _enrich_run_detail
 
 logger = logging.getLogger(__name__)
 
@@ -152,7 +158,6 @@ _LEASE_RENEW_INTERVAL_SECONDS = 60.0
 _CANCEL_POLL_SECONDS = 0.5
 _RECOVERY_INTERVAL_SECONDS = 30.0
 _RECOVERY_PAGE_SIZE = 1000
-_RUN_DETAIL_EVENT_LIMIT = 2000
 # 装配报告文档时取的事件上限。比详情用的上限更宽：source_policy 拦截数是安全
 # 指标，被截断会让它偏小，而偏小的安全数字比明确缺失更糟。
 _DOCUMENT_EVENT_LIMIT = 20000
@@ -712,75 +717,6 @@ async def _validate_runtime_provider_url(settings: Settings) -> None:
     await validate_runtime_provider_url(settings)
 
 
-class _RateLimiter:
-    """每 IP 滑动窗口限流（进程内）。只挡「触发 LLM 调用」的昂贵端点。"""
-
-    # key 总量上限：超过即全量清理过期条目，防止海量来源 IP 让 _hits 无界增长
-    _MAX_KEYS = 10_000
-
-    def __init__(self, max_calls: int, window_seconds: float) -> None:
-        self.max_calls = max_calls
-        self.window = window_seconds
-        self._hits: dict[str, list[float]] = {}
-
-    def check(self, key: str) -> bool:
-        now = time.monotonic()
-        hits = [t for t in self._hits.get(key, []) if now - t < self.window]
-        if len(hits) >= self.max_calls:
-            # Refresh insertion order so capacity eviction retains recently
-            # active clients.
-            self._hits.pop(key, None)
-            self._hits[key] = hits
-            return False
-        hits.append(now)
-        self._hits.pop(key, None)
-        self._hits[key] = hits
-        if len(self._hits) > self._MAX_KEYS:
-            self._prune(now)
-        return True
-
-    def _prune(self, now: float) -> None:
-        """删除窗口内已无命中的 key（含清理后变空的条目），回收内存。"""
-        for stale_key in list(self._hits):
-            live = [t for t in self._hits[stale_key] if now - t < self.window]
-            if live:
-                self._hits[stale_key] = live
-            else:
-                del self._hits[stale_key]
-        # Every key can remain live for the full window. Enforce the advertised
-        # cap even when expiry cannot reclaim entries; check() refreshes dict
-        # order on access, so the oldest entry is the least recently used one.
-        while len(self._hits) > self._MAX_KEYS:
-            del self._hits[next(iter(self._hits))]
-
-
-_run_limiter = _RateLimiter(max_calls=10, window_seconds=60.0)
-# Explicit contextual lookups and page translations must not spend the research-creation allowance.
-_reader_lookup_limiter = _RateLimiter(max_calls=10, window_seconds=60.0)
-_reader_translate_limiter = _RateLimiter(max_calls=15, window_seconds=60.0)
-# 澄清判定独立限流：一次澄清循环最多 3 轮，与建 run 共用配额的话，
-# 用户问三个问题就能把 10 次/分钟的建 run 额度耗掉大半。这条路径只跑
-# 规则 + 本地模型（零 token、毫秒级），配额可以宽得多。
-_assess_limiter = _RateLimiter(max_calls=30, window_seconds=60.0)
-
-
-def _rate_limit_key(request: Request) -> str:
-    """限流 key：默认直连对端 IP；信任代理时优先取其覆盖写入的 X-Real-IP。
-
-    开关直读环境变量（部署拓扑属性，不进 config.Settings 的研究行为配置）。
-    默认关闭：直连部署下该头可被客户端伪造，信任它等于放开限流。
-    """
-    if os.environ.get("APP_TRUST_PROXY", "").strip().lower() in {"1", "true", "yes"}:
-        real_ip = request.headers.get("x-real-ip", "").strip()
-        if real_ip:
-            return real_ip
-        forwarded = request.headers.get("x-forwarded-for", "")
-        first_hop = forwarded.split(",")[0].strip() if forwarded else ""
-        if first_hop:
-            return first_hop
-    return request.client.host if request.client else "unknown"
-
-
 def _request_id(request: Request) -> str:
     """Use a safe upstream correlation id or create one for this request."""
     candidate = request.headers.get("x-request-id", "").strip()
@@ -797,43 +733,39 @@ def _route_label(request: Request) -> str:
     return "__unmatched__"
 
 
+# Compatibility names. The live implementation is ``http/admission.py``; these
+# wrappers route every call there so patching the owning module still works.
+_RateLimiter = _admission.RateLimiter
+_run_limiter = _admission.run_limiter
+_reader_lookup_limiter = _admission.reader_lookup_limiter
+_reader_translate_limiter = _admission.reader_translate_limiter
+_assess_limiter = _admission.assess_limiter
+
+
+def _rate_limit_key(request: Request) -> str:
+    return _admission.rate_limit_key(request)
+
+
 async def _check_rate_limit(request: Request) -> None:
-    if not await _shared_rate_limit(request, "create", _run_limiter):
-        raise HTTPException(status_code=429, detail="too many requests, slow down")
+    await _admission.check_rate_limit(request)
 
 
 async def _check_assess_rate_limit(request: Request) -> None:
-    if not await _shared_rate_limit(request, "assess", _assess_limiter):
-        raise HTTPException(status_code=429, detail="too many requests, slow down")
+    await _admission.check_assess_rate_limit(request)
 
 
 async def _admit_reader_lookup(request: Request) -> None:
-    if not await _shared_rate_limit(request, "reader-lookup", _reader_lookup_limiter):
-        raise HTTPException(
-            429,
-            {"code": "reader_lookup_busy", "message": "请求过于频繁，请稍后再试。"},
-            headers={"Retry-After": str(max(1, int(_reader_lookup_limiter.window)))},
-        )
+    await _admission.admit_reader_lookup(request)
 
 
 async def _admit_reader_translate(request: Request) -> None:
-    if not await _shared_rate_limit(request, "reader-translate", _reader_translate_limiter):
-        raise HTTPException(
-            429,
-            {"code": "reader_translation_busy", "message": "整页翻译请求过于频繁，请稍后再试。"},
-            headers={"Retry-After": str(max(1, int(_reader_translate_limiter.window)))},
-        )
+    await _admission.admit_reader_translate(request)
 
 
-async def _shared_rate_limit(request: Request, action: str, limiter: _RateLimiter) -> bool:
-    coordinator = current_coordinator.get()
-    principal = principal_for(request)
-    identity = principal.id if principal.id != "local" else _rate_limit_key(request)
-    if coordinator is None:
-        return limiter.check(identity)
-    return await coordinator.admit_request(
-        f"{action}:{identity}", limit=limiter.max_calls, window=limiter.window
-    )
+async def _shared_rate_limit(
+    request: Request, action: str, limiter: _admission.RateLimiter
+) -> bool:
+    return await _admission.shared_rate_limit(request, action, limiter)
 
 
 async def _recover_orphaned_runs(app: FastAPI, settings: Settings) -> None:
@@ -1175,57 +1107,22 @@ async def _enqueue_run(
     request_hash: str | None = None,
 ) -> CreateRunResponse:
     """Persist an unleased run for either the embedded or external queue consumer."""
-    try:
-        run_id, created = await repo.create_run_once(
-            req.query,
-            request_hash=request_hash or _run_request_hash(req),
-            idempotency_key=idempotency_key,
-            execution=execution,
-            claimable=True,
-            owner_id=principal_for(request).id,
-            project_id=req.project_id,
-            max_inflight=request.app.state.settings.max_active_runs
-            + request.app.state.settings.max_queued_runs,
-            max_inflight_per_identity=request.app.state.settings.identity_inflight_limit,
-            daily_run_quota=request.app.state.settings.daily_run_quota,
-        )
-    except RunQuotaExceeded as exc:
-        raise HTTPException(429, {"code": "quota_exhausted", "message": str(exc)}) from exc
-    except RunQueueFullError as exc:
-        raise HTTPException(503, str(exc), headers={"Retry-After": "5"}) from exc
-    except IdempotencyConflictError as exc:
-        raise HTTPException(
-            status_code=409,
-            detail={
-                "code": "idempotency_conflict",
-                "message": "Idempotency-Key 已用于不同的请求",
-            },
-        ) from exc
-    if not created:
-        response.headers["Idempotency-Replayed"] = "true"
+    run_id = await enqueue_run(
+        request,
+        repo,
+        query=req.query,
+        project_id=req.project_id,
+        execution=execution,
+        idempotency_key=idempotency_key,
+        request_hash=request_hash or _run_request_hash(req),
+        response=response,
+    )
     return CreateRunResponse(run_id=run_id)
 
 
 def _executor(app: FastAPI) -> RunExecutor:
     """本进程的执行器。执行核心住在 ``execution.py``，与 HTTP 传输无关。"""
-    executor = getattr(app.state, "executor", None)
-    if not isinstance(executor, RunExecutor):
-        executor = RunExecutor(
-            ExecutionContext(
-                repo=app.state.repo,
-                catalog=getattr(app.state, "catalog", None),
-                library=getattr(app.state, "library", None),
-                live=app.state.live,
-            )
-        )
-        app.state.executor = executor
-    else:
-        # 配置中心可在运行期换掉仓储/目录（见 update_config），执行器必须跟着更新。
-        executor.ctx.repo = app.state.repo
-        executor.ctx.catalog = getattr(app.state, "catalog", None)
-        executor.ctx.library = getattr(app.state, "library", None)
-        executor.ctx.live = app.state.live
-    return executor
+    return executor_for_app(app)
 
 
 def _make_inline_worker(app: FastAPI, settings: Settings | None = None):  # type: ignore[no-untyped-def]
@@ -1272,16 +1169,17 @@ def _make_inline_worker(app: FastAPI, settings: Settings | None = None):  # type
 
 
 def _wake_inline_worker(app: FastAPI) -> None:
-    consumer = getattr(app.state, "inline_worker", None)
-    if consumer is not None:
-        consumer.settings = app.state.settings
-        consumer.wake()
+    wake_inline_worker(app)
 
 
 async def _build_agent(
     app: FastAPI, settings: Settings, **agent_kwargs: object
 ) -> tuple[DeepResearchAgent, SearchTool | None]:
-    return await _executor(app).build_agent(settings, **agent_kwargs)
+    """Compatibility wrapper; QA owns the live agent-construction hook."""
+
+    from .workbench.qa_api import _build_agent as build_qa_agent
+
+    return await build_qa_agent(app, settings, **agent_kwargs)
 
 
 async def _execute(
@@ -1853,6 +1751,37 @@ async def create_run(
             update["clarified"] = True
         req = req.model_copy(update=update)
 
+    # Validate both the uploaded attachment schema and its owner/hash binding
+    # before history-aware intent routing can open a model client. Invalid input
+    # must not incur an LLM call and only then be rejected with 422.
+    parsed_attachments = []
+    attachment_originals: dict[str, dict[str, Any]] = {}
+    if req.attachments:
+        from .workbench.attachments import (
+            Attachment,
+            AttachmentError,
+            limit_attachments,
+            verify_submitted_originals,
+        )
+
+        try:
+            parsed_attachments = [Attachment.model_validate(item) for item in req.attachments]
+            parsed_attachments = limit_attachments(parsed_attachments)
+            # A content id is public and cannot prove possession of the original;
+            # only the current principal's upload registration is authoritative.
+            parsed_attachments, attachment_originals = await run_blocking(
+                verify_submitted_originals,
+                request.app.state.settings,
+                principal.id,
+                parsed_attachments,
+            )
+        except AttachmentError as exc:
+            raise HTTPException(422, {"code": "invalid_attachment", "message": str(exc)}) from exc
+        except ValidationError as exc:
+            raise HTTPException(
+                422, {"code": "invalid_attachment", "message": "附件数据无效，请重新上传"}
+            ) from exc
+
     # 意图预路由必须在 create_initial_execution 之前：工作流定义会被写进初始
     # checkpoint 且崩溃恢复直接读它，等流程跑起来再路由就改不动执行路径了。
     # 单轮请求只跑规则 + 本地模型——这里在 HTTP 同步段上，升级到 LLM 会把
@@ -2036,29 +1965,14 @@ async def create_run(
         from .workbench.attachments import (
             ATTACHMENTS_SCRATCH_KEY,
             ORIGINALS_SCRATCH_KEY,
-            Attachment,
-            AttachmentError,
-            limit_attachments,
-            verify_submitted_originals,
         )
 
-        try:
-            parsed = [Attachment.model_validate(item) for item in req.attachments]
-            parsed = limit_attachments(parsed)
-            # 内容 id 会出现在引用 URL 与导出文件里，不能证明持有原件：只认本人的上传登记
-            parsed, originals = await run_blocking(
-                verify_submitted_originals, request.app.state.settings, principal.id, parsed
-            )
-        except AttachmentError as exc:
-            raise HTTPException(422, {"code": "invalid_attachment", "message": str(exc)}) from exc
-        except ValidationError as exc:
-            raise HTTPException(
-                422, {"code": "invalid_attachment", "message": "附件数据无效，请重新上传"}
-            ) from exc
         scratch = execution.checkpoint.setdefault("scratch", {})
         if isinstance(scratch, dict):
-            scratch[ATTACHMENTS_SCRATCH_KEY] = [item.model_dump(mode="json") for item in parsed]
-            scratch[ORIGINALS_SCRATCH_KEY] = originals
+            scratch[ATTACHMENTS_SCRATCH_KEY] = [
+                item.model_dump(mode="json") for item in parsed_attachments
+            ]
+            scratch[ORIGINALS_SCRATCH_KEY] = attachment_originals
     if project is not None:
         scratch = execution.checkpoint.setdefault("scratch", {})
         if isinstance(scratch, dict):
@@ -2142,17 +2056,16 @@ async def _submit_prepared_run(
     request_hash: str | None = None,
 ) -> CreateRunResponse:
     """Both topologies persist first; only a fair queue consumer takes a lease."""
-    result = await _enqueue_run(
+    run_id = await submit_prepared_run(
         request,
-        request.app.state.repo,
-        req,
-        execution,
-        normalized_key,
         response,
-        request_hash=request_hash,
+        query=req.query,
+        project_id=req.project_id,
+        execution=execution,
+        idempotency_key=normalized_key,
+        request_hash=request_hash or _run_request_hash(req),
     )
-    _wake_inline_worker(request.app)
-    return result
+    return CreateRunResponse(run_id=run_id)
 
 
 @app.post(
@@ -2479,32 +2392,7 @@ async def _update_config_unlocked(req: ConfigUpdate, request: Request) -> Config
     return view
 
 
-@app.get("/api/runs", dependencies=[Depends(require_api_key)])
-async def list_runs(
-    request: Request,
-    limit: int = Query(50, ge=1, le=200),
-    offset: int = Query(0, ge=0, le=1_000_000),
-    status: str | None = Query(None),
-    q: str | None = Query(None, max_length=200),
-    tag: str | None = Query(None, max_length=64),
-) -> list[RunSummary]:
-    repo: ResearchRepository = request.app.state.repo
-    principal = principal_for(request)
-    return await repo.list_runs(
-        limit=limit,
-        offset=offset,
-        status=status,
-        q=q,
-        tag=tag,
-        owner_id=None if principal.can_manage else principal.id,
-    )
-
-
-@app.get("/api/tags", dependencies=[Depends(require_api_key)])
-async def list_tags(request: Request) -> list[TagCount]:
-    repo: ResearchRepository = request.app.state.repo
-    principal = principal_for(request)
-    return await repo.list_tags(owner_id=None if principal.can_manage else principal.id)
+app.include_router(run_queries_router)
 
 
 async def _delete_run_if_idle(repo: ResearchRepository, run_id: str, qa_store: Any = None) -> str:
@@ -2608,55 +2496,6 @@ async def set_tags(run_id: str, req: TagsUpdate, request: Request) -> RunDetail:
     return await _enrich_run_detail(repo, detail)
 
 
-async def _enrich_run_detail(repo: ResearchRepository, detail: RunDetail) -> RunDetail:
-    from .cancellation import cancellation_notice
-
-    detail.status_notice = cancellation_notice(detail)
-    # Keep the detail payload bounded; callers that need the complete history
-    # can page through the dedicated events endpoint.
-    detail.events = await repo.get_events(detail.id, limit=_RUN_DETAIL_EVENT_LIMIT)
-    scratch = detail.orchestration.checkpoint.get("scratch", {}) if detail.orchestration else {}
-    completion = scratch.get("_completion") if isinstance(scratch, dict) else None
-    detail.completion = completion if isinstance(completion, dict) else None
-    from .workbench.workflow_state import derive_workflow_state
-
-    detail.workflow = (
-        detail.completion.get("workflow")
-        if (
-            isinstance(detail.completion, dict)
-            and isinstance(detail.completion.get("workflow"), dict)
-        )
-        else derive_workflow_state(
-            detail,
-            None,
-            detail.completion.get("issues", []) if isinstance(detail.completion, dict) else [],
-        )
-    )
-    if detail.completion is not None and "workflow" not in detail.completion:
-        detail.completion["workflow"] = detail.workflow
-    raw_manifest = scratch.get(RUN_MANIFEST_CHECKPOINT_KEY) if isinstance(scratch, dict) else None
-    if raw_manifest is not None:
-        detail.manifest = RunManifest.model_validate(raw_manifest)
-    raw_intent = scratch.get(INTENT_SCRATCH_KEY) if isinstance(scratch, dict) else None
-    if raw_intent is not None:
-        try:
-            detail.intent = IntentDecision.model_validate(raw_intent)
-        except ValidationError:
-            # 旧 checkpoint 的意图结构可能与当前 schema 不符；不能让历史详情整体 500。
-            logger.warning("run %s has an unreadable intent decision", detail.id)
-    require_corroboration = _run_requires_corroboration(detail)
-    # The event list in the response is intentionally bounded for browser
-    # payloads.  Quality and safety counters must use the complete durable
-    # event stream; otherwise a late source-policy event disappears from the
-    # displayed metrics merely because the run produced more than 2,000
-    # earlier progress events.
-    from .persistence.event_metrics import blocked_source_count
-
-    detail.metrics = quality_metrics(detail, require_corroboration=require_corroboration)
-    detail.metrics.blocked_sources = await blocked_source_count(repo, detail.id) or 0
-    return detail
-
-
 async def _load_report_document(
     request: Request, run_id: str, *, include_hsi_tables: bool | None
 ) -> ReportDocument:
@@ -2686,27 +2525,6 @@ async def _load_report_document(
     return document
 
 
-def _download_headers(run_id: str, document: ReportDocument, suffix: str) -> dict[str, str]:
-    """导出下载头：ASCII 文件名兜底 + RFC 5987 ``filename*`` 带上报告标题。
-
-    只给 ``research-<uuid>.md`` 时，用户下载一批报告后根本分不清哪份是哪份；
-    带 ``filename*`` 的中文标题由浏览器 / 前端 ``downloadFilename`` 优先采用。
-    """
-
-    safe_run_id = re.sub(r"[^A-Za-z0-9._-]", "_", run_id).strip("._-")[:80] or "run"
-    disposition = f'attachment; filename="research-{safe_run_id}{suffix}"'
-    title = re.sub(r"^\s*#{1,6}\s+", "", document.title or document.query)
-    title = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', "_", title).strip(" ._")[:60]
-    if title:
-        disposition += f"; filename*=UTF-8''{quote(title + suffix, safe='')}"
-    # 报告内容受鉴权保护，不允许共享缓存或磁盘缓存留存
-    return {
-        "Content-Disposition": disposition,
-        "Cache-Control": "private, no-store",
-        "X-Content-Version": document.content_version,
-    }
-
-
 @app.get("/api/runs/{run_id}", dependencies=[Depends(require_api_key)])
 async def get_run(run_id: str, request: Request) -> RunDetail:
     repo: ResearchRepository = request.app.state.repo
@@ -2733,13 +2551,6 @@ async def get_run_document(
     response.headers["X-Content-Version"] = document.content_version
     response.headers["Cache-Control"] = "private, no-store"
     return document
-
-
-def _render_retry_token(request: Request) -> str | None:
-    token = request.headers.get("x-render-retry")
-    if token is not None and not re.fullmatch(r"[A-Za-z0-9_-]{8,64}", token):
-        raise HTTPException(422, "渲染重试标识无效")
-    return token
 
 
 async def _queued_document_render(
@@ -3001,19 +2812,6 @@ async def get_run_document_paper_pdf(
         media_type="application/pdf",
         headers=_download_headers(run_id, document, "-paper.pdf"),
     )
-
-
-def _require_supported_report(document: ReportDocument) -> None:
-    validation = document.final_validation
-    if validation is not None and validation.support_status == "fail":
-        raise HTTPException(
-            409,
-            {
-                "code": "report_support_failed",
-                "message": "正文结论依据未通过核验，暂不生成正式 PDF",
-                "issues": validation.issues,
-            },
-        )
 
 
 @app.get("/api/runs/{run_id}/events", dependencies=[Depends(require_api_key)])

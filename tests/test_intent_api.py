@@ -16,6 +16,7 @@ from deep_research.agents.intent_router import (
 )
 from deep_research.config import Settings
 from deep_research.execution import ExecutionContext, RunExecutor
+from deep_research.http import admission
 from deep_research.intent.readiness import MAX_CLARIFY_ROUNDS
 from deep_research.persistence.memory_repository import InMemoryRepository
 from deep_research.worker import Worker
@@ -40,7 +41,7 @@ def repo(monkeypatch) -> InMemoryRepository:
     monkeypatch.setattr(api, "_execute", _noop)
     # 限流器是模块级共享状态，按 IP 计数；本文件的用例数已超过窗口配额，
     # 而这里测的是意图路由不是限流本身。
-    monkeypatch.setattr(api, "_check_rate_limit", AsyncMock(return_value=None))
+    monkeypatch.setattr(admission, "check_rate_limit", AsyncMock(return_value=None))
     return r
 
 

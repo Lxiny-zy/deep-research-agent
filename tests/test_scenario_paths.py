@@ -19,6 +19,7 @@ import pytest
 from deep_research import api
 from deep_research.config import Settings
 from deep_research.execution import ExecutionContext, RunExecutor
+from deep_research.http import admission
 from deep_research.models import ExtractedFindingList
 from deep_research.orchestrator import DeepResearchAgent
 from deep_research.persistence.db import create_all, make_engine, make_sessionmaker
@@ -72,7 +73,7 @@ async def scenario_app(monkeypatch, tmp_path, request):
         "run_admission": api.RunAdmission(2, 2),
     }.items():
         monkeypatch.setattr(api.app.state, name, value, raising=False)
-    monkeypatch.setattr(api, "_run_limiter", api._RateLimiter(1000, 60))
+    monkeypatch.setattr(admission, "run_limiter", api._RateLimiter(1000, 60))
     async with render_worker(repo, settings):
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=api.app), base_url="http://test"

@@ -15,6 +15,7 @@ from httpx import ASGITransport
 from deep_research import api
 from deep_research.config import Settings
 from deep_research.execution import ExecutionContext, RunExecutor
+from deep_research.http import admission
 from deep_research.orchestration import OrchestrationRuntime
 from deep_research.persistence.memory_repository import InMemoryRepository
 from deep_research.worker import Worker
@@ -41,7 +42,9 @@ def worker_repo(monkeypatch) -> InMemoryRepository:
         raise AssertionError("worker 模式下 API 进程不得执行研究任务")
 
     monkeypatch.setattr(api, "_execute", _must_not_execute)
-    monkeypatch.setattr(api, "_run_limiter", api._RateLimiter(max_calls=1000, window_seconds=60))
+    monkeypatch.setattr(
+        admission, "run_limiter", api._RateLimiter(max_calls=1000, window_seconds=60)
+    )
     return repo
 
 
