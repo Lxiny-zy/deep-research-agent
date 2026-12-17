@@ -299,30 +299,26 @@ describe('WelcomePage', () => {
     }
   })
 
-  it('renders the public demo CTA and scrollable guest cue when configured for guest landing', () => {
+  it('renders the 探索实证展厅 CTA on both guest and authenticated pure single-screen frontispieces', () => {
     mockReducedMotion(false)
     const onExploreDemo = vi.fn()
-    const onScrollToShowcase = vi.fn()
-    render(
-      <WelcomePage
-        onEnter={() => {}}
-        reveal={false}
-        scrollable
-        onExploreDemo={onExploreDemo}
-        onScrollToShowcase={onScrollToShowcase}
-      />,
+    const { rerender } = render(
+      <WelcomePage onEnter={() => {}} reveal={false} onExploreDemo={onExploreDemo} />,
     )
 
-    expect(screen.getByTestId('welcome')).toHaveClass('is-scrollable')
+    const root = screen.getByTestId('welcome')
+    expect(root).not.toHaveClass('is-scrollable')
     expect(screen.queryByText('向下滚动或按 Enter 进入')).not.toBeInTheDocument()
+    expect(screen.queryByText('向下滚动探索实证展厅')).not.toBeInTheDocument()
 
-    const demoBtn = screen.getByRole('button', { name: '免登录体验示范' })
-    fireEvent.click(demoBtn)
+    const guestDemoBtn = screen.getByRole('button', { name: '探索实证展厅' })
+    fireEvent.click(guestDemoBtn)
     expect(onExploreDemo).toHaveBeenCalledTimes(1)
 
-    const cueBtn = screen.getByRole('button', { name: '向下滚动探索实证展厅' })
-    expect(cueBtn).toHaveClass('intro-scroll-cue', 'is-guest-cue')
-    fireEvent.click(cueBtn)
-    expect(onScrollToShowcase).toHaveBeenCalledTimes(1)
+    rerender(<WelcomePage onEnter={() => {}} reveal onExploreDemo={onExploreDemo} />)
+    expect(screen.getByText('向下滚动或按 Enter 进入')).toBeInTheDocument()
+    const authDemoBtn = screen.getByRole('button', { name: '探索实证展厅' })
+    fireEvent.click(authDemoBtn)
+    expect(onExploreDemo).toHaveBeenCalledTimes(2)
   })
 })

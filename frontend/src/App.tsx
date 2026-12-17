@@ -25,7 +25,6 @@ import { prefetchPage, prefetchPagesWhenIdle, prefetchPath, type PageModuleKey }
 import { useTheme } from './lib/theme'
 
 const WelcomePage = lazy(() => import('./components/WelcomePage'))
-const GuestShowcase = lazy(() => import('./components/GuestShowcase'))
 const OnboardingTour = lazy(() => import('./components/OnboardingTour'))
 const CommandPalette = lazy(() => import('./components/CommandPalette'))
 
@@ -416,8 +415,11 @@ export default function App() {
 
   const onAuthenticated = () => {
     queryClient.clear()
+    markIntroSeen()
+    setIntroDone(true)
+    setDismissedWelcomeKey(location.key)
     setShowLogin(false)
-    if (location.pathname === '/welcome' && getApiKey()) navigate('/')
+    if (location.pathname === '/welcome') navigate('/')
     retryAuth()
   }
 
@@ -443,7 +445,7 @@ export default function App() {
     document.title = documentTitle ? `${documentTitle} · Science Research` : DEFAULT_TITLE
   }, [documentTitle])
 
-  if (isPublicDemoRoute && authStatus !== 'verified') {
+  if (isPublicDemoRoute) {
     return (
       <ToastProvider>
         <ConfirmProvider>
@@ -452,8 +454,23 @@ export default function App() {
               跳到页面内容
             </a>
             <main className="main-content" id="workspace-main" tabIndex={-1} ref={mainRef}>
+              <p className="sr-only" aria-live="polite" aria-atomic="true">
+                {routeAnnouncement}
+              </p>
               <Outlet context={outletContext} />
             </main>
+            {authStatus === 'verified' && paletteOpen && (
+              <Suspense fallback={null}>
+                <CommandPalette
+                  open={paletteOpen}
+                  onClose={() => setPaletteOpen(false)}
+                  role={role}
+                  theme={theme.theme}
+                  onSelectTheme={theme.select}
+                  onOpenTour={() => setShowTour(true)}
+                />
+              </Suspense>
+            )}
             {tour}
             {showLogin && (
               <LoginGate
@@ -512,7 +529,7 @@ export default function App() {
 
   if (authStatus === 'guest') {
     return (
-      <div className="guest-landing">
+      <>
         <Suspense fallback={null}>
           <WelcomePage
             onEnter={() => {
@@ -521,46 +538,24 @@ export default function App() {
               enterWorkspace()
             }}
             onTour={() => setShowTour(true)}
-            onExploreDemo={() => navigate('/demo')}
-            scrollable
-            onScrollToShowcase={() =>
-              document.getElementById('guest-showcase')?.scrollIntoView({ behavior: 'smooth' })
-            }
+            onExploreDemo={exploreDemo}
             theme={theme.theme}
             onSelectTheme={theme.select}
             onToggleTheme={theme.cycle}
             dark={theme.dark}
             reveal={false}
-            held={showLogin}
+            held={showLogin || showTour}
           />
         </Suspense>
-        <div id="guest-showcase">
-          <Suspense fallback={null}>
-            <GuestShowcase
-              theme={theme.theme}
-              dark={theme.dark}
-              onSelectTheme={theme.select}
-              onOpenLogin={() => {
-                markIntroSeen()
-                setIntroDone(true)
-                setShowLogin(true)
-              }}
-              onOpenDemo={(slug) => navigate(slug ? `/demo/${slug}` : '/demo')}
-            />
-          </Suspense>
-        </div>
         {tour}
         {showLogin && (
           <LoginGate
             onClose={() => setShowLogin(false)}
             onAuthenticated={onAuthenticated}
-            onExploreDemo={() => {
-              setShowLogin(false)
-              navigate('/demo')
-            }}
+            onExploreDemo={exploreDemo}
           />
         )}
-      </div>
+      </>
     )
   }
 

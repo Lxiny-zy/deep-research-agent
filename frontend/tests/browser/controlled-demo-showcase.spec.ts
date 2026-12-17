@@ -8,8 +8,8 @@ async function maybeShot(page: import('@playwright/test').Page, name: string) {
   await page.screenshot({ path: path.join(shotDir, name), fullPage: false })
 }
 
-test.describe('Public guest showcase gallery & /demo read-only workbench sandbox', () => {
-  test('unauthenticated guest scrolls 5-act showcase on /welcome and opens /demo without key', async ({
+test.describe('Pure 100dvh /welcome frontispiece, 3-Stage Flagship /demo & Guided /demo/:slug workbench', () => {
+  test('renders pure single-screen /welcome, opens 3-stage /demo showcase, and unifies single masthead for authenticated visitors', async ({
     page,
     api,
   }) => {
@@ -19,86 +19,130 @@ test.describe('Public guest showcase gallery & /demo read-only workbench sandbox
       localStorage.setItem('sr_theme', 'light')
     })
 
+    // 1. /welcome is a pure single-screen 100dvh frontispiece (no scrollable 5-act tail)
     await page.goto('/welcome')
     const welcome = page.getByTestId('welcome')
     await expect(welcome).toBeVisible()
-    await expect(welcome).toHaveClass(/is-scrollable/)
-    await expect(welcome.getByRole('button', { name: '免登录体验示范' })).toBeVisible()
-    await expect(welcome.getByRole('button', { name: /向下滚动探索实证展厅/ })).toBeVisible()
-    await maybeShot(page, '01-guest-hero-light.png')
+    await expect(welcome).not.toHaveClass(/is-scrollable/)
+    await expect(page.locator('#act-citation')).toHaveCount(0)
+    await maybeShot(page, '01-welcome-frontispiece-light.png')
 
-    // Scroll into Act 1 citation micro-theater
-    await page.locator('#act-citation').scrollIntoViewIfNeeded()
-    await expect(page.locator('#act-citation')).toBeVisible()
-    await expect(page.locator('#act-citation')).toContainText('Single disperser design')
-    await maybeShot(page, '02-guest-act1-theater-light.png')
-
-    // Switch to conflict citation [4] inside micro-theater
-    await page.locator('#act-citation').getByRole('button', { name: /\[4\]/ }).first().click()
-    await expect(page.locator('#act-citation')).toContainText('bird')
-
-    // Scroll into Act 2 pipeline & Act 3 scenarios
-    await page.locator('#act-pipeline').scrollIntoViewIfNeeded()
-    await expect(page.locator('#act-pipeline')).toBeVisible()
-    await maybeShot(page, '03-guest-act2-pipeline-light.png')
-
-    await page.locator('#act-scenarios').scrollIntoViewIfNeeded()
-    await expect(page.locator('#act-scenarios')).toBeVisible()
-    await maybeShot(page, '04-guest-act3-scenarios-light.png')
-
-    // LoginGate escape link redirects to /demo cleanly
+    // LoginGate escape button routes cleanly to /demo
     await welcome.getByRole('button', { name: /进入工作台/ }).click()
     const escapeBtn = page.getByRole('button', { name: /免登录浏览公开示范展厅/ })
     await expect(escapeBtn).toBeVisible()
     await escapeBtn.click()
-
     await page.waitForURL('**/demo')
-    await expect(page.getByRole('heading', { name: /真凭实据经得起开卷细读/ })).toBeVisible()
-    await maybeShot(page, '05-demo-gallery-light.png')
+
+    // Direct showcase CTA from /welcome ("探索实证展厅") also enters /demo
+    await page.goto('/welcome')
+    const exploreCta = welcome
+      .getByRole('link', { name: /探索实证展厅/ })
+      .or(welcome.getByRole('button', { name: /探索实证展厅/ }))
+      .first()
+    await expect(exploreCta).toBeVisible()
+    await exploreCta.click()
+    await page.waitForURL('**/demo')
+
+    // 2. Stage 1: Verbatim & Conflict Loupe (#demo-stage-loupe)
+    const stage1 = page.locator('#demo-stage-loupe')
+    await expect(stage1).toBeVisible()
+    await expect(stage1).toContainText('Single disperser design')
+    await stage1.getByRole('button', { name: /\[4\]/ }).first().click()
+    await expect(stage1.locator('.demo-conflict-split')).toBeVisible()
+    await expect(stage1).toContainText('bird')
+    await maybeShot(page, '02-demo-stage1-loupe-light.png')
+
+    // 3. Stage 2: Interactive Multi-Agent DAG Sandbox (#demo-stage-dag)
+    const stage2 = page.locator('#demo-stage-dag')
+    await stage2.scrollIntoViewIfNeeded()
+    await expect(stage2).toBeVisible()
+    await stage2.locator('.demo-dag-node').first().click()
+    await expect(stage2.locator('.demo-dag-inspector')).toBeVisible()
+    await maybeShot(page, '03-demo-stage2-dag-light.png')
+
+    // 4. Stage 3: 5-Modality Artifacts Studio (#demo-stage-studio)
+    const stage3 = page.locator('#demo-stage-studio')
+    await stage3.scrollIntoViewIfNeeded()
+    await expect(stage3).toBeVisible()
+    await stage3.getByRole('button', { name: /第\s*2\s*页/ }).first().click()
+    await expect(stage3).toContainText('DAUHST')
+
+    await stage3
+      .getByRole('button', { name: /组会|分歧|深度展开组会汇报/ })
+      .first()
+      .click()
+    await expect(stage3.locator('.demo-slide-canvas')).toBeVisible()
+    await expect(stage3.locator('.demo-slide-thumbs')).toBeVisible()
+    await maybeShot(page, '04-demo-stage3-studio-light.png')
+
+    // 5. Authenticated visitor (admin) sees ONLY ONE masthead and template handoff CTA
+    api.role = 'admin'
+    await page.goto('/demo')
+    await expect(page.locator('.demo-masthead')).toHaveCount(1)
+    await expect(page.locator('.editorial-masthead')).toHaveCount(0)
+    await expect(page.locator('.demo-masthead')).toContainText('以此立题进工作台')
+    await maybeShot(page, '05-demo-authed-single-masthead.png')
   })
 
-  test('renders /demo/:slug B+1 workbench, interactive citations, conflict jump, and mindmap without auth', async ({
+  test('auto-focuses bound citation on /demo/:slug initial load, drives guided hotspot bar, toggles dark theme, and views conflicts & mindmap', async ({
     page,
     api,
   }) => {
     api.role = null
     await page.setViewportSize({ width: 1440, height: 900 })
-    await page.addInitScript(() => {
-      localStorage.setItem('sr_theme', 'light')
-    })
 
-    // Direct anonymous entry to /demo/cassi-review
+    // Direct anonymous entry to /demo/cassi-review -> auto-focuses bound verified citation without manual click
     await page.goto('/demo/cassi-review')
+    await page.evaluate(() => localStorage.setItem('sr_theme', 'light'))
+    await page.reload()
     await expect(
       page.getByRole('heading', { name: /面向编码孔径快照光谱成像的深度学习重建方法综述/ }),
     ).toBeVisible()
     await expect(page.locator('.demo-manuscript')).toBeVisible()
 
-    // Click first interactive citation badge to pin verbatim quote into right rail
-    const firstCite = page.locator('.demo-manuscript button.cite-ref').first()
-    await expect(firstCite).toBeVisible()
-    await firstCite.click()
-    await expect(page.locator('.demo-rail #evidence-panel')).toBeVisible()
+    const evidencePanel = page.locator('.demo-rail #evidence-panel')
+    await expect(evidencePanel).toBeVisible()
+    await expect(evidencePanel).not.toContainText('未绑定依据')
+
+    // Guided hotspot bar ("开卷体验热区") keeps #evidence-panel open after jumping
+    const hotspotBar = page.locator('.demo-hotspot-bar')
+    await expect(hotspotBar).toContainText('开卷体验热区')
+    await hotspotBar
+      .getByRole('button', { name: /跳至跨文献分歧告警|查看结构化对比章节/ })
+      .click()
+    await expect(evidencePanel).toBeVisible()
+    await expect(evidencePanel).not.toContainText('未绑定依据')
     await maybeShot(page, '06-demo-detail-cassi-light.png')
 
-    // Toggle dark theme in guest DemoMasthead and capture
+    // Toggle dark theme in DemoMasthead without closing #evidence-panel
     await page.getByRole('button', { name: '切换到暗色暖炭主题' }).first().click()
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+    await expect(evidencePanel).toBeVisible()
     await maybeShot(page, '07-demo-detail-cassi-dark.png')
 
-    // Navigate to honest needs_review slides run (/demo/cassi-slides)
+    // Honest needs_review slides run (/demo/cassi-slides) + conflict hotspot
     await page.goto('/demo/cassi-slides')
     await expect(page.locator('.demo-detail-head')).toContainText('待复核')
+    await expect(page.locator('.demo-rail #evidence-panel')).toBeVisible()
+    await expect(page.locator('.demo-rail #evidence-panel')).not.toContainText('未绑定依据')
+    await page
+      .locator('.demo-hotspot-bar')
+      .getByRole('button', { name: /跳至跨文献分歧告警/ })
+      .click()
     await expect(page.locator('a[download*="PPTX"], a[href$=".pptx"]').first()).toBeVisible()
 
-    // Navigate to mindmap run (/demo/csi-mindmap) and switch to mindmap tab
+    // Mindmap run (/demo/csi-mindmap) -> switch to mindmap gallery via hotspot bar
     await page.goto('/demo/csi-mindmap')
-    await page.getByRole('tab', { name: /全景思维导图/ }).or(page.getByRole('button', { name: /全景思维导图/ })).first().click()
+    await page
+      .locator('.demo-hotspot-bar')
+      .getByRole('button', { name: /展开全景思维导图/ })
+      .click()
     await expect(page.locator('.demo-mindmap-grid img').first()).toBeVisible()
     await maybeShot(page, '08-demo-mindmap-dark.png')
   })
 
-  test('has zero horizontal overflow on 390x844 mobile across guest showcase, /demo, and /demo/:slug', async ({
+  test('has zero horizontal overflow on 390x844 mobile across /welcome, /demo, and /demo/cassi-review', async ({
     page,
     api,
   }) => {
@@ -111,9 +155,11 @@ test.describe('Public guest showcase gallery & /demo read-only workbench sandbox
     for (const route of ['/welcome', '/demo', '/demo/cassi-review']) {
       await page.goto(route)
       if (route === '/welcome') {
-        await expect(page.locator('#act-citation')).toBeAttached()
+        await expect(page.getByTestId('welcome')).toBeVisible()
+        await expect(page.locator('#act-citation')).toHaveCount(0)
       } else if (route === '/demo') {
-        await expect(page.locator('.demo-gallery-grid')).toBeVisible()
+        await expect(page.locator('#demo-stage-loupe')).toBeVisible()
+        await expect(page.locator('#demo-stage-studio')).toBeVisible()
       } else {
         await expect(page.locator('.demo-manuscript')).toBeVisible()
       }

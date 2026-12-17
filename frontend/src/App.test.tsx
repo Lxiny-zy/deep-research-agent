@@ -1,8 +1,17 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { createMemoryRouter, MemoryRouter, Route, RouterProvider, Routes } from 'react-router-dom'
+import {
+  createMemoryRouter,
+  MemoryRouter,
+  Outlet,
+  Route,
+  RouterProvider,
+  Routes,
+  useOutletContext,
+} from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { clearApiKey, getApiKey, setApiKey } from './api/client'
 import App from './App'
+import DemoMasthead from './components/DemoMasthead'
 import LibraryPage from './pages/LibraryPage'
 
 vi.mock('./components/WelcomePage', () => ({
@@ -23,14 +32,6 @@ vi.mock('./components/WelcomePage', () => ({
   ),
 }))
 
-vi.mock('./components/GuestShowcase', () => ({
-  default: ({ onOpenDemo }: { onOpenDemo: (slug?: string) => void }) => (
-    <section data-testid="guest-showcase">
-      <button onClick={() => onOpenDemo('cassi-review')}>open demo</button>
-    </section>
-  ),
-}))
-
 vi.mock('./components/LoginGate', () => ({
   default: () => (
     <div data-testid="login-gate" role="dialog" aria-modal="true">
@@ -47,6 +48,19 @@ vi.mock('./components/OnboardingTour', () => ({
   ),
 }))
 
+function DemoRouteProbe({ testId }: { testId: string }) {
+  const ctx = useOutletContext<{ isGuest?: boolean; role?: string } | undefined>()
+  return (
+    <div
+      data-testid={testId}
+      data-is-guest={String(ctx?.isGuest)}
+      data-role={ctx?.role ?? ''}
+    >
+      {testId}
+    </div>
+  )
+}
+
 function renderApp(initialPath = '/') {
   return render(
     <QueryClientProvider
@@ -57,8 +71,8 @@ function renderApp(initialPath = '/') {
           <Route path="/" element={<App />}>
             <Route index element={<div data-testid="console">console</div>} />
             <Route path="welcome" element={<div data-testid="console">console</div>} />
-            <Route path="demo" element={<div data-testid="demo-gallery">demo gallery</div>} />
-            <Route path="demo/:slug" element={<div data-testid="demo-detail">demo detail</div>} />
+            <Route path="demo" element={<DemoRouteProbe testId="demo-gallery" />} />
+            <Route path="demo/:slug" element={<DemoRouteProbe testId="demo-detail" />} />
             <Route path="library" element={<LibraryPage />} />
             <Route path="runs/:id" element={<div data-testid="run-view">run detail</div>} />
           </Route>
@@ -338,6 +352,14 @@ describe('App authentication bootstrap & Apple Liquid Glass shell', () => {
     localStorage.setItem('dr_welcome_tour_seen', '1')
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = String(input)
+      if (url.includes('/corpora')) {
+        return new Response(JSON.stringify([{ id: 'c1', name: '默认分组', source_count: 0 }]), {
+          status: 200,
+        })
+      }
+      if (url.includes('/sources')) {
+        return new Response('[]', { status: 200 })
+      }
       if (url.includes('/api/projects')) {
         return new Response(
           JSON.stringify([
@@ -360,14 +382,6 @@ describe('App authentication bootstrap & Apple Liquid Glass shell', () => {
           ]),
           { status: 200 },
         )
-      }
-      if (url.includes('/corpora')) {
-        return new Response(JSON.stringify([{ id: 'c1', name: '默认分组', source_count: 0 }]), {
-          status: 200,
-        })
-      }
-      if (url.includes('/sources')) {
-        return new Response('[]', { status: 200 })
       }
       return new Response(JSON.stringify({ access: { role: 'admin' } }), { status: 200 })
     })
@@ -443,19 +457,39 @@ describe('App authentication bootstrap & Apple Liquid Glass shell', () => {
     expect(await screen.findByTestId('async-home')).toBeInTheDocument()
   })
 
-  it('renders GuestShowcase below WelcomePage for unauthenticated guests and navigates to /demo without a key', async () => {
+  it('renders pure single-screen WelcomePage for unauthenticated guests and navigates to /demo without a key', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 401 }))
 
     const { container } = renderApp('/')
     expect(await screen.findByRole('button', { name: 'open login' })).toBeInTheDocument()
-    expect(await screen.findByTestId('guest-showcase')).toBeInTheDocument()
-    expect(container.querySelector('.guest-landing')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'explore demo' })).toBeInTheDocument()
+    expect(container.querySelector('.guest-landing')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('guest-showcase')).not.toBeInTheDocument()
     expect(screen.queryByTestId('login-gate')).not.toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'explore demo' }))
-    expect(await screen.findByTestId('demo-gallery')).toBeInTheDocument()
+    const demoGallery = await screen.findByTestId('demo-gallery')
+    expect(demoGallery).toHaveAttribute('data-is-guest', 'true')
     expect(container.querySelector('.app-shell.is-public-demo')).toBeInTheDocument()
+    expect(container.querySelector('header.editorial-masthead')).not.toBeInTheDocument()
     expect(screen.queryByTestId('login-gate')).not.toBeInTheDocument()
+  })
+
+  it('renders unified public demo shell without editorial-masthead collision for authenticated users on /demo', async () => {
+    localStorage.setItem('sr_intro_seen', '1')
+    localStorage.setItem('dr_welcome_tour_seen', '1')
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ access: { role: 'researcher' } }), { status: 200 }),
+    )
+
+    const { container } = renderApp('/demo')
+    const demoGallery = await screen.findByTestId('demo-gallery')
+    await waitFor(() => {
+      expect(demoGallery).toHaveAttribute('data-is-guest', 'false')
+    })
+    expect(demoGallery).toHaveAttribute('data-role', 'researcher')
+    expect(container.querySelector('.app-shell.is-public-demo')).toBeInTheDocument()
+    expect(container.querySelector('header.editorial-masthead')).not.toBeInTheDocument()
   })
 
   it('renders /demo directly when /api/config returns 401 without forcing LoginGate or getting stuck on boot-screen', async () => {
@@ -480,5 +514,103 @@ describe('App authentication bootstrap & Apple Liquid Glass shell', () => {
     expect(screen.getByTestId('demo-gallery')).toBeInTheDocument()
     expect(screen.queryByTestId('login-gate')).not.toBeInTheDocument()
     expect(container.querySelector('.boot-screen')).not.toBeInTheDocument()
+  })
+})
+
+describe('DemoMasthead unified single-layer liquid glass bar', () => {
+  afterEach(() => {
+    clearApiKey()
+    localStorage.clear()
+    sessionStorage.clear()
+    delete document.documentElement.dataset.theme
+    vi.restoreAllMocks()
+  })
+
+  function renderMastheadWithContext(
+    props: React.ComponentProps<typeof DemoMasthead>,
+    outletCtx: { role?: string; isGuest?: boolean; openLogin?: () => void },
+    initialPath = '/demo',
+  ) {
+    return render(
+      <MemoryRouter initialEntries={[initialPath]}>
+        <Routes>
+          <Route path="/" element={<Outlet context={outletCtx} />}>
+            <Route index element={<div data-testid="workbench-home">workbench</div>} />
+            <Route path="history" element={<div data-testid="history-home">history</div>} />
+            <Route path="welcome" element={<div data-testid="welcome-route">welcome</div>} />
+            <Route path="demo" element={<DemoMasthead {...props} />} />
+          </Route>
+        </Routes>
+      </MemoryRouter>,
+    )
+  }
+
+  it('renders unified header with ScrollSpy sections and guest login CTA', () => {
+    const openLogin = vi.fn()
+    const onSelectSection = vi.fn()
+    const sections = [
+      { id: 'act-citation', label: '引文对勘' },
+      { id: 'act-pipeline', label: '编排回放' },
+    ] as const
+
+    const { container } = renderMastheadWithContext(
+      { sections, activeSectionId: 'act-pipeline', onSelectSection },
+      { isGuest: true, openLogin },
+    )
+
+    const header = container.querySelector('header.demo-masthead.liquid-pill')
+    expect(header).toBeInTheDocument()
+    expect(container.querySelector('.demo-masthead.is-embedded')).not.toBeInTheDocument()
+
+    const spyNav = screen.getByRole('navigation', { name: '展厅章节锚点' })
+    expect(spyNav).toBeInTheDocument()
+    expect(container.querySelector('.demo-spy-thumb')).toBeInTheDocument()
+
+    const activeBtn = screen.getByRole('button', { name: '编排回放' })
+    expect(activeBtn).toHaveClass('demo-spy-btn', 'is-active')
+    expect(activeBtn).toHaveAttribute('aria-current', 'true')
+
+    fireEvent.click(screen.getByRole('button', { name: '引文对勘' }))
+    expect(onSelectSection).toHaveBeenCalledWith('act-citation')
+
+    fireEvent.click(screen.getByRole('button', { name: '输入密钥开启课题' }))
+    expect(openLogin).toHaveBeenCalledTimes(1)
+  })
+
+  it('renders auth-aware back link and template / workbench CTAs without .is-embedded split', () => {
+    const { container, unmount } = renderMastheadWithContext(
+      {
+        templateItem: {
+          category: 'lit_review',
+          query: '面向编码孔径快照光谱成像的深度学习重建方法综述',
+          shortTitle: 'CASSI 深度学习重建综述',
+        },
+      },
+      { isGuest: false, role: 'researcher' },
+    )
+
+    expect(container.querySelector('header.demo-masthead.liquid-pill')).toBeInTheDocument()
+    expect(container.querySelector('.demo-masthead.is-embedded')).not.toBeInTheDocument()
+    expect(screen.getByText('公开只读示范 · 真实脱敏快照')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '返回工作台' })).toHaveAttribute('href', '/')
+
+    fireEvent.click(screen.getByRole('button', { name: '以此立题进工作台' }))
+    expect(screen.getByTestId('workbench-home')).toBeInTheDocument()
+    unmount()
+
+    // Reader role does not get template authoring CTA and routes back to /history
+    renderMastheadWithContext(
+      {
+        templateItem: {
+          category: 'lit_review',
+          query: '测试课题',
+          shortTitle: '测试',
+        },
+      },
+      { isGuest: false, role: 'reader' },
+    )
+    expect(screen.queryByRole('button', { name: '以此立题进工作台' })).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '返回工作台' })).toHaveAttribute('href', '/history')
+    expect(screen.getByRole('link', { name: '返回研究工作台' })).toHaveAttribute('href', '/history')
   })
 })

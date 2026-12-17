@@ -23,9 +23,12 @@ import StatsBar from '../components/StatsBar'
 import { useSpecularRim } from '../hooks/useSpecularRim'
 import {
   downloadMarkdownBlob,
+  FALLBACK_DEMO_CATALOG,
   fetchDemoCatalog,
   fetchDemoRun,
   formatBytes,
+  formatStepLabelCn,
+  seedDemoToWorkbench,
   type DemoCatalog,
   type DemoMindmapImage,
   type DemoRunPayload,
@@ -123,15 +126,97 @@ function formatPaperLabel(url: string): string {
   }
 }
 
+function hasCitationOccurrence(btn: HTMLButtonElement): boolean {
+  const tier = btn.getAttribute('data-epistemic')
+  return Boolean(tier && tier.trim().length > 0)
+}
+
+function getManuscriptCitations(container: HTMLElement): HTMLButtonElement[] {
+  return Array.from(
+    container.querySelectorAll<HTMLButtonElement>('.cite-ref:not(.inert)'),
+  ).filter(
+    (btn) =>
+      !btn.closest('.report-references') &&
+      !btn.closest('.structured-chart-data') &&
+      !btn.closest('[hidden]'),
+  )
+}
+
+function pickBestShowcaseCitation(
+  container: HTMLElement,
+  preferConflict: boolean,
+  findings?: readonly { source_url: string; evidence_quote: string; verification: { status: string; corroboration_status?: string } }[],
+): HTMLButtonElement | null {
+  const buttons = getManuscriptCitations(container)
+  if (buttons.length === 0) return null
+
+  if (preferConflict) {
+    const anyConflict = buttons.find((btn) => btn.classList.contains('is-conflict'))
+    if (anyConflict) return anyConflict
+  }
+
+  const boundCorroborated = buttons.find((btn) => btn.classList.contains('is-corroborated'))
+  if (boundCorroborated) return boundCorroborated
+
+  const boundVerified = buttons.find(
+    (btn) => btn.classList.contains('is-verified') || btn.classList.contains('is-single'),
+  )
+  if (boundVerified) return boundVerified
+
+  if (findings && findings.length > 0) {
+    const corroboratedUrls = new Set(
+      findings
+        .filter(
+          (f) =>
+            f.verification.status === 'verified' &&
+            f.verification.corroboration_status === 'corroborated' &&
+            f.evidence_quote.trim().length > 0,
+        )
+        .map((f) => f.source_url),
+    )
+    const byCorroboratedUrl = buttons.find((btn) => {
+      const url = btn.getAttribute('title')
+      return Boolean(url && corroboratedUrls.has(url))
+    })
+    if (byCorroboratedUrl) return byCorroboratedUrl
+
+    const verifiedUrls = new Set(
+      findings
+        .filter((f) => f.verification.status === 'verified' && f.evidence_quote.trim().length > 0)
+        .map((f) => f.source_url),
+    )
+    const byVerifiedUrl = buttons.find((btn) => {
+      const url = btn.getAttribute('title')
+      return Boolean(url && verifiedUrls.has(url))
+    })
+    if (byVerifiedUrl) return byVerifiedUrl
+  }
+
+  return buttons[0] ?? null
+}
+
+function expandUnboundSourceRecordsIfNeeded(railEl: HTMLElement | null, savedY?: number) {
+  if (!railEl) return
+  if (!railEl.textContent?.includes('未绑定依据')) return
+  const expandBtn = Array.from(railEl.querySelectorAll<HTMLButtonElement>('button')).find((b) =>
+    b.textContent?.includes('查看这些位置的全部记录'),
+  )
+  if (!expandBtn) return
+  expandBtn.click()
+  if (typeof savedY === 'number' && window.scrollY !== savedY) {
+    window.scrollTo(0, savedY)
+  }
+}
+
 export default function DemoDetailPage() {
   const { slug = 'cassi-review' } = useParams()
   const [searchParams] = useSearchParams()
   const ctx = useOutletContext<DemoOutletContext | undefined>()
   const navigate = useNavigate()
   const isGuest = ctx?.isGuest ?? true
-  useSpecularRim({ enabled: isGuest })
+  useSpecularRim({ enabled: true })
 
-  const [catalog, setCatalog] = useState<DemoCatalog | null>(null)
+  const [catalog, setCatalog] = useState<DemoCatalog | null>(FALLBACK_DEMO_CATALOG)
   const [data, setData] = useState<DemoRunPayload | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -142,6 +227,7 @@ export default function DemoDetailPage() {
   const [tocCollapsed, setTocCollapsed] = useState(false)
   const [railCollapsed, setRailCollapsed] = useState(false)
   const [immersive, setImmersive] = useState(false)
+  const [hotspotDismissed, setHotspotDismissed] = useState(false)
   const [activeCite, setActiveCite] = useState<ActiveCitationInfo | null>(null)
   const [selectedAskExcerpt, setSelectedAskExcerpt] = useState<string | null>(null)
   const [railPortalEl, setRailPortalEl] = useState<HTMLDivElement | null>(null)
@@ -157,6 +243,9 @@ export default function DemoDetailPage() {
 
   const manuscriptRef = useRef<HTMLDivElement | null>(null)
   const citeCursorRef = useRef<number>(-1)
+  const autoFocusedSlugRef = useRef<string | null>(null)
+  const currentSlugRef = useRef(slug)
+  currentSlugRef.current = slug
 
   const handleOpenLogin = useCallback(() => {
     if (ctx?.openLogin) {
@@ -166,8 +255,24 @@ export default function DemoDetailPage() {
     }
   }, [ctx, navigate])
 
+  const handleTemplateHandoff = useCallback(() => {
+    if (!data) return
+    navigate(seedDemoToWorkbench(data.meta, ctx?.role ?? undefined))
+  }, [data, navigate, ctx?.role])
+
+  const handlePrimaryConversion = useCallback(() => {
+    if (!isGuest && data) {
+      navigate(seedDemoToWorkbench(data.meta, ctx?.role ?? undefined))
+      return
+    }
+    handleOpenLogin()
+  }, [isGuest, data, navigate, ctx?.role, handleOpenLogin])
+
   const handleActiveCitationChange = useCallback(
     (info: ActiveCitationInfo | null) => {
+      if (info) {
+        autoFocusedSlugRef.current = currentSlugRef.current
+      }
       setActiveCite((prev) => {
         if (prev === null && info === null) return prev
         if (
@@ -216,7 +321,9 @@ export default function DemoDetailPage() {
     setReplayStepIdx(null)
     setExpandedImage(null)
     setConflictNodeCount(0)
+    setHotspotDismissed(false)
     citeCursorRef.current = -1
+    autoFocusedSlugRef.current = null
 
     const requestedTab = parseInitialTab(searchParams.get('tab'))
     setActiveTab(requestedTab)
@@ -397,6 +504,40 @@ export default function DemoDetailPage() {
     return () => observer.disconnect()
   }, [data, activeTab])
 
+  // Smart first-impression citation auto-focus without scrolling away from top
+  useEffect(() => {
+    if (!data || activeTab !== 'report') return
+    if (autoFocusedSlugRef.current === slug) return
+    if (!railCollapsed && !immersive && !railPortalEl) return
+
+    let innerRaf = 0
+    const rafId = window.requestAnimationFrame(() => {
+      if (autoFocusedSlugRef.current === slug) return
+      const container = manuscriptRef.current
+      if (!container) return
+      const chosen = pickBestShowcaseCitation(
+        container,
+        data.meta.status === 'needs_review',
+        data.findings,
+      )
+      if (!chosen) return
+      autoFocusedSlugRef.current = slug
+      const savedY = window.scrollY
+      chosen.click()
+      if (window.scrollY !== savedY) {
+        window.scrollTo(0, savedY)
+      }
+      innerRaf = window.requestAnimationFrame(() => {
+        expandUnboundSourceRecordsIfNeeded(railPortalEl, savedY)
+      })
+    })
+
+    return () => {
+      window.cancelAnimationFrame(rafId)
+      if (innerRaf) window.cancelAnimationFrame(innerRaf)
+    }
+  }, [data, slug, activeTab, railPortalEl, railCollapsed, immersive])
+
   const scrollToHeading = useCallback((headingId: string) => {
     const target = document.getElementById(headingId)
     setActiveTocId(headingId)
@@ -421,22 +562,17 @@ export default function DemoDetailPage() {
       typeof window.matchMedia === 'function' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
-    const conflictButtons = Array.from(
-      container.querySelectorAll<HTMLButtonElement>('.cite-ref.is-conflict:not(.inert)'),
-    ).filter(
-      (btn) =>
-        !btn.closest('.report-references') && !btn.closest('.structured-chart-data'),
-    )
+    const allButtons = getManuscriptCitations(container)
+    const rawConflicts = allButtons.filter((btn) => btn.classList.contains('is-conflict'))
+    const boundConflicts = rawConflicts.filter(hasCitationOccurrence)
+    const conflictButtons =
+      boundConflicts.length > 0 ? boundConflicts : rawConflicts
 
-    const allButtons = Array.from(
-      container.querySelectorAll<HTMLButtonElement>('.cite-ref:not(.inert)'),
-    ).filter(
-      (btn) =>
-        !btn.closest('.report-references') && !btn.closest('.structured-chart-data'),
-    )
+    const boundAll = allButtons.filter(hasCitationOccurrence)
+    const fallbackButtons = boundAll.length > 0 ? boundAll : allButtons
 
     const pool =
-      preferConflicts && conflictButtons.length > 0 ? conflictButtons : allButtons
+      preferConflicts && conflictButtons.length > 0 ? conflictButtons : fallbackButtons
     if (pool.length === 0) return
 
     const nextIdx =
@@ -454,29 +590,59 @@ export default function DemoDetailPage() {
     target.classList.add('is-located-flash')
     window.setTimeout(() => target.classList.remove('is-located-flash'), 1200)
     target.focus?.({ preventScroll: true })
-    target.click()
-  }, [])
+    if (!target.classList.contains('active')) {
+      target.click()
+    }
+    window.requestAnimationFrame(() => {
+      expandUnboundSourceRecordsIfNeeded(railPortalEl)
+    })
+  }, [railPortalEl])
 
   const clickFirstCitation = useCallback(() => {
     const container = manuscriptRef.current
     if (!container) return
-    const first = Array.from(
-      container.querySelectorAll<HTMLButtonElement>('.cite-ref:not(.inert)'),
-    ).find(
-      (btn) =>
-        !btn.closest('.report-references') && !btn.closest('.structured-chart-data'),
-    )
-    if (!first) return
+    const best = pickBestShowcaseCitation(container, false, data?.findings)
+    if (!best) return
     const reduced =
       typeof window !== 'undefined' &&
       typeof window.matchMedia === 'function' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    first.scrollIntoView?.({
+    best.scrollIntoView?.({
       block: 'center',
       behavior: reduced ? 'auto' : 'smooth',
     })
-    first.focus?.({ preventScroll: true })
-    first.click()
+    best.classList.add('is-located-flash')
+    window.setTimeout(() => best.classList.remove('is-located-flash'), 1200)
+    best.focus?.({ preventScroll: true })
+    if (!best.classList.contains('active')) {
+      best.click()
+    }
+    window.requestAnimationFrame(() => {
+      expandUnboundSourceRecordsIfNeeded(railPortalEl)
+    })
+  }, [data?.findings, railPortalEl])
+
+  const locateStructuredComparison = useCallback(() => {
+    const container = manuscriptRef.current
+    if (!container) return
+    const tableEl = container.querySelector<HTMLElement>(
+      '.structured-table-block, table',
+    )
+    const headings = container.querySelectorAll<HTMLElement>(
+      '.structured-document-preview h2, .markdown-content h2',
+    )
+    const target = tableEl ?? headings[1] ?? headings[0]
+    if (!target) return
+    const reduced =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    target.scrollIntoView?.({
+      block: 'center',
+      behavior: reduced ? 'auto' : 'smooth',
+    })
+    target.classList.add('is-located-flash')
+    window.setTimeout(() => target.classList.remove('is-located-flash'), 1200)
   }, [])
 
   // Keyboard shortcuts on report tab: f toggles immersive, [ and ] cycle conflicts / citations
@@ -524,11 +690,21 @@ export default function DemoDetailPage() {
 
   const displayedExecution = useMemo<WorkflowRun | null>(() => {
     if (!data) return null
-    if (replayStepIdx === null) return data.execution
+    const localizedSteps = data.execution.steps.map((step) => ({
+      ...step,
+      label: formatStepLabelCn(step.label),
+      agent: step.agent ? formatStepLabelCn(step.agent) : step.agent,
+    }))
+    if (replayStepIdx === null) {
+      return {
+        ...data.execution,
+        steps: localizedSteps,
+      }
+    }
     return {
       ...data.execution,
       status: 'running',
-      steps: data.execution.steps.map((step, idx) => {
+      steps: localizedSteps.map((step, idx) => {
         const status: StepRunStatus =
           idx < replayStepIdx
             ? 'succeeded'
@@ -576,13 +752,15 @@ export default function DemoDetailPage() {
   )
 
   if (loading) {
+    const fallbackItem = catalog?.items.find((item) => item.slug === slug)
     return (
       <div className="demo-page">
         <DemoMasthead
           items={catalog?.items}
           currentSlug={slug}
           backTo="/demo"
-          backLabel="全部示范课题"
+          backLabel="旗舰展厅"
+          templateItem={fallbackItem}
         />
         <section className="empty-state specular-card" role="status" aria-live="polite">
           <div className="empty-state-icon">
@@ -601,7 +779,7 @@ export default function DemoDetailPage() {
         <DemoMasthead
           items={catalog?.items}
           backTo="/demo"
-          backLabel="全部示范课题"
+          backLabel="旗舰展厅"
         />
         <section className="empty-state specular-card" role="alert">
           <div className="empty-state-icon">
@@ -614,7 +792,7 @@ export default function DemoDetailPage() {
           <div className="empty-state-actions">
             <Link to="/demo" className="btn btn-primary">
               <AppIcon name="arrow-left" size={14} aria-hidden="true" />
-              <span>返回全部示范课题</span>
+              <span>返回旗舰展厅</span>
             </Link>
           </div>
         </section>
@@ -632,6 +810,13 @@ export default function DemoDetailPage() {
   const markdownByteCount = new TextEncoder().encode(data.markdown).length
   const visibleEvents = showAllEvents ? displayedEvents : milestoneEvents
 
+  const thirdHotspot =
+    data.mindmapImages.length > 0
+      ? { label: '③ 展开全景思维导图', tab: 'mindmap' as DemoTab }
+      : meta.deliverables.length > 0
+        ? { label: '③ 检视同源离线交付物', tab: 'deliverables' as DemoTab }
+        : { label: '③ 回放多智能体编排轨迹', tab: 'pipeline' as DemoTab }
+
   const workbenchClasses = [
     'demo-workbench',
     tocCollapsed || immersive ? 'is-toc-collapsed' : '',
@@ -647,7 +832,8 @@ export default function DemoDetailPage() {
         items={catalog?.items}
         currentSlug={slug}
         backTo="/demo"
-        backLabel="全部示范课题"
+        backLabel="旗舰展厅"
+        templateItem={meta}
       />
 
       <section className="demo-detail-head specular-card" aria-labelledby="demo-run-title">
@@ -683,7 +869,36 @@ export default function DemoDetailPage() {
           )}
         </div>
 
+        {meta.stepLabels.length > 0 && (
+          <div className="demo-step-trail" aria-label="多智能体求证工序链">
+            {meta.stepLabels.map((rawStep, idx) => (
+              <span key={`${rawStep}-${idx}`} className="demo-step-pill">
+                {formatStepLabelCn(rawStep)}
+              </span>
+            ))}
+          </div>
+        )}
+
         <div className="demo-detail-actions">
+          {!isGuest ? (
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={handleTemplateHandoff}
+            >
+              <AppIcon name="arrow-right" size={14} aria-hidden="true" />
+              <span>以此课题为模板立题</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={handleOpenLogin}
+            >
+              <AppIcon name="key" size={14} aria-hidden="true" />
+              <span>输入访问密钥开启你的课题</span>
+            </button>
+          )}
           {meta.deliverables.map((d) => (
             <a
               key={d.url}
@@ -858,23 +1073,79 @@ export default function DemoDetailPage() {
                 <span>
                   「划词追问」已捕获选段（{selectedAskExcerpt.slice(0, 36)}
                   {selectedAskExcerpt.length > 36 ? '…' : ''}）—
-                  输入访问密钥后即可基于此报告与原文发起多轮追问
+                  {isGuest
+                    ? '输入访问密钥后即可基于此报告与原文发起多轮追问'
+                    : '公开示范为只读快照；可以此课题为模板进入工作台立题追问'}
                 </span>
               </div>
               <div className="row gap-sm">
                 <button
                   type="button"
                   className="btn btn-primary btn-sm"
-                  onClick={handleOpenLogin}
+                  onClick={handlePrimaryConversion}
                 >
-                  <AppIcon name="key" size={13} aria-hidden="true" />
-                  <span>输入访问密钥开启你的课题</span>
+                  <AppIcon name={isGuest ? 'key' : 'arrow-right'} size={13} aria-hidden="true" />
+                  <span>{isGuest ? '输入访问密钥开启你的课题' : '以此课题为模板立题'}</span>
                 </button>
                 <button
                   type="button"
                   className="btn btn-ghost btn-sm icon-button"
                   aria-label="关闭追问提示"
                   onClick={() => setSelectedAskExcerpt(null)}
+                >
+                  <AppIcon name="x" size={14} aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+          )}
+
+          {!hotspotDismissed && (
+            <div
+              className="demo-hotspot-bar liquid-pill"
+              role="region"
+              aria-label="开卷体验热区"
+            >
+              <div className="demo-hotspot-lead">
+                <span className="demo-hotspot-badge">开卷体验热区</span>
+                <span>点按一键定位本篇报告的核心实证细节：</span>
+              </div>
+              <div className="demo-hotspot-actions">
+                <button
+                  type="button"
+                  className="demo-hotspot-pill is-corroborated"
+                  onClick={clickFirstCitation}
+                >
+                  ① 定位逐字核验引文
+                </button>
+                {hasConflicts ? (
+                  <button
+                    type="button"
+                    className="demo-hotspot-pill is-conflict"
+                    onClick={() => jumpCitation(1, true)}
+                  >
+                    ② 跳至跨文献分歧告警
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="demo-hotspot-pill"
+                    onClick={locateStructuredComparison}
+                  >
+                    ② 查看结构化对比章节
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="demo-hotspot-pill"
+                  onClick={() => setActiveTab(thirdHotspot.tab)}
+                >
+                  {thirdHotspot.label}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm icon-button"
+                  aria-label="关闭开卷体验导览"
+                  onClick={() => setHotspotDismissed(true)}
                 >
                   <AppIcon name="x" size={14} aria-hidden="true" />
                 </button>
@@ -1317,6 +1588,25 @@ export default function DemoDetailPage() {
                 </li>
               ))}
             </ol>
+          </section>
+
+          <section className="panel row between specular-card" aria-label="开启你的研究课题">
+            <div>
+              <span className="panel-kicker">§ 同源复现与立题</span>
+              <strong>
+                {isGuest
+                  ? '准备好针对你的私域文献与课题生成同源核验报告了吗？'
+                  : '可将当前公开示范命题一键带入研究工作台作为立题草稿'}
+              </strong>
+            </div>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={handlePrimaryConversion}
+            >
+              <AppIcon name={isGuest ? 'key' : 'arrow-right'} size={14} aria-hidden="true" />
+              <span>{isGuest ? '输入访问密钥开启你的课题' : '以此课题为模板立题'}</span>
+            </button>
           </section>
         </div>
       )}

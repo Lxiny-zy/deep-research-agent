@@ -21,18 +21,6 @@
   z-index: var(--z-welcome);
 }
 
-.intro.is-scrollable {
-  inset: auto;
-  min-height: 100vh;
-  min-height: 100dvh;
-  position: relative;
-}
-
-.intro.is-scrollable .intro-shell {
-  min-height: 100vh;
-  min-height: 100dvh;
-}
-
 /* 工程蓝图精密网格 + 96px 十字星标底纹（与 base.css 统一，向边缘柔和淡出） */
 .intro::before {
   background-image:
@@ -745,35 +733,6 @@
   white-space: nowrap;
 }
 
-.intro-scroll-cue.is-guest-cue {
-  appearance: none;
-  background: transparent;
-  border: 0;
-  border-radius: var(--radius-full);
-  color: var(--text-2);
-  cursor: pointer;
-  flex-direction: row;
-  font-size: var(--text-xs);
-  font-weight: 500;
-  gap: 6px;
-  padding: 5px 12px;
-  transition:
-    background-color var(--dur-fast) var(--ease),
-    color var(--dur-fast) var(--ease),
-    transform var(--dur-fast) var(--ease-out);
-}
-
-.intro-scroll-cue.is-guest-cue:hover {
-  background: var(--surface-hover);
-  color: var(--mark-text, var(--mark));
-  transform: translateY(1px);
-}
-
-.intro-scroll-cue.is-guest-cue:focus-visible {
-  outline: var(--focus-outline);
-  outline-offset: 2px;
-}
-
 .intro-scroll-track {
   background: var(--hairline);
   border-radius: 999px;
@@ -941,7 +900,7 @@
   .intro-brand-edition,
   .intro-telemetry,
   .intro-coordinates,
-  .intro-scroll-cue:not(.is-guest-cue) {
+  .intro-scroll-cue {
     display: none;
   }
 }

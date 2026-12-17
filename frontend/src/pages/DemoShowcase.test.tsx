@@ -12,7 +12,8 @@ import DemoDetailPage from './DemoDetailPage'
 import DemoGalleryPage from './DemoGalleryPage'
 
 function makeCatalogItem(
-  overrides: Partial<DemoCatalogItem> & Pick<DemoCatalogItem, 'slug' | 'title' | 'shortTitle' | 'category' | 'categoryLabel'>,
+  overrides: Partial<DemoCatalogItem> &
+    Pick<DemoCatalogItem, 'slug' | 'title' | 'shortTitle' | 'category' | 'categoryLabel'>,
 ): DemoCatalogItem {
   return {
     tagline: `${overrides.shortTitle} 实证摘要`,
@@ -48,7 +49,7 @@ function makeCatalogItem(
         filename: `${overrides.shortTitle}.pdf`,
       },
     ],
-    stepLabels: ['planner', 'researcher', 'survey_writer'],
+    stepLabels: ['attachment_reader', 'planner', 'researcher', 'survey_writer'],
     ...overrides,
   }
 }
@@ -72,58 +73,6 @@ const MOCK_CATALOG: DemoCatalog = {
         conflicted: 0,
         singleSource: 203,
         uniqueSources: 101,
-      },
-    }),
-    makeCatalogItem({
-      slug: 'dauhst-review',
-      title: 'DAUHST（arXiv:2205.10102）退化建模与实验设计充分性评审',
-      shortTitle: 'DAUHST 退化建模同行评审',
-      category: 'peer_review',
-      categoryLabel: '同行评审',
-      paperUrl: 'https://arxiv.org/abs/2205.10102',
-      stats: {
-        total: 103,
-        verified: 103,
-        semanticSupported: 86,
-        corroborated: 0,
-        conflicted: 0,
-        singleSource: 86,
-        uniqueSources: 10,
-      },
-    }),
-    makeCatalogItem({
-      slug: 'dauhst-reading',
-      title: 'DAUHST（arXiv:2205.10102）误差建模与半洗牌架构精读',
-      shortTitle: 'DAUHST 论文深度精读',
-      category: 'paper_read',
-      categoryLabel: '论文精读',
-      paperUrl: 'https://arxiv.org/abs/2205.10102',
-      stats: {
-        total: 58,
-        verified: 58,
-        semanticSupported: 48,
-        corroborated: 0,
-        conflicted: 0,
-        singleSource: 48,
-        uniqueSources: 10,
-      },
-    }),
-    makeCatalogItem({
-      slug: 'csi-mindmap',
-      title: '计算光谱成像中的编码设计与重建算法全景导图',
-      shortTitle: '计算光谱成像知识导图',
-      category: 'mindmap',
-      categoryLabel: '知识导图',
-      mindmapCount: 4,
-      deliverables: [],
-      stats: {
-        total: 310,
-        verified: 310,
-        semanticSupported: 282,
-        corroborated: 0,
-        conflicted: 0,
-        singleSource: 282,
-        uniqueSources: 141,
       },
     }),
     makeCatalogItem({
@@ -157,8 +106,234 @@ const MOCK_CATALOG: DemoCatalog = {
         uniqueSources: 165,
       },
     }),
+    makeCatalogItem({
+      slug: 'csi-mindmap',
+      title: '计算光谱成像中的编码设计与重建算法全景导图',
+      shortTitle: '计算光谱成像知识导图',
+      category: 'mindmap',
+      categoryLabel: '知识导图',
+      mindmapCount: 4,
+      deliverables: [],
+      stepLabels: ['attachment_reader', 'planner', 'researcher', 'mindmap_writer'],
+      stats: {
+        total: 310,
+        verified: 310,
+        semanticSupported: 282,
+        corroborated: 0,
+        conflicted: 0,
+        singleSource: 282,
+        uniqueSources: 141,
+      },
+    }),
+    makeCatalogItem({
+      slug: 'dauhst-review',
+      title: 'DAUHST（arXiv:2205.10102）退化建模与实验设计充分性评审',
+      shortTitle: 'DAUHST 退化建模同行评审',
+      category: 'peer_review',
+      categoryLabel: '同行评审',
+      paperUrl: 'https://arxiv.org/abs/2205.10102',
+      stepLabels: ['attachment_reader', 'paper_intake', 'review_evidence_coverage', 'peer_reviewer'],
+      stats: {
+        total: 103,
+        verified: 103,
+        semanticSupported: 86,
+        corroborated: 0,
+        conflicted: 0,
+        singleSource: 86,
+        uniqueSources: 10,
+      },
+    }),
+    makeCatalogItem({
+      slug: 'dauhst-reading',
+      title: 'DAUHST（arXiv:2205.10102）误差建模与半洗牌架构精读',
+      shortTitle: 'DAUHST 论文深度精读',
+      category: 'paper_read',
+      categoryLabel: '论文精读',
+      paperUrl: 'https://arxiv.org/abs/2205.10102',
+      stepLabels: ['paper_reader'],
+      stats: {
+        total: 58,
+        verified: 58,
+        semanticSupported: 48,
+        corroborated: 0,
+        conflicted: 0,
+        singleSource: 48,
+        uniqueSources: 10,
+      },
+    }),
   ],
   highlights: [],
+}
+
+const REVIEW_SOURCE_BODY = [
+  '## 1. 引言与光学构型',
+  '',
+  '快照光谱成像概述引文（无句级 occurrence 绑定）[1]。',
+  '',
+  'CASSI 利用编码孔径与一个或多个色散元件对场景入射光场进行调制 [2]。',
+  '',
+  '## 2. 定量基准对比表',
+  '',
+  '| 方法 | PSNR (dB) |',
+  '| --- | --- |',
+  '| DAUHST-9stg | 38.36 |',
+].join('\n')
+
+const REVIEW_BOUND_BODY = [
+  '## 1. 引言与光学构型',
+  '',
+  '快照光谱成像概述引文（无句级 occurrence 绑定）[1]。',
+  '',
+  'CASSI 利用编码孔径与一个或多个色散元件对场景入射光场进行调制 [[2]](#cite-o-000000000000000000000002)。',
+  '',
+  '## 2. 定量基准对比表',
+  '',
+  '| 方法 | PSNR (dB) |',
+  '| --- | --- |',
+  '| DAUHST-9stg | 38.36 |',
+].join('\n')
+
+const MOCK_CASSI_REVIEW_RUN: DemoRunPayload = {
+  meta: MOCK_CATALOG.items[0],
+  interpretation: '系统梳理编码孔径快照光谱成像的三代深度学习重建范式。',
+  subQuestions: ['单色散与双色散 CASSI 光学构型有何边界？'],
+  markdown: `${REVIEW_SOURCE_BODY}\n\n## 参考来源\n[1] https://example.org/intro\n[2] https://opg.optica.org/ao/abstract.cfm?uri=ao-47-10-B44`,
+  citations: [
+    'https://example.org/intro',
+    'https://opg.optica.org/ao/abstract.cfm?uri=ao-47-10-B44',
+  ],
+  findings: [
+    {
+      support_id: 'sup-cassi-2',
+      statement: 'CASSI 利用编码孔径与一个或多个色散元件对场景入射光场进行调制。',
+      source_url: 'https://opg.optica.org/ao/abstract.cfm?uri=ao-47-10-B44',
+      evidence_quote:
+        'The CASSI utilizes a coded aperture and one or more dispersive elements to modulate the optical field from a scene.',
+      confidence: 0.96,
+      verification: {
+        status: 'verified',
+        method: 'normalized_quote',
+        source_content_hash:
+          'bf35ebbd1be38e130ca8ab99c0ac011f855a2eec16d5322a96df3ef1608cc2e7',
+        source_title: 'Single disperser design for coded aperture snapshot spectral imaging',
+        source_reference:
+          'A. Wagadarikar et al. Single disperser design for coded aperture snapshot spectral imaging. Applied Optics, 2008.',
+        reason: 'quote_found_in_source',
+        semantic_status: 'supported',
+        semantic_confidence: 0.98,
+        semantic_reason: '原文明确描述 CASSI 通过编码孔径与色散元件调制场景光场。',
+        claim_id: 'c111111111111111',
+        consistency_status: 'clear',
+        contradicts_claim_ids: [],
+        contradiction_reason: '',
+        corroboration_status: 'corroborated',
+        independent_source_count: 2,
+        corroborates_claim_ids: ['c222222222222222'],
+        corroboration_reason: '两篇独立高引文献交叉印证同一光学调制机理。',
+      },
+    },
+  ],
+  bibliography: {
+    source_body: REVIEW_SOURCE_BODY,
+    body: REVIEW_BOUND_BODY,
+    binding_status: 'bound',
+    cited_documents: [1, 2],
+    documents: [
+      {
+        index: 1,
+        identity: 'url:https://example.org/intro',
+        title: 'Overview of Snapshot Spectral Imaging',
+        reference: 'Overview of Snapshot Spectral Imaging, 2020.',
+        url: 'https://example.org/intro',
+        locations: [1],
+      },
+      {
+        index: 2,
+        identity: 'url:https://opg.optica.org/ao/abstract.cfm?uri=ao-47-10-B44',
+        title: 'Single disperser design for coded aperture snapshot spectral imaging',
+        reference:
+          'A. Wagadarikar et al. Single disperser design for coded aperture snapshot spectral imaging. Applied Optics, 2008.',
+        url: 'https://opg.optica.org/ao/abstract.cfm?uri=ao-47-10-B44',
+        locations: [2],
+      },
+    ],
+    locations: [
+      {
+        index: 1,
+        document: 1,
+        url: 'https://example.org/intro',
+        label: 'Section 1',
+        content_hashes: [],
+      },
+      {
+        index: 2,
+        document: 2,
+        url: 'https://opg.optica.org/ao/abstract.cfm?uri=ao-47-10-B44',
+        label: 'Section 2',
+        content_hashes: [
+          'bf35ebbd1be38e130ca8ab99c0ac011f855a2eec16d5322a96df3ef1608cc2e7',
+        ],
+      },
+    ],
+    occurrences: [
+      {
+        id: '000000000000000000000002',
+        run: 1,
+        document: 2,
+        locations: [2],
+        unit_id: 'unit-cassi-2',
+        scope: 'reviewed_unit',
+        evidence_ids: ['sup-cassi-2'],
+      },
+    ],
+  },
+  document: null,
+  execution: {
+    id: 'demo-wf-cassi-review',
+    workflow_name: 'lit_review',
+    status: 'succeeded',
+    input: {},
+    output: {},
+    steps: [
+      {
+        id: 'step-1',
+        node_id: 'n1',
+        label: 'attachment_reader',
+        kind: 'agent',
+        agent: 'attachment_reader',
+        status: 'succeeded',
+        attempt: 1,
+        error: null,
+        started_at: null,
+        finished_at: null,
+      },
+      {
+        id: 'step-2',
+        node_id: 'n2',
+        label: 'survey_writer',
+        kind: 'agent',
+        agent: 'survey_writer',
+        status: 'succeeded',
+        attempt: 1,
+        error: null,
+        started_at: null,
+        finished_at: null,
+      },
+    ],
+    started_at: null,
+    finished_at: null,
+  },
+  events: [
+    {
+      stage: 'ORCHESTRATOR',
+      type: 'start',
+      message: '开始综述研究',
+      elapsed: 0,
+      tokens: 0,
+    },
+  ],
+  mindmapImages: [],
+  reviewItems: [],
 }
 
 const SLIDES_SOURCE_BODY = [
@@ -182,7 +357,7 @@ const SLIDES_BOUND_BODY = [
 ].join('\n')
 
 const MOCK_CASSI_SLIDES_RUN: DemoRunPayload = {
-  meta: MOCK_CATALOG.items[4],
+  meta: MOCK_CATALOG.items[1],
   interpretation: '围绕快照光谱成像中的深度展开重建方法拆解为三个互补证据子问题。',
   subQuestions: [
     '快照光谱成像的前向观测过程与病态逆问题设定是什么？',
@@ -348,6 +523,8 @@ function renderDemoRoutes(
     <MemoryRouter initialEntries={[initialEntry]}>
       <Routes>
         <Route element={<Outlet context={outletContext} />}>
+          <Route path="/" element={<div data-testid="workbench-home">研究工作台首页</div>} />
+          <Route path="/history" element={<div data-testid="workbench-history">历史归档</div>} />
           <Route path="/demo" element={<DemoGalleryPage />} />
           <Route path="/demo/:slug" element={<DemoDetailPage />} />
           <Route path="/welcome" element={<div>访客欢迎扉页</div>} />
@@ -365,9 +542,15 @@ function jsonResponse(body: unknown, status = 200): Response {
   } as Response
 }
 
-describe('DemoShowcase (/demo & /demo/:slug)', () => {
+function readSavedResearchDraft(): string | null {
+  const key = Object.keys(localStorage).find((k) => k.startsWith('dr_research_draft'))
+  return key ? localStorage.getItem(key) : null
+}
+
+describe('DemoShowcase (/demo 3-Stage Flagship & /demo/:slug Guided Workbench)', () => {
   beforeEach(() => {
     resetDemoShowcaseCache()
+    localStorage.clear()
     Object.defineProperty(window, 'matchMedia', {
       writable: true,
       configurable: true,
@@ -391,8 +574,8 @@ describe('DemoShowcase (/demo & /demo/:slug)', () => {
     vi.restoreAllMocks()
   })
 
-  it('renders all 5 catalog items on DemoGalleryPage, filters by category, exposes downloads, and triggers openLogin CTA', async () => {
-    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+  it('renders the 3-stage Flagship /demo Showcase with ScrollSpy, Stage 01 Loupe, Stage 02 DAG Inspector, Stage 03 5-Case Preview, and Guest Login CTA', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input.toString()
       if (url.endsWith('/demo/catalog.json')) {
         return jsonResponse(MOCK_CATALOG)
@@ -401,47 +584,156 @@ describe('DemoShowcase (/demo & /demo/:slug)', () => {
     })
 
     const openLogin = vi.fn()
-    renderDemoRoutes('/demo', { isGuest: true, openLogin })
+    const { container } = renderDemoRoutes('/demo', { isGuest: true, openLogin })
 
-    await waitFor(() => {
-      expect(
-        screen.getByText('面向编码孔径快照光谱成像的深度学习重建方法综述'),
-      ).toBeInTheDocument()
-    })
-    expect(fetchMock).toHaveBeenCalled()
+    // Unified single masthead + ScrollSpy sections
+    expect(container.querySelectorAll('.demo-masthead')).toHaveLength(1)
+    expect(screen.getByRole('button', { name: /01 · 逐字与分歧对勘/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /02 · 编排沙盘/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /03 · 五态真迹画廊/ })).toBeInTheDocument()
 
-    // Renders all 5 catalog items & aggregate summary
-    for (const item of MOCK_CATALOG.items) {
-      expect(screen.getByText(item.title)).toBeInTheDocument()
-    }
-    expect(screen.getByText('1,112 条原文匹配')).toBeInTheDocument()
-    expect(screen.getByText('8 处跨文献分歧诚实保留')).toBeInTheDocument()
+    // Stage 01: Verbatim & Conflict Loupe + LLM Risk Contrast toggle
+    const stage1 = container.querySelector<HTMLElement>('#demo-stage-loupe')
+    expect(stage1).not.toBeNull()
+    expect(within(stage1!).getByText(/Single disperser design/i)).toBeInTheDocument()
 
-    // Exposes direct downloadable sample links
-    const pptxDownload = document.querySelector(
-      'a[href="/assets/demo/v1/cassi-slides-v1.pptx"][download]',
-    )
-    expect(pptxDownload).not.toBeNull()
+    const conflictChip = within(stage1!).getAllByRole('button', { name: /\[4\]/ })[0]
+    fireEvent.click(conflictChip)
+    expect(stage1!.querySelector('.demo-conflict-split')).not.toBeNull()
+    expect(stage1!.textContent).toMatch(/bird/i)
 
-    // Filters by 同行评审 -> shows DAUHST peer review, hides lit review
-    const filterGroup = screen.getByRole('group', { name: '按科研交付形态筛选' })
-    fireEvent.click(within(filterGroup).getByRole('button', { name: '同行评审' }))
-
-    expect(
-      screen.getByText('DAUHST（arXiv:2205.10102）退化建模与实验设计充分性评审'),
-    ).toBeInTheDocument()
-    expect(
-      screen.queryByText('面向编码孔径快照光谱成像的深度学习重建方法综述'),
-    ).not.toBeInTheDocument()
-
-    // Triggers openLogin CTA
     fireEvent.click(
-      screen.getByRole('button', { name: /输入访问密钥开启你的课题/ }),
+      within(stage1!).getByRole('button', { name: /普通大模型无锚生成（风险对照）/ }),
     )
+    expect(stage1!.querySelector('.demo-llm-risk-card')).not.toBeNull()
+
+    // Stage 02: Clicking DAG nodes updates live node inspector drawer
+    const stage2 = container.querySelector<HTMLElement>('#demo-stage-dag')
+    expect(stage2).not.toBeNull()
+    const dagNodes = stage2!.querySelectorAll<HTMLButtonElement>('.demo-dag-node')
+    expect(dagNodes.length).toBeGreaterThanOrEqual(5)
+
+    fireEvent.click(dagNodes[0])
+    const inspectorAfterFirst = stage2!.querySelector('.demo-dag-inspector')?.textContent ?? ''
+    fireEvent.click(dagNodes[2])
+    const inspectorAfterThird = stage2!.querySelector('.demo-dag-inspector')?.textContent ?? ''
+    expect(inspectorAfterFirst.length).toBeGreaterThan(10)
+    expect(inspectorAfterThird).not.toBe(inspectorAfterFirst)
+
+    // Stage 03: 5-Case Studio Preview (PDF multi-page flipper, PPTX 16:9 slides, Mindmap viewer) & Chinese step labels
+    const stage3 = container.querySelector<HTMLElement>('#demo-stage-studio')
+    expect(stage3).not.toBeNull()
+    expect(within(stage3!).getAllByText('文献解析').length).toBeGreaterThan(0)
+    expect(container.textContent).not.toContain('attachment_reader')
+
+    // PDF multi-page flipper on cassi-review
+    const page2Btn = within(stage3!).getByRole('button', { name: /第\s*2\s*页/ })
+    fireEvent.click(page2Btn)
+    expect(stage3!.textContent).toMatch(/KAIST|DAUHST/)
+
+    // Switch to cassi-slides -> 16:9 PPTX slide canvas + thumbnails + real PPTX download
+    const slidesCaseBtn = within(stage3!).getAllByRole('button', {
+      name: /组会|分歧|深度展开组会汇报/,
+    })[0]
+    fireEvent.click(slidesCaseBtn)
+    expect(stage3!.querySelector('.demo-slide-canvas')).not.toBeNull()
+    const slideThumbs = stage3!.querySelectorAll<HTMLElement>('.demo-slide-thumbs > *')
+    expect(slideThumbs.length).toBeGreaterThanOrEqual(2)
+    fireEvent.click(slideThumbs[1])
+    expect(
+      stage3!.querySelector('a[href="/assets/demo/v1/cassi-slides-v1.pptx"]'),
+    ).not.toBeNull()
+
+    // Switch to csi-mindmap -> branch image/tab switcher
+    const mindmapCaseBtn = within(stage3!).getAllByRole('button', {
+      name: /知识导图|计算光谱/,
+    })[0]
+    fireEvent.click(mindmapCaseBtn)
+    expect(stage3!.querySelector('.demo-mindmap-viewer')).not.toBeNull()
+
+    // Guest masthead CTA triggers openLogin
+    const guestCta = screen.getAllByRole('button', { name: /输入密钥开启课题/ })[0]
+    fireEvent.click(guestCta)
     expect(openLogin).toHaveBeenCalledTimes(1)
   })
 
-  it('loads DemoDetailPage, opens EvidencePanel in .demo-rail on [n] click, and switches pipeline & deliverables tabs', async () => {
+  it('renders single unified masthead for authenticated users on /demo and seeds dr_research_draft on template handoff', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input.toString()
+      if (url.endsWith('/demo/catalog.json')) {
+        return jsonResponse(MOCK_CATALOG)
+      }
+      return jsonResponse({ detail: 'Not found' }, 404)
+    })
+
+    const { container } = renderDemoRoutes('/demo', {
+      isGuest: false,
+      role: 'admin',
+    })
+
+    expect(container.querySelectorAll('.demo-masthead')).toHaveLength(1)
+    expect(screen.queryByText(/输入密钥开启课题/)).not.toBeInTheDocument()
+
+    const handoffBtn = screen.getAllByRole('button', {
+      name: /以此立题进工作台|以此为模板去工作台立题/,
+    })[0]
+    fireEvent.click(handoffBtn)
+
+    await waitFor(() => {
+      expect(screen.getByTestId('workbench-home')).toBeInTheDocument()
+    })
+    const draftRaw = readSavedResearchDraft()
+    expect(draftRaw).not.toBeNull()
+    expect(draftRaw).toContain('面向编码孔径快照光谱成像的深度学习重建方法综述')
+  })
+
+  it('auto-focuses the best sentence-bound verified citation on /demo/cassi-review mount (skipping unbound [1] so rail never opens on "未绑定依据")', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input.toString()
+      if (url.endsWith('/demo/catalog.json')) {
+        return jsonResponse(MOCK_CATALOG)
+      }
+      if (url.endsWith('/demo/cassi-review.json')) {
+        return jsonResponse(MOCK_CASSI_REVIEW_RUN)
+      }
+      return jsonResponse({ detail: 'Not found' }, 404)
+    })
+
+    renderDemoRoutes('/demo/cassi-review', { isGuest: true })
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole('heading', {
+          name: '面向编码孔径快照光谱成像的深度学习重建方法综述',
+        }),
+      ).toBeInTheDocument()
+    })
+
+    const rail = screen.getByLabelText('原文引文对勘栏')
+    await waitFor(() => {
+      expect(rail.querySelector('#evidence-panel')).not.toBeNull()
+    })
+
+    // Must skip unbound [1] and immediately pin bound corroborated [2] verbatim quote!
+    expect(rail.textContent).not.toContain('未绑定依据')
+    expect(
+      within(rail).getByText(/The CASSI utilizes a coded aperture/i),
+    ).toBeInTheDocument()
+
+    // Guided hotspot bar triggers table comparison jump and dismisses cleanly
+    const hotspotBar = screen.getByRole('region', { name: '开卷体验热区' })
+    fireEvent.click(
+      within(hotspotBar).getByRole('button', { name: /查看结构化对比章节/ }),
+    )
+    expect(Element.prototype.scrollIntoView).toHaveBeenCalled()
+
+    fireEvent.click(
+      within(hotspotBar).getByRole('button', { name: '关闭开卷体验导览' }),
+    )
+    expect(screen.queryByRole('region', { name: '开卷体验热区' })).not.toBeInTheDocument()
+  })
+
+  it('auto-focuses conflict evidence on /demo/cassi-slides, drives guided hotspots, localizes step labels, and supports authenticated template handoff', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input.toString()
       if (url.endsWith('/demo/catalog.json')) {
@@ -453,7 +745,10 @@ describe('DemoShowcase (/demo & /demo/:slug)', () => {
       return jsonResponse({ detail: 'Not found' }, 404)
     })
 
-    renderDemoRoutes('/demo/cassi-slides', { isGuest: true })
+    const { container } = renderDemoRoutes('/demo/cassi-slides', {
+      isGuest: false,
+      role: 'researcher',
+    })
 
     await waitFor(() => {
       expect(
@@ -463,52 +758,58 @@ describe('DemoShowcase (/demo & /demo/:slug)', () => {
       ).toBeInTheDocument()
     })
 
-    // Honest needs_review badge and statusNote are displayed
     expect(
       screen.getByText('待复核 · 检出 8 处跨文献分歧并如实保留'),
     ).toBeInTheDocument()
 
-    // Before clicking a citation, .demo-rail shows the guide card
+    // First-paint auto-focus selects bound conflict citation automatically
     const rail = screen.getByLabelText('原文引文对勘栏')
-    expect(within(rail).getByText('逐字溯源，拒绝幻觉。')).toBeInTheDocument()
-
-    // Click inline [1] citation inside .demo-manuscript -> portals EvidencePanel into .demo-rail
-    const manuscript = screen.getByLabelText('研究报告正文')
-    const citeBtn = within(manuscript).getByRole('button', {
-      name: /查看引用 1 的证据/,
-    })
-    fireEvent.click(citeBtn)
-
     await waitFor(() => {
       expect(rail.querySelector('#evidence-panel')).not.toBeNull()
     })
+    expect(rail.textContent).not.toContain('未绑定依据')
     expect(
       within(rail).getByText(/Bird simulated hyperspectral data/i),
     ).toBeInTheDocument()
 
-    // Switch to 多智能体编排与事件流 tab
+    // Hotspot ② jumps to conflict citation; Hotspot ③ switches to deliverables tab
+    const hotspotBar = screen.getByRole('region', { name: '开卷体验热区' })
     fireEvent.click(
-      screen.getByRole('tab', { name: /多智能体编排与事件流/ }),
+      within(hotspotBar).getByRole('button', { name: /跳至跨文献分歧告警/ }),
     )
-    expect(screen.getByText('模拟回放执行过程')).toBeInTheDocument()
-    expect(screen.getAllByText('slide_writer').length).toBeGreaterThan(0)
-    expect(
-      screen.getByText('快照光谱成像的前向观测过程与病态逆问题设定是什么？'),
-    ).toBeInTheDocument()
-
-    // Switch to 同源交付物与子问题 tab
     fireEvent.click(
-      screen.getByRole('tab', { name: /同源交付物与子问题/ }),
+      within(hotspotBar).getByRole('button', { name: /检视同源离线交付物/ }),
     )
     expect(screen.getByText('四维证据核验分解')).toBeInTheDocument()
     expect(screen.getByText('389 / 389')).toBeInTheDocument()
     expect(screen.getByText('组会汇报 PPTX')).toBeInTheDocument()
+
+    // Switch to pipeline tab -> step labels are localized in Chinese (zero raw snake_case)
+    fireEvent.click(
+      screen.getByRole('tab', { name: /多智能体编排与事件流/ }),
+    )
+    expect(screen.getByText('模拟回放执行过程')).toBeInTheDocument()
+    expect(screen.getAllByText('文献解析').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('组会讲稿编排').length).toBeGreaterThan(0)
+    expect(container.textContent).not.toContain('attachment_reader')
+    expect(container.textContent).not.toContain('slide_writer')
+
+    // Authenticated conversion CTA seeds dr_research_draft and navigates to workbench
+    const templateBtn = screen.getAllByRole('button', {
+      name: '以此课题为模板立题',
+    })[0]
+    fireEvent.click(templateBtn)
+
+    await waitFor(() => {
+      expect(screen.getByTestId('workbench-home')).toBeInTheDocument()
+    })
+    expect(readSavedResearchDraft()).toContain('快照光谱成像中的深度展开重建方法')
   })
 
-  it('renders mindmap tab & lightbox when mindmapImages exist and supports embedded masthead mode', async () => {
+  it('switches to mindmap tab via guided hotspot bar and opens lightbox when mindmapImages exist', async () => {
     const mindmapRun: DemoRunPayload = {
-      ...MOCK_CASSI_SLIDES_RUN,
-      meta: MOCK_CATALOG.items[3],
+      ...MOCK_CASSI_REVIEW_RUN,
+      meta: MOCK_CATALOG.items[2],
       mindmapImages: [
         {
           label: '全景总览导图',
@@ -529,7 +830,7 @@ describe('DemoShowcase (/demo & /demo/:slug)', () => {
       return jsonResponse({ detail: 'Not found' }, 404)
     })
 
-    renderDemoRoutes('/demo/csi-mindmap', { isGuest: false })
+    renderDemoRoutes('/demo/csi-mindmap', { isGuest: false, role: 'admin' })
 
     await waitFor(() => {
       expect(
@@ -539,18 +840,12 @@ describe('DemoShowcase (/demo & /demo/:slug)', () => {
       ).toBeInTheDocument()
     })
 
-    // Embedded masthead badge for authenticated users
-    expect(
-      screen.getByText('公开只读示范 · 真实系统脱敏快照'),
-    ).toBeInTheDocument()
-
-    // Report tab shows mindmap banner button; clicking switches to mindmap gallery
+    const hotspotBar = screen.getByRole('region', { name: '开卷体验热区' })
     fireEvent.click(
-      screen.getByRole('button', { name: /查看全景思维导图/ }),
+      within(hotspotBar).getByRole('button', { name: /展开全景思维导图/ }),
     )
     expect(screen.getByText('全景总览导图')).toBeInTheDocument()
 
-    // Clicking zoom opens modal dialog
     fireEvent.click(screen.getByRole('button', { name: '放大检视' }))
     expect(
       screen.getByRole('dialog', { name: '全景总览导图' }),
@@ -571,7 +866,7 @@ describe('DemoShowcase (/demo & /demo/:slug)', () => {
     await waitFor(() => {
       expect(screen.getByText('未找到该公开示范课题')).toBeInTheDocument()
     })
-    const backLink = screen.getByRole('link', { name: /返回全部示范课题/ })
+    const backLink = screen.getByRole('link', { name: /返回旗舰展厅/ })
     expect(backLink).toHaveAttribute('href', '/demo')
   })
 })

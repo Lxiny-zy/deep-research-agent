@@ -27,10 +27,18 @@ export function useEvidenceFocus(onClose: () => void, returnFocus?: () => HTMLEl
     }
     const outside = (event: MouseEvent) => {
       const panel = getPanel()
-      if (!(event.target instanceof Element) || panel?.contains(event.target)) return
+      if (!(event.target instanceof Element)) return
+      const path = typeof event.composedPath === 'function' ? event.composedPath() : [event.target]
       if (
-        event.target.closest(
-          '.cite-ref, .qa-inline-cite, .reference-evidence-button, .evidence-toolbar, .run-right-tabs, .run-floating-dock, .run-conflict-jump',
+        path.some(
+          (node) =>
+            node instanceof Element &&
+            (panel?.contains(node) ||
+              Boolean(
+                node.closest(
+                  '.cite-ref, .qa-inline-cite, .reference-evidence-button, .evidence-toolbar, .run-right-tabs, .run-floating-dock, .run-conflict-jump, .demo-hotspot-bar, .demo-tabs-bar, .demo-floating-dock, .demo-rail-empty, .demo-masthead, .masthead-theme-icon, .ui-select-popover',
+                ),
+              )),
         )
       )
         return
