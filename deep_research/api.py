@@ -2921,6 +2921,7 @@ async def spa_fallback(full_path: str) -> Response:
         ".woff2",
         ".txt",
         ".json",
+        ".pdf",
     }:
         if candidate.is_file():
             return FileResponse(candidate, headers={"Cache-Control": "public, max-age=3600"})

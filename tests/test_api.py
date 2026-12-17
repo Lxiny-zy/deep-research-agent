@@ -2651,3 +2651,25 @@ async def test_report_table_export_maps_selection_errors(repo, monkeypatch, coop
     assert csv_missing.status_code == 404
     assert xlsx_ambiguous.status_code == 400
     assert xlsx_missing.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_spa_fallback_serves_public_pdf_asset_and_404s_missing_pdf(
+    repo, tmp_path, monkeypatch
+):
+    dist = tmp_path / "dist"
+    (dist / "demo").mkdir(parents=True)
+    (dist / "index.html").write_text("<!doctype html><title>SR</title>", encoding="utf-8")
+    sample_pdf = b"%PDF-1.4\n%public-demo-excerpt\n%%EOF\n"
+    (dist / "demo" / "dauhst-excerpt.pdf").write_bytes(sample_pdf)
+    monkeypatch.setattr(api, "_FRONTEND_DIST", dist / "index.html")
+
+    async with _client() as c:
+        ok = await c.get("/demo/dauhst-excerpt.pdf")
+        missing = await c.get("/demo/nonexistent.pdf")
+
+    assert ok.status_code == 200
+    assert ok.content == sample_pdf
+    assert "application/pdf" in ok.headers.get("content-type", "")
+    assert missing.status_code == 404
+    assert "<!doctype html>" not in missing.text.lower()
