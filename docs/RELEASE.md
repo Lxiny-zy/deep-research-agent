@@ -1,5 +1,17 @@
 # 最新上线记录
 
+## 2026-12-17 独立云端实测（`4fa36f30`）后低内存 PDF 渲染、局部待核引文绑定与 PDF NUL 字节边界修复（`99fb4394`）
+
+[线上入口](https://search.lxinyer.com/)运行应用提交 `99fb4394`（由 `7afc188c` 与 `99fb4394` 两个显式白名单提交组成，零前端文件改动、无数据库迁移）。时间为北京时间。
+
+- **背景与上线内容**（源自独立公开科研课题 `4fa36f30-9670-494d-b729-fd8c77dd59d9` 在 `snapshot-9eb635e1d042` 上的首轮线上真测诊断；首轮原始记录完整冻结于 `artifacts/releases/full-bugfix-and-bilingual-demo-20261217/live-eval-20261217/`）：
+  1. **根治 `1.8 GiB` 宿主机 PDF 渲染子进程 `352 MiB` OOM 杀进程**：[`pdf.py`](../deep_research/workbench/delivery/pdf.py) 改用 `importlib.util.find_spec` 按磁盘路径加载轻量去 `GSUB` TrueType 西文字体（不导入 `matplotlib`，省去 `~90 MiB` RSS 并消除 `fi → ﬁ` 连字影响），中文回退至 PyMuPDF 共享只读段内置 TrueType CJK 字体并走原生 C++ `document.subset_fonts()`（不再把 65,535 字形 CFF `NotoSerifCJK` 装入百余个 `Story` 及触发 `fontTools` `+220 MiB` CFF 子集化峰值；实测同篇 2.1 万字报告 Linux `VmHWM` 降至 `<183 MiB`，`pdf_layout_advisories` 为 `[]`）；[`render_process.py`](../deep_research/render_process.py) 在子进程解包后立即清空 IPC JSON 请求字典（交付指纹升至 `v79`）。
+  2. **保留局部待核报告中已通过段落的句级引文绑定**：[`citation_binding.py`](../deep_research/workbench/citation_binding.py) 在继续严格拒绝伪造 `pass` 记录、非单元全局错误及硬门代码的前提下，允许 `bound == True` 且仅含单元级可修订待核项的终稿为所有已通过单元建立 `reviewed_unit` / `fulltext_review` `CitationOccurrence`（修复单处软待核导致全篇 70+ 处已核验角标在右栏对勘席退化为「未绑定依据」且不直接加载摘录的问题，同时问题段落自身保持 `source_location` 未绑定状态）。
+  3. **OA PDF `0x00` NUL 字节入库清洗与历史指纹兼容**：[`oa_pdf_fulltext.py`](../deep_research/tools/oa_pdf_fulltext.py) 在 PDF 文本抽取入口剥离 `\x00`，[`sql_repository.py`](../deep_research/persistence/sql_repository.py) 在 PostgreSQL `save_sources` 落库边界做 `_strip_pg_nul` 防护（消除 `CharacterNotInRepertoireError: 0x00`），同时保持已持久化 `Source` 反序列化原值不变以兼容历史任务 `prose_review.input_hash`。
+- **隔离打包与镜像**：从独立 `git worktree`（`99fb4394`）打包，快照 `ba46255e8d02aa87058d5d0a81cc16eaa8585feb005d9605295a1cf3956dd9e2`，归档 `20,938,332` 字节，SHA-256 `b4df4e7d152e0ef5d5908728764540d81794585d238ac42d60c7cd157079a2e1`。断网构建（首次 legacy builder 第 6 步报临时缺层，同归档直接 `--phase build` 重试通过）为 `deep-research-agent:snapshot-ba46255e8d02`，Image ID `sha256:560440310ab4447104101149e0d0cf2e50843b5c2f746ec9be26e52eb4e5f106`；中间快照 `snapshot-47cbac026b14` 已在切换健康通过后自动移除。
+- **生产检查与备份**：阿里云仓库 `/www/wwwroot/deep-research-agent` 已快进至 `99fb4394`。切换前后数据库版本 `0046`，活动研究/问答均为 `0/0`。发布目录 `/www/wwwroot/deep-research-agent-deploy/no-task-quota-pdf-binding-fix-20261217-ba46255e8d02` 已保存并校验 `database-before.sql.gz`（`387,774,582` 字节，SHA-256 `a729cbe99cbb11bf396a812d596b164189b70accb21beb543a18175148a13cff`，`gzip -t` 通过）。上线后 `deep-research-agent-api-1` 状态 `healthy`、重启 `0` 次，容器内 `smoke_container.py` 通过；根盘 `/dev/vda3` 可用保持 `13G`（`66%`）。公网 `/readyz` 返回 `200`，匿名 `/api/config` 返回 `401`。
+- **门禁与留证**：`ruff check` 0 错、`mypy` 0 问题；PDF/引文绑定/支持对齐/公式/全文/渲染进程/仓储回归 `289 + 68 + 20` 全部通过（0 失败）。证据与事后格式恢复回执位于 `artifacts/releases/cloud-eval-pdf-oom-binding-fix-20261217/`。
+
 ## 2026-12-17 全栈 BUG 收敛、工作台 `needs_review` 通用契约修复与 `/demo` 双语 PDF 矢量裁图精读沙盒（`ee21dd70`）
 
 [线上入口](https://search.lxinyer.com/)运行应用提交 `ee21dd70`（由 `ba4f77b7..ee21dd70` 共 8 个职责清晰的显式白名单提交组成，完整收敛并验证工作区 84 个继承未提交文件、修复 3 处隐藏回归与通用 `needs_review` 交付死锁，并新增免登录双语 PDF 矢量裁图对勘沙盒；无数据库迁移）。时间为北京时间。

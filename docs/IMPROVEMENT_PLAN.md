@@ -2,6 +2,21 @@
 
 更新：2026-12-17。本文件是唯一的当前计划与任务状态入口，后续直接更新，不再新建带日期的阶段计划。
 
+### 独立云端实测（`4fa36f30`）与生产低内存 PDF 渲染 / 局部待核引文绑定 / PDF NUL 字节修复（2026-12-17，已推送 `7afc188..99fb439` 并在 Aliyun 上线 `snapshot-ba46255e8d02`）
+
+- **独立样本首轮云端实测事实（原样保留于 `artifacts/releases/full-bugfix-and-bilingual-demo-20261217/live-eval-20261217/`，不将事后恢复计为首轮 `done`）**：
+  - 按 `frozen.json` 在线上快照 `9eb635e1d042` 仅提交一次全新公开科研课题 `4fa36f30-9670-494d-b729-fd8c77dd59d9`（深度神经网络输出概率校准：比较 `Temperature Scaling` 与 `Isotonic Regression` 机制差异、独立验证集拟合边界及分布偏移局限与可追溯文献出处）。
+  - **首轮内容、核验与要求覆盖结果**：耗时 `2,050.72 s`，累计 `1,596,231` token；`/api/intent/assess` 返回 `ready: true`（零误澄清）；入库核验 `172` 条发现（`167` 条语义支持、`4` 条免检、`1` 条存疑，`0` 阻断毒化源）；成稿 `20,915` 字符、引用 `48` 篇独立论文共 `75` 处位置并含结构化对比表；**`requirements_review` 4/4 项全部 `covered`（`status = "pass"`，含此前 `816dcdb8` 失败的「可追溯的文献出处」要求）**；`prose_review` 33 个正文单元中 32 个通过（22 `supported` + 10 `non_factual`），仅第 45 行 1 处软可修订项（`code = "unsupported"`，按 `COMPLETION_POLICY_VERSION = 3` 属非阻断 `flagged`）。
+  - **首轮终态与暴露的 3 个生产环境级缺陷**：首轮以 `needs_review` 结束、`deliverables = []`，暴露了受控本地测试未覆盖的三个线上问题：
+    1. **1.8 GiB 宿主机 PDF 渲染子进程 OOM（`352 MiB` 峰值）**：阿里云主机总物理内存 `1.8 GiB`（9 容器共享后余 `~314 MiB`），`pdf.py` 导入 `matplotlib.font_manager`（`+90 MiB`）并将 65,535 字形 CFF `NotoSerifCJK` 全量写入百余个 `pymupdf.Story` 后触发 `fontTools` 全量 CFF 子集化，子进程匿名 RSS 达 `352,540 kB` 被内核 `global_oom` 连续 3 次 `SIGKILL`（`dmesg 20:13:15`），导致整包 4 种交付文件均未落盘；
+    2. **单段待核清空整篇句级引文绑定（右栏点 `[7]` 显示「未绑定依据」且不直接展示摘录）**：`citation_binding.py::bind_review` 要求 `record["status"] == "pass"` 且 `issues == []`，导致第 45 行仅 1 处软待核就将全篇其余 32 个已通过段落的 `CitationOccurrence` 全部置为 `invalid`；前端 `ReportView` 对无绑定角标默认不直接渲染摘录（需二次点击「查看这些位置的全部记录」），造成右栏看似未加载正文；
+    3. **OA PDF 提取文本含 `0x00` NUL 字节导致 PostgreSQL `source` 表批写报错**：部分开放获取 PDF `ToUnicode` 映射含 `\x00`，触发 `asyncpg` `CharacterNotInRepertoireError: 0x00`（而 `research_result.extraction_audit` JSON 列原样保留了 `\u0000` 并参与 `prose_review.input_hash` 计算）。
+- **通用修复与回归验证（`7afc188`、`99fb439`）**：
+  1. [`pdf.py`](../deep_research/workbench/delivery/pdf.py) & [`render_process.py`](../deep_research/render_process.py)：通过 `importlib.util.find_spec` 读取轻量去 `GSUB` TrueType 西文字体（不导入 `matplotlib`，保留 `Identifier` 等无连字精确抽词），中文回退至 PyMuPDF 共享只读段内置 TrueType CJK 并走原生 C++ 子集化（实测同篇 2.1 万字报告 Linux `VmHWM` 从 `389 MiB` 降至 `<183 MiB`、`pdf_layout_advisories` 为 `[]`），并在子进程解包后立即释放原始 IPC JSON 字典（交付格式版本升至 `v79`）；
+  2. [`citation_binding.py`](../deep_research/workbench/citation_binding.py)：在严格拦截伪造 `pass` 记录、非单元全局错误及硬门代码的前提下，对 `bound == True` 的局部待核报告保留全部已核验单元的 `reviewed_unit` / `fulltext_review` 句级绑定，仅将问题单元自身降为 `source_location`（未绑定依据）；
+  3. [`oa_pdf_fulltext.py`](../deep_research/tools/oa_pdf_fulltext.py) & [`sql_repository.py`](../deep_research/persistence/sql_repository.py)：在 PDF 解析入口与 PostgreSQL `save_sources` 落库边界剥离 `\x00`，同时保持已持久化 `Source` 反序列化内容不变以兼容历史任务 `input_hash` 指纹。
+  - 本地验证：`ruff check` 0 错、`mypy` 0 问题；PDF/引文绑定/对齐/公式/全文/渲染进程与仓储回归 `289 + 68 + 20` 全部通过（0 失败）。上线后对 `4fa36f30` 单独记录**事后格式恢复回执**（`artifacts/releases/cloud-eval-pdf-oom-binding-fix-20261217/post-fix-format-recovery-4fa36f30/`），严格与首轮 `needs_review` 分开统计。
+
 ### 全栈 BUG 收敛、工作台 `needs_review` 通用契约根治与公开双语 PDF 精读证据链（2026-12-17，已分批推送 `ba4f77b..ee21dd7` 并在 Aliyun 上线 `snapshot-9eb635e1d042`）
 
 - **问题诊断与通用假设**（改前工作区补丁与未跟踪源码已冻结至 `artifacts/local-snapshots/needs-review-and-bugfix-20261217/`）：
