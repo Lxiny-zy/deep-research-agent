@@ -1,11 +1,212 @@
 # 后续改进计划
 
-更新：2026-12-15。本文件是唯一的当前计划与任务状态入口，后续直接更新，不再新建带日期的阶段计划。
+更新：2026-12-17。本文件是唯一的当前计划与任务状态入口，后续直接更新，不再新建带日期的阶段计划。
+
+### 全栈 BUG 收敛、工作台 `needs_review` 通用契约根治与公开双语 PDF 精读证据链（2026-12-17，已分批推送 `ba4f77b..ee21dd7` 并在 Aliyun 上线 `snapshot-9eb635e1d042`）
+
+- **问题诊断与通用假设**（改前工作区补丁与未跟踪源码已冻结至 `artifacts/local-snapshots/needs-review-and-bugfix-20261217/`）：
+  1. **修复工作区未提交代码中的 3 处隐藏回归**：
+     - **H1（题录上下文动态同源绑定）**：`ProseReviewer`、写作进度恢复、验收上下文与 `publish.py` 必须基于当前被审正文动态计算相同的 `reference_context`（消除 writer `v2` 与 publish `v3` `coverage_hash` 断层导致的 `user_requirements` 100% 失败，并恢复 `tests/test_requested_content.py` 的真实通过断言）；
+     - **H2（富格式展示稿与独立 Markdown 锚点分离）**：`publish.py` 组装 HTML/DOCX/PDF 输入稿时显式保持 `standalone=False`（保留 `#cite-...` 交互抽屉与 `[n]` 悬挂缩进，杜绝裸 `<a id="ref-...">` 字面泄漏），仅独立 `.md` 导出物与前端 `/demo` Markdown 下载转换使用 `standalone=True` / 自洽引用标记并完整保留待核标注与阅读限制附录；
+     - **H3（自由比较项实体名与比较维度解耦）**：多对象并列比较抽取应剥离共用的「的〈维度〉 / 在〈范围〉上的〈维度〉」后缀，仅对确认选项或纯净原子实体名启用 `exact_name=True` 词边界校验，避免把维度短语焊死进实体名导致确定性漏判。
+  2. **根治正常使用场景频繁落入 `needs_review` 并扣留正式交付物的通用契约死锁（严格保留全部真实防幻觉硬门）**：
+     - **保留不变的硬阻断红线**：越界/伪造引用编号、无依据数值或单位篡改、算式错误、统计台账绑定冲突、将评估/测试集篡改为训练/调参集（`evidence_roles`）、整篇退化为未核验诊断摘录、必读封闭语料未读、核验记录未绑定或输出文件损坏，一律继续 `needs_review` 并拒绝正式导出；
+     - **H4（开放检索诚实缺口闭环与覆盖门分级）**：为 `open_evidence=True` 任务在 `material_bases` 提供可核验的检索范围基线（已执行子题与入库证据摘要），使写作者按 `HARD_RULES` 诚实披露「本次核验的证据未给出… / 未报告」时具备合法 `insufficient` 依据；同时将 `user_requirements` 与 `table_scope` 拆分为**审计完整性硬门**（契约损坏、核验记录缺失/过期、无依据推脱材料不足）与**返工耗尽后的内容覆盖待核项（`flagged`）**——默认模式（`fail_on_quality=False`）下已尽力修订仍部分覆盖的要求生成正式 HTML/DOCX/PDF 并醒目标注 `〔待核〕`，严格模式（`fail_on_quality=True`）仍按硬阻断拦截；
+     - **H5（门禁分级自洽与撤回保底）**：对齐 `citation_gate` 与 `scholarly_gate`（越界引用保持 `fail` 硬阻断，可用来源数达标前的引用数缺口 `citation-shortfall` 归入 `flagged` 而非阻断），并在 `TemplateWriter.settle()` 撤回未支持段落前校验有效引用下限；`peerReview` 补齐 `evidence-table` 规格提示与等价整数评分识别；`analysis` 软提示、`paperRead` 原文无显式 Abstract 标题边界时的 `missing_abstract_source` 及非破坏性篇幅偏差归入可修订/建议层；独立 PDF 导出门与 `blocks_formal_export` 对齐；
+     - **H6（`completion_repair` 种子保留与阻断门优先排序）**：`TemplateWriter.write` 在 `seed.citations` 为当前 `url_to_idx` 子集时确定性重映射正文引用编号而非丢弃 `seed` 从头盲写；`completion_repair.content_rank` 纳入真实 `assess_completion` 的 `blocking_issues` 与 `flagged` 计数；修订循环在硬阻断问题数持续下降时不因单轮总降幅 `<1/3` 提前终止。
+  3. **构建上下文、线上磁盘治理与简历特点实证链路**：
+     - `.dockerignore` 在全局图片排除后显式放行 `!frontend/public/**`，确保标准 `docker build` 完整打包展厅导图；
+     - `scripts/deploy_snapshot_aliyun.py` 与线上历史发布目录按严格白名单清理已构建完毕的解压源码树与早于最近 2 个版本的 `database-before.sql.gz`（100% 保留全部 `image.yml`、`previous-*.txt`、`release-manifest.json`、`Dockerfile.snapshot`）；
+     - 新增零后端接口、零模型调用、免登录的 **`/demo/dauhst-reading/read` 双语 PDF 2× 矢量公式图表裁切对勘沙盒**（基于公开 `arXiv:2205.10102v3` 4 页核心节选与真实 `page_layout_blocks()` 归一化坐标 + 离线学术词典），并在 `/demo` 植入代码级可复现的 **三级 0-Token 意图/防注入级联回执、红队攻防账本与尝试绑定 DAG 恢复遥测**。
+- **全量回归、分批提交与线上核验结果**：
+  - 后端全仓 `ruff check` 0 错、`mypy deep_research`（318 个源文件）0 问题、`check_dependency_locks.py` 通过；`pytest -m "not pg"` 核验契约与门禁分级套件 **351 passed**、写作自愈与继承批次 2–4 **582 passed**、HTTP 抽离与跨模块联调 32 套件 **647 passed**（均 0 失败）；
+  - 前端 `api:check`、`lint`、`test:browser:check` 0 错，Vitest 全量 **110/110 文件、960/960 用例通过**，`check:bundle` 通过（`initialGzipBytes = 129,661 B`、`cssGzipBytes = 67,076 B ≤ 69,632 B`），Playwright 5 组受控浏览器套件 **45/45 通过**；
+  - 按 `docs/REFACTORING_HANDOFF.md` 显式路径白名单分 8 个独立提交（`ba4f77b7` 构建与部署清理、`0734d73e` HTTP 职责抽离、`fc3a2b65` 队列回滚与限流记账、`227cfb50` 轻量检索共享深读、`58868d88` 科学角色绑定与 `needs_review` 核验/门禁/自愈闭环、`c473c470` 前端历史交付版本与附件原文降级、`e5acca87` 双语 PDF 矢量裁图沙盒与红队遥测、`ee21dd70` 生产静态公开 PDF 后缀放行）推送 `origin/main`；
+  - 隔离 `git worktree` 打包快照 `9eb635e1d042`，阿里云零活跃窗口备份数据库并无停机激活（`deep-research-agent-api-1` `healthy 0`，根盘可用 `13G / 66%`），公网 `https://search.lxinyer.com/` **27/27 路由与静态分包（含 `/demo/dauhst-reading/read` 与 `/demo/dauhst-excerpt.pdf`）逐字节 SHA-256 核验通过**。真实模型线上新发起任务的泛化表现待后续正常科研使用持续观察，不将受控测试等同于真实模型泛化证明。
+
+### 纯粹一屏 `/welcome` + 旗舰三幕交互展厅 `/demo` + 引导式精读台升级（2026-12-17，已推送 `542b248` 并在 Aliyun 上线 `snapshot-31e9d80baa3d`）
+
+- **问题诊断与架构收敛**。针对首版线上展厅（`3f85175`）暴露的五幕内容重复（第 3/4 幕同批课题双讲）、盒套盒冗重、缺少 PDF/PPT/导图原位画页直览、已登录访问 `/welcome` 滑不到展厅且进 `/demo` 出现双顶栏与错误「输入密钥」提示、内部英文工序名（`attachment_reader` 等）直出以及 `/demo/:slug` 首屏误点无绑定角标显示「未绑定依据」等问题，先制作并通过可交互 HTML 参考样片确认，再经 3 路无重叠并行子代理落地重构：
+  1. **`/welcome` 回归纯粹一屏 100dvh 3D 星盘扉页**：移除 `GuestShowcase.tsx`（1,538 行）及下方长滚，登录与访客共享「探索实证展厅」次主胶囊直达 `/demo`；
+  2. **登录/访客统一单层液态顶栏与模板立题交接**：`App.tsx` 对 `/demo*` 统一挂载 `.app-shell.is-public-demo` 单层 `DemoMasthead`（消除已登录双顶栏，保留已登录 `Ctrl+K` 命令面板），顶栏中段集成弹簧水滴滚动锚点（ScrollSpy），右段与展厅操作区按身份自适应——已登录用户显示「以此立题进工作台 / 以此为模板立题」，通过 `seedDemoToWorkbench` 将课题 Prompt 与匹配主模板写入首页草稿（零自动扣费发起）；
+  3. **`/demo` 浓缩为三幕高密度实景交互展厅（`DemoGalleryPage.tsx` + `DemoStagePreview.tsx`）**：无外框蓝图序章与四项实证刻度条 → **§ 01 悬停即切英文期刊原页温润荧光对勘 + 普通大模型幻觉对照 + `bird` 数据集双源冲突并置** → **§ 02 全中文 5 节点光学脉冲求证沙盘（点选任意节点拆解输入/确定性门禁/产物契约）** → **§ 03 五态原位真迹翻页画廊（原位翻阅专著三线表页、16:9 组会 PPTX 幻灯片、4 分支可放大高清导图 + 底部 5 课题整卡可点胶片索引）**；
+  4. **`/demo/:slug` 首屏智能聚焦与三步开卷体验热区**：首屏不滚动页面自动优选高印证/分歧引文并在历史无句级发生绑定快照上自动展开来源核验摘录（彻底告别首屏右栏「未绑定依据」）；新增可关闭的「开卷体验热区」一键导览条；`useEvidenceFocus.ts` 改用 `event.composedPath()` 判定点击路径，根治点击顶栏明暗切换或导览按钮时因图标 `<svg>` 替换离线导致的右栏误关问题。
+- **门禁与真实浏览器实测**。`npm run lint` 0 错误；`npm run test:browser:check` 0 错误；`npm run build` 通过；`npm run check:bundle` 通过（`initialBytes = 409,405 B`、`initialGzipBytes = 129,581 B`、`initialCssGzipBytes = 16,429 B`、`cssGzipBytes = 66,911 B ≤ 69,632 B`）；Vitest 全量 **110/110 文件、956/956 用例通过**；Playwright `controlled-theme-sepia.spec.ts` + `controlled-demo-showcase.spec.ts` **8/8 通过**（含 `1440×900` 亮/暗、已登录单顶栏与 `390×844` 移动端零横向溢出实拍目视核验）。工作区原有 18 份未提交前端文件及全部后端改动保持零触碰。
+
+### 访客五幕实证交互展厅与 `/demo` 公开只读工作台沙盒（2026-12-16，已推送 `3f85175` 并在 Aliyun 上线 `snapshot-fd2196b93d88`）
+
+- **目标与设计定位**。针对未登录访客原本仅见单屏 3D 星盘与访问密钥弹窗、无法体验项目核心差异化能力的断点，采用「一体双层」架构落地展示系统：① **丰富访客长页**（未登录 `/` 与 `/welcome` 首屏保持 `100dvh` 极简星盘扉页 +「免登录体验示范」次主按钮，向下滚动自然展开 5 幕可交互实证展厅；已登录用户仍保持 580ms 上掀直进工作台不打扰高频流）；② **`/demo` 展厅索引与 `/demo/:slug` 完整只读 B+1 精读台沙盒**（无需登录、零后端接口改动、零模型额度消耗，直接复用生产级 `<ReportView>`、`<EvidencePanel>`、`<OrchestrationPipeline>` 与 `<StatsBar>`）。
+- **5 份真实公开学术示范快照（只读导出脱敏）**。从阿里云历史完成记录中只读筛选出 5 份公开学术话题课题（未触碰任何个人开题资料或私密调研，正则扫描清除内部路径与归属字段），装配完整结构化 `ReportDocument`（含原生数据表）、`Bibliography`、原文逐字摘录与真实离线交付物（托管于 `frontend/public/demo/` 与 `frontend/public/assets/demo/v1/`）：
+  1. `cassi-review`（文献综述，`done`，252/252 原文匹配、205 语义支持、98 篇引文，附真实 PDF `696 KB` / Word `68 KB`）；
+  2. `dauhst-review`（`arXiv:2205.10102` 同行评审，`done`，103/103 原文匹配、86 语义支持，附真实 PDF `710 KB` / Word `52 KB`）；
+  3. `dauhst-reading`（`arXiv:2205.10102` 论文精读，`done`，58/58 原文匹配、73 处句级 `CitationOccurrence` 绑定，附真实 PDF `577 KB` / Word `47 KB`）；
+  4. `csi-mindmap`（计算光谱成像知识导图，`done`，310/310 原文匹配、132 篇引文，附全景总览与核心分支 4 幅高清导图 PNG）；
+  5. `cassi-slides`（深度展开组会汇报，`needs_review`，389/389 原文匹配、**8 处跨文献分歧与 6 处交叉印证诚实保留**，附真实 PPTX `87 KB`，专门展示「发现跨源矛盾绝不和稀泥抹平、诚实触发待复核门禁」的科研风骨）。
+  - 另核查本地 `D:\1study\relevant_papers` 共 192 个文件（`677.99 MB`，含个人硕士开题与查新文献），为保护未发表开题隐私与仓库/服务器磁盘体积，未批量并入公开前端包；可按用户指定篇目导入线上私域资料库「光谱拼接」项目。
+- **核心改动文件**（3 路无重叠并行子代理实施，工作区原有 18 份未提交前端文件与全部后端改动零触碰）：
+  - 路由与访客入口：`main.tsx`、`lib/routeModules.ts`、`lib/pageMeta.ts`、`lib/pageVoice.ts`、`App.tsx`、`WelcomePage.tsx`、`LoginGate.tsx`（新增「免登录浏览公开示范展厅」转化出口）、`OnboardingTour.tsx`（3 步内联可视化徽章预览）；
+  - 数据契约与五幕展厅：新增 `lib/demoShowcase.ts`、`components/GuestShowcase.tsx`（含「循证逐字核验 vs 普通大模型风险」切换与 `[1,2]`/`[3]`/`[4]` `bird` 数据集仿真 vs 实测冲突微剧场、五阶可交互编排回放台、五大科研场景 × 同源离线产物下载、5 课题 Bento 橱窗、工程护城河收口）；
+  - 公开沙盒与样式包体治理：新增 `components/DemoMasthead.tsx`、`pages/DemoGalleryPage.tsx`、`pages/DemoDetailPage.tsx`、`styles/views/showcase.css`，并在 `vite.config.ts` 将 `@layer views` 样式归并至共享延迟块 `views-styles`、清理已核实的死规则与重复蓝图网格常量。
+- **门禁与真实浏览器实测**。`npm run lint` 0 错误；`npm run test:browser:check` 0 错误；`npm run build` 通过；`npm run check:bundle` 通过（`initialGzipBytes = 129,779 B`、`initialCssGzipBytes = 16,429 B`、**`cssGzipBytes = 65,595 B ≤ 69,632 B`**，较改前 `69,028 B` 净降 `3,433 B`）；Vitest 全量 **111/111 文件、954/954 用例通过**（新增 `GuestShowcase.test.tsx`、`DemoShowcase.test.tsx` 等 15 项用例）；Playwright `controlled-theme-sepia.spec.ts` + `controlled-demo-showcase.spec.ts` **8/8 通过**（含 `1440×900` 亮/暗双主题与 `390×844` 移动端零横向溢出实拍核验）。
+
+### 验收问题修复（2026-12-15，本地）
+
+- **范围与假设**。让要求审核与交付的引用信息一致，区分引用是否可追溯和正文是否充分。将 Markdown 链接与网页交互分开验证。按任务规模减少重复取证并加强步骤、对象与条件的审核。历史交付只认任务所绑定的版本，原文不可用时保留只读正文入口。
+- **固定判据**。用独立样本检查真实题录与伪造编号、缺少来源、语义错配、相同与不同证据、旧进度兼容、历史文件可用与不可用、原版与片段降级。保留全部质量门、归属检查及原始评测，不手工改写报告。改前基线和继承差异见 `artifacts/local-snapshots/acceptance-repairs-20261215/`，回退仅按本轮差异处理。
+
+### 线上首轮验收（2026-12-15，完整交付未通过）
+
+- **版本和范围**。`566f24d` 对应快照 `697e5c5a05e9`。复核远端、归档与线上容器，1,168 项源码逐字节匹配 Git，896 项运行文件匹配发布清单。登录、六个主页面、命令面板、历史任务点击、引文面板和刷新重连可用。首次历史链接探针误选隐藏元素超时，改用可见任务链接通过。没有重启生产服务或修改配置。
+- **一条独立样本**。按 `frozen.json` 只提交一次嵌套交叉验证调研，轻量快速检索，任务 `816dcdb8` 在尝试 1 内记录两次写作，耗时 1,262.77 秒，状态 `needs_review`。39 次模型请求成功，共 624,638 token，无实际金额数据。早版 `2bfc4f890698` 和完成记录指向的 `f5a39c503982` 都只有未通过验收的 Markdown。前者的正文证据与用户要求两项失败，后者的正文证据通过，用户要求仍失败。HTML、Word、PDF 被内容审核阻断。未人工改稿、重提、恢复或重试格式。
+- **审核与输出**。93 条证据逐字匹配，89 条语义支持、4 条未做语义检查。正文 25 处引用均能映射到结构化支持记录，Markdown 中有 10 项参考文献，其中 5 项在文献表内带链接或 DOI。审核理由却报告缺少参考文献表。使用该版本 `coverage_review.regions()` 回放原报告，9 个区域均未包含参考来源章节。`publish.py` 在交付时另行排入题录。独立 CommonMark 渲染还发现 25 个文内引用链接没有对应的目标。不能据此认定所有题录完整或所有陈述正确。
+- **历史兼容和恢复边界**。两项旧任务的完成版本共 8 个文件可读，大小和 SHA-256 匹配。按当前版本查询均为 `delivery_unpublished`，页面同时显示已生成与暂不可用。另有一项旧上传原文标记为 PDF 可用，读取返回 404，仍有 12 个非空正文片段。未重新生成历史文件。独立的 SQLite 双进程合成图在第一步提交后异常退出，第二进程重新领取，仅执行余下步骤。另有 6 个受控回归通过。线上只验证了浏览器重连，未在生产环境模拟进程崩溃。
+- **留证**。本地 `artifacts/releases/frontend-apple-20261215/online-signed-in/acceptance-result.json` 汇总了冻结输入、状态时间线、用量、交付版本、引文检查和恢复记录的哈希。首次检测环境缺 pytest、首轮模拟脚本初始化受阻的记录保留在 `local-recovery/`。单个真实样本不代表总体成功率。
+
+### 前端 Apple HIG × 黛墨赤陶设计体系与全站交互升级（2026-12-15，已推送 `566f24d` 并在 Aliyun 上线）
+
+- **用户裁决与目标**。按用户确认的参考样例与明确并行子代理授权，将前端设计系统统一升级为 **Apple HIG × 黛墨赤陶** 双主题体系，正式替代旧版三色温（清退 `sepia` 暖羊皮，旧 `localStorage` 中 `'sepia'` 无闪烁平滑迁移至 `'light'`）、旧版实底通栏顶栏（改为 36px 悬浮液态玻璃三气泡外壳，仍保留 `header.editorial-masthead` 语义与无障碍契约）以及旧版古文骈句（改为全站当代科学哲思文案，按钮与状态保持直白）。后端接口、审核语义、权限隔离、打印预览与既有未提交修改全部保持不变。
+- **核心改动范围**（严格限定 `frontend/`，由 9 个无文件重叠并行子代理分三批实施）：
+  - **底座与双主题**：`tokens.css`（亮色白瓷 `#F2F2F5/#E9E9ED/#FFFFFF/#1D1D1F` + 赤陶 `#C04328`、暗色暖炭 `#131210/#171614/#1D1C1A/#F5F5F7` + 暖赤陶 `#E57A60`、精粹现代无衬线与 `15.5px/1.84` 标准标尺、B 方案微斜棱与 Liquid Glass 令牌）、`base.css`（48px 工程蓝图细格 + 96px 十字准星背景层、打印自动关闭、`apple-reveal` 错峰渐现）、`surfaces.css` / `primitives.css`（微斜棱陶瓷浮面、`.specular-card` 1px 指针镜面棱光、`.liquid-pill`、Apple Segmented、三级引文胶囊与 Quick Look 微镜）、`public/theme-init.js`、`lib/theme.ts`、`ThemeSwitch.tsx`、`useReaderOptics.ts`、新增 `hooks/useSpecularRim.ts`、`lib/pageVoice.ts`、`OpticalMark.tsx`、`WelcomePage.tsx` / `welcome.css`。
+  - **悬浮液态外壳与首页**：`App.tsx` / `shell.css`（36px 液态玻璃三气泡外壳、弹簧水滴滑块主导航、全局 `Ctrl/⌘+K` 快捷键）、新增 `components/DynamicResearchIsland.tsx`（36px 同色系液态玻璃灵动研究气泡与 SVG 进度环）与 `components/CommandPalette.tsx`（懒加载 Apple Spotlight 全局命令面板）、`NewResearchPage.tsx` / `TaskTemplatePicker.tsx` / `composer.css`（弹性 Segmented 立题舱 + Apple Bento 三联示例瓷砖）。
+  - **报告精读台与全站统一**：`RunPage.tsx` / `ReportView.tsx` / `run-stage.css`（B+1 三海拔瘦身、基于真实核验结果的三级引文胶囊 `is-corroborated`/`is-single`/`is-conflict`、140ms Quick Look 悬停微镜、划词追问气泡、左右栏收折与 320/420px 调宽、底端悬浮液态阅读控制条、`[`/`]` 冲突跳读与 `f` 沉浸精读）；`QaPage` / `ReaderPage` / `HistoryPage` / `LibraryPage` / `AgentSquarePage` / `SettingsPage` 及对应 `dialogue / reader-* / reading-map / archive / studio` 样式全站对齐并系统清理重复与死规则。
+- **验证与实测结果**。
+  - 首轮受控 Playwright 浏览器回归捕获 `390px / 320px` 下 `.run-next li` 缺少 `grid-template-columns: minmax(0, 1fr); min-width: 0;` 导致长定位按钮轻微撑宽卡片，已在 `run-stage.css` 修复并复验通过。
+  - 最终全量门禁：**`npm run lint` 零错误**；**`npm run build`（`tsc --noEmit && vite build`）通过**；**`npm run check:bundle` 通过**（`initialBytes: 403,117 B`，`initialGzipBytes: 127,844 B`，`initialCssGzipBytes: 16,611 B`，`cssGzipBytes: 68,715 B ≤ 69,632 B`，低于改前基线 `68,874 B`）；**`npm run test:browser:check` 零错误**；**`npm run test` 全量 107 / 107 文件、898 / 898 用例通过**；**12 份受控 Playwright 浏览器测试合计 97 / 97 通过**（含 `1504`–`320px` 亮/暗双主题、零导航溢出、旧 `sepia` 迁移、立题舱、工作台、问答、下一步卡片与双栏 PDF 精读）。
+  - **深度审计后闭环修复与二轮上线（`6c03872`，镜像 `snapshot-65fa6dbda9b9`）**：针对 4 路并行代码与多视口 Chromium 审计识别的 `RV-01`–`RV-12` 及 `P2/P3` 问题，分 3 路无重叠子代理实施修复（`apple-reveal` 改为 `filter: none` + Portal 悬停/划词气泡、`CitationOccurrence` 句级作用域与 `verified`/语义门禁、`seedQaDraft`、`useEvidenceFocus` 白名单、`/library?project=` 联动、`useFocusTrap` 排除 `tabIndex=-1` 与 `⌘K` 互斥、`@layer views` 抽屉作用域隔离、顶栏渐隐防漏字遮罩、`useSpecularRim` 单例、`/agents` 矩阵防重叠、`/qa` 零多余滚动、`/welcome` 48px 蓝图网格与 Bento 方法论卡统一、15 个死令牌与死原语清理），并保持 `RunPage.tsx` 工作区 4 处并行继承改动不变。门禁复验：`lint`/`tsc`/`test:browser:check` 0 错，`check:bundle` 通过（`cssGzipBytes: 69,028 B ≤ 69,632 B`），Vitest `109/109` 文件 `938/938` 通过，Playwright `97/97` 与 Chromium 多视口探针全通过；已纯净推送并在阿里云完成隔离快照上线与公网 `12/12` 资源 SHA-256 校验（证据 `artifacts/releases/frontend-apple-audit-20261215/`）。
+  - **`/welcome` 掀幕零闪回与首页预挂载三轮上线（`88555ad`，镜像 `snapshot-2b435e59464a`）**：定位并修复从 `/welcome` 上拉进入工作台时短暂闪回遮屏与卡顿的三重根因——`WelcomePage.tsx` 正式掀幕后保持 `leaving = true` 锁定 `.is-leaving` 在屏外直至卸载（仅访客 `reveal=false` 复位）、`App.tsx` 以 `dismissedWelcomeKey` 在 `finishIntro` 提交帧同步关闭 `showIntro` 并立即预取 `'home'` 分包（同步高亮工作台导航、并对 `reader` 限制 `/welcome` 工作台渲染）、`main.tsx` 为 `/welcome` 挂载 `lazyPage('home')`。`eslint`/`test:browser:check` 0 错，Vitest `109/109` 文件 `939/939` 通过，`check:bundle` 通过（`cssGzipBytes: 69,028 B`），Playwright `controlled-theme-sepia.spec.ts` 5/5 通过（含 `rAF` 逐帧单调性校验）；已纯净推送并在阿里云完成隔离构建上线与公网 `13/13` 资源 SHA-256 逐字节匹配（证据 `artifacts/releases/frontend-welcome-curtain-20261215/`）。
+- **未验证范围与回退**。本批为纯本地前端改动，未触碰后端代码、数据库、真实模型评测或生产部署；回退仅需针对 `frontend/` 下本批触及文件与新增组件/测试按差异撤回，不动任何继承修改。
 
 ### 编排发布状态（2026-12-15）
 
 - `b606b82` 已推送并于 01:39 在 Aliyun 上线为 `7d4e8b0a1d16`。首次误用工作区打包，纠正后按 Git、上版静态产物、断网镜像与在运行容器逐项复核。差异、重试及备份见[发布记录](RELEASE.md)。
 - 隔离回归 556 通过，本机 PostgreSQL 16 仓储回归 28 通过。部署及合成检查已完成。真实任务的中断恢复与报告质量仍待实际验收。并行前端改版和其他未提交改动不在最终发布范围内。
+
+### 编排分层与断点一致性（2026-12-14，本地）
+
+- **主线与假设**。内置流程和外部依赖图均由 `WorkflowEngine` 负责执行。编译层给出步骤身份，调度层决定下一步，运行时记录每次尝试，计划投影层按节点汇总最新记录，持久化层保存同一时刻的状态和产物。将身份解析与状态汇总集中起来，应能避免重试和并行乱序使未启动步骤被标为完成。图中节点主动让出时，另验同批成功分支在恢复时能否复用。
+- **范围与判据**。先核对 `planner_runtime.py`、`orchestrator.py` 及规划测试，再对照 `workflow.py` 与图调度测试。验证未启动步骤保持待执行、节点只认最新记录、嵌套步骤隔离、旧计划兼容、部分结果归属、让出恢复只补未完成节点和租约保护。保留工作流定义、提示、质量门限、输入、旧检查点和模型调用策略。`artifacts/local-snapshots/orchestration-20261214-1427/` 保存改前副本、差异、复现与冻结的 23 文件清单。回退仅对照副本反向应用本批差异。
+- **调度层拆分**。`orchestration/dispatch.py` 只计算就绪顺序、依赖范围、汇合条件和恢复后的待执行节点。`workflow.py` 持有异步任务、证据检查、黑板合并和检查点。用 `tests/test_graph_dispatch.py` 直接验证调度决策，再以原图引擎测试核对行为一致性。拆分前的工作区副本在上述目录的 `before-dispatch/`。
+- **恢复绑定验证**。在 `before-recovery/` 保留拆分后的代码副本。两次受控运行均复现 `any/all` 任务恢复后上游已变为完整输入、成功后继仍是部分结果。独立核对 `orchestration/graph_recovery.py`、`dispatch.py` 和 `workflow.py` 的恢复边界。假设用成功后继实际依赖的已结算尝试固定本次输入，可使连续执行和多次恢复的结果与降级标志一致。仅有失败且未被成功后继采用、条件跳过及严格汇合的失败仍按原规则重试。验证缺少增量与合法空增量、旧检查点的区别，保留模型调用和文件复用约束。
+- **计划状态与输出归属**。`status-probe-before.json` 复现两种提前完成。第一步重试成功后，第二步还没启动就已显示完成。把汇合节点写在外部计划首位时，首个分支一完成就会把汇合节点标成完成。现在 `orchestration/projection.py` 为同步和检查点保存提供同一套匹配规则，先用编译映射，再按内置节点标识匹配。仅完全没有身份信息的旧计划沿用位置。重复尝试取最新记录，嵌套和辅助步骤不占已绑定的顶层位置。工作流名称、节点集合与计划绑定一致时，按执行历史纠正可追溯的位置误配。`planner_runtime.py` 保留公开入口，`orchestrator.py` 负责产物和计划的保存。
+- **调度与让出**。`GraphSchedule` 按可用名额和依赖就绪顺序派发，合并同源边的完成计数，仍逐边判断激活条件。`WorkflowEngine` 统一处理线性与图步骤异常，主动让出沿用 `RETRYING`，不新增持久化状态。检查点或队列探针返回后，先收集已结束的分支。出现让出时停止新派发，保存已启动分支的已提交结果，丢弃未提交草稿。取消、丢租和实际异常仍能中断等待。测试覆盖检查点写入时让出、同批中断与成功兄弟只执行一次。
+- **中断恢复的复用范围**。`partial-dependency-resume-probe.json` 记录拆分前后同一反例。允许部分依赖的后继成功后，原先重试上游会让汇合节点同时读到新上游与旧后继，并丢失降级提示。`graph_recovery.py` 根据图的祖先范围、最新尝试在历史中的顺序和已提交增量选择可复用状态。成功后继及其更早的已结算失败祖先均有增量时，将两者一起复用，保留失败与降级事实。没有成功后继绑定的失败仍可重试，条件跳过会重判。`tests/test_graph_recovery.py` 用连续两次中断和不中断作对照，并覆盖严格汇合、无关分支与后发失败。来源记录表明成功节点应有增量但增量缺失时，在派发前报错。合法空增量可复用，普通跳过不会带入旧尝试的增量。
+- **首次结果与修正**。投影初测 4 失败、3 通过，其中 3 项夹具漏传 `StepRun.kind`。修正夹具后 3 失败、4 通过，修复后相关 57 项通过。让出初测 3 失败、1 通过、5 未选，修复后相关 73 项通过。检查点竞态和状态初测 4 失败、14 通过，修复后相关 86 项通过。独立调度初测 2 失败、5 通过，原因是夹具固定让第二条边为假。首次日志被复跑覆盖，首轮结果留在核对记录，`graph-dispatch-fixture-repro.json` 为原回调的派生复现。修正后 7 项通过，加入真假条件和中断类型后 11 项通过。恢复初测 3 失败、13 通过，修复后相关 78 项通过。增量过滤初测 1 失败、6 通过，修正后纳入最终补充组。类型推断范围过窄及新增测试换行问题已修复。各阶段数字有重叠，不累计。
+- **绑定改动前的本地回归**。用 `python -m pytest -q -m "not pg" --tb=short` 运行 `tests.json` 的 23 个文件，改前 267 项通过。加入 12 项回归后，调度拆分前后及恢复范围修正后各 279 项通过。另 6 个文件覆盖独立调度、恢复、子问题调度、两类任务链与旧引文恢复，共 78 项通过。降级事件和状态展示另 4 项通过。见 `frozen-recovery-final.log`、`extra-recovery-final.log`、`state-consumers.log`。独立的 144 种计划声明与完成顺序共 576 个状态，两个投影入口均无差异，见 `permutations-recovery-final.json`。`ruff check` 通过，`mypy deep_research` 313 个源文件通过。格式检查 9 个文件通过，`workflow.py` 和 `orchestrator.py` 原有格式差异逐行相同，见 `inherited-format-recovery-final.json`。本批 `git diff --check` 通过。
+- **兼容与剩余范围**。未改意图或质量门限、提示词、模型配置与数据库结构。无图日志的旧检查点继续以已有黑板为基线。早期日志若同时缺少增量和对应来源记录，现有数据无法区分基线已包含输出与记录丢失，未据此自动重放。图的状态合并与异步执行仍在引擎内。交付缓存的旧审核指纹另留在原工作范围外。本地使用替身，未做真实模型、科研质量、生产数据库或服务器验证。回退时按 `before.json`、原工作区副本和分阶段副本逐项逆向撤回对应改动，仅对本批新增的模块及测试核对归属后处理，保留历史记录。
+- **增量的尝试标识**。`before-binding/` 保留严格检查试验时的工作区。当时的 45 项局部检查尚未覆盖旧基线再次中断。假设用现有 `StepRun.id` 标记本次提交的增量，可在同一节点前后出现不同成功尝试时识别错配。先测无图日志升级、早期 v1 升级、增量及来源同时丢失、尝试错配，再检查已有图日志仍可恢复，旧快照不就地修改。
+- **绑定改动结果**。`attempt-binding-red.log` 初测 3 失败、9 通过。要求每个成功节点都有增量会误拦旧版基线和无日志升级后再次中断的任务，同时无法识别旧输出配上同名节点的新成功记录。现有 v1 图日志新增可选的 `delta_attempts`，按节点保存产生增量的 `StepRun.id`。`graph_recovery.py` 在图派发前核对复用范围内的执行标识和增量。标识错配或有来源记录却缺失增量时明确报错。没有标识的早期 v1 保留原读取路径，旧基线再次恢复、旧增量升级、合法空增量均有覆盖。无标识的历史输出仍无法追溯证明具体尝试，未改旧快照或数据库表。
+- **本轮最终结果**。`attempt-binding-focused.log` 的 50 项通过。将冻结清单及前述补充组一起运行，含新增的 5 项恢复检查，`attempt-binding-regression.log` 单次 **366 项通过**。随后只调整 `execute_node` 函数签名换行，`binding-verified-format.json` 核对改前后语法树相同。11 个文件的 Ruff 代码检查通过，313 个源文件的 mypy 检查通过。格式检查仍为 9 个文件通过、2 个存在原有差异，已对照本轮开始时的副本逐行核验。读取与写入未连接实验室服务器，未发布或创建镜像。
+
+- **恢复检查与分层续作**。`before-continuation/` 保存接手时的副本。先在 `graph_recovery.py`、`workflow.py`、`tests/test_graph_recovery.py` 区分已有提交的证据和仍可读取的增量。验证已提交前驱缺失数据须在派发前拒绝，无提交的失败仍可重试，旧基线可复用。再独立拆出黑板的增量合并与图日志读写，保留拓扑归并、分支输入隔离、检查点格式、模型及异常策略。以调度和恢复测试、独立输入对照及冻结回归清单验证各批，按阶段副本只反向撤回该批差异。
+
+- **失败祖先的恢复核对**。`missing-failure-red.log` 首次两项失败，缺失增量的失败祖先被重跑。扩大到所有历史失败又让无提交证据的祖先退出重试，`missing-failure-intermediate.log` 为 1 失败、13 通过。接续时恢复曾被临时放宽的原断言，`continuation-intermediate.log` 仍有 1 失败、15 通过。现在按增量、序列来源或尝试编号的并集识别提交，按最新尝试、先后顺序和依赖范围选点，再核对载荷。补测早先失败后来成功的旧基线与一次性历史输入。`continuation-recovery.log` 为 54 项通过，`continuation-before-state.log` 合并 370 项通过。
+- **图状态层**。`orchestration/graph_checkpoint.py` 将节点增量、尝试和来源放进同一条记录，读写原 v1 结构。`orchestration/blackboard.py` 处理依赖输入、按拓扑合并、修复记录及运行级状态。`before-state/` 保存拆前副本。`tests/test_graph_state.py` 预先固定三条分支的全部六种完成顺序和两种日志，检查结果与反思编辑、分支隔离、运行控制状态与让出复用。`parallel-state-before.log` 拆前 12 项通过，`parallel-state-after.log` 拆后含这组的 100 项通过。`state-mypy-first.log` 为 315 文件通过，首次 Ruff 检查两个新增行超宽。`after-state/` 保留下一批之前的副本。接下来验证来源数量相同但归属错误和无效图日志是否会导致恢复读取错误产物，再把任务启动与回收从引擎分出，独立校验取消、丢租与让出。保持旧日志兼容，回退按各批快照反向核对。
+
+- **来源与异步边界**。`state-origins-red.log` 初测 4 失败、13 通过。恢复时按祖先范围重建已有结果的编辑位置，拒绝错指兄弟分支、来源字段损坏和结构无效的日志，保留早期无记录的升级路径。`state-origins-focused.log` 119 项通过。`async-parent-red.log` 2 失败、3 通过，线性和图父流程的检查点均出现子图定义。现由父任务在可恢复的外层边界处理队列时间片，长子图可能延长等待。`orchestration/graph_execution.py` 接管启动、回收、并发与让出，每条在途记录保留对应输入和候选。`WorkflowEngine` 在检查点写入时生成图日志。`before-async/` 和 `before-driver/` 保存改前副本。`async-before-extraction.log`、`async-after-extraction.log` 同组均 98 通过，`driver-drain-first.log` 7 项通过，覆盖父取消与快速失败。`driver-combined-regression.log` 合并 394 通过。16 个文件 Ruff 检查通过，316 个源文件 mypy 通过。`driver-verified-format.json` 对照 2 个既有文件的格式差异逐行一致，另 14 个文件格式通过。
+- **多团队让出验证**。`before-team/` 保存本地副本。假设主动让出需传到外层调度，按父步骤与子任务输入保存完成进度，可避免对子团队残缺结果提前汇总和恢复时重复执行。仅检查 `workflow.py`、团队进度模块及团队测试。固定图和线性父任务、连续让出、汇总中断、身份错配、正常完成及失败隔离。保留工作流、共享并发、核验与角色配置，回退只按该批差异处理。
+
+- **多团队中断与复用**。`team-baseline.log` 旧测试 8 通过。`team-recovery-red.log` 首轮 11 失败、3 通过。子团队让出及托管资源等待均被当作普通失败，汇总中断会再次执行已经结束的团队。`orchestration/team_progress.py` 将每个父节点的子任务顺序、输入、已提交步骤与核验结果保存在根检查点可选的 `_team_state` 字段，运行与流程摘要校验通过后才复用。普通失败仍隔离，主动让出等待已启动的兄弟，丢租、取消和不可重放错误会回收兄弟。`workflow.py` 管理步骤调用、结果核验与父层投递。核验未完成时用未改动的团队结果再核验，核验完成后只续汇总。成功后清除对应记录。旧检查点没有团队记录时沿用原调度。只在已有根检查点边界保存，未增加子团队直写仓储的入口。
+- **团队验证**。`team-integrated-first.log` 22 通过。`team-concurrent-first.log` 2 失败、19 通过，其中并行图样本缺少连接，补入共同后继后 `team-concurrent-fixture.log` 仍有 1 失败、20 通过。修复子任务声明损坏时的错误隔离后，`team-concurrent-focused.log` 62 通过。`tests/test_team_recovery.py` 覆盖连续让出、同名团队、取消、汇总重试和并行父任务中途快照。`team-worker-first.log` 另有内存仓储与 SQLite 内存库共 4 通过、21 未选，内置 `teams` 与 `monitoring` 经本机 `RunExecutor` 重新领取，计划暂停时仍在运行，恢复后只执行剩余角色。首轮 Ruff 的 6 处行宽与导入问题已修正，新增文件格式和 317 个源文件的 mypy 通过。受控替身未验证真实供应商或 PostgreSQL。
+- **父流程生命周期核对**。`before-lifecycle/` 保存团队改动后的工作区副本。线性与图执行的启动、终态和清理分散，时间片让出可能重复保存同一状态。检查 `workflow.py`、`orchestration/graph_execution.py` 和生命周期测试。预先固定阶段写入次数、终态输出、丢租与取消、角色主动让出和嵌套隔离。先记录反例，再收拢根边界，保留角色、队列探针、恢复选点及持久格式。回退限于本阶段差异。
+
+- **父流程验证**。`lifecycle-red.log` 2 失败、10 通过。线性和图在时间片结束时都重复投递相同的成功步骤。`WorkflowEngine._lifecycle` 统一根流程启动、报告要求、终态及清理，子流程不投递终态。线性仅在角色主动让出时额外保存。图在已有本轮阶段快照时复用，恢复后尚未派发时仍保存首个边界。`lifecycle-first.log` 108 通过，两个 SQLite 内存夹具分别出现主键和外键错误。`team-sqlite-isolation.json` 独立小表复现单连接读会话退出时撤销另一写会话未提交的删除，未逐语句还原两次异常。新增队列测试改用独立的临时 SQLite 文件，保留内存仓储及所有断言，生产仓储未改。补充恢复后首次派发前的让出检查，`lifecycle-isolated.log` 111 通过。`team-lifecycle-regression.log` 组合首测 439 通过、1 个 SSE 重新订阅用例超时。`team-sse-isolated.log` 该例单跑通过，原因未确定。
+- **并行进度核对**。`before-progress-join/` 保留改前文件。`team-progress-join-red.log` 复现中间快照有两个团队的研究结果却只有一条进度摘要。检查 `orchestration/blackboard.py`、`orchestration/team_progress.py`、`workflow.py` 及团队测试。仅合并既有规则认可的持久化摘要，核对两份交错快照和恢复后均保留完整摘要，不提前合并草稿。按该批差异回退。
+
+- **本轮合并结果**。根流程保存时将尚在汇总的团队已提交的进度摘要并入黑板。`team-progress-join-focused.log` 62 项通过。`team-progress-join-regression.log` 用 `python -m pytest -q -m "not pg" --tb=short` 运行 `tests.json` 和 `team-lifecycle-extra.json` 的原组合，**440 项通过**。前一次组合中的 SSE 超时未再次出现，保留首测失败，未改 SSE 及其测试。`team-permutations.jsonl` 固定两种父流程、三团队全部六种结束顺序、八种让出子集和汇总是否中断，192 种组合均符合声明顺序与角色执行次数，经历 264 次序列化恢复。不同检查之间有重叠，不累计为成功数。`team-progress-join-static.log` 六个 Python 文件 Ruff 检查通过，新增和已拆分的五个文件格式通过，`workflow.py` 原有 59 行格式差异逐行一致，mypy 检查 317 个源文件通过。只在本机做受控验证，未用真实模型、生产库、服务器或镜像。复用以已写入根检查点的状态为准，进程在下一检查点前突然退出的在途工作未验证。
+
+- **团队日志的尝试归属**。`before-team-attempts/` 保存工作区副本。验证 `orchestration/team_progress.py` 的父节点记录是否会接受同一运行前一次让出的团队快照。`tests/test_team_recovery.py` 以子任务、汇总连续两次中断的原件与交叉错配对照，合规快照保持可恢复，错误归属须在派发前识别。回退仅涉及本批进度模块与测试。
+
+- **团队尝试归属结果**。`team-attempt-red.log` 首次 6 失败、25 未选。`TeamJournal` 保存的 v2 摘要纳入按执行顺序排列的步骤标识、所属节点、角色、类型、步骤尝试次数和状态。运行级重领计数、冷却和时钟不影响复用。缺少团队日志的旧任务沿用原路径，明确声明 v1 的日志按原摘要读取，下一次保存进度时升级。旧格式自身无法证明尝试归属。`team-attempt-first.log` 11 通过、20 未选。补测旧版升级、损坏的历史和版本后 `team-attempt-focused.log` 86 通过。缩短一处新增测试名后，`team-attempt-regression.log` 原组合单次 **456 通过**。`team-attempt-static.log` 两个文件 Ruff 与格式、317 个源文件 mypy 及 Git 空白检查通过。
+- **后继已经采用的输入**。`before-dependent-recovery/` 保存本批工作区副本。假设线性成功后继和中断中的团队记录也会固定已隔离失败的上游输入。用 `tests/test_dependency_recovery.py` 对照不中断和多次恢复后的输入、执行次数、降级事实与原快照。检查 `workflow.py`、`orchestration/dispatch.py`、`graph_recovery.py` 与 `team_progress.py` 的恢复选点边界。保留无后继提交的失败重试、无关分支、条件跳过重判、旧快照和原有状态协议。回退限该批实际差异。
+
+- **依赖恢复结果**。`tests/test_dependency_recovery.py` 首次 5 失败、4 通过。线性后继已用部分输入完成，上游却在恢复时重跑成功，留下相互矛盾的两份数据。团队恢复时同一问题触发输入校验。期间曾临时移出四个团队反例，三文件 37 通过未覆盖它们。恢复全部原断言后 `dependent-recovery-interim.log` 为 4 失败、5 通过。现在 `dispatch.py` 按声明顺序和最新尝试在历史中的位置逆序选择线性复用步骤，`graph_recovery.py` 只保留已有提交证据的相关失败祖先。`TeamJournal` 提供已绑定输入的父节点集合，父节点仍须恢复执行。`dependent-recovery-first.log` 67 通过。补测失效成功、后发失败和增量损坏后 `dependent-recovery-regression.log` 单次 **472 通过**。`dependency-orders.jsonl` 独立构造 2,058 组执行历史，线性与单链图在约定输入下均与逐对比对结果一致。六文件 Ruff、五文件格式、317 个源文件类型和空白检查通过，`workflow.py` 继承的 59 行格式差异逐行相同。结果限本机受控场景。
+- **检查点投递与运行状态隔离**。`before-checkpoint-delivery/` 保存本批副本。检查 `workflow.py` 的保存回调、`orchestration/runtime.py` 的运行记录和 `orchestrator.py` 里的规划器回写。假设回调保留的线性阶段或终态对象会随运行继续而改变。先以 `tests/test_workflow_lifecycle.py` 保留原对象并逐阶段对照，核对已有规划器清单、计划、团队让出、租约与取消测试。保持原检查点格式、事件时序和写入次数。按本批差异回退。
+
+- **检查点投递结果**。`checkpoint-delivery-red.log` 首次 4 失败、13 未选。保存方保留的线性阶段和终态对象会随运行改变，保存方改动也能进入下一步。隔离后 `checkpoint-delivery-first.log` 为 88 通过。`tests/test_planner_driven_runtime.py` 的首次和第二次拒写另有 2 失败、2 未选，见 `planner-delivery-red.log`。现在引擎给保存方独立的运行副本，规划器在副本上更新计划和产物清单，保存及事件刷新返回后才向运行检查点和黑板分别回传。成功终态允许另存后续检查点，不新增阶段事件。`planner-delivery-first.log` 为 102 通过。补充确认回写和让出保护后，上一会话的 `checkpoint-delivery-focused.log` 正常退出，66 通过、16 未选。`checkpoint-delivery-regression.log` 原组合 **481 通过**。首轮静态检查各有一处新增行宽问题，修正后 `checkpoint-delivery-static.log` 十文件 Ruff、八文件格式、317 源文件类型及空白检查通过，`workflow.py` 和 `orchestrator.py` 原有 59 行、53 行格式差异逐行相同。各组重叠。文件写入仍先于仓储确认，未实现跨介质事务。修订摘要与仅保存进度的路径另验。
+- **图中规划状态的归属**。`before-graph-projection/` 保留改前工作区。假设图的重建会还原基线中的初始计划，使缺少独立交接日志的后继读到旧状态。核对 `orchestration/blackboard.py`、`orchestration/projection.py`、`planner_runtime.py` 与 `tests/test_graph_state.py`。预先固定依赖交接、连续与序列化恢复、乱序重建、旧增量和业务输入隔离。保留编译所用基线、旧检查点、角色调用和原有公开常量。回退只针对本批差异。
+
+- **图中规划状态结果**。`graph-projection-red.log` 的 4 项反例全部失败、17 项未选：后继在无独立单步日志时读到 `pending`，晚到的分支还能覆盖已确认的计划、产物清单和工作区标识。`projection.py` 现在是三项运行级 scratch 键的唯一常量来源；`GraphBlackboard` 将它们视为根级控制状态，每次新分支从当前根快照读取，不再记录分支局部修改。`graph-projection-first.log` 聚焦及受影响测试 91 项通过；扩展 `graph-projection-regression.log` **485 项通过**。`graph-projection-static.log` 四文件 Ruff/格式、317 个源文件 mypy、尾随空白及 diff 检查通过。保留图业务输入和序列增量隔离，旧图日志仍可恢复。结果限本机受控替身。
+
+- **修订拒写时的运行摘要归属**。`before-repair-output/` 保存当前工作区副本。假设交付修订的 `save_repair` 在仓储确认前改写 `WorkflowRun.output` 或检查点，会让进程内恢复读取未确认状态。保留正文、交付判定、格式重试和派生工件契约，只调整候选状态提交顺序。`repair-output-red.log` 原反例 1 失败、10 未选；改为候选 output，在 `save_completed_state` 和无正文变化的进度路径中均在保存成功后提交，`repair-output-first4.log` 通过 1 项，`repair-output-progress-first.log` 通过 2 项。`repair-output-focused.log` 68 通过、16 未选；与冻结编排和交付仓储组合的 `repair-output-regression.log` **529 通过**。`ruff`、mypy 317 源文件、diff 和继承格式差异均通过。拒写仍可能留下已写入的外部派生文件，未宣称跨介质原子提交。回退按该目录副本和本批差异进行。
+
+- **验证过程补记**。修订保存的 `repair-output-first.log` 因导入问题 3 失败，`first2` 回调不接收新参数，1 失败、2 通过。`first3` 把首次终态当作唯一确认记录，1 失败。中间已有进度被仓储接受，故 `first4` 改为比对上一次计算的摘要。后续将直接与仓储记录比对。`repair-output-regression.log` 另有 16 未选。20:44 至 20:55、20:57 至 21:22 和 21:41 至 22:06 的核对间隔超过十分钟，保留原时间和失败记录。
+- **动态子流程初测**。`before-compose-recovery/` 保留最初的 `workflow.py`、`tests/test_compose.py`。`compose-recovery-red.log` 的生成流程缺终端，实际回退到内置 deep。补全终端的 `compose-recovery-red2.log` 仍有 1 失败、5 未选，协调器和已完成的规划器在恢复时都执行了两次。`compose-recovery-first.log` 仍重跑，`first2` 恢复被深度检查跳过，`first3` 线性恢复通过。`compose-recovery-focused.log` 7 通过。组合 `compose-recovery-regression.log` 显示 512 通过，重复指定了生命周期文件，不用作独立用例总数。
+- **动态子流程的提交边界**。`before-compose-journal/` 保存线性试验版本、文件摘要与新文件清单。假设直接发布子黑板会提前暴露结果，在图调度中又会随未结算分支丢失。拟在 `orchestration/` 内隔离各父节点的生成定义、已完成前缀和重规划轮次，与团队共用嵌套进度边界。引擎仍负责角色调用，根流程仍是唯一检查点投递方。用 `tests/test_compose_recovery.py` 对照线性与图、丢租及资源等待、连续中断、上游隔离失败、非法流程回退、并行父节点和旧检查点。保留深度限制、已有角色及验证规则，按本批差异回退。组合按清单去重。
+- **图父流程动态子流程验证结果**。新增图父流程的动态 `compose` 恢复边界：子流程生成定义、已提交前缀和连续让出状态保存在所属节点的图日志 `pending_compose` 中，不进入根黑板或兄弟分支；外层节点成功结算后才按普通节点增量发布。连续两次让出会基于同一原始输入扩展增量，恢复不重新调用 Coordinator/已完成 Planner；并行父节点的 pending 状态按节点隔离，已完成兄弟结果不被覆盖。旧 v1 图日志无该字段时仍按原路径读取。
+- **本轮验证**。新增 `tests/test_compose.py` 的图恢复、连续让出和并行隔离回归；`python -m pytest -q -m "not pg" tests/test_compose.py tests/test_graph_execution.py tests/test_workflow_lifecycle.py tests/test_graph_state.py tests/test_graph_recovery.py tests/test_graph_dispatch.py --tb=short`：**85 passed**。5 个触及文件 Ruff check/format、`mypy deep_research`（317 个源文件）和 `git diff --check` 通过。验证使用本地替身，未连接服务器、真实模型、生产数据库或部署；回退保留在 `artifacts/local-snapshots/orchestration-20261214-1427/before-nested-graph/`。
+
+
+### 比较对象的名称与定位边界（2026-12-14，本地继续）
+
+- **验证假设**。澄清与覆盖审核共用型号边界，区分句末标点与型号组成字符。明确的比较清单保留对象名，比较维度和澄清修饰语仍保留在用户要求中。来源链接在原问题及确认选择中均不要求逐字抄到正文。核对段落时只考虑本段与直接标题，防止从其他段落借用名称。
+- **固定检查与回退**。`artifacts/local-snapshots/comparison-20261214-1234/` 保存改前代码、差异及独立 16 条 `holdout.json`。用同一批合成位置回执核对预期缺失集合，另用开发测试检查澄清、表格、标题和历史契约。仅改 `intent` 的名称边界、工作台要求和位置审核及其测试，保留输入、来源门和修订策略。按改前副本和差异逐项撤回本批。
+- **发布维护另测**。仅在本地为 `scripts/deploy_snapshot_aliyun.py` 及对应测试验证等待参数支持情况。假设检测缺少 `--wait`、`--wait-timeout` 或帮助命令失败时提前退出，可避免无效数据库导出和容器操作。使用模拟命令验证前置失败及既有切换场景，保留线上镜像与数据不变。
+
+### 澄清回答中的多个比较对象（2026-12-14，本地验证）
+
+- **通用问题与假设**。比较问题最多可携带八个用户确认对象。原合成逻辑只取前四项；原句出现任意一个名称时就跳过全部补全，部分回答可能使后续对象丢失；普通子串还会把相邻型号混为一项。假设按用户答案顺序去重并逐项补全缺失的完整名称，可保持进入研究与后续契约的任务范围。
+- **实现边界**。范围限于 `deep_research/intent/readiness.py::compose_query` 与 `tests/test_intent_readiness.py`。只做边界感知的专名匹配，保留原问题与共同修饰语；空白和重复答案不引入副本。补入的完整型号不被 2,000 字符限制截成另一个型号；原有修饰语、跳过/空回答语义和长度上限保持不变，不增加模型调用，也不把回答中的实体自行提升为报告要求。
+- **预先冻结的独立样本**。`artifacts/local-snapshots/research-quality-20261214-0859/clarification/holdout.json` SHA-256 为 `8807e6169c8105dc2be2a475c5588b87924930d5a339dea47d1fd856bd5126a2`。12 条开发输入之外的合成样本共检查 50 个完整名称和 47 个逐项仅出现一次判据：改前仅 2/12 个样本全部通过；改后 `holdout-after.json` 为 12/12，完整名称与出现次数均通过（50/50、47/47）。保留原始输入、改前结果和修正过程，不根据单份报告调整规则。
+- **限制与回退**。冻结样本只证明这些名称边界与合成输入覆盖到的行为，不能证明所有自然语言表达或真实研究质量。改前代码和逐轮结果保存在上述快照；如回退，只撤销本批 `compose_query` 与其测试，不改其他历史修改、报告或样本。
+
+### 明确比较对象的正文证据位置（2026-12-14，本地验证）
+
+- **系统问题与假设**。拆分为多个用户指定对象的比较要求时，各对象都有单独覆盖记录，但原位置检查可能让同一个只谈及一项的段落重复支撑其他对象。假设要求被拆分的显式对象名称出现在所引用正文区域或其标题中，并保留“实质回答”检查，可拒绝错误共用位置而不要求复写来源 URL。
+- **实现范围**。改动限定在 `deep_research/workbench/requested_content.py`、`coverage_review.py` 与 `tests/test_requested_content.py`。对被明确拆分的比较对象保留精确名称标记；URL 作为来源定位符排除出正文精确名称要求。只有区域标题/正文包含该对象名称且正文有实质内容，位置才通过。未改写报告、结论、数据或用户输入。
+- **首轮失败和修正**。曾把用户给出的 URL 也当作正文必须逐字出现的对象名称，旧工作台回归出现 137 通过、1 失败（`coverage-regression.log`）；失败表现为既有 SurveyWriter 测试多了一次修订。保留该首轮失败，随后仅排除 URL 的 exact-name 检查。`location-first.log` 留下同一无关段落被重复引用的反例，`location-after.log` 留下正反例修复结果；`corpus-and-location.log` 4 项通过，确认明确对象缺失仍被拦截、对象都在实际正文位置时可通过。
+- **终检和边界**。`clarification/final-local-close.log` 的冻结本地回归为 441 passed、1 条第三方 `ziamath` 弃用警告；此前同一组合清单的 `combined-final.log` 为 289 passed。独立比较对象输入仍为 12/12。此门只核对命名对象与所选文本位置的绑定和内容非空/实质性，不证明比较结论真实、方法可比或所有模型均能遵循规则。`final-static-current.log` 记录改动文件 Ruff check 通过、`mypy deep_research` 309 个源文件无问题及 `git diff --check` 通过；Ruff format check 仍提示四个文件中原有格式片段，均不在本批修改行内。没有为消除既有格式债扩大格式化范围。
+
+### 阿里云仅保留当前项目镜像（2026-12-14，发布维护）
+
+- **运行状态与实际清理**。按用户要求仅保留当前项目最新版，不创建镜像回退标签。线上当前为 `deep-research-agent:snapshot-8566db757cfc`，Image ID `sha256:990680591c6517d4c758dfbe12d7cfe95854a6a250be4dbf6903dfe2b5dc2a08`。逐项核对 9 个现存容器（包括停止容器）和 Compose 生效镜像引用后，移除确认未被容器引用的 11 个旧项目标签；服务容器身份不变，健康且零重启。可用空间实际增加 46,432,256 字节（约 44.3 MiB）。`artifacts/releases/quality-20261214/20261214T012202679941Z/` 留有 `image-inventory-before.log`、`image-refs-before.log`、`image-retirement.log`、`postflight.log` 与 `public-after-retirement.json`。数据库备份、卷、历史发布目录和本地证据均未删除；无旧镜像可快速回切，这与“只保留最新版”一致，不能把数据库导出当成可启动的旧版 API 镜像。
+- **后续发布器改动（仅本地）**。`scripts/deploy_snapshot_aliyun.py` 及 `tests/test_deploy_snapshot_aliyun.py` 停止打 `rollback-*` 标签；先按候选镜像 ID 执行 Compose 切换，再核验实际镜像/标签、`healthy` 与零重启、执行既有合成导出冒烟，并检查全部容器（含停止容器）对上一版镜像的引用；只有标识仍匹配且已无引用时才移除刚替换的旧 snapshot 标签。所有核验前置失败都不删除标签。`image-retention/retention-final.log` 中 14 个 fake-Docker 离线场景通过，范围覆盖活动任务、备份/健康/冒烟失败、镜像身份漂移与停止容器引用；该测试不代表生产切换。
+- **未完成的发布验证**。改后的发布脚本尚未用于新生产部署；目标主机的 Docker Compose 版本是否支持 `up --wait` 仍未验证。实际再部署前必须先核对该版本及运行条件；后续构建使用现行运行镜像作为 `--base-image`。本地候选代码没有上传或部署，当前线上仍是前述已验收快照。部署前提缺少时停止，不以离线模拟替代生产兼容性证据。
+
+### 用户长度、数值归属与检索恢复（2026-12-14，本地验证）
+
+- **验证假设与范围**。分三批检验。工作台在 `contract` 中冻结明确的正文长度，可消除写作、修订与交付分级之间的冲突。证据核验在 `support` 中按实际引文检查数值，可发现跨来源漏引。同题查询在 `researcher` 与 `research_progress` 保存已完成结果，可避免恢复时重发。
+- **预先固定的判据**。独立样本覆盖目标、上下限、范围、摘要或章节、原材料和旧契约，核对提示、预览、交付与恢复。新数值样本区分单源、分引、合引、遗漏、不同单位、百分比和百分点、计算与公式。检索模拟中断后仅补未完成查询，取消、失败和绑定变化不得误复用。保留模板默认值、事实门、快照、租约和既有进度，不增加无条件模型调用。
+- **基线与回退**。见 `artifacts/local-snapshots/research-quality-20261214-0859/`。保留继承修改、原始首稿和首轮失败。按批核对文件差异后仅撤回相应改动。受控回归不代表生产质量或费用。
+- **字数规则**。`workbench/body_length.py` 只从指令提取篇幅。`contract.py` 冻结到 `length_rule`，旧契约缺省时序列化不加空键。`writers.py`、`analysis.py`、`gates.py`、`gate_classification.py`、`content_revision.py` 与 `publish.py` 共用该规则。用户明确上下限或区间时越界进入修订，近似目标低于 60% 时阻断，其余偏差建议。原有中文按字、英文按词的近似计数保留。材料和局部长短要求不应替代全篇目标。无法唯一解析时使用模板。幻灯片和导图不使用正文篇幅规则。
+- **长度验证**。新增测试首轮 35 项因缺少新字段等失败，接入后 35 项通过。另一批边界测试首轮 7 失败、43 通过，最终长度测试 60 通过。两批独立合成输入首次命中 22/24、17/20，分别暴露动词与逐项限定、材料与转述、区间两端重复单位等问题。修正后同组回归 24/24、20/20。候选 7 模板的要求章节和引用下限未变，5 个正文模板共核对 80 个长度判定。未指定长度的课题调研 300 字仍阻断，明确要求约 300 字且输出 300 字时通过长度检查。
+- **数值审核**。`numeric_attribution.py` 与 `support_alignment.py` 逐句核对所选摘录中可识别的显式单位。`support.py` 只给出准入范围内的补引线索，修订后重新核验。既有裸数值、算式与语义审核保留。27 项新增用例，开发首测 10 失败、14 通过，扩展回归 401 通过。另冻 12 条合成引文，两版独立进程分别判对 7 与 12 条，新增识别 5 条单位及相邻引文错配。未给单位、单位换算或实验条件仍需结合语义核对。支持记录版本仍为 9，当前交付指纹版本改为 76，旧版本文件仍能按版本号读取。
+- **检索恢复**。`agents/researcher.py`、`research_progress.py` 与 `tools/composite.py` 为多关键词子题保存成功的非空查询和筛选记录。恢复时校验身份与摘要，重新经过来源准入。空结果、取消、普通失败及可识别的组合后端部分失败不作完整查询复用。没有冻结索引的项目资料库保留整题恢复，新记录区分用户、项目与后端。旧整题按原键读取。新用例首测 4 失败、8 通过，扩展回归 238 通过，另增准入与配额 2 项通过。独立相依子题和上轮原场景均实测检索 3 次（含一次取消）、恢复 1 次、再次进入 0 次，抽取分别 1、1、0。原场景由恢复重查两项降至只补一项，来源和研究发现与上一版一致。
+- **候选与验证环境**。本地基线 304 通过，写作与交付集成 321 通过，以上各组统计有重叠。`artifacts/releases/quality-20261214/20261214T012202679941Z/` 基于上一版 `2b179db6f386` 隔离 12 个修改和 5 个新增，17 项与工作区逐字节相符。`measurement-*.json`、`length-replay.json`、`pilot-repeat-f743rvbd/verified.json` 保存对照结果。Ruff 检查通过，8 个既有文件的格式差异逐行对照未增加。并行开发时 mypy 初查两处类型错误，修复后工作区 309 个文件、候选 305 个文件通过。首轮隔离收集缺 `eval`，另从 `f00b0ff` 取两份已核对的测试夹具，未改归档。原运行器在 Windows 子进程重复启动测试，已中止该次并保留记录。后续使用主进程保护，分别记录深层路径与短路径结果。
+
+### 研究方法首稿对照与恢复验证（2026-12-14，本地先导评测）
+
+**四组首稿暂不足以证明整体质量提升。** 旧版 `7c8e327f8458` 与方法版 `2b179db6f386` 按同一题目、材料和组装参数分别生成写作请求。两个独立 Codex 会话各接收一个交叉分配的写作包，每包四题。八份首稿均保留，未修稿或重写。每题五项二元判据，事实矛盾另列，重复评分不增加样本量。
+
+| 冻结题目 | 旧版两名盲评员 | 方法版两名盲评员 | 主要观察 |
+| --- | --- | --- | --- |
+| 加权估计推导 | 5 / 5 | 4 / 5 | 新版配方恒等式正确，未显式列出展开式或完整求导。两人对是否满足第二项有分歧 |
+| 雨量方案比较 | 4 / 4 | 5 / 5 | 旧版未建议按统一协议复测，且列出三种方案后又称缺少第三种结果。新版明确建议统一条件复测 |
+| 消融归因 | 5 / 5 | 5 / 5 | 均识别训练轮数混杂。另查新版两处将 84% 基线只引至材料 [2]，实际数值在 [1]，此项未列入原量表 |
+| 成本简报 | 5 / 5 | 5 / 5 | 均区分用时变化与净成本，保留试点局限及访谈尚未开展的事实 |
+| 各自合计（满分 20） | 19 / 19 | 19 / 20 | 两人对 40 项判断中的 39 项一致 |
+
+- **评分过程**。首批评分会话中断，接续评分锁定旧版 19、新版 20，评分员能看到提示中的方法卡。随后误将写作包当成版本，造成复核时后两题稿件与系统提示错配，已排除该轮。按原指派核实 `m` 对应 `packet0`、`n` 对应 `packet1`，旧版为 `m0,m1,n2,n3`，新版为 `n0,n1,m2,m3`。表中采用两名新评分员分别对八份匿名稿的复核，两人只见题目、材料、量表和原稿，顺序相反。原评分、误判记录和更正均保留。
+- **输入与成本**。四题系统提示合计从 13,304 增至 15,519 字符，用户消息均合计 3,039 字符。无法确认实际采样参数、生产 token 或费用。两版均把先导脚本的“正文约300字”与 `autoResearch` 模板的“正文不少于约 600 字”同时交给写作者。两版独立合成长度检查均在 300、359 字阻断，360、599 字给建议，600 字通过。未据此改动模板或质量门限。
+- **检索与恢复**。两个相依子问题的模拟检索在第二题查询 `beta` 时中断。两版首次均调用检索入口 3 次（含 1 次取消），恢复均复用第一题，第二题重查此前成功的 `alpha` 并完成 `beta`。两题都保存后重新进入研究步骤，均复用两题，检索和抽取各 0 次，替身仍收到 1 次跨来源一致性核验。真实核验缓存的同轮复用和输入变更失效另有模拟传输测试。此结果限于研究步骤，无法推算生产请求数或节省金额。
+- **验证与证据**。`.venv` 缺 pytest，改用系统 Python 3.11。两版检索与进度测试各 17 项通过，新版加上方法编排和角色提示共 43 项通过（含前述 17 项）。核验缓存和长度分级另各 17 项通过。原件与结果在本地 `artifacts/method-blind/trial-3ts2ztml/` 的 `scores.json`、`score-attempt-invalid.json`、`scores-reconciled.json`、`masked-review/`、`retrieval-lfh59zc_/verified.json` 与 `length-contract-probe.json`。文档改前副本在 `artifacts/local-snapshots/method-pilot-resume-20261213-235444/`。回退仅撤回本节和更新日期，保留证据及核对记录。
+- **待验证**。后续采用独立材料检验逐项数值归属、比较对象完整性及用户长度与模板冲突的处理。若优化中断恢复，需检验同一子问题、来源范围和检索设置下的成功查询复用，避免跨问题复用不同的阅读上下文。本轮未改应用代码、未部署，未做生产模型全链路评测。
+
+### 专项路由与证据交接（2026-12-13，第二批，已与首批一同上线）
+
+- 假设按指令分句、确认选项和组件变动语境选取方法，分开统计全部抽取与准入证据，可减少误选和无依据补检。范围限定为 `method_routing.py`、`method_evidence.py`、`methods.py`、`orchestrator.py` 与对应测试。旧任务沿用原绑定，保持证据规则和外部计划独立。回退依据为 `artifacts/local-snapshots/method-evidence-20261213-2040/`。
+- 固定验证中英文排除和转折、隐含消融、材料边界、确认选择、证据去重和佐证策略、实际角色提示、恢复和旧计划。按上版发布清单隔离无关变更。受控样例不能推断科研产物的实际提升。
+- 首轮集成三项失败见上述快照 `first.log`。接入后 81 项通过、1 项失败，原因是解释任务按既有意图策略跳过反思。保留该用例验证零轮，另加跨研究请求验证实际反思。路由增测首轮 7 项失败、39 项通过，修复否定清单与后续独立请求的区分后 46 项通过。
+- 新专项绑定记录 `method_evidence_version=1`，规划和取证提示随方法卡保存。反思、写作接收准入证据的去重计数，回执保留有限的候选 ID，模板写作沿用原有单篇论文和严格佐证规则。旧绑定及外部计划保持原输入。线索不能证明推导成立、实验可比或消融具有因果解释力。
+- `artifacts/releases/method-20261213/20261213T141551341335Z/` 保存白名单差异、候选源码和 `regression.log`。候选 25 个测试文件 **323 passed, 16 deselected**（排除 pg，另有 anyio 断言重写警告）。本地改动文件 Ruff check、mypy 307 个文件及依赖锁通过。阿里云断网容器核对 14 条工作流和 34 个角色步骤，已切换 API 并验证公网和合成导出。回退见 [发布记录](RELEASE.md)。本地未提交，未开展真实模型独立盲评。
+
+### 研究方法编排重构（2026-12-13，首批本地验证记录，后随第二批部署）
+
+- 目标是让实际研究决策、角色输入、取证及成果核对相互对应。基线为 7 个工作台模板映射的 14 条工作流、54 个步骤零显式技能声明。外部计划同一提示仅改变 `skills` 时，内置 Planner 输入不变，PlanExecutor 输入增加 1814 字符。两个目录技能仅引用其一时校验仍通过。
+- 首批范围为技能解析、计划投影与编译、角色主请求、分层方法资源、恢复身份和结构化产物观察。假设按角色和用户要求选取专业方法可以改善分析覆盖。保留证据门、来源绑定、历史计划和已有产物，不用结构检查代替科学判断。验证包括多技能消歧、模拟请求对照、模板覆盖、变更失效、分支隔离、正反样本和包资源。真实交付质量另以相同输入、来源和模型的独立盲评检验，首轮与恢复分计。
+- 本批基线在 `artifacts/local-snapshots/method-orchestration-20261213-1834/`。回退仅反向应用本批差异，保留先前未提交修改与评测记录。
+- 接手复核确认 14 条内置工作流的 54 个步骤中有 34 个角色步骤按角色和请求绑定方法资源，附件、导入和证据覆盖检查保持独立。`framework/00_OVERVIEW.md` 已同步。内置方法按内容摘要保存私有快照，恢复时可复用原版本。外部技能依赖原安装内容，已有绑定的版本变化会被拒绝。回执记录提示组装、产物结构和未检查项，不能证明模型实际应用了方法或科学结论正确。
+- 接手初测两组分别 **73 passed** 和 **71 passed**，范围有重合。另加外部并行计划的中断测试，首轮发现两个技能回执已保存但图增量丢失。保留增量后，又分别复现运行回执、自动生成的输出路径造成重新编译指纹变化。`orchestrator.py` 现保留引擎检查点字段，`orchestration/compiler.py` 不将运行记录编入节点，`planner_runtime.py` 按图初始声明恢复输出约定，实际文件记录仍保留。没有图日志的历史计划沿用原编译入口。
+- 最终定向回归覆盖 21 个测试文件，**247 passed**。`tests/test_method_orchestration.py` 在显式和自动路径下均验证两条成功分支不重发，恢复仅再调用被中断的汇总步骤。独立对照确认变更原路径、增加必需输出和改变步骤 ID 均被拒绝。改动文件 Ruff 检查、`mypy deep_research`（305 个文件）和 `git diff --check` 通过。`ruff format --check` 仍报告 `orchestrator.py` 既有格式差异，未整体格式化。接手副本、初次失败与回归日志见 `artifacts/local-snapshots/method-continuation-20261213-1936/`。验证使用本地模拟模型，未运行真实模型、服务器、部署或独立盲评。
 
 N0–N11 此前已完成下述范围的工程实现与部署，真实内容和使用效果由用户在线上人工验收。本地后续修复单独记录如下。
 
@@ -20,6 +221,80 @@ N0–N11 此前已完成下述范围的工程实现与部署，真实内容和�
 重构交接（2026-11-17）：按用户要求形成 [重构交接与开发规范](REFACTORING_HANDOFF.md)，明确接手基线、分批范围、开发约束和验证回退要求。当前仅完成交接文档；后续 Agent 接手实施时仍在本文件登记具体批次，不将交接建议记成已经完成的代码重构。
 
 ## 当前状态
+
+### 首轮线上验收问题的本地修复（2026-12-15，已完成受控回归，未提交、未部署）
+
+**目标与固定范围**：只修复 2026-12-15 首轮线上任务 `816dcdb8` 暴露的通用缺陷，保留首轮证据、原始报告和继承改动，不重跑或修订该任务，不在生产上触发第二个付费任务。修复前工作区快照在 `artifacts/local-snapshots/acceptance-repairs-20261215/`。
+
+- **审核与交付视图不一致**：审核输入此前经 `source_body()` 去掉参考来源章节，而最终 Markdown 又由 `present_markdown()` 追加题录。现在 `build_bibliography()` 从正文引用、发现和来源生成可信题录，作为单独的 `reference_context` 交给覆盖审核；正文与题录分开，`coverage_hash` 绑定两者（版本 3），空白和换行差异不改变哈希。题录不能单独算作正文对内容要求的回答。`coverage_issues`、`ProseReviewer`、`reviewer_for_report` 与 `publish.build_bundle` 都传递同一上下文。
+- **独立 Markdown 引用链接**：HTML 保留原位对勘锚点；独立 Markdown 下载改用 `present_markdown()`，为已打印条目生成 `ref-<n>` 目标，未打印或未知编号保持原样。`bibliography_markdown()` 仍是纯 Markdown；`present_markdown(..., standalone=False)` 供 HTML 等需要原位锚点的消费者使用。
+- **前端历史交付与原文回退**：`getDeliverables()` 固定版本时保留 `published_only`；交付面板区分“当前版本未发布”和“历史版本仍可查看下载”。原版 PDF 返回 `pdf_unavailable` 时，阅读页切到已保存的正文片段，而不是显示成 PDF 存在或整份不可读。前端 9 个文件 209 个定向用例、全量 107 个文件 915 个用例、`npm run lint` 与 `tsc --noEmit` 通过；未跑浏览器/后端集成。
+- **语义核验的范围保持**：新增 `evidence_roles.py`，在核验模型判为支持后机械检查“操作对象、数据划分、修饰范围”是否被原文支持：同一分句内绑定动作与数据集，区分训练/拟合/调参与评估/评分，保留否定、条件、对比、引号和“不足以确认”等表述。规则接入抽取核验、正文核验、非事实判定和恢复记录检查，并复用既有句子—引用绑定。`tests/test_evidence_roles.py` 28 项通过；16 条独立保留样本当前 15/16 符合预期，`cn-role-flip`（把测试数据用于调参）仍未拦截，是已知缺口。
+- **检索与核验重复开销**：轻量档按子问题的查询数分摊每个后端的全文阅读名额，已读取的论文在后续查询中复用；旧的多查询检查点按旧键恢复，不重放已付费检索。`tests/test_light_retrieval.py` 8 项通过：合成样本中 3 个查询的标准档下载 18 篇，轻量档 6 篇；筛选调用保持 6 批，候选与来源筛选审计保留；模型输入字符合计从 283,346 降到 109,992。这是合成夹具实测，不是线上 token 节省承诺。
+- **未验证或保留的限制**：真实部署模型的语义判断、浏览器端历史交付/PDF 回退交互、生产环境和新一轮线上付费任务都未重跑。写作审核记录在终稿展示文本追加后与交付视图哈希不一致的既有问题已由测试显式记录，未放宽断言或掩盖。
+- **回归证据**：本批 13 个相关 Python 测试文件 `pytest -m "not pg"` **255 passed**；本批 22 个 Python 文件 `ruff check` 通过，新增的 3 个文件已按项目格式整理；`mypy deep_research` **318 个源文件无问题**。修复前定向基线为 206 passed。未提交、未推送、未部署。
+
+### 后端模型调用与任务编排边界修复（2026-12-09，本地完成，未提交、未部署）
+
+**目标与固定假设**：针对源码审查和独立回归确认的通用调用/恢复边界，修复结构化解析异常误重试、协议回退漏计 provider RPM、模型档案删除后恢复静默换模型、无效附件触发历史意图模型调用、Worker 未启动 claim 占用租约并消耗 poison 次数的问题。未按累计 token/调用次数强制停止任务；未针对单份报告或评测答案调参。
+
+- **模型调用**：`LLM.parse` 仅对 JSON 解码错误与 Pydantic 输入校验错误执行格式修复重试，程序性 schema 异常原样上抛。协议兼容回退作为额外 HTTP attempt 单独检查并计入 provider RPM，但复用同一流式请求的并发 lease。基线探针确认原实现两次真实发送只增加一次 provider RPM；新测试覆盖 `stream_options`、消息角色回退、RPM 超额拒绝及流式 lease 生命周期。
+- **任务执行**：新增带 owner token 与预期 claim 次数 fencing 的 `release_unstarted_claim`，Worker 停机赢得“claim 成功、执行 task 创建前”竞态时原子释放租约、回退未启动 claim/恢复 attempt 计数；Memory 与 SQL 仓储对终态、取消态语义一致。基线新增回归曾复现 5 项失败；另发现并修复 Memory 仓储终态 run 也会被误回滚的实现偏差。
+- **模型档案恢复**：checkpoint 引用的模型档案已删除或不可用时，现在显式失败，不再静默回退到默认档案。临时内存 SQLite 复现了原实现的 `bound-model → default-model` 漂移；新增恢复契约测试。
+- **请求入口**：附件结构、数量及上传人/原件绑定在 history 意图预路由前校验，验证结果只解析一次，随后原样冻结进 checkpoint；新增 `history + invalid attachment` spy 回归，要求 422 且意图模型上下文未打开。
+- **验证**：本批整合定向 pytest **242 passed**；改动文件 `ruff check` 全通过；`mypy deep_research` **299 个源文件无问题**；`git diff --check` 通过。Worker/队列测试覆盖 Memory 与 SQLite，provider 测试使用临时 SQLite。新增 Worker 事务尚未跑隔离 PostgreSQL；没有真实模型请求、服务器操作、生产数据库迁移、部署或人工质量验收。`ruff format --check` 在相关大文件仍报告触及范围外的既有格式差异，未全文件格式化以避免引入无关改动。
+- **本批保留的边界风险**：provider 在首个可见输出前断连时，普通 `complete()` 重试仍可能导致重复生成/计费；目前按估算用量记账，但通用 OpenAI-compatible provider 未提供可证明幂等的统一契约。跨 provider 参数差异仍未形成持久能力矩阵。Key 健康/手动停用仍为进程内状态；feature API/QA 恢复对根 HTTP 组合入口的反向依赖仍是未处理的模块边界债务。本批只登记这些通用 follow-up，不把模拟测试描述为真实 provider 泛化证明。
+
+### 问答持久请求恢复故障隔离（2026-12-12，本地完成，未提交、未部署）
+
+**固定假设与不变量**：`resume_pending` 每轮取得的多个会话请求彼此独立；单条记录准备失败不得中止后续记录。已知业务拒绝继续按现有契约写入拒绝状态；未分类的瞬时/程序错误只记录类型并保留当前 `pending` 状态，等待下一次恢复扫描，不能将错误推断成不可恢复输入。
+
+- **源码依据**：修复前 `deep_research/workbench/qa_jobs.py:26-63` 仅捕获 `HTTPException`、Pydantic `ValidationError` 与 `ValueError`；其他准备阶段异常会退出整个 `resume_pending`，导致同批后续会话被推迟，并可能让前序持续失败记录反复阻断队列。
+- **本批范围**：只修复持久问答请求恢复循环的单记录故障隔离，并在 `tests/test_qa_requests.py` 固定“坏记录保持 pending、后续独立记录仍被恢复”的契约。不改问答内容、模型策略、评测样本、原始报告、后台循环周期或 API 响应。
+- **修复与回归**：`qa_jobs.resume_pending` 现在按单条记录隔离未分类异常，记录请求 ID/异常类型，保留该行 `pending` 供后续恢复扫描，并继续处理其他会话；预期的授权/输入错误仍沿用明确拒绝语义。拒绝状态写库失败也只记录单项失败，不中断其他项，且因写入未确认而保留 `pending`。新增多会话回归先在旧实现下以 `RuntimeError` 失败，修复后确认初始化/拒绝持久化坏项仍 pending、独立会话完成。
+- **实测**：`tests/test_qa_requests.py`、`test_qa_recovery_api.py`、`test_qa_revision_api.py`、`test_qa_reader_focus.py`、`test_qa_stream_delivery.py`、`test_qa_memory_integration.py` 共 **60 passed**（含 Memory 与临时 SQLite 故障隔离回归）；`ruff check deep_research/workbench/qa_jobs.py tests/test_qa_requests.py` 通过；`mypy deep_research` 299 个源文件无问题；`git diff --check` 通过。另审查继承的后端修改并运行其预先固定回归套件 **242 passed**，其改动文件 Ruff 全过；这些先前修改仍保留为继承工作，本批没有覆盖或重新归属。
+- **边界**：未运行 PostgreSQL 集成测试、真实 provider、线上/实验室服务器、部署或完整业务评测。持续性未分类错误会在后续恢复扫描再次尝试并记日志；本批只确保故障不阻断其他会话，不新增持久退避状态或重试上限。
+
+### 前端受控浏览器契约复核（2026-12-12，本地完成，未提交、未部署）
+
+**目标与固定范围**：重新验证最近前端设计系统变更后的受控页面契约；将陈旧 Playwright 定位器/文本预期更正为页面实际对用户可见的交互。不改任何 `frontend/src` 生产行为、模板内容或历史审查材料。
+
+- **基线失败**：首轮全套受控 Playwright **85 passed / 10 failed（95 项）**；失败证据保留于本地 `artifacts/browser-regression/results`。7 项在 `controlled-composer.spec.ts` 将自定义 `<Select>` 触发器按钮当作原生 `<select>` 调用 `selectOption`；1 项仍断言目前适用模板会显示的领域条件提示不存在；1 项已完成任务未展开默认收起的遥测抽屉便查找内层过程卡；1 项要求将 `aria-hidden` 装饰 SVG 图标纳入文本内容。
+- **修复**：4 个受控 spec 改为通过浮层 `listbox/option` 选择项目与 PDF；按首页模板上下文校验领域提示；先显式展开遥测抽屉再核验过程卡；滚动提示分别验证可见文本和隐藏语义的装饰图标。生产源码无改动。
+- **验证**：四个受影响 spec **41/41 passed**；完整受控 Playwright **95/95 passed**（2.3 分钟）；`npm run lint`、`npm run test:browser:check` 通过。只证明本地 Chromium 控制夹具下的受控页面行为，不等价于线上真实内容验收。
+- **边界**：未跑 Vitest 全量、构建/包体门禁、真实 API 集成、生产浏览器、服务器或部署；其余页面、报告内容、模型调用与 PostgreSQL 仍未覆盖。
+
+### API 查询职责收敛（2026-12-13，本地完成，未提交、未部署）
+
+**目标与固定假设**：根 `api.py` 只保留应用装配与尚未迁移的路由，先把一组相邻的只读查询移入 `http/`，不改变 HTTP 契约。
+
+- 新增 `http/run_queries.py`，承载 `GET /api/runs` 与 `GET /api/tags`；两条路由保留原有 `require_api_key` 依赖、查询参数约束、owner 过滤和返回模型。
+- 根 `api.py` 在原定义位置 `include_router`，路由注册顺序不变。
+- **实测**：OpenAPI 逐字节不变（102 paths，SHA-256 `5f767c…d9ca`）；相关 API/权限子集 **42 passed / 1 failed**，唯一失败为沙箱禁止渲染子进程；`mypy deep_research` **303 个源文件无问题**；`ruff check` 通过。
+- 改前 `api.py` 副本：已忽略的 `artifacts/local-snapshots/api-query-boundary-20261213-1250/`。
+- **边界**：未运行 PostgreSQL、真实模型、渲染、服务器或部署。
+
+### 工作台 HTTP 反向依赖拆除 B 批（2026-12-13，本地完成，未提交、未部署）
+
+**目标与固定假设**：完成 A 批余下的限流与 agent 构建边界；限流额度（建 run 10 次/分钟、问答共用、阅读查询 10、整页翻译 15、澄清 30）、鉴权、路由和错误语义保持不变。
+
+- 进程内滑动窗口限流器、四个额度实例、客户端 key 与协调器准入逻辑迁入 `http/admission.py`；`workbench/api.py` 与 `workbench/qa_api.py` 直接调用该模块，不再导入根 `api.py`。
+- `_build_agent` 的实时钩子归 `workbench/qa_api.py`，通过 `execution.executor_for_app` 构建；根 `api.py` 只保留兼容包装。
+- 29 份测试的注入点从 `api.*` 迁到实际拥有状态的 `http.admission` / `workbench.qa_api`；只改 patch 目标与导入，不改变断言或业务预期。
+- **实测**：限流/QA/工作台子集 **11 passed**；QA 直连、wave1b、wave2b **76 passed**；扩展定向套件 **297 passed / 29 failed**，失败均为 Windows 沙箱禁止渲染子进程（`PermissionError`），与本批边界改动无关。`mypy deep_research` **302 个源文件无问题**；`ruff check` 改动文件通过；OpenAPI 与批次前逐字节一致。
+- 改前源文件与测试副本保存在已忽略的 `artifacts/local-snapshots/http-boundary-b-20261213-0917/`；继承的未提交修改未清理。
+- **边界**：渲染依赖测试、PostgreSQL、真实模型、浏览器、服务器与部署未验证。
+
+### 工作台 HTTP 反向依赖拆除 A 批（2026-12-12，本地完成，未提交、未部署）
+
+**目标与固定假设**：workbench 路由不应反向导入根 `api.py`。本批只移动不依赖测试私有 mock 点的职责，保持 URL、鉴权、归属、幂等、响应和错误语义不变；限流与 agent 构建仍留在根入口，作为下一批。
+
+- 新增 `http/report_delivery.py`（下载头、渲染重试标识、正式 PDF 支持门）、`http/run_submission.py`（持久入队、提交与内嵌 worker 唤醒）、`workbench/run_detail.py`（有界详情投影），并把 `executor_for_app` 移入 `execution.py`。
+- `workbench/api.py`、`render_operations.py` 改为直接依赖上述职责模块；`api.py` 保留 `_download_headers`、`_render_retry_token`、`_require_supported_report`、`_enrich_run_detail`、`_executor`、`_enqueue_run`、`_submit_prepared_run`、`_wake_inline_worker` 兼容导出，既有调用点与测试不变。
+- **剩余反向依赖**：`workbench/api.py` 的 `_check_rate_limit`，`workbench/qa_api.py` 的 `_check_rate_limit` 与 `_build_agent`。这些符号被既有测试以 `api.*` 为注入点，需连同测试归属一并迁移，未在本批顺手修改。
+- **实测**：受影响定向套件 **290 passed / 21 failed**；21 项失败为继承的 Windows 沙箱禁止渲染子进程（`PermissionError`）导致，这些测试未使用项目已有的 `cooperative_render` fixture，不是本批符号迁移的断言失败。`ruff check` 本批改动文件全部通过；`mypy deep_research` **302 个源文件无问题**；`git diff --check` 通过；重新导出的 OpenAPI 与改动前逐字节一致（102 paths，SHA-256 `5f767c…d9ca`）。
+- 工作区快照、前后补丁与完整文件副本保存在已忽略的 `artifacts/local-snapshots/http-boundary-20261212-1612/`；原始继承修改未提交、未清理。
+- **边界**：未运行 PostgreSQL、真实模型、浏览器、服务器或部署；渲染相关测试受环境限制未验证。
 
 ### Gemini 大版本改动审查修复与实站设计系统彻底重塑（2026-12-07，A–D 全部 46 批及 V6 自定义浮层下拉/双轨排版/引文栏修复已提交 `131ffff` 并上线 Aliyun `snapshot-7c8e327f8458`）
 
