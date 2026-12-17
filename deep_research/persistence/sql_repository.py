@@ -1322,6 +1322,47 @@ class SqlRepository:
                 dispatch=dispatch_info(selected, now=now.timestamp()),
             )
 
+    async def release_unstarted_claim(
+        self,
+        run_id: str,
+        owner: str,
+        *,
+        claim_attempts: int,
+        resumed: bool,
+    ) -> bool:
+        """Atomically release a fenced claim when shutdown beats task creation."""
+        async with self._sm() as s, s.begin():
+            # Claiming uses run-admission -> workflow row -> research row. Keep
+            # this order so an unstarted rollback cannot race another claim.
+            await transaction_lock(s, "run-admission")
+            workflow = await s.scalar(
+                select(orm.WorkflowRunRow)
+                .where(orm.WorkflowRunRow.research_run_id == run_id)
+                .with_for_update()
+            )
+            run = await s.scalar(
+                select(orm.ResearchRun).where(orm.ResearchRun.id == run_id).with_for_update()
+            )
+            if (
+                workflow is None
+                or workflow.lease_owner != owner
+                or run is None
+                or run.claim_attempts != claim_attempts
+                or run.status not in {"pending", "running", "cancelling"}
+            ):
+                return False
+
+            run.claim_attempts -= 1
+            if resumed:
+                workflow.attempt = max(1, (workflow.attempt or 1) - 1)
+            elif run.status == "running":
+                # claim_next_run promotes an initially pending run before the
+                # worker has had a chance to construct its execution task.
+                run.status = "pending"
+            workflow.lease_owner = None
+            workflow.lease_expires_at = None
+            return True
+
 
     async def finalize(
         self,

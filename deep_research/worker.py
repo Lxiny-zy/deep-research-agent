@@ -85,6 +85,9 @@ class Worker:
         self._last_heartbeat = 0.0
         self._stop_started: float | None = None
         self._admission: asyncio.Task[float] | None = None
+        # Set only while _tick is returning a claim that never reached task
+        # creation. The shutdown loop must let this fenced rollback finish.
+        self._unstarted_claim: ClaimedRun | None = None
         self.requires_hard_exit = False
 
     def request_stop(self, reason: str = "signal") -> None:
@@ -171,7 +174,19 @@ class Worker:
                     {self._admission, stop_wait}, return_when=asyncio.FIRST_COMPLETED
                 )
                 if self._stopping.is_set():
-                    self._admission.cancel()
+                    admission = self._admission
+                    if (
+                        self._unstarted_claim is not None
+                        and admission is not None
+                        and not admission.done()
+                    ):
+                        # claim_next_run has committed a lease, but _tick is
+                        # still undoing it because no execution task was made.
+                        # Do not cancel that cleanup on the shutdown signal.
+                        pending = await wait_until({admission}, self.shutdown_deadline)
+                        cancel(pending)
+                    elif admission is not None:
+                        admission.cancel()
                     break
                 delay = await self._admission
                 self._admission = None
@@ -228,10 +243,35 @@ class Worker:
             return self.settings.worker_poll_seconds
         if self._stopping.is_set():
             logger.info(
-                "worker %s stopped during claim; run %s retained for lease recovery",
+                "worker %s stopped during claim; returning unstarted claim for %s",
                 self.name,
                 claimed.run_id,
             )
+            self._unstarted_claim = claimed
+            try:
+                released = await self.repo.release_unstarted_claim(
+                    claimed.run_id,
+                    claimed.lease_owner,
+                    claim_attempts=claimed.claim_attempts,
+                    resumed=claimed.resumed,
+                )
+                if not released:
+                    logger.warning(
+                        "worker %s could not roll back unstarted claim for %s; "
+                        "lease fencing leaves it for recovery",
+                        self.name,
+                        claimed.run_id,
+                    )
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.exception(
+                    "worker %s failed to roll back unstarted claim for %s",
+                    self.name,
+                    claimed.run_id,
+                )
+            finally:
+                self._unstarted_claim = None
             return self.settings.worker_poll_seconds
 
         scratch = claimed.execution.checkpoint.get("scratch", {})

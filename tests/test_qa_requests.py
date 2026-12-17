@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from deep_research.http import admission
 from deep_research.persistence.db import create_all, make_engine, make_sessionmaker
 from deep_research.workbench.qa_context import dialogue_context
 from deep_research.workbench.qa_requests import MemoryQaRequests, RequestConflict, SqlQaRequests
@@ -226,7 +227,6 @@ async def test_another_api_instance_receives_live_reasoning_resets_and_text_befo
 ):
     from starlette.requests import Request
 
-    from deep_research import api
     from deep_research.config import Settings
     from deep_research.workbench import qa_api, qa_jobs
 
@@ -253,7 +253,7 @@ async def test_another_api_instance_receives_live_reasoning_resets_and_text_befo
         await finish.wait()
         return {"answer": "validated final", "status": "done"}
 
-    monkeypatch.setattr(api, "_check_rate_limit", AsyncMock())
+    monkeypatch.setattr(admission, "check_rate_limit", AsyncMock())
     monkeypatch.setattr(qa_api, "_answer", answer)
     monkeypatch.setattr(qa_jobs, "POLL_SECONDS", 0.01)
     monkeypatch.setattr(qa_jobs, "FLUSH_SECONDS", 0.01)
@@ -362,7 +362,6 @@ async def test_api_turns_see_previous_completed_answers_and_duplicate_posts_reus
 ):
     from starlette.requests import Request
 
-    from deep_research import api
     from deep_research.config import Settings
     from deep_research.workbench import qa_api, qa_jobs
 
@@ -386,7 +385,7 @@ async def test_api_turns_see_previous_completed_answers_and_duplicate_posts_reus
             await release.wait()
         return {"answer": body.query + "-answer", "status": "done"}
 
-    monkeypatch.setattr(api, "_check_rate_limit", AsyncMock())
+    monkeypatch.setattr(admission, "check_rate_limit", AsyncMock())
     monkeypatch.setattr(qa_api, "_answer", answer)
     monkeypatch.setattr(qa_jobs, "POLL_SECONDS", 0.01)
     first_body = qa_api.AskRequest(query="first", request_id="first-request")
@@ -448,7 +447,6 @@ def test_context_keeps_contiguous_recent_turns():
 async def test_never_started_requests_resume_but_only_with_current_authorization(monkeypatch):
     from starlette.requests import Request
 
-    from deep_research import api
     from deep_research.config import Settings
     from deep_research.workbench import qa_api
     from deep_research.workbench.qa_jobs import resume_pending
@@ -463,7 +461,7 @@ async def test_never_started_requests_resume_but_only_with_current_authorization
         calls.append("model")
         return {"answer": "saved", "status": "done", "tokens": 5}
 
-    monkeypatch.setattr(api, "_check_rate_limit", AsyncMock())
+    monkeypatch.setattr(admission, "check_rate_limit", AsyncMock())
     monkeypatch.setattr(qa_api, "_answer", answer)
     runtime = await qa_api._prepare_turn(
         cid, qa_api.AskRequest(query="q", request_id="resume-request"), request
@@ -485,3 +483,74 @@ async def test_never_started_requests_resume_but_only_with_current_authorization
     await resume_pending(app)
     assert (await jobs.get(cid, "revoked-request")).status == "error"
     assert calls == ["model"]
+
+
+async def test_one_pending_recovery_setup_failure_does_not_block_other_conversations(
+    stores, monkeypatch,
+):
+    from starlette.requests import Request
+
+    from deep_research.config import Settings
+    from deep_research.workbench import qa_api
+    from deep_research.workbench.qa_jobs import resume_pending
+
+    store, jobs, _, first_cid = stores
+    app = api_application(store, Settings(api_key="", api_credentials=()))
+    request = Request({"type": "http", "app": app})
+    conversations = [first_cid] + [
+        (await store.create("local", title)).id for title in ("second", "third")
+    ]
+    monkeypatch.setattr(admission, "check_rate_limit", AsyncMock())
+
+    async def answer(*_args, **_kwargs):
+        return {"answer": "recovered", "status": "done", "tokens": 1}
+
+    monkeypatch.setattr(qa_api, "_answer", answer)
+    pending_ids = (
+        "first-pending-request",
+        "second-pending-request",
+        "rejected-request",
+    )
+    for cid, request_id in zip(conversations[:2], pending_ids[:2], strict=True):
+        turn = await qa_api._prepare_turn(
+            cid,
+            qa_api.AskRequest(query="recover", request_id=request_id),
+            request,
+        )
+        turn.task.cancel()  # Leave a never-started durable request for startup recovery.
+        await asyncio.gather(turn.task, return_exceptions=True)
+    await jobs.reserve(
+        conversations[2],
+        pending_ids[2],
+        "revoked-hash",
+        {"query": "revoked", "_actor": "revoked-user"},
+    )
+    original_reject = type(jobs).reject_pending
+
+    async def fail_rejection(self, cid, request_id, reason):
+        if request_id == pending_ids[2]:
+            raise RuntimeError("transient rejection persistence failure")
+        await original_reject(self, cid, request_id, reason)
+
+    monkeypatch.setattr(type(jobs), "reject_pending", fail_rejection)
+
+    original_prepare = qa_api._prepare_turn
+    attempted: list[str] = []
+
+    async def fail_one_setup(cid, body, request):
+        attempted.append(body.request_id)
+        if cid == conversations[0]:
+            raise RuntimeError("transient setup failure")
+        return await original_prepare(cid, body, request)
+
+    monkeypatch.setattr(qa_api, "_prepare_turn", fail_one_setup)
+    await resume_pending(app)
+    await asyncio.gather(*list(app.state.qa_tasks), return_exceptions=True)
+
+    first = await jobs.get(conversations[0], pending_ids[0])
+    second = await jobs.get(conversations[1], pending_ids[1])
+    third = await jobs.get(conversations[2], pending_ids[2])
+    assert set(attempted) == set(pending_ids[:2])
+    assert first.status == "pending"  # An unknown/transient fault stays retryable.
+    assert second.status == "done"
+    assert third.status == "pending"  # A failed durable rejection must also remain retryable.

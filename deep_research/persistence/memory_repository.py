@@ -610,6 +610,36 @@ class InMemoryRepository:
             dispatch=dispatch_info(selection.candidate, now=now.timestamp()),
         )
 
+    async def release_unstarted_claim(
+        self,
+        run_id: str,
+        owner: str,
+        *,
+        claim_attempts: int,
+        resumed: bool,
+    ) -> bool:
+        """Undo a claim that never reached its execution task."""
+        rec = self._runs.get(run_id)
+        if (
+            rec is None
+            or rec.lease_owner != owner
+            or rec.claim_attempts != claim_attempts
+            or rec.orchestration is None
+            or rec.status not in {"pending", "running", "cancelling"}
+        ):
+            return False
+        rec.claim_attempts -= 1
+        if resumed:
+            rec.orchestration.attempt = max(1, rec.orchestration.attempt - 1)
+            rec.attempt = rec.orchestration.attempt
+        elif rec.status == "running":
+            # The claim itself moved a never-started queue entry to running.
+            # Restore its admission state so the next claim is still initial.
+            rec.status = "pending"
+        rec.lease_owner = None
+        rec.lease_expires_at = None
+        return True
+
     async def finalize(
         self,
         run_id: str,

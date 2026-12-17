@@ -197,6 +197,50 @@ async def test_worker_stops_retrying_a_poison_run() -> None:
 
 
 @pytest.mark.asyncio
+async def test_stop_after_claim_rolls_back_unstarted_attempts_instead_of_poisoning() -> None:
+    class StopAfterClaimRepository(InMemoryRepository):
+        stopping_worker: Worker | None = None
+
+        async def claim_next_run(self, *args, **kwargs):  # type: ignore[no-untyped-def]
+            claimed = await super().claim_next_run(*args, **kwargs)
+            if claimed is not None and self.stopping_worker is not None:
+                self.stopping_worker.request_stop("claim_shutdown_race")
+            return claimed
+
+    repo = StopAfterClaimRepository()
+    run_id = await _enqueue(
+        repo,
+        "shutdown before execution",
+        checkpoint={
+            "query": "shutdown before execution",
+            "scratch": {},
+        },
+    )
+    executor = _RecordingExecutor(ExecutionContext(repo=repo))
+    settings = Settings(max_claim_attempts=3)
+
+    # Reproduce the narrow boundary repeatedly: claim commits, then stop is
+    # observed before _tick can construct the execution task.
+    for _ in range(settings.max_claim_attempts + 2):
+        worker = Worker(repo, executor, settings, name="stopping-worker")
+        repo.stopping_worker = worker
+        await worker._tick()
+        assert repo._runs[run_id].status == "pending"
+        assert repo._runs[run_id].lease_owner is None
+        assert repo._runs[run_id].claim_attempts == 0
+    assert executor.calls == []
+
+    # Once shutdown no longer wins the race, the same run is executed rather
+    # than being marked poison by earlier claims that never started work.
+    repo.stopping_worker = None
+    successor = Worker(repo, executor, settings, name="successor")
+    await successor._tick()
+    await asyncio.gather(*list(successor._running))
+    assert [call["run_id"] for call in executor.calls] == [run_id]
+    assert await repo.get_run_status(run_id) == "done"
+
+
+@pytest.mark.asyncio
 async def test_poison_status_is_written_when_audit_event_fails() -> None:
     """A transient event-write failure must not leave a poisoned run active."""
     repo = InMemoryRepository()
@@ -365,6 +409,47 @@ async def test_stop_during_heartbeat_does_not_claim_a_run(monkeypatch) -> None:
     await worker._tick()
     assert repo._runs[run_id].lease_owner is None
     assert not executor.calls
+
+
+@pytest.mark.asyncio
+async def test_shutdown_waits_for_a_claim_returned_before_unstarted_rollback():
+    class GatedRollbackRepository(InMemoryRepository):
+        worker: Worker | None = None
+
+        def __init__(self) -> None:
+            super().__init__()
+            self.rollback_started = asyncio.Event()
+            self.allow_rollback = asyncio.Event()
+
+        async def claim_next_run(self, *args, **kwargs):  # type: ignore[no-untyped-def]
+            claimed = await super().claim_next_run(*args, **kwargs)
+            if claimed is not None and self.worker is not None:
+                self.worker.request_stop("claim_return_race")
+            return claimed
+
+        async def release_unstarted_claim(self, *args, **kwargs):  # type: ignore[no-untyped-def]
+            self.rollback_started.set()
+            await self.allow_rollback.wait()
+            return await super().release_unstarted_claim(*args, **kwargs)
+
+    repo = GatedRollbackRepository()
+    run_id = await _enqueue(repo, "claim cleanup")
+    executor = _RecordingExecutor(ExecutionContext(repo=repo))
+    worker = _worker(repo, executor, worker_shutdown_grace_seconds=0.5)
+    repo.worker = worker
+    loop = asyncio.create_task(worker._run_execution_loop())
+
+    await asyncio.wait_for(repo.rollback_started.wait(), timeout=2)
+    # The run loop sees the stop signal while repository rollback is awaiting.
+    # It must not cancel _tick and strand the claim lease.
+    assert not loop.done()
+    repo.allow_rollback.set()
+    await asyncio.wait_for(loop, timeout=2)
+
+    assert executor.calls == []
+    assert repo._runs[run_id].status == "pending"
+    assert repo._runs[run_id].claim_attempts == 0
+    assert repo._runs[run_id].lease_owner is None
 
 
 @pytest.mark.asyncio

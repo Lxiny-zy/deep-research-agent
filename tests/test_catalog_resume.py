@@ -20,6 +20,7 @@ from deep_research.catalog.runtime import (
     load_catalog_runtime,
 )
 from deep_research.config import Settings
+from deep_research.http import admission
 from deep_research.models import ResearchPlan, SubQuestion
 from deep_research.observability import Tracer
 from deep_research.orchestration import OrchestrationRuntime
@@ -79,6 +80,42 @@ async def test_catalog_snapshot_freezes_semantics_without_secrets(catalog):
 
 
 @pytest.mark.asyncio
+async def test_snapshot_resume_rejects_deleted_role_profile_instead_of_using_default(catalog):
+    bound = await catalog.create_profile(
+        name="bound-profile",
+        base_url=None,
+        api_key="bound-profile-secret",
+        model="bound-model",
+        temperature=0.2,
+        is_default=False,
+    )
+    default = await catalog.create_profile(
+        name="default-profile",
+        base_url=None,
+        api_key="default-profile-secret",
+        model="default-model",
+        temperature=0.3,
+        is_default=True,
+    )
+    card = await catalog.create_agent(
+        AgentCardCreate(
+            name="snapshot-bound-role",
+            behavior="critique",
+            model_profile_id=bound.id,
+        )
+    )
+    snapshot = await create_catalog_runtime_snapshot(catalog, {card.name})
+    assert {profile.model for profile in snapshot.profiles} == {"bound-model", "default-model"}
+    assert await catalog.delete_profile(bound.id)
+
+    # The default profile still exists, but recovering with it would silently
+    # violate this run's frozen role-to-model binding.
+    with pytest.raises(ValueError, match="模型档案不存在或不可用"):
+        await load_catalog_runtime(catalog, Tracer(), Settings(), snapshot=snapshot)
+    assert default.model == "default-model"
+
+
+@pytest.mark.asyncio
 async def test_create_run_persists_role_snapshot_before_background_start(catalog, monkeypatch):
     profile = await catalog.create_profile(
         name="run-profile",
@@ -109,7 +146,7 @@ async def test_create_run_persists_role_snapshot_before_background_start(catalog
         return None
 
     monkeypatch.setattr(api, "_execute", noop_execute)
-    monkeypatch.setattr(api, "_check_rate_limit", AsyncMock(return_value=None))
+    monkeypatch.setattr(admission, "check_rate_limit", AsyncMock(return_value=None))
     async with httpx.AsyncClient(
         transport=ASGITransport(app=api.app), base_url="http://test"
     ) as client:

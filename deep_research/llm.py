@@ -19,7 +19,7 @@ from typing import Any, TypedDict, TypeVar
 from uuid import uuid4
 
 from openai import APIConnectionError, APIStatusError, AsyncOpenAI
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from .config import Settings
 from .context_budget import ContextBudget, TokenEstimator, observe_context_usage
@@ -33,7 +33,7 @@ from .model_calls import (
 )
 from .observability import Tracer
 from .prompting import prompt_messages, structured_system_prompt
-from .provider_limits import current_interactive, provider_request
+from .provider_limits import current_interactive, provider_request, record_provider_retry_attempt
 from .security import provider_http_client
 from .token_budget import TokenBudget, TokenReservation
 
@@ -611,7 +611,10 @@ class LLM:
                     raise  # 重试预算耗尽：原样抛出网络层异常，便于上层区分
                 try:
                     return schema.model_validate(extract_json(raw))
-                except Exception as e:  # JSON 非法或字段缺失 → 把错误回灌再试
+                except (json.JSONDecodeError, ValidationError) as e:
+                    # Only model-output failures are repairable. A RuntimeError,
+                    # TypeError, or other exception from schema implementation
+                    # is a code defect and must not trigger another paid call.
                     err = e
                     operation.retry_reason = "schema_retry"
                     user = user + f"\n\n（上次输出无法解析：{e}；请只输出合法 JSON）"
@@ -809,6 +812,15 @@ class LLM:
                     call_budget = getattr(self.tracer, "call_budget", None)
                     if call_budget is not None:
                         await call_budget.reserve_async()
+                    if protocol_retry is not None:
+                        # The outer provider slot counted the first HTTP attempt
+                        # while retaining its concurrency lease for the stream.
+                        # Compatibility fallbacks are additional HTTP requests
+                        # and need their own RPM admission without another slot.
+                        await record_provider_retry_attempt(
+                            self.settings.llm_base_url or "https://api.openai.com",
+                            self.settings.llm_api_key,
+                        )
                     call = ModelCall(
                         self.tracer,
                         self.model,

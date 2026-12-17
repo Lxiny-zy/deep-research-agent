@@ -33,6 +33,20 @@ async def resume_pending(app: Any) -> None:
     request = Request({"type": "http", "app": app})
     store = _requests(request)
     settings = app.state.settings
+    logger = logging.getLogger(__name__)
+
+    async def reject_pending(cid: str, request_id: str, reason: str) -> None:
+        try:
+            await store.reject_pending(cid, request_id, reason)
+        except Exception as exc:
+            # A failed rejection write is itself isolated to this record. It is
+            # still pending, so a later recovery pass can safely retry it.
+            logger.warning(
+                "Q&A pending recovery could not reject request %s (%s)",
+                request_id,
+                type(exc).__name__,
+            )
+
     actors = {
         credential.principal.id: credential.principal for credential in settings.api_credentials
     }
@@ -43,9 +57,7 @@ async def resume_pending(app: Any) -> None:
     for cid, message in await store.pending():
         actor = actors.get(message.request_payload.get("_actor"))
         if actor is None or not actor.can_research:
-            await store.reject_pending(
-                cid, message.request_id, "原请求身份已不可用，未发起模型调用"
-            )
+            await reject_pending(cid, message.request_id, "原请求身份已不可用，未发起模型调用")
             continue
         authenticated = Request({"type": "http", "app": app, "state": {"principal": actor}})
         try:
@@ -55,15 +67,24 @@ async def resume_pending(app: Any) -> None:
                 authenticated,
             )
         except HTTPException as exc:
-            await store.reject_pending(cid, message.request_id, str(exc.detail))
+            await reject_pending(cid, message.request_id, str(exc.detail))
         except (ValidationError, ValueError) as exc:
-            logging.getLogger(__name__).warning(
+            logger.warning(
                 "Q&A pending recovery skipped invalid message %s: %s",
                 message.request_id,
                 type(exc).__name__,
             )
-            await store.reject_pending(
-                cid, message.request_id, "原请求参数无效，未发起模型调用"
+            await reject_pending(cid, message.request_id, "原请求参数无效，未发起模型调用")
+        except Exception as exc:
+            # A single transient store/config/setup failure must not abort this
+            # recovery snapshot and repeatedly starve unrelated conversations.
+            # Keep the request pending: only known validation/authorization
+            # failures above are safe to turn into a durable rejection.
+            logger.warning(
+                "Q&A pending recovery setup failed for request %s (%s); "
+                "keeping it pending for a later sweep",
+                message.request_id,
+                type(exc).__name__,
             )
 
 

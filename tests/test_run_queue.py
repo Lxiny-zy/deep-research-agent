@@ -132,6 +132,58 @@ async def test_expired_lease_is_taken_over_and_advances_attempt(repo):
     }
 
 
+@pytest.mark.parametrize("previously_resumed", [False, True])
+@pytest.mark.asyncio
+async def test_unstarted_claim_rollback_does_not_consume_attempt(repo, previously_resumed):
+    run_id = await _enqueue(repo, "unstarted", checkpoint={"query": "Q", "scratch": {}})
+    if previously_resumed:
+        actual = await repo.claim_next_run("previous-worker")
+        assert actual is not None and not actual.resumed
+        assert await repo.renew_lease(run_id, actual.lease_owner, seconds=0)
+
+    unstarted = await repo.claim_next_run("stopping-worker")
+    assert unstarted is not None
+    assert unstarted.resumed is previously_resumed
+
+    # An old/stale owner cannot undo a successor's claim.
+    assert not await repo.release_unstarted_claim(
+        run_id,
+        "not-the-claim-owner",
+        claim_attempts=unstarted.claim_attempts,
+        resumed=unstarted.resumed,
+    )
+
+    assert await repo.release_unstarted_claim(
+        run_id,
+        unstarted.lease_owner,
+        claim_attempts=unstarted.claim_attempts,
+        resumed=unstarted.resumed,
+    )
+    successor = await repo.claim_next_run("successor")
+    assert successor is not None and successor.run_id == run_id
+    assert successor.claim_attempts == (2 if previously_resumed else 1)
+    assert successor.resumed is previously_resumed
+    assert successor.attempt == (2 if previously_resumed else 1)
+
+
+@pytest.mark.asyncio
+async def test_unstarted_claim_rollback_does_not_touch_terminal_run(repo):
+    run_id = await _enqueue(repo, "terminal before rollback")
+    claimed = await repo.claim_next_run("worker-1")
+    assert claimed is not None
+
+    await repo.set_status(run_id, "done", lease_owner=claimed.lease_owner)
+
+    assert not await repo.release_unstarted_claim(
+        run_id,
+        claimed.lease_owner,
+        claim_attempts=claimed.claim_attempts,
+        resumed=claimed.resumed,
+    )
+    assert await repo.get_run_status(run_id) == "done"
+    assert await repo.renew_lease(run_id, claimed.lease_owner)
+
+
 @pytest.mark.asyncio
 async def test_terminal_run_is_not_reclaimed_after_lease_expiry(repo):
     run_id = await _enqueue(repo)

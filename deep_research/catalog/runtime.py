@@ -385,6 +385,16 @@ async def load_catalog_runtime(
                     )
                 elif live_profile is not None:
                     snapshot_profiles[live_profile.id] = live_profile
+        missing_profile_ids = profile_ids - snapshot_profiles.keys()
+        if missing_profile_ids:
+            # A snapshot freezes non-secret model semantics, while credentials are
+            # deliberately fetched from the live catalog. If the referenced
+            # profile has been deleted (or the catalog is unavailable), falling
+            # through to the process default silently changes the model used by
+            # a recovered run. Fail closed instead of weakening the checkpoint's
+            # execution contract.
+            missing = ", ".join(sorted(missing_profile_ids))
+            raise ValueError(f"恢复所需的模型档案不存在或不可用，不能按原配置继续：{missing}")
         default_profile = (
             snapshot_profiles.get(snapshot.default_profile_id)
             if snapshot.default_profile_id is not None

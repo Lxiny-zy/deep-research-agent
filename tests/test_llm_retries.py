@@ -308,6 +308,24 @@ async def test_parse_retries_transient_error_and_reports_exhausted_parse(make_ll
     assert len(completions.requests) == 3 and sleeps == [1]
 
 
+async def test_parse_does_not_retry_programmer_error_from_schema_validator(make_llm):
+    from pydantic import model_validator
+
+    class BrokenAnswer(BaseModel):
+        value: int
+
+        @model_validator(mode="after")
+        def fail_due_to_programmer_error(self):
+            raise RuntimeError("schema implementation bug")
+
+    llm, completions, _, sleeps = make_llm(
+        _response('{"value": 7}', 5), _response('{"value": 8}', 5)
+    )
+    with pytest.raises(RuntimeError, match="schema implementation bug"):
+        await llm.parse("s", "u", BrokenAnswer, retries=2)
+    assert len(completions.requests) == 1 and sleeps == []
+
+
 @pytest.mark.asyncio
 async def test_parse_reraises_network_error_when_budget_exhausted(make_llm):
     llm, _, _, _ = make_llm(TimeoutError())

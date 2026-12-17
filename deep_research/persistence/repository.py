@@ -258,6 +258,23 @@ class ResearchRepository(Protocol):
         """
         ...
 
+    async def release_unstarted_claim(
+        self,
+        run_id: str,
+        owner: str,
+        *,
+        claim_attempts: int,
+        resumed: bool,
+    ) -> bool:
+        """Undo a fenced claim when shutdown wins before execution starts.
+
+        This releases the lease and removes this claim from the poison-run and
+        workflow-attempt counters. A fresh run returns to ``pending``; a
+        recovered run remains ``running`` so its checkpoint can be claimed
+        again. The owner token fences the rollback from a successor claim.
+        """
+        ...
+
     async def request_cancel(self, run_id: str) -> str | None:
         """Atomically move an active run to ``cancelling`` and return status."""
         ...

@@ -140,6 +140,115 @@ async def test_protocol_retry_is_two_actual_attempts_and_no_private_payload(sett
     assert failed[0]["error_type"] == "BadRequestError"
 
 
+@pytest.mark.parametrize(
+    "message, prompt",
+    [
+        (
+            "stream_options is not supported",
+            None,
+        ),
+        (
+            "user/assistant roles must alternate",
+            "prefix-prompt",
+        ),
+    ],
+)
+@pytest.mark.parametrize("requests_per_minute", [1, 2])
+async def test_protocol_fallback_counts_every_provider_rpm_attempt(
+    settings, tmp_path, message, prompt, requests_per_minute
+):
+    from deep_research.persistence.db import create_all, make_engine, make_sessionmaker
+    from deep_research.persistence.orm import ProviderLeaseRow, ProviderStateRow
+    from deep_research.prompting import PrefixPrompt
+    from deep_research.provider_limits import (
+        ProviderBusyError,
+        ProviderCoordinator,
+        fingerprint,
+        provider_scope,
+    )
+
+    engine = make_engine(f"sqlite+aiosqlite:///{tmp_path / 'provider-rpm.sqlite'}")
+    await create_all(engine)
+    sessions = make_sessionmaker(engine)
+    coordinator = ProviderCoordinator(
+        sessions,
+        concurrency=1,
+        requests_per_minute=requests_per_minute,
+        wait_seconds=1,
+    )
+    error = BadRequestError(
+        message,
+        response=httpx.Response(400, request=httpx.Request("POST", "https://example.com")),
+        body=None,
+    )
+    usage = SimpleNamespace(prompt_tokens=7, completion_tokens=3, total_tokens=10)
+    in_stream, release_stream = asyncio.Event(), asyncio.Event()
+
+    class BlockedResponse:
+        def __aiter__(self):
+            async def chunks():
+                yield SimpleNamespace(
+                    choices=[SimpleNamespace(
+                        delta=SimpleNamespace(content="done"), finish_reason=None,
+                    )],
+                    usage=None,
+                )
+                in_stream.set()
+                await release_stream.wait()
+                yield SimpleNamespace(choices=[], usage=usage)
+
+            return chunks()
+
+    llm, tracer, completions = await client(settings, error, BlockedResponse())
+    settings.llm_base_url = "https://example.com/v1"
+    # LLM captured the same Settings instance; provider identity is derived from
+    # its endpoint and credential, not from request contents or model name.
+    identity = fingerprint(settings.llm_base_url, settings.llm_api_key)
+    task = None
+    try:
+        user = PrefixPrompt("fixed", " question") if prompt else "question"
+
+        async def complete():
+            with provider_scope(coordinator):
+                return await llm.complete("system", user)
+
+        task = asyncio.create_task(complete())
+        expected_sends = min(requests_per_minute, 2)
+        if requests_per_minute == 2:
+            await asyncio.wait_for(in_stream.wait(), 2)
+            # The fallback is a separate RPM attempt but remains under the
+            # original concurrency lease for the entire response stream.
+            async with sessions() as session:
+                leases = list(
+                    await session.scalars(
+                        ProviderLeaseRow.__table__.select().where(
+                            ProviderLeaseRow.fingerprint == identity
+                        )
+                    )
+                )
+                assert len(leases) == 1
+            release_stream.set()
+            assert await task == "done"
+        else:
+            with pytest.raises(ProviderBusyError):
+                await task
+            assert not in_stream.is_set()
+        started = calls(tracer, "started")
+        assert len(completions.requests) == len(started) == expected_sends
+        if requests_per_minute == 2:
+            assert tracer.call_budget.used == expected_sends
+        async with sessions() as session:
+            state = await session.get(ProviderStateRow, identity)
+            assert state is not None
+            assert state.window_count == state.requests == len(completions.requests)
+            assert state.retry_at == state.limited == 0
+    finally:
+        release_stream.set()
+        if task is not None and not task.done():
+            await asyncio.gather(task, return_exceptions=True)
+        await engine.dispose()
+
+
 async def test_parse_retry_has_one_operation_and_distinct_http_ids(settings):
     class Answer(BaseModel):
         value: int

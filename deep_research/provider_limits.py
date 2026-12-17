@@ -280,6 +280,34 @@ class ProviderCoordinator:
             state.requests += 1
             return lease, None
 
+    async def record_retry_attempt(self, identity: str) -> None:
+        """Admit a second HTTP attempt while the caller retains its slot lease.
+
+        The initial request is counted atomically with ``acquire``. A protocol
+        compatibility fallback is another outbound request, but must not take
+        a second concurrency lease while the original operation still owns the
+        stream slot.
+        """
+        async with self.sessions() as session, session.begin():
+            await transaction_lock(session, identity)
+            now = time.time()
+            state = await session.get(ProviderStateRow, identity)
+            self._check_state(state, now)
+            if state is None:
+                state = ProviderStateRow(
+                    fingerprint=identity,
+                    retry_at=0,
+                    window_start=now,
+                    window_count=0,
+                    requests=0,
+                    limited=0,
+                )
+                session.add(state)
+            elif now - state.window_start >= 60:
+                state.window_start, state.window_count = now, 0
+            state.window_count += 1
+            state.requests += 1
+
     async def renew(self, lease: str) -> bool:
         async with self.sessions() as session, session.begin():
             row = await session.scalar(
@@ -358,7 +386,11 @@ class ProviderCoordinator:
         try:
             yield
         except Exception as error:
-            await self.fail(identity, error)
+            # ProviderBusyError is local admission backpressure, not a remote
+            # provider failure. In particular, a fallback request denied by
+            # the RPM window must not start a new shared provider cooldown.
+            if not isinstance(error, ProviderBusyError):
+                await self.fail(identity, error)
             raise
         except asyncio.CancelledError:
             if lost:
@@ -479,3 +511,15 @@ async def provider_request(endpoint: str, secret: str) -> AsyncIterator[None]:
             health.slots.release()
     finally:
         health.waiting -= 1
+
+
+async def record_provider_retry_attempt(endpoint: str, secret: str) -> None:
+    """Count an additional HTTP attempt made inside an already-held provider slot.
+
+    The first attempt is counted by ``provider_request``. This helper is for
+    explicit pre-generation protocol fallbacks, which issue another request
+    without releasing the logical stream's concurrency lease.
+    """
+    coordinator = current_coordinator.get()
+    if coordinator is not None:
+        await coordinator.record_retry_attempt(fingerprint(endpoint, secret))
