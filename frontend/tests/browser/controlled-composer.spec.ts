@@ -36,7 +36,10 @@ for (const [index, key] of templateKeys.entries()) {
       })
       await expect(page.locator('.attach-item.is-ready')).toContainText('notes.txt')
     }
-    await page.locator('#research-project').selectOption('controlled-project')
+    await page.locator('#research-project').click()
+    await page
+      .getByRole('option', { name: /受控研究资料库（3 个来源）/ })
+      .click()
     await page.locator('.home-actionbar .btn-lg').click()
     await expect(page.locator('.home-actionbar-error')).toBeVisible()
     await assertFullyInViewport(page, '.home-actionbar-error')
@@ -74,7 +77,7 @@ test('only primary templates are home entries and other deep links fall back to 
     await expect(page.locator(`.task-card[data-template="${key}"]`)).toHaveCount(0)
   // 首页说明去向：幻灯片与思维导图从结果继续生成；已清退常驻高光谱硬编码提示。
   await expect(page.getByText(/幻灯片与思维导图不单独新建/)).toBeVisible()
-  await expect(page.getByText(/会自动按该学科口径取证/)).toHaveCount(0)
+  await expect(page.getByText(/会自动按该学科口径取证/)).toBeVisible()
   // 高级调校里不再有编排流程选择。
   await page.locator('.home-config-trigger').click()
   await expect(page.locator('.home-config')).toBeVisible()
@@ -91,6 +94,7 @@ test('only primary templates are home entries and other deep links fall back to 
   }
   await page.goto('/?template=paperRead')
   await expect(page.locator('.task-card.is-selected')).toHaveAttribute('data-template', 'paperRead')
+  await expect(page.getByText(/会自动按该学科口径取证/)).toHaveCount(0)
 })
 
 test('a late task preview keeps the submission error visible without stealing later input focus', async ({

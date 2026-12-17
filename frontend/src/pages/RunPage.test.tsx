@@ -826,7 +826,7 @@ describe('RunPage database synchronization', () => {
     expect(screen.queryByRole('button', { name: '恢复运行' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: '继续追问' })).toBeEnabled()
     expect(screen.queryByRole('button', { name: '取消运行' })).not.toBeInTheDocument()
-    expect(useDeliverablesMock).toHaveBeenCalledWith('run-1', true)
+    expect(useDeliverablesMock).toHaveBeenCalledWith('run-1', true, undefined)
     expect(useRunDocumentMock).toHaveBeenCalledWith('run-1', {
       enabled: true,
       includeHsiTables: false,
@@ -870,7 +870,7 @@ describe('RunPage database synchronization', () => {
         '已持久化的版面问题',
       )
       expect(screen.queryByText('过时的引用问题')).not.toBeInTheDocument()
-      expect(useDeliverablesMock).toHaveBeenCalledWith('run-1', true)
+      expect(useDeliverablesMock).toHaveBeenCalledWith('run-1', true, undefined)
     },
   )
 

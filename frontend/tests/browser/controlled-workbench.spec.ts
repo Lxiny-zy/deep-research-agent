@@ -34,7 +34,9 @@ test('task overflow hint follows available choices and keyboard selection remain
   // 滑动提示只取决于可选任务排不排得下：把全部模板标为 primary，保证窄屏下一定溢出。
   api.taskTemplates = templates.map((item) => ({ ...item, entry: 'primary' as const }))
   await page.reload()
-  await expect(page.locator('.task-scroll-hint')).toHaveText('左右滑动查看更多任务 ↔')
+  await expect(page.locator('.task-scroll-hint')).toContainText('左右滑动查看更多任务')
+  await expect(page.locator('.task-scroll-hint svg')).toBeVisible()
+  await expect(page.locator('.task-scroll-hint svg')).toHaveAttribute('aria-hidden', 'true')
   await page.locator('#query').fill('用户正在编辑的研究问题')
   const first = page.locator('.task-grid input').first()
   await first.focus()

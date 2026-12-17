@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Outlet, Route, Routes } from 'react-router-dom'
+import { ApiError } from '../api/client'
 import type { DeliverableRegistry, RunDetail } from '../types'
 import RunPage from './RunPage'
 import { preloadRunFinishedPanels } from '../components/runFinishedPanels'
@@ -21,8 +22,11 @@ const api = vi.hoisted(() => ({
   getRunTemplate: vi.fn(),
   getNarrative: vi.fn(),
   getWorkspace: vi.fn(),
+  fetchDeliverable: vi.fn(),
+  reviseRunContent: vi.fn(),
 }))
 
+vi.mock('../lib/download', () => ({ downloadBlob: vi.fn() }))
 vi.mock('../api/client', async () => ({ ...(await vi.importActual('../api/client')), ...api }))
 vi.mock('../hooks/useResearchStream', () => ({
   useResearchStream: () => ({
@@ -48,6 +52,7 @@ vi.mock('../hooks/useResearchStream', () => ({
 
 const scrollToDescriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollTo')
 beforeEach(() => {
+  vi.clearAllMocks()
   vi.stubGlobal('crypto', webcrypto)
   localStorage.clear()
   vi.stubGlobal(
@@ -56,6 +61,111 @@ beforeEach(() => {
   )
   Object.defineProperty(HTMLElement.prototype, 'scrollTo', { configurable: true, value: vi.fn() })
 })
+
+const historicalVersion = 'd'.repeat(64)
+const frozen = {
+  run_id: 'archive',
+  version: 1,
+  content_version: historicalVersion,
+  input_version: 'a'.repeat(64),
+  title: '旧清单',
+  template: 'litReview',
+  primary: 'archived.pdf',
+  status: 'warn',
+  generated_at: '',
+  items: [{
+    name: 'archived.pdf', format: 'pdf', title: '存档 PDF', role: 'report', size: 12,
+    sha256: '1'.repeat(64), mime_type: 'application/pdf', status: 'pass', issues: [],
+    available: true,
+  }],
+  gates: [{ name: 'pdf', status: 'pass', metrics: {}, issues: [] }],
+  failures: [{ format: 'docx', title: 'Word', issues: ['旧版未生成'], retryable: true }],
+  can_retry: true,
+  content_revision: { available: true, source_version: 'a'.repeat(64), reason: '' },
+  research_continuation: { available: true, source_version: 'a'.repeat(64), reason: '' },
+  derivation: { available: true, source_version: 'a'.repeat(64), reason: '', targets: ['slides'] },
+} satisfies DeliverableRegistry
+
+function openArchive(role: string, version = historicalVersion) {
+  api.getRun.mockResolvedValue({
+    id: 'archive', query: '合成记录', status: 'done', tags: [], sub_questions: [], results: [],
+    sources: [], events: [], total_tokens: 0, elapsed: 1, interpretation: '',
+    report: { query: '合成记录', markdown: '当前报告。', citations: [] },
+    completion: { status: 'done', issues: [], content_version: version, flagged: [{ issue: '核对' }] },
+  })
+  api.getRunDocument.mockResolvedValue({
+    schema_version: 1, title: '当前报告', query: '合成记录', blocks: [{ kind: 'prose', markdown: '当前报告。' }],
+    references: [], evidence: [], overview: { blocked_sources: 0 },
+    content_version: 'e'.repeat(64), source_version: 'f'.repeat(64),
+  })
+  api.getRunTemplate.mockResolvedValue(null)
+  api.getNarrative.mockResolvedValue(null)
+  api.getWorkspace.mockResolvedValue(null)
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  return render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={['/runs/archive']}>
+        <Routes>
+          <Route element={<Outlet context={{ role }} />}>
+            <Route path="/runs/:id" element={<RunPage />} />
+          </Route>
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+}
+
+function unavailable(status = 404, code = 'delivery_unpublished') {
+  return Object.assign(new ApiError(status, '无当前清单'), { code })
+}
+
+it.each(['reader', 'researcher'])('reads only the exact frozen version for %s and keeps it separate', async (role) => {
+  api.getDeliverables.mockRejectedValueOnce(unavailable()).mockResolvedValue(frozen)
+  api.fetchDeliverable.mockResolvedValue({ filename: 'archived.pdf', blob: new Blob(['old']) })
+  const view = openArchive(role)
+  expect(await screen.findByText('存档 PDF')).toBeVisible()
+  expect(api.getDeliverables.mock.calls.map(([id, , retry, version, published]) => [id, retry, version, published])).toEqual([
+    ['archive', undefined, undefined, true],
+    ['archive', undefined, historicalVersion, true],
+  ])
+  expect(screen.getByText(/当前版本尚未发布.*历史交付/)).toBeVisible()
+  expect(screen.queryByText(/正式文件已生成|与当前报告同源|质量门通过/)).toBeNull()
+  expect(screen.queryByRole('button', { name: /修订待核段落|补充研究|重新生成 Word|生成幻灯片/ })).toBeNull()
+  expect(screen.queryByText(/关联当前交付版本/)).toBeNull()
+  const panel = within(view.container.querySelector<HTMLElement>('.run-deliverables')!)
+  fireEvent.click(panel.getByRole('button', { name: '下载' }))
+  await waitFor(() => expect(api.fetchDeliverable).toHaveBeenCalledWith('archive', 'archived.pdf', undefined, historicalVersion))
+  expect(api.createRenderOperation).not.toHaveBeenCalled()
+  expect(api.reviseRunContent).not.toHaveBeenCalled()
+  const generate = panel.queryByRole('button', { name: '生成当前版本' })
+  if (role === 'reader') expect(generate).toBeNull()
+  else expect(generate).toBeEnabled()
+})
+
+it.each([
+  [403, 'delivery_unpublished', historicalVersion],
+  [404, 'not_found', historicalVersion],
+  [404, 'delivery_unpublished', 'invalid-version'],
+] as const)('does not try an old registry after %s / %s with %s', async (status, code, version) => {
+  api.getDeliverables.mockRejectedValue(unavailable(status, code))
+  openArchive('reader', version)
+  expect(await screen.findByText(/交付物暂不可用/)).toBeVisible()
+  expect(api.getDeliverables).toHaveBeenCalledOnce()
+  expect(screen.queryByText(/正式文件已生成/)).toBeNull()
+  expect(api.createRenderOperation).not.toHaveBeenCalled()
+})
+
+it.each([{ run_id: 'wrong-run' }, { content_version: 'c'.repeat(64) }])(
+  'rejects a mismatched historical registry %j', async (override) => {
+    api.getDeliverables.mockRejectedValueOnce(unavailable()).mockResolvedValue({ ...frozen, ...override })
+    openArchive('researcher')
+    expect(await screen.findByText(/交付物暂不可用/)).toBeVisible()
+    expect(api.getDeliverables).toHaveBeenCalledTimes(2)
+    expect(screen.queryByText('存档 PDF')).toBeNull()
+    expect(screen.queryByRole('button', { name: '生成交付物' })).toBeNull()
+    expect(api.createRenderOperation).not.toHaveBeenCalled()
+  },
+)
 afterEach(() => {
   vi.unstubAllGlobals()
   if (scrollToDescriptor)

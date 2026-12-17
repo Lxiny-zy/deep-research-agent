@@ -343,6 +343,9 @@ function ReaderWorkspace({ id }: { id: string }) {
   const currentRef = useRef(current)
   currentRef.current = current
   const sourceId = current?.id
+  const [missingPdf, setMissingPdf] = useState<string>()
+  const useFrozenPassages = current?.kind === 'attachment' && current.pdf && missingPdf === sourceId
+  const showPdf = current?.pdf && !useFrozenPassages
   const [visiblePage, setVisiblePage] = useState<{ id: string; location: PdfPageLocation } | null>(null)
   const pdfLocation = visiblePage && visiblePage.id === sourceId ? visiblePage.location : null
   const receivePage = useCallback((location: PdfPageLocation | null) => {
@@ -392,7 +395,7 @@ function ReaderWorkspace({ id }: { id: string }) {
     selected_translation?: string
   } | null>(null)
   const questionInput = useRef<HTMLTextAreaElement>(null)
-  const pdfFocus = Boolean(current?.pdf) && pane === 'pdf' && access?.role !== 'reader'
+  const pdfFocus = Boolean(showPdf) && pane === 'pdf' && access?.role !== 'reader'
   const showBilingualPane = pdfFocus
   const showSplitSpine = pdfFocus && !widePdf
   const currentSplit = splitPct ?? DEFAULT_SPLIT_PCT
@@ -454,6 +457,11 @@ function ReaderWorkspace({ id }: { id: string }) {
     setExternalHoverIndex(null)
     setExternalPin(null)
   }, [])
+  const showSavedPassages = useCallback(() => {
+    if (!sourceId || currentRef.current?.id !== sourceId) return
+    resetReaderReference()
+    setMissingPdf(sourceId)
+  }, [sourceId, resetReaderReference])
   const handleRequestPage = useCallback(
     (page: number) => {
       if (!sourceId || !pdfLocation) return
@@ -828,7 +836,7 @@ function ReaderWorkspace({ id }: { id: string }) {
               {widePdf ? '恢复对照' : '宽幅原文'}
             </button>
           )}
-          {pane === 'pdf' && Boolean(current?.pdf) && (!showBilingualPane || widePdf) && (
+          {pane === 'pdf' && showPdf && (!showBilingualPane || widePdf) && (
             <ReaderShellOpticsControl
               optics={optics}
               pushRight={!showBilingualPane && documents.length <= 1}
@@ -854,7 +862,7 @@ function ReaderWorkspace({ id }: { id: string }) {
             <p className="reader-note hint">
               {reader.isLoading ? '正在读取任务…' : '这次任务没有可查看的论文。'}
             </p>
-          ) : current.pdf ? (
+          ) : showPdf ? (
             <PanelErrorBoundary key={current.id} label="PDF 阅读器">
               <Suspense
                 fallback={
@@ -868,6 +876,7 @@ function ReaderWorkspace({ id }: { id: string }) {
                   key={current.id}
                   runId={id}
                   documentId={current.id}
+                  onPdfUnavailable={current.kind === 'attachment' ? showSavedPassages : undefined}
                   highlight={highlight}
                   goToPage={showBilingualPane ? goToPage : null}
                   onPageLocation={showBilingualPane ? receivePage : undefined}
@@ -890,6 +899,7 @@ function ReaderWorkspace({ id }: { id: string }) {
               highlight={highlight}
               note={current.note}
               url={current.url}
+              pdfUnavailable={useFrozenPassages}
             />
           ) : (
             <div className="reader-note">

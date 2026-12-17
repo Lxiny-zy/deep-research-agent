@@ -265,7 +265,15 @@ it('reports a finished run with flagged items as complete, with revision as an o
       status="done"
       issues={[]}
       flagged={['第 3 行：所选摘录缺少对应句中的数值或专名', '缺少章节：局限']}
-      registry={registry({ status: 'warn', content_revision: offer })}
+      registry={registry({
+        status: 'warn',
+        content_revision: offer,
+        items: [{
+          name: 'report.pdf', format: 'pdf', title: '报告 PDF', role: 'report', size: 100,
+          sha256: 'd'.repeat(64), mime_type: 'application/pdf', status: 'pass', issues: [],
+          available: true,
+        }],
+      })}
       onRevise={onRevise}
     />,
   )

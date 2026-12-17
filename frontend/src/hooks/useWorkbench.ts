@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { DeliverableRegistry } from '../types'
 import {
+  ApiError,
   getDeliverables,
   getNarrative,
   getRunTemplate,
@@ -62,11 +63,33 @@ export function useContractPreview(
   })
 }
 
-export function useDeliverables(runId: string | undefined, finished: boolean) {
+export function useDeliverables(
+  runId: string | undefined,
+  finished: boolean,
+  completionVersion?: string,
+) {
   const client = useQueryClient()
+  const version = completionVersion && /^[a-f0-9]{64}$/.test(completionVersion)
+    ? completionVersion
+    : undefined
+  const queryKey = ['deliverables', runId, version]
   const query = useQuery({
-    queryKey: ['deliverables', runId],
-    queryFn: ({ signal }) => getDeliverables(runId as string, signal, undefined, undefined, true),
+    queryKey,
+    queryFn: async ({ signal }) => {
+      if (!runId) throw new Error('缺少任务标识')
+      try {
+        return { current: await getDeliverables(runId, signal, undefined, undefined, true) }
+      } catch (cause) {
+        if (!version || !(cause instanceof ApiError) || cause.status !== 404 ||
+          cause.code !== 'delivery_unpublished') throw cause
+      }
+      signal.throwIfAborted()
+      const historical = await getDeliverables(runId, signal, undefined, version, true)
+      if (historical.run_id !== runId || historical.content_version !== version) {
+        throw new Error('历史交付清单与任务或版本不匹配，已停止加载。')
+      }
+      return { historical }
+    },
     enabled: Boolean(runId) && finished,
     staleTime: 0,
     refetchOnWindowFocus: true,
@@ -75,8 +98,12 @@ export function useDeliverables(runId: string | undefined, finished: boolean) {
   })
   return {
     ...query,
+    // Only the delivery panel can consume a historical registry. A failed
+    // refetch must not leave cached offers or downloads active.
+    data: query.isError ? undefined : query.data?.current,
+    historical: query.isError ? undefined : query.data?.historical,
     setRegistry: (registry: DeliverableRegistry) => {
-      client.setQueryData(['deliverables', runId], registry)
+      client.setQueryData(queryKey, { current: registry })
       void client.invalidateQueries({ queryKey: ['run-document', runId] })
       void client.invalidateQueries({ queryKey: ['workspace', runId] })
       void client.invalidateQueries({ queryKey: ['narrative', runId] })

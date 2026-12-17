@@ -139,7 +139,8 @@ test('2. switching between uploaded PDFs never shows the previous document trans
   await expect(page.getByText('文档甲：撰写田野观察记录')).toBeVisible()
 
   // Switch to second uploaded PDF
-  await page.getByLabel('选择对照阅读的 PDF').selectOption(idB)
+  await page.locator('.upload-reader-doc-select .ui-select-trigger').click()
+  await page.getByRole('option', { name: 'second.pdf', exact: true }).click()
   await expect(page.getByText('文档甲：撰写田野观察记录')).not.toBeVisible()
   await expectExplicitBilingualReady(page)
 

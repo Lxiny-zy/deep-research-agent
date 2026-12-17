@@ -18,12 +18,14 @@ export default function ReaderTextView({
   highlight,
   note,
   url,
+  pdfUnavailable = false,
 }: {
   runId: string
   documentId: string
   highlight: PdfHighlight | null
   note: string
   url?: string
+  pdfUnavailable?: boolean
 }) {
   const passages = useQuery({
     queryKey: ['reader-passages', runId, documentId],
@@ -31,7 +33,7 @@ export default function ReaderTextView({
     staleTime: Infinity,
   })
   const root = useRef<HTMLDivElement>(null)
-  const items = passages.data?.passages ?? []
+  const items = passages.data?.document_id === documentId ? passages.data.passages : []
   const quote = highlight ? normalize(highlight.quote).slice(0, 60) : ''
   const hit = quote ? items.findIndex((item) => normalize(item.content).includes(quote)) : -1
 
@@ -59,7 +61,11 @@ export default function ReaderTextView({
   if (passages.isError || items.length === 0) {
     return (
       <div className="reader-note">
-        <p className="hint">{note || '这份论文没有可显示的原文。'}</p>
+        <p className="hint">
+          {pdfUnavailable
+            ? '原版 PDF 暂不可用，未能读取已保存的原文片段。'
+            : note || '这份论文没有可显示的原文。'}
+        </p>
         {external}
       </div>
     )
@@ -68,7 +74,9 @@ export default function ReaderTextView({
     <div className="reader-text" ref={root}>
       <div className="reader-text-note">
         <p className="hint">
-          这份文档没有原版版面，以下是任务读取的正文
+          {pdfUnavailable
+            ? '原版 PDF 暂不可用，以下是任务中已保存的原文片段'
+            : '这份文档没有原版版面，以下是任务读取的正文'}
           {passages.data?.truncated ? '（过长，已截取前段）' : ''}。
         </p>
         {external}

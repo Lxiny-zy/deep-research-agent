@@ -15,6 +15,7 @@ import {
   reviseRunContent,
   askQuestion,
   getDeliverables,
+  fetchReaderPdf,
   translateReaderPage,
 } from './client'
 
@@ -53,6 +54,25 @@ describe('answer revision request identity', () => {
 
 describe('delivery generation retry identity', () => {
   afterEach(() => vi.restoreAllMocks())
+
+  it('keeps a pinned historical registry read-only', async () => {
+    const request = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{}'))
+    const version = 'b'.repeat(64)
+    await getDeliverables('r1', undefined, undefined, version, true)
+    const query = new URL(String(request.mock.calls[0][0]), 'https://test.invalid').searchParams
+    expect(query.get('version')).toBe(version)
+    expect(query.get('published_only')).toBe('true')
+    expect(new Headers(request.mock.calls[0][1]?.headers).has('X-Render-Retry')).toBe(false)
+  })
+
+  it.each(['pdf_unavailable', undefined])('preserves the PDF 404 code %s', async (code) => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ detail: code ? { code } : 'run not found' }), { status: 404 }),
+    )
+    const error = await fetchReaderPdf('frozen-run', 'att-unavailable').catch((cause) => cause)
+    expect(error).toMatchObject({ status: 404, message: '原版 PDF 暂不可用' })
+    expect(error.code).toBe(code)
+  })
 
   it('keeps ordinary reads passive and sends a token for an explicit retry', async () => {
     const fetcher = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response('{}'))

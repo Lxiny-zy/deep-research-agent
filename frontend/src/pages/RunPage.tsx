@@ -368,7 +368,11 @@ function RunWorkspace({ id }: { id?: string }) {
     enabled: dbFinished && !runTemplate.isPending,
     includeHsiTables,
   })
-  const deliverables = useDeliverables(id, dbFinished && Boolean(detail.data?.report))
+  const deliverables = useDeliverables(
+    id,
+    dbFinished && Boolean(detail.data?.report),
+    detail.data?.completion?.content_version,
+  )
   // 结构化文档「读取失败」与「尚未就绪」分开处理：失败时说明原因并给重试，不让导出、
   // 阅读导览和人工验收悄悄消失。
   const documentFailed = dbFinished && !structuredDocument.data && Boolean(structuredDocument.isError)
@@ -630,7 +634,7 @@ function RunWorkspace({ id }: { id?: string }) {
       ? [...new Set(completion.issues.filter((issue): issue is string => typeof issue === 'string' && !!issue.trim()))]
       : []
   }, [dbFinished, detail.data?.completion, stream.events])
-  // 可修订问题不阻断完成：任务以 done 结束，正式文件照常生成，待核条目单独列出
+  // 完成记录中的待核条目独立于当前版本的交付文件可用性。
   const flaggedItems = useMemo(() => {
     const streamedCompletion = [...stream.events]
       .reverse()
@@ -1208,7 +1212,7 @@ function RunWorkspace({ id }: { id?: string }) {
         error={reviseError}
         onRevise={(mode) => void reviseRun(mode)}
         onLocate={printPreview ? undefined : locateIssue}
-        onShowDeliverables={printPreview ? undefined : showDeliverables}
+        onShowDeliverables={printPreview || deliverables.historical ? undefined : showDeliverables}
         onReadReport={printPreview || !markdown ? undefined : readReport}
       />
 
@@ -1673,6 +1677,7 @@ function RunWorkspace({ id }: { id?: string }) {
                     key={`deliverables-${id}`}
                     runId={id}
                     registry={deliverables.data}
+                    historicalRegistry={deliverables.historical}
                     sourceVersion={structuredDocument.data?.source_version}
                     loading={deliverables.isLoading}
                     error={deliverables.error}

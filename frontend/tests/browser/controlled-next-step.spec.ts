@@ -394,6 +394,10 @@ test('process history stays compact, navigates phases, and follows the current t
   })
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/runs/review-run')
+  // Completed tasks keep telemetry collapsed by default; open it before
+  // asserting the compact process-deck loading & replay contract inside that drawer.
+  await page.getByRole('button', { name: '运行遥测', exact: true }).click()
+  await expect(page.locator('.run-telemetry-drawer')).toBeVisible()
   await expect(page.getByText('正在载入研究过程…')).toBeVisible()
   await expect(page.getByText('01:30')).toHaveCount(0)
   release()

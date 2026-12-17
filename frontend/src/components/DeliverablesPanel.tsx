@@ -221,6 +221,7 @@ interface Props {
   sourceVersion?: string
   runId: string
   registry: DeliverableRegistry | undefined
+  historicalRegistry?: DeliverableRegistry
   loading: boolean
   error: unknown
   onUpdated?: (registry: DeliverableRegistry) => void
@@ -243,7 +244,8 @@ interface Props {
  */
 export default function DeliverablesPanel({
   runId,
-  registry,
+  registry: current,
+  historicalRegistry,
   loading,
   error,
   onUpdated,
@@ -252,6 +254,8 @@ export default function DeliverablesPanel({
   sourceVersion,
   explainDerivation = true,
 }: Props) {
+  const registry = current ?? historicalRegistry
+  const historical = !current && Boolean(historicalRegistry)
   const [busy, setBusy] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const deriveAbortRef = useRef<AbortController | null>(null)
@@ -261,7 +265,14 @@ export default function DeliverablesPanel({
     'delivery',
     async (receipt, _request, signal) => {
       if (!receipt.content_version) throw new Error('渲染回执缺少交付版本，无法安全加载结果。')
-      const updated = await getDeliverables(runId, signal, undefined, receipt.content_version)
+      // A saved receipt can refer to a previous publication. Only the current
+      // pointer can replace a read-only historical view.
+      const updated = historical
+        ? await getDeliverables(runId, signal, undefined, undefined, true)
+        : await getDeliverables(runId, signal, undefined, receipt.content_version)
+      if (historical && (updated.run_id !== runId || updated.content_version !== receipt.content_version)) {
+        throw new Error('当前交付版本与操作回执不匹配，请重新读取交付清单。')
+      }
       if (!signal.aborted) onUpdated?.(updated)
     },
   )
@@ -274,7 +285,7 @@ export default function DeliverablesPanel({
   }
 
   async function derive(target: DerivedTemplate) {
-    if (!registry?.derivation?.available || busy !== null) return
+    if (!current?.derivation?.available || busy !== null) return
     deriveAbortRef.current?.abort()
     const controller = new AbortController()
     deriveAbortRef.current = controller
@@ -283,7 +294,7 @@ export default function DeliverablesPanel({
     try {
       const next = await reviseRunContent(
         runId,
-        registry.derivation.source_version,
+        current.derivation.source_version,
         target,
         controller.signal,
       )
@@ -308,11 +319,11 @@ export default function DeliverablesPanel({
   const [retryingFormat, setRetryingFormat] = useState<string | null>(null)
 
   async function retry(format: string) {
-    if (!registry?.content_version || actionBusy) return
+    if (!current?.content_version || actionBusy) return
     setActionError(null)
     setRetryingFormat(format)
     try {
-      await operation.start({ kind: 'retry', version: registry.content_version, format })
+      await operation.start({ kind: 'retry', version: current.content_version, format })
     } finally {
       setRetryingFormat(null)
     }
@@ -353,7 +364,8 @@ export default function DeliverablesPanel({
     )
   }
   if (error || !registry) {
-    const unpublished = error instanceof Error && 'code' in error && error.code === 'delivery_unpublished'
+    const unpublished = error instanceof Error && 'code' in error && error.code === 'delivery_unpublished' &&
+      (!('status' in error) || error.status === 404)
     return (
       <section className="panel run-deliverables">
         <p className="hint">
@@ -400,7 +412,7 @@ export default function DeliverablesPanel({
   const advisoryGates = registry.gates.filter(isAdvisoryOnlyGate).length
   // 只读身份不能新建任务：既不给动作，也不解释为什么不能生成。
   const derivation =
-    registry.can_retry !== false && onRevisionCreated ? registry.derivation : undefined
+    current?.can_retry !== false && onRevisionCreated ? current?.derivation : undefined
   const derivationTargets = derivation?.available ? derivation.targets : []
 
   return (
@@ -410,22 +422,31 @@ export default function DeliverablesPanel({
           <h2 className="panel-title" id="deliverables-title">
             交付物
           </h2>
-          <span className="hint">同一份定稿生成的全部格式，均已经过验收检查</span>
+          <span className="hint">
+            {historical
+              ? '当前版本尚未发布。以下文件和检查结果来自任务完成时的历史交付版本，仅供查看和下载。'
+              : '同一份定稿生成的全部格式，均已经过验收检查'}
+          </span>
         </div>
         <span className={`run-verdict is-${registry.status}`}>
           <AppIcon name={overall.icon} size={14} aria-hidden="true" />
-          {OVERALL_LABEL[registry.status]}
+          {historical && '历史版本 · '}{OVERALL_LABEL[registry.status]}
         </span>
       </div>
       <QualitySummary gates={registry.gates} />
       <p className="hint" title={registry.content_version}>
-        交付版本 {registry.content_version?.slice(0, 12) ?? '未知（暂不可下载）'}
-        {sourceVersion &&
+        {historical ? '历史交付版本' : '交付版本'} {registry.content_version?.slice(0, 12) ?? '未知（暂不可下载）'}
+        {!historical && sourceVersion &&
           registry.input_version &&
           (sourceVersion === registry.input_version
             ? ' · 与当前报告同源'
             : ' · 历史交付，与当前报告源版本不同')}
       </p>
+      {historical && onUpdated && (
+        <button type="button" className="btn btn-secondary btn-sm" disabled={actionBusy} onClick={rebuild}>
+          {operation.busy ? '正在生成…' : '生成当前版本'}
+        </button>
+      )}
       {operation.busy && (
         <p role="status">正在生成或同步交付文件，请稍候…</p>
       )}
@@ -477,7 +498,7 @@ export default function DeliverablesPanel({
                 <strong>{formatLabel(failure.format)} 未完成</strong>
                 <span className="hint">{failure.issues.join('；')}</span>
               </span>
-              {failure.retryable &&
+              {!historical && failure.retryable &&
                 registry.can_retry !== false &&
                 registry.content_version &&
                 onUpdated && (

@@ -1099,8 +1099,11 @@ export function getDeliverables(
   version?: string,
   publishedOnly = false,
 ): Promise<DeliverableRegistry> {
+  const params = new URLSearchParams()
+  if (version) params.set('version', version)
+  if (publishedOnly) params.set('published_only', 'true')
   return request<DeliverableRegistry>(
-    `/api/runs/${encodeURIComponent(id)}/deliverables${version ? `?version=${encodeURIComponent(version)}` : publishedOnly ? '?published_only=true' : ''}`,
+    `/api/runs/${encodeURIComponent(id)}/deliverables${params.size ? `?${params}` : ''}`,
     {
       signal,
       ...(retryToken ? { headers: { 'X-Render-Retry': retryToken } } : {}),
@@ -1634,14 +1637,13 @@ export async function fetchReaderPdf(
     async (res) => {
       if (!res.ok) {
         if (res.status === 401) signalUnauthorized(key)
-        if (res.status === 404) throw new ApiError(404, '原版 PDF 暂不可用')
         let body: unknown
         try {
           body = (await res.json()) as unknown
         } catch {
           // Non-JSON error bodies fall back to Chinese HTTP recovery messages.
         }
-        throw apiErrorFrom(
+        const error = apiErrorFrom(
           res.status,
           body,
           '',
@@ -1649,6 +1651,8 @@ export async function fetchReaderPdf(
           undefined,
           res.headers.get('X-Request-ID'),
         )
+        if (res.status === 404) error.message = '原版 PDF 暂不可用'
+        throw error
       }
       if (!res.body || !onProgress) return res.arrayBuffer()
       const length = Number(res.headers.get('Content-Length'))

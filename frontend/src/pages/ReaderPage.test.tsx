@@ -36,6 +36,7 @@ vi.mock('../components/PdfViewer', async () => {
     onPageLocation?: (loc: { page: number; total: number; sourceSha256: string }) => void
     enableWordLookup?: boolean
     allowModelExplain?: boolean
+    onPdfUnavailable?: () => void
   }) {
     const { onPageLocation, documentId } = props
     useEffect(() => { onPageLocation?.({ page: 2, total: 4, sourceSha256: 'b'.repeat(64) }) }, [onPageLocation, documentId])
@@ -47,6 +48,7 @@ vi.mock('../components/PdfViewer', async () => {
       data-token={props.highlight?.token}
       data-word-lookup={String(Boolean(props.enableWordLookup))}
       data-model-explain={String(Boolean(props.allowModelExplain))}
+      onClick={props.onPdfUnavailable}
     />
   } }
 })
@@ -154,6 +156,36 @@ beforeEach(() => {
 })
 
 describe('ReaderPage', () => {
+  it.each(['reader', 'researcher'])('shows only the missing attachment’s frozen passages for %s', async (role) => {
+    const other = { ...documents[0], id: 'att-other', title: 'other.pdf' }
+    mocks.getReader.mockResolvedValue({ ...reader, documents: [...documents, other] })
+    mocks.getReaderPassages.mockResolvedValueOnce({
+      document_id: documents[0].id,
+      title: documents[0].title,
+      passages: [{ locator: 'p1', section_title: '节选', content: '冻结的合成附件节选' }],
+      truncated: false,
+    })
+    renderPage(role)
+    fireEvent.click(await screen.findByTestId('pdf'))
+    expect(await screen.findByText('冻结的合成附件节选')).toBeVisible()
+    expect(screen.getByText(/原版 PDF 暂不可用.*已保存的原文片段/)).toBeVisible()
+    expect(mocks.getReaderPassages).toHaveBeenCalledWith('r1', documents[0].id, expect.any(AbortSignal))
+    expect(screen.queryByRole('separator', { name: '调整原文与译文宽度比例' })).toBeNull()
+    expect(mocks.translateReaderPage).not.toHaveBeenCalled()
+    if (role === 'reader') expect(screen.getByPlaceholderText('问这篇论文…')).toBeDisabled()
+    fireEvent.change(screen.getByLabelText('选择论文'), { target: { value: other.id } })
+    expect(await screen.findByTestId('pdf')).toHaveAttribute('data-doc', other.id)
+    expect(screen.queryByText('冻结的合成附件节选')).toBeNull()
+    expect(mocks.getReaderPassages).toHaveBeenCalledOnce()
+  })
+
+  it('does not use attachment fallback for an external paper PDF', async () => {
+    mocks.getReader.mockResolvedValue({ ...reader, documents: [{ ...documents[1], pdf: true }] })
+    renderPage()
+    fireEvent.click(await screen.findByTestId('pdf'))
+    expect(screen.getByTestId('pdf')).toBeVisible()
+    expect(mocks.getReaderPassages).not.toHaveBeenCalled()
+  })
   it.each(['pending', 'running', 'done', 'fallback'] as const)(
     'hides a parent recovery action when its child is %s',
     async (status) => {
