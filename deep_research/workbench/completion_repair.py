@@ -1,13 +1,7 @@
 """One checkpointed repair round before publishing a needs-review decision.
 
-这一轮独立于写作阶段的修订次数：写作者把次数用完，恰恰说明还有问题没解决，
-不能因此跳过交付前的最后一次修复。它本身只跑一次（``_completion_repair`` 记录保证
-恢复后不重复），所以不会无限消耗。只在两种情况下不启动：
-
-* 自动修订被关闭（``max_revisions == 0``）；
-* 只剩待核条目、且上一轮修订已经停滞——再做一遍同样的局部修订不会有新结果；
-  只剩表格单元格没通过逐格核验时同样不启动（段落修订够不着，整篇重写只会重掷已通过的正文）。
-  仍有硬门问题时即使停滞也修：写作者会改用整篇重写，而不是重复同一种做法。
+工作台已通过验收的文件直接交付，待核事项留给用户按需修订。只有内容阻断时才允许
+追加一轮修复，格式失败单独重试。已有修复记录按检查点恢复，不重新发起完成的调用。
 """
 
 from __future__ import annotations
@@ -81,12 +75,6 @@ def _revision_budget(detail: RunDetail, settings: Settings) -> tuple[int, int, d
     return used, limit, revision
 
 
-def _worth_revising_flagged(detail: RunDetail, settings: Settings) -> bool:
-    """只有待核（可修订）问题时，自动修订开启且上一轮没有停滞才再修一轮。"""
-    _, limit, revision = _revision_budget(detail, settings)
-    return limit > 0 and revision.get("stop_reason") not in _STALLED
-
-
 async def repair_completion(
     detail: RunDetail,
     settings: Settings,
@@ -104,6 +92,10 @@ async def repair_completion(
         # 交付文件生成中断（渲染进程被杀）时没有可修订的交付包；再渲染只会重复中断，
         # 留给用户在交付面板重新生成。
         return detail, completion
+    # 验收已完成，不为软项重读整个交付包、追加模型调用或新建修复检查点。
+    scratch = detail.orchestration.checkpoint.get("scratch", {})
+    if completion["status"] == "done" and scratch.get(REPAIR_KEY) is None:
+        return detail, completion
     working = deepcopy(detail)
     state = _scratch(working).get(REPAIR_KEY)
     if state is not None:
@@ -111,11 +103,6 @@ async def repair_completion(
             raise WritingProgressError("自动修复记录无法识别")
         if state.get("status") == "complete":
             return working, completion
-    elif completion["status"] == "done" and not (
-        completion.get("flagged") and _worth_revising_flagged(working, settings)
-    ):
-        # 只有建议、或待核问题上一轮已修不动时，不为它们单独启动修复轮。
-        return working, completion
     else:
         state = {
             "version": 1,
@@ -164,13 +151,17 @@ async def repair_completion(
             ],
         )
         if content["status"] == "pending":
-            blocked = any(gate.blocking_issues for gate in bundle.gates)
+            blocked = any(
+                gate.name in _CONTENT_GATES and gate.blocking_issues for gate in bundle.gates
+            )
             if limit <= 0:
                 offered.update(available=False, reason="自动修订已关闭（最多返工次数为 0）。")
             elif not blocked and revision.get("stop_reason") in _STALLED:
                 offered.update(
                     available=False, reason="上一轮修订没有改善，保留已有正文与待核条目。"
                 )
+            elif not blocked:
+                offered.update(available=False, reason="没有阻断交付的内容问题，保留当前正文。")
         if offered["available"]:
             content.update(
                 status="running", attempts=1, revisions_used=content["baseline_revisions"] + 1
@@ -254,11 +245,27 @@ async def repair_completion(
         if attempt["status"] != "running":
             continue
         emit(f"自动重试 {target.upper()} 交付文件…")
+        from ..render_queue import RenderFailed
         from ..render_service import service_for
 
-        bundle = await service_for(repo, settings).retry(
-            working, attempt["base_version"], target, attempt["request_id"], automatic=True
-        )
+        try:
+            bundle = await service_for(repo, settings).retry(
+                working, attempt["base_version"], target, attempt["request_id"], automatic=True
+            )
+        except (LeaseLostError, WritingProgressError):
+            raise
+        except Exception as exc:
+            if recover_transient and transient_failure(exc):
+                await save()
+                raise
+            if not isinstance(exc, (RenderFailed, ValueError)):
+                raise
+            # 单个格式重试失败（子进程崩溃、超时、校验不通过）只影响这个格式：
+            # 保留已提交的交付版本与其余格式，记下失败后继续完成判定，不把整个任务判为出错。
+            attempt.update(status="failed", error=type(exc).__name__)
+            await save()
+            emit(f"{target.upper()} 自动重试未成功，保留已生成的其他交付文件")
+            continue
         attempt.update(status="complete", content_version=bundle.content_version)
         await save()
     state["status"] = "complete"

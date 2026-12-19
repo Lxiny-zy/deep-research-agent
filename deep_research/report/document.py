@@ -282,6 +282,25 @@ class FinalReportValidation(BaseModel):
     fallback: bool = False
     semantic_verification: bool = False
     support_status: Literal["pass", "fail"] | None = None
+    # 只含硬门问题（记录未绑定、核验规则冲突、正文被替换等）。可修订问题（逐段支持存疑等）
+    # 仍计入 issues 与 support_status，导出照常并标注待核，但不拒绝正式 PDF。
+    # None 表示未经逐条分级，不能把历史 fail 当成只有可修订项。
+    blocking_issues: list[str] | None = None
+
+    @property
+    def only_flagged(self) -> bool:
+        """只有显式分级且没有正文回退的记录才可带标注导出。"""
+        return self.support_status == "fail" and self.blocking_issues == [] and not self.fallback
+
+    @property
+    def support_label(self) -> str:
+        return "待核事项" if self.only_flagged else "待核验草稿"
+
+    @property
+    def support_notice(self) -> str:
+        if self.only_flagged:
+            return f"有 {len(self.issues)} 项内容待核验，请对照原始来源确认。"
+        return "正文结论依据尚未通过核验，本文件供检查。"
 
 
 class ReportDocument(BaseModel):

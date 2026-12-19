@@ -19,6 +19,56 @@ from deep_research.workbench.writers import ResearchWriter
 from tests.fakes import FakeLLM, FakeSearch
 
 
+async def test_partial_search_and_empty_queries_describe_gaps_without_blocking(settings):
+    from deep_research.tools.composite import MultiBackendSearch
+    from deep_research.workbench.extraction import processing_gaps
+    from deep_research.workbench.extraction_progress import checkpointable
+    from deep_research.workbench.gates import blocking_processing_failures
+    from deep_research.workbench.writers import _coverage_note
+
+    class Search(FakeSearch):
+        async def search(self, query, **kwargs):
+            if query == "timeout":
+                raise TimeoutError("provider-private-message")
+            if query == "empty":
+                return []
+            return await super().search(query, **kwargs)
+
+    researcher = Researcher(FakeLLM(), Search(), Tracer(), settings)
+    partial = await researcher.run("单式失败", search_queries=["ok", "timeout"])
+    empty = await researcher.run("无结果", search_queries=["empty"])
+    combined = MultiBackendSearch([Search(), FakeSearch()])
+    backend = await Researcher(FakeLLM(), combined, Tracer(), settings).run(
+        "后端失败", search_queries=["timeout"]
+    )
+    for result in (partial, backend):
+        assert result.findings and not checkpointable(result)
+        assert "retrieval_partial" in result.extraction_audit.issues
+        assert "provider-private-message" not in result.model_dump_json()
+    assert not empty.findings and empty.extraction_audit.issues == ["retrieval_empty"]
+    results = [partial, backend, empty]
+    gaps = processing_gaps(results)
+    assert len(gaps) == 3 and all(gap in _coverage_note(results) for gap in gaps)
+    assert not blocking_processing_failures(results)
+
+
+async def test_attachment_failure_keeps_source_and_batch_in_audit(settings, monkeypatch):
+    from deep_research.workbench.attachment_reader import AttachmentReader
+    from deep_research.workbench.attachments import parse_attachment
+
+    async def broken(*args, **kwargs):
+        raise ValueError("provider-private-message")
+
+    monkeypatch.setattr(Researcher, "run", broken)
+    attachment = await parse_attachment(b"A source for testing the reader.", "chapter.txt")
+    bb = Blackboard(query="附件分析", scratch={"attachments": [attachment.model_dump(mode="json")]})
+    ctx = RunContext(llm=FakeLLM(), search_tool=FakeSearch(), tracer=Tracer(), settings=settings)
+    await AttachmentReader().step(bb, ctx)
+    assert "chapter.txt" in processing_failures(bb.results)[0]
+    assert bb.results[0].extraction_audit.sources
+    assert "provider-private-message" not in bb.model_dump_json() + str(ctx.tracer.events)
+
+
 async def test_all_failed_search_queries_are_retained_as_failure_not_absent_evidence(settings):
     class FailedSearch(FakeSearch):
         async def search(self, query, **kwargs):
@@ -124,4 +174,49 @@ async def test_minority_extraction_failure_is_annotated_not_blocking(settings):
     assert "其余 2 个子问题" in gate.issues[0]
     assert source_processing_gate(results[2:]).status == "fail"
     second_failure = await bad.run("失败子问题二", search_queries=["d"])
-    assert blocking_processing_failures([results[0], results[2], second_failure]) != []
+    majority = [results[0], results[2], second_failure]
+    assert blocking_processing_failures(majority, strict=True)
+    assert not blocking_processing_failures(majority)
+    assert "仅部分覆盖" in source_processing_gate(majority).metrics["scope_notice"]
+
+
+async def test_limited_delivery_keeps_verified_body_and_discloses_missing_scope(
+    settings, cooperative_render
+):
+    from deep_research.models import ExtractionAudit, ResearchResult
+    from deep_research.report.markdown import render_markdown
+    from tests.test_completion_auto_repair import GOOD, run_fixture
+
+    failed = [
+        ResearchResult(
+            sub_question=q,
+            extraction_audit=ExtractionAudit(
+                question=q, issues=["retrieval_call_failed:TimeoutError"]
+            ),
+        )
+        for q in ("长期观察", "其他样本")
+    ]
+    repo, run_id, model, _ = await run_fixture(
+        settings,
+        broken=False,
+        formats=["md", "html"],
+        extra_results=failed,
+        max_revisions=1,
+    )
+    detail = await repo.get_run(run_id)
+    assert detail.status == "done" and model.stream_calls == 1
+    scratch = detail.orchestration.checkpoint["scratch"]
+    assert "_completion_repair" not in scratch
+    assert GOOD in detail.report.markdown and "仅部分覆盖" not in detail.report.markdown
+    completion = detail.completion or scratch["_completion"]
+    assert any(item["gate"] == "source_processing" for item in completion["flagged"])
+    files = {
+        file.format: file.data.decode()
+        for file in build_bundle(detail).files
+        if file.format in {"md", "html"}
+    }
+    for fmt in ("md", "html"):
+        assert "仅部分覆盖" in files[fmt]
+        assert all(item.sub_question in files[fmt] for item in failed)
+    document = await ReportService(repo).document(run_id)
+    assert "仅部分覆盖" in render_markdown(document)

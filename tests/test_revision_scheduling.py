@@ -223,19 +223,37 @@ def test_a_minority_of_failed_subquestions_is_flagged_not_blocking():
 
 
 @pytest.mark.parametrize(
-    "results",
+    ("results", "has_other_material"),
     [
-        [result("甲", failed=True)],
-        [result("甲", failed=True), result("乙", failed=True), result("丙")],
-        [result("甲", failed=True), result("乙", findings=False)],
+        ([result("甲", failed=True)], False),
+        ([result("甲", failed=True), result("乙", failed=True), result("丙")], True),
+        ([result("甲", failed=True), result("乙", findings=False)], False),
     ],
     ids=["only-subquestion", "majority", "no-other-material"],
 )
-def test_majority_or_materialless_failures_still_block(results):
-    assert blocking_processing_failures(results)
-    gate = source_processing_gate(results)
+def test_strict_majority_or_materialless_failures_still_block(results, has_other_material):
+    assert blocking_processing_failures(results, strict=True)
+    gate = source_processing_gate(results, strict=True)
     assert gate is not None and gate.status == "fail"
     assert hard_issues(gate) == gate.issues
+    if has_other_material:
+        assert not blocking_processing_failures(results)
+        assert source_processing_gate(results).status == "warn"
+    else:
+        assert blocking_processing_failures(results)
+        assert source_processing_gate(results).status == "fail"
+
+
+def test_partial_delivery_requires_evidence_eligible_under_the_effective_policy():
+    results = [
+        result("甲", failed=True, findings=False),
+        result("乙", failed=True, findings=False),
+        result("丙"),
+    ]
+    gate = source_processing_gate(results)
+    assert gate.status == "warn" and not hard_issues(gate)
+    assert "仅部分覆盖" in gate.metrics["scope_notice"]
+    assert blocking_processing_failures(results, require_corroboration=True)
 
 
 def test_no_failures_means_no_gate():

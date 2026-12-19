@@ -304,3 +304,30 @@ async def test_delivery_rejects_stale_or_failed_node_review(settings):
     rejected = build_bundle(changed)
     assert len(rejected.files) == 1 and rejected.files[0].status == "fail"
     assert any(g.name == "node_evidence" and g.status == "fail" for g in rejected.gates)
+
+    from deep_research.report.service import ReportService
+
+    class Store:
+        async def get_run(self, run_id):
+            return current
+
+        async def get_events(self, run_id, **kwargs):
+            return []
+
+    service = ReportService(Store())
+    current = changed
+    stale = (await service.document(current.id)).final_validation
+    assert stale.blocking_issues and not stale.only_flagged
+
+    current = deepcopy(detail)
+    node_review = current.orchestration.checkpoint["scratch"]["workbench"]["extras"]["node_review"]
+    node_review["status"] = "fail"
+    node_review["decisions"][-1].update(verdict="uncertain", reason="需复核节点依据")
+    flagged = (await service.document(current.id)).final_validation
+    assert flagged.only_flagged and "需复核节点依据" in str(flagged.issues)
+    node_gate = next(g for g in build_bundle(current).gates if g.name == "node_evidence")
+    assert node_gate.issues == flagged.issues and not node_gate.blocking_issues
+
+    node_review["decisions"] = None
+    corrupt = (await service.document(current.id)).final_validation
+    assert corrupt.blocking_issues and not corrupt.only_flagged

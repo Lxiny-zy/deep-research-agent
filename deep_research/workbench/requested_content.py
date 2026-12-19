@@ -181,6 +181,18 @@ def _is_bare_entity(label: str) -> bool:
     return True
 
 
+def _shared_owner_dimensions(labels: list[str]) -> bool:
+    """``["X 的 A", "B"]``：B 是 X 的另一个侧面（纯中文短词），而不是另一个比较对象。"""
+    first, rest = labels[0], labels[1:]
+    owner, sep, _aspect = first.rpartition("的")
+    if not sep or not owner.strip():
+        return False
+    return all(
+        "的" not in label and len(label) <= 8 and re.fullmatch(r"[\u4e00-\u9fff]+", label)
+        for label in rest
+    )
+
+
 def _comparison_labels(content: str) -> list[str]:
     """Keep shared dimensions in the request without making them part of a model name."""
     # compose_query can append a list of constraints with its own separators.
@@ -210,6 +222,10 @@ def _comparison_labels(content: str) -> list[str]:
     labels = _items(names)
     if len(labels) < 2:
         return labels
+    if _shared_owner_dimensions(labels):
+        # “X 的方法与结论”“现有工作的优势与不足”：与/和连接的是同一对象的比较维度，
+        # 不是两个比较对象。拆开会把“结论”“不足”当成必须逐字点名的对象。
+        return [names]
     # A clarification can extend an existing pair, e.g. “J7和K8、L9的耗时”.
     if re.fullmatch(r"[a-zA-Z0-9_+#.-]+\s*(?:和|与|及|and\b)\s*[a-zA-Z0-9_+#.-]+", labels[0]):
         labels = [*_can_split_conjunction(labels[0], allow_internal=True), *labels[1:]]

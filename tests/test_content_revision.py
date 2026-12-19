@@ -19,6 +19,7 @@ from deep_research.workbench.contract import CONTRACT_SCRATCH_KEY, build_contrac
 from deep_research.workbench.prose_review import ProseReviewer
 from deep_research.workbench.templates import AUTO_RESEARCH
 from tests.fakes import FakeSearch, verified_finding
+from tests.status_helpers import force_status
 from tests.test_prose_edit import Judge
 
 BODY = (
@@ -216,7 +217,8 @@ async def test_revision_rejects_other_users_readonly_stale_and_incomplete_inputs
         result = await client.post(path, json=body, headers={"Authorization": f"Bearer {token}"})
         assert result.status_code == expected
     assert (await client.post(path, json={**body, "source_version": "0" * 64})).status_code == 409
-    await repo.set_status(parent.id, "running")
+    # Guarded set_status cannot resurrect a finished run; force the fixture state.
+    await force_status(repo, parent.id, "running")
     assert (await client.post(path, json=body)).status_code == 409
     await repo.set_status(parent.id, "done")
     api.app.state.settings = replace(settings, daily_run_quota=0)

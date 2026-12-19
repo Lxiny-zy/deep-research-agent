@@ -1459,6 +1459,12 @@ function RunWorkspace({ id }: { id?: string }) {
                     structuredDocument.data?.final_validation?.support_status === 'fail' ||
                     finalProseReview(detail.data)?.status === 'fail'
                   }
+                  supportBlocked={
+                    structuredDocument.data?.final_validation?.blocking_issues?.length === 0 &&
+                    !structuredDocument.data.final_validation.fallback
+                      ? false
+                      : undefined
+                  }
                   previewing={printPreview}
                   streaming={streaming}
                   deliverablesRegistry={deliverables.data}

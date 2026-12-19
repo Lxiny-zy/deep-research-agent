@@ -476,16 +476,20 @@ def build_bibliography(
 
 
 def project_citations(markdown: str, catalog: Bibliography, *, links: bool = True) -> str:
+    from .workbench.flag_markers import strip_markers
+
     by_index = {location.index: location.document for location in catalog.locations}
     # Occurrences belong to the complete checked body, not arbitrary captions
-    # or snippets rendered with the same bibliography.
+    # or snippets rendered with the same bibliography. Delivery copies append
+    # 〔待核〕 markers (which carry no citation markers, so run order is kept);
+    # they must not discard the sentence bindings of every verified paragraph.
+    checked = catalog.source_body.replace("\r\n", "\n").strip()
+    display = markdown.replace("\r\n", "\n").strip()
+    same_body = display == checked
+    if catalog.occurrences and not same_body and strip_markers(display).strip() == checked:
+        same_body = [m[0] for m in citation_runs(display)] == [m[0] for m in citation_runs(checked)]
     scoped = (
-        {(item.run, item.document): item for item in catalog.occurrences}
-        if (
-            markdown.replace("\r\n", "\n").strip()
-            == catalog.source_body.replace("\r\n", "\n").strip()
-        )
-        else {}
+        {(item.run, item.document): item for item in catalog.occurrences} if same_body else {}
     )
 
     def replace(match: re.Match[str], run: int) -> str:

@@ -14,6 +14,7 @@ from deep_research.persistence.db import create_all, make_engine, make_sessionma
 from deep_research.persistence.memory_repository import InMemoryRepository
 from deep_research.persistence.repository import LeaseLostError
 from deep_research.persistence.sql_repository import SqlRepository
+from tests.status_helpers import force_status
 
 
 @pytest.fixture(params=["memory", "sqlite", pytest.param("postgresql", marks=pytest.mark.pg)])
@@ -215,7 +216,9 @@ async def test_completion_retry_cannot_replace_non_delivery_terminal_decisions(
     await repo.finalize(
         run_id, elapsed=1, total_tokens=2, lease_owner="original", completion=initial_record
     )
-    await repo.set_status(run_id, status, lease_owner="original")
+    # Guarded set_status refuses running/error over a finished run; force the
+    # fixture state so the completion CAS is what is under test.
+    await force_status(repo, run_id, status)
     assert not await repo.update_completion(
         run_id, record("done", version="c"), expected_version="a" * 64
     )

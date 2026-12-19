@@ -130,6 +130,13 @@ def render_pdf_html(document: ReportDocument) -> str:
         parts.append("<p class='report-kicker'>Deep Research · Evidence Report</p>")
         parts.append(f"<h1>{escape(_display_title(heading))}</h1>")
     parts.append(f"<p class='disclaimer'>{escape(document.disclaimer)}</p>")
+    validation = document.final_validation
+    if validation is not None and validation.support_status == "fail":
+        # 可修订问题照常导出（硬门问题在导出入口已拒绝），但要像 Markdown/LaTeX 一样写明。
+        parts.append(
+            f"<p class='disclaimer'><strong>{escape(validation.support_label)}</strong>："
+            f"{escape(validation.support_notice)}</p>"
+        )
     parts.append(f"<p class='hash'>Document version: {escape(version)}</p>")
     _append_overview(parts, document)
     for block in document.blocks:

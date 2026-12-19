@@ -42,6 +42,15 @@
 规则 5 是关键：它保证新逻辑**只可能比旧逻辑给出更少或相同的独立来源数**，
 永不更多。因此这次改动在结构上不可能放宽门禁（见测试里的单调性断言）。
 
+**例外：解析器、预印本平台与聚合站域名**（doi.org、arxiv.org、openalex.org、
+semanticscholar.org、researchgate.net、scholar.google.* 等）。这些域名下的不同
+URL 是成千上万篇互不相关的论文，"同域名"不说明任何发布方关系；按规则 5 合并会
+把不相关的论文塌成一簇，独立来源数被系统性低估，交叉印证总是不成立。所以当来源
+带有工作级判据（DOI、work_id、可用标题、作者）时，这类域名不参与规则 5，同一
+工作仍由规则 1–4 合并。只有一个聚合站域名、别无判据的来源（历史记录的退回路径）
+继续按规则 5 合并——缺少能区分工作的信息时仍然失败关闭。单调性因此只对非聚合站
+域名成立。
+
 ## 刻意不做机构重叠
 
 同一机构不等于同一团队——大学里两个互不相关的组报同一个数，那是真的独立验证。
@@ -80,6 +89,42 @@ _DOI_PREFIXES = (
 _OPENALEX_PREFIXES = ("https://openalex.org/", "http://openalex.org/")
 _ARXIV_VERSION_RE = re.compile(r"v\d+$")
 
+# 解析器、预印本平台与聚合站的 registrable domain：不参与"同一发布方域名"规则。
+_AGGREGATOR_DOMAINS = frozenset(
+    {
+        "doi.org",
+        "arxiv.org",
+        "openalex.org",
+        "semanticscholar.org",
+        "researchgate.net",
+        "openreview.net",
+        "europepmc.org",
+        "academia.edu",
+        "crossref.org",
+        "paperswithcode.com",
+    }
+)
+
+# 镜像站附加在页面标题上的站点名。只在明确的分隔符（``|``、两侧带空白的横线）
+# 之后、位于标题末尾时剥离，避免误伤标题正文里的连字符词。
+_SITE_NAMES = (
+    r"(?:researchgate|semantic\s+scholar|arxiv(?:\.org)?|ieee\s+xplore"
+    r"|ieee\s+journals?\s*(?:&|&amp;|and)\s*magazines?|ieee\s+conference\s+publication"
+    r"|sciencedirect|springerlink|springer|wiley\s+online\s+library|acm\s+digital\s+library"
+    r"|optica\s+publishing\s+group|openreview|pubmed|europe\s+pmc|google\s+scholar"
+    r"|academia\.edu|papers\s+with\s+code|cvf\s+open\s+access|mdpi|openalex)"
+)
+_TITLE_SITE_SUFFIX = re.compile(
+    rf"(?:\s*[|｜]|\s+[-–—])\s*{_SITE_NAMES}\s*$", re.IGNORECASE
+)
+_TITLE_SITE_PREFIX = re.compile(
+    r"^\s*(?:[\[(]\s*(?:pdf|html)\s*[\])]"
+    r"|\[\s*(?:arxiv:)?\d{4}\.\d{4,5}(?:v\d+)?\s*\]"
+    r"|arxiv:\s*\d{4}\.\d{4,5}(?:v\d+)?\s*[:：]?)\s*",
+    re.IGNORECASE,
+)
+_TITLE_SITE_ONLY = re.compile(rf"\s*{_SITE_NAMES}\s*", re.IGNORECASE)
+
 
 def normalize_doi(doi: str) -> str:
     """DOI 归一化。DOI 按规范大小写不敏感，所以统一折叠。"""
@@ -111,12 +156,36 @@ def normalize_work_id(work_id: str) -> str:
 def normalize_title(title: str) -> str:
     """标题归一化成同一工作的判据键。
 
-    只保留字母数字（``str.isalnum`` 对中日韩字符同样为真），因此标点、空白、
-    大小写、连字符与换行差异都不影响判定。返回空串表示"不可用作判据"。
+    先剥掉镜像站附加在页面标题上的前后缀（``(PDF)``、``- ResearchGate``、
+    ``| IEEE Xplore``、arXiv 的 ``[2205.10102]`` 等），让同一篇论文的不同镜像
+    得到同一个键；标题只剩站点名时视为不可用。之后只保留字母数字（``str.isalnum``
+    对中日韩字符同样为真），因此标点、空白、大小写、连字符与换行差异都不影响判定。
+    返回空串表示"不可用作判据"。
     """
-    folded = unicodedata.normalize("NFKC", title or "").casefold()
+    value = unicodedata.normalize("NFKC", title or "").strip()
+    previous = None
+    while previous != value:
+        previous = value
+        value = _TITLE_SITE_PREFIX.sub("", value)
+        value = _TITLE_SITE_SUFFIX.sub("", value).strip()
+    if _TITLE_SITE_ONLY.fullmatch(value):
+        return ""
+    folded = value.casefold()
     key = "".join(ch for ch in folded if ch.isalnum())
     return key if len(key) >= _MIN_TITLE_KEY_CHARS else ""
+
+
+def is_aggregator_domain(domain: str) -> bool:
+    """解析器、预印本平台与聚合站：同一域名下的不同 URL 是互不相关的论文。"""
+    value = (domain or "").strip().rstrip(".").casefold()
+    if not value:
+        return False
+    if any(value == host or value.endswith("." + host) for host in _AGGREGATOR_DOMAINS):
+        return True
+    # publisher_identity 把 scholar.google.com 折叠成 google.com（各国后缀同理）。
+    # Google 的各个子站都不是论文的发布方；同属 Google 也不等于同一团队。
+    labels = value.split(".")
+    return "google" in labels[:-1]
 
 
 def author_key(name: str) -> str:
@@ -215,7 +284,8 @@ def cluster_sources(identities: Mapping[str, SourceIdentity]) -> IndependenceGra
     """按"是否同一发布方"把来源聚成簇。
 
     合并规则见模块 docstring。规则包含"同一 registrable domain"，因此本函数给出的
-    独立来源数**恒不大于**按域名去重得到的数（单调性，有测试断言）。
+    独立来源数**恒不大于**按非聚合站域名去重得到的数（单调性，有测试断言）；
+    带工作级判据的聚合站来源不按域名合并。
     """
     union = _UnionFind()
     for key in identities:
@@ -232,16 +302,26 @@ def cluster_sources(identities: Mapping[str, SourceIdentity]) -> IndependenceGra
 
     unidentifiable: set[str] = set()
     for key, identity in identities.items():
+        domain = identity.domain.strip().casefold()
         signals = {
             "same_doi": normalize_doi(identity.doi),
             "same_work_id": normalize_work_id(identity.work_id),
             "same_title": normalize_title(identity.title),
-            "same_publisher_domain": identity.domain.strip().casefold(),
+            "same_publisher_domain": domain,
         }
         keys_seen = author_keys(identity.authors)
         if not any(signals.values()) and not keys_seen:
             unidentifiable.add(key)
             continue
+        has_work_signal = bool(
+            keys_seen
+            or signals["same_doi"]
+            or signals["same_work_id"]
+            or signals["same_title"]
+        )
+        if has_work_signal and is_aggregator_domain(domain):
+            # 聚合站域名不说明发布方关系；同一工作交给 DOI / work_id / 标题 / 作者判定。
+            signals["same_publisher_domain"] = ""
         for reason, index in buckets:
             value = signals[reason]
             if not value:

@@ -19,6 +19,24 @@ BOB = "test-bob-research-credential"
 READER = "test-readonly-user-credential"
 
 
+def test_unclassified_support_failure_is_not_mistaken_for_a_soft_issue():
+    from types import SimpleNamespace
+
+    from fastapi import HTTPException
+
+    from deep_research.http.report_delivery import require_supported_report
+    from deep_research.report.document import FinalReportValidation
+
+    for validation in (
+        FinalReportValidation(support_status="fail"),
+        FinalReportValidation(support_status="fail", blocking_issues=[], fallback=True),
+    ):
+        with pytest.raises(HTTPException) as exc:
+            require_supported_report(SimpleNamespace(final_validation=validation))
+        assert exc.value.status_code == 409
+        assert validation.support_label == "待核验草稿"
+
+
 @pytest.fixture
 async def access_client(monkeypatch, tmp_path):
     from tests.render_helpers import render_worker
@@ -226,8 +244,8 @@ async def test_missing_invalid_or_conflicting_keys_fail_closed(access_client):
     assert (await client.get("/api/runs", headers={"X-API-Key": ALICE})).status_code == 200
 
 
-async def test_known_failed_or_stale_prose_review_blocks_both_pdf_routes(
-    access_client, monkeypatch
+async def test_soft_findings_allow_both_pdf_routes_but_stale_review_blocks_them(
+    access_client, monkeypatch, cooperative_render
 ):
     from deep_research.models import Report
     from deep_research.orchestrator import create_initial_execution
@@ -252,21 +270,47 @@ async def test_known_failed_or_stale_prose_review_blocks_both_pdf_routes(
     )
     await repo.set_status(run_id, "done")
 
+    # 不依赖本机的可选排版工具；必须实际到达渲染器，不能把 501 当成功。
+    def marked_pdf(document, **kwargs):
+        from deep_research.report.latex import render_latex
+        from deep_research.report.pdf import render_pdf_html
+
+        for text in (render_pdf_html(document), render_latex(document)):
+            assert "待核事项" in text and "待核验草稿" not in text
+        return b"%PDF-test-flagged"
+
+    monkeypatch.setattr(report_renderers, "render_pdf", marked_pdf)
+    monkeypatch.setattr(report_renderers, "render_latex_pdf", marked_pdf)
+    for endpoint in ("document.pdf", "document.paper.pdf"):
+        response = await client.get(f"/api/runs/{run_id}/{endpoint}", headers=_headers(ALICE))
+        assert response.status_code == 200, response.text
+        assert response.content == b"%PDF-test-flagged"
+    document = (await client.get(f"/api/runs/{run_id}/document", headers=_headers(ALICE))).json()
+    assert document["final_validation"]["support_status"] == "fail"
+    assert document["final_validation"]["blocking_issues"] == []
+    markdown = await client.get(f"/api/runs/{run_id}/document.md", headers=_headers(ALICE))
+    assert markdown.status_code == 200 and "待核事项" in markdown.text
+    assert "待核验草稿" not in markdown.text
+
+    # 核验记录与当前正文不一致（过期）是硬门：两条 PDF 路由都拒绝，不进渲染器。
+    await repo.save_report(
+        run_id,
+        Report(query="解释相关关系", markdown="变量之间相关 [1]。", citations=["https://a.com"]),
+    )
+
     def forbidden(*args, **kwargs):
         raise AssertionError("failed report must not reach a PDF renderer")
 
     monkeypatch.setattr(report_renderers, "render_pdf", forbidden)
     monkeypatch.setattr(report_renderers, "render_latex_pdf", forbidden)
+    draft = await client.get(f"/api/runs/{run_id}/document.md", headers=_headers(ALICE))
+    assert draft.status_code == 200 and "待核验草稿" in draft.text
     for endpoint in ("document.pdf", "document.paper.pdf"):
         response = await client.get(f"/api/runs/{run_id}/{endpoint}", headers=_headers(ALICE))
         assert (
             response.status_code == 409
             and response.json()["detail"]["code"] == "report_support_failed"
         )
-    document = (await client.get(f"/api/runs/{run_id}/document", headers=_headers(ALICE))).json()
-    assert document["final_validation"]["support_status"] == "fail"
-    markdown = await client.get(f"/api/runs/{run_id}/document.md", headers=_headers(ALICE))
-    assert markdown.status_code == 200 and "待核验草稿" in markdown.text
 
 
 def test_credential_revocation_and_invalid_configuration_do_not_echo_keys(monkeypatch):

@@ -8,7 +8,7 @@
   ``needs_review``，正式文件（HTML/DOCX/PDF）不生成。
 * 可修订（revisable）——逐段支持关系判定不支持/存疑、摘录与句子对齐不足、公式核对
   不一致、核验调用失败导致该段未核验、评审结构与覆盖、导图节点证据、修订记录
-  中的剩余问题、章节结构缺失等。任务完成（``done``），正式文件照常生成，受影响
+  中的剩余问题、章节结构缺失、用户点名要求/指定材料/逐篇文献/表格范围的逐项覆盖缺口等。任务完成（``done``），正式文件照常生成，受影响
   段落原文保留并追加 ``〔待核：原因〕``，全部条目附在完成记录的 ``flagged`` 中。
 * 建议（advisory）——文体类代码，沿用 ``gate_classification.STYLE_CODES``。
 
@@ -76,6 +76,8 @@ REVISABLE_GATES = frozenset(
         "research_sufficiency",
         "research_progress",
         "uncited_paragraphs",
+        # 有步骤被隔离失败：交付照常，缺口写进待核清单（见 publish.build_bundle）。
+        "workflow_steps",
     }
 )
 
@@ -99,6 +101,14 @@ _FINDING_GATES = {
     # 被正文引用的超长引文（quote_overlong_cited）仍是硬门。
     # 见 quote_recovery.quote_length_findings。
     "evidence_quote_length": frozenset({QUOTE_EXCLUDED}),
+    # 覆盖类：用户点名要求、指定材料、逐篇文献覆盖、表格范围的逐项缺口不涉及事实真伪，
+    # 用户要求未核对也标注待核；冻结要求被改动、逐篇材料记录无法核对、
+    # 材料登记整份丢失仍是硬门（代码 requirement_record / material_registry /
+    # coverage_record 不在可修订集合内）。
+    "user_requirements": frozenset({"requirement_gap", "requirement_unchecked"}),
+    "provided_corpus": frozenset({"material_gap"}),
+    "review_coverage": frozenset({"coverage_gap"}),
+    "table_scope": frozenset({"table_scope_gap"}),
 }
 
 _ADVISORY_FINDING_GATES = {
@@ -141,7 +151,8 @@ def split_blocked(gate: GateResult, blocked: list[str]) -> tuple[list[str], list
     """把一道门的非建议问题分成（硬门, 可修订）。"""
     if not blocked:
         return [], []
-    if gate.name in _FINDING_GATES:
+    peer_scope = gate.name == "review_coverage" and gate.metrics.get("scope") == "peer_review"
+    if gate.name in _FINDING_GATES and not peer_scope:
         codes = _finding_codes(gate)
         if codes is None or not _record_trusted(gate):
             return list(blocked), []
@@ -158,8 +169,7 @@ def split_blocked(gate: GateResult, blocked: list[str]) -> tuple[list[str], list
         # 第十四轮线上幻灯片正文与 PPTX 均已生成，仅因 3 页要点偏密、1 页缺备注停在待复核。
         or (gate.name == "slides" and gate.status == "warn")
         or (gate.name == "review_coverage" and gate.metrics.get("scope") == "peer_review")
-        # 少数子问题抽取未完成、其余子问题有素材（gates.source_processing_gate）：标注缺口后交付。
-        # 全部或过半失败时门是 fail，仍是硬门。
+        # 部分子问题未完成、其余有可用证据：标注缺口后交付，缺乏可用证据仍是硬门。
         or (
             gate.name == "source_processing"
             and gate.status == "warn"

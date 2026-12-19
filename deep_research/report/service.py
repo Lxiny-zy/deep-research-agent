@@ -5,10 +5,8 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from ..blocking import run_blocking
-from ..checkpoints import RUN_SETTINGS_KEY
 from ..domain_profile import hsi_tables_enabled
 from ..persistence.repository import ResearchRepository, RunDetail
-from ..reproducibility import RUN_MANIFEST_CHECKPOINT_KEY
 from .assemble import assemble_document, table_citations
 from .document import FinalReportValidation, ReportDocument
 
@@ -19,23 +17,17 @@ class ReportNotFoundError(LookupError):
 
 def requires_corroboration(detail: RunDetail) -> bool:
     from ..workbench.publish import resolve_template
+    from ..workbench.quality import input_corroboration
 
-    if resolve_template(detail).input_kind == "paper":
-        return False
-    if detail.manifest is not None and "require_corroboration" in detail.manifest.settings:
-        return detail.manifest.settings.get("require_corroboration") is True
     execution = detail.orchestration
     checkpoint = execution.checkpoint if execution is not None else None
     scratch = checkpoint.get("scratch") if isinstance(checkpoint, dict) else None
-    if not isinstance(scratch, dict):
-        return False
-    raw_manifest = scratch.get(RUN_MANIFEST_CHECKPOINT_KEY)
-    if isinstance(raw_manifest, dict):
-        settings = raw_manifest.get("settings")
-        if isinstance(settings, dict) and settings.get("require_corroboration") is True:
-            return True
-    raw_settings = scratch.get(RUN_SETTINGS_KEY)
-    return isinstance(raw_settings, dict) and raw_settings.get("require_corroboration") is True
+    return input_corroboration(
+        scratch if isinstance(scratch, dict) else {},
+        single_paper=resolve_template(detail).input_kind == "paper",
+        enabled=detail.manifest is not None
+        and detail.manifest.settings.get("require_corroboration") is True,
+    )
 
 
 def include_hsi_tables_for(detail: RunDetail, requested: bool | None = None) -> bool:
@@ -73,8 +65,20 @@ class ReportService:
         if detail is None:
             raise ReportNotFoundError(run_id)
         events = await self.repo.get_events(run_id, limit=self.event_limit)
-        from ..reading_limits import append_reading_limits, collect_reading_limits
+        from ..reading_limits import append_reading_limits, append_scope_note, collect_reading_limits
+        from ..workbench.contract import contract_from_scratch
+        from ..workbench.gates import source_processing_gate
+        from ..workbench.quality import coerce_policy
 
+        scratch = detail.orchestration.checkpoint.get("scratch", {}) if detail.orchestration else {}
+        contract = contract_from_scratch(scratch) if isinstance(scratch, dict) else None
+        policy = coerce_policy(contract.quality if contract else None)
+        corroboration = requires_corroboration(detail)
+        processing = source_processing_gate(
+            detail.results,
+            strict=policy.fail_on_quality,
+            require_corroboration=corroboration,
+        )
         reading_limits = await run_blocking(collect_reading_limits, detail.sources, detail.results)
         from ..workbench.presentation_notes import append_presentation
 
@@ -83,6 +87,10 @@ class ReportService:
             if detail.report is not None
             else ""
         )
+        if processing and processing.metrics.get("scope_notice"):
+            displayed_markdown = append_scope_note(
+                displayed_markdown, "## 研究覆盖范围\n\n" + processing.metrics["scope_notice"]
+            )
         displayed_report = (
             detail.report.model_copy(
                 update={
@@ -98,14 +106,13 @@ class ReportService:
             detail.results,
             events=events,
             query=detail.query,
-            require_corroboration=requires_corroboration(detail),
+            require_corroboration=corroboration,
             # 装配器收到的始终是解析后的布尔值，显式传参的调用与改动前完全一致。
             include_hsi_tables=include_hsi_tables_for(detail, include_hsi_tables),
         )
         from ..persistence.event_metrics import blocked_source_count
 
         document.overview.blocked_sources = await blocked_source_count(self.repo, run_id)
-        scratch = detail.orchestration.checkpoint.get("scratch", {}) if detail.orchestration else {}
         if displayed_report is not None:
             from ..bibliography import build_bibliography
             from ..workbench.reader import paper_sources
@@ -119,8 +126,11 @@ class ReportService:
             )
         validation = scratch.get("_report_validation") if isinstance(scratch, dict) else None
         if isinstance(validation, dict):
-            document.final_validation = FinalReportValidation.model_validate(validation)
+            document.final_validation = FinalReportValidation.model_validate(
+                {**validation, "blocking_issues": None}
+            )
         if detail.report is not None and isinstance(scratch, dict):
+            from ..workbench.gate_classification import classify_gates
             from ..workbench.prose_review import reviewer_for_report, stored_review
 
             checker = reviewer_for_report(
@@ -130,7 +140,7 @@ class ReportService:
                 detail.report.citations,
                 scratch,
                 0,
-                corroboration=requires_corroboration(detail),
+                corroboration=corroboration,
                 sources=detail.sources,
             )
             record = stored_review(scratch)
@@ -155,15 +165,20 @@ class ReportService:
                     trusted_display_suffix=suffix,
                 )
             if checker is not None and record is not None:
-                bound, issues = checker.check(detail.report.markdown, record)
+                from ..workbench.gates import prose_evidence_gate
+
+                bound, found = checker.check_findings(detail.report.markdown, record)
+                gate = prose_evidence_gate(record, bound, found)
+                classify_gates([gate], strict=policy.fail_on_quality)
                 document.final_validation = FinalReportValidation(
                     scope="citation_and_numbers"
                     if record.get("model_review_skipped")
                     else "model_assessed_final_prose_support",
-                    issues=issues,
+                    issues=gate.issues,
                     fallback=bool(record.get("body_replaced")),
                     semantic_verification=not bool(record.get("model_review_skipped")),
-                    support_status="fail" if issues or not bound else "pass",
+                    support_status="fail" if gate.status == "fail" else "pass",
+                    blocking_issues=gate.blocking_issues,
                 )
             workbench = scratch.get("workbench", {})
             if workbench.get("template") in {
@@ -172,11 +187,9 @@ class ReportService:
                 "autoResearch",
                 "litReview",
             }:
-                from ..workbench.contract import contract_from_scratch
                 from ..workbench.templates import get_template
                 from ..workbench.titles import paper_report_title
 
-                contract = contract_from_scratch(scratch)
                 template = get_template(workbench["template"])
                 assert template is not None
                 documents = document.bibliography.documents if document.bibliography else []
@@ -197,34 +210,26 @@ class ReportService:
 
                 document.title = analysis_title(scratch["analysis"])
             if workbench.get("template") == "mindmap":
-                from ..workbench.contract import contract_from_scratch, open_evidence
-                from ..workbench.mindmap_contract import checked_review
+                from ..workbench.gates import node_evidence_gate
                 from ..workbench.titles import mindmap_title
 
                 extras = workbench.get("extras", {})
                 if isinstance(extras.get("mindmap"), dict):
                     document.title = mindmap_title(extras["mindmap"])
                 if extras.get("node_review") is not None and extras.get("mindmap"):
-                    bound, issues = checked_review(
-                        extras["mindmap"],
-                        detail.report.citations,
-                        detail.results,
-                        extras["node_review"],
-                        detail.report.markdown,
-                        open_evidence=open_evidence(contract_from_scratch(scratch)),
-                    )
+                    gate = node_evidence_gate(detail, scratch)
+                    classify_gates([gate], strict=policy.fail_on_quality)
                     document.final_validation = FinalReportValidation(
                         scope="model_assessed_node_evidence_and_relations",
-                        issues=issues,
+                        issues=gate.issues,
                         semantic_verification=True,
-                        support_status="fail" if issues or not bound else "pass",
+                        support_status="fail" if gate.status == "fail" else "pass",
+                        blocking_issues=gate.blocking_issues,
                     )
-        from ..workbench.gates import blocking_processing_failures
-
-        if failures := blocking_processing_failures(detail.results):
+        if processing is not None and processing.status == "fail":
             document.final_validation = FinalReportValidation(
                 scope="source_processing",
-                issues=failures,
+                issues=processing.issues,
                 fallback=True,
                 semantic_verification=False,
                 support_status="fail",

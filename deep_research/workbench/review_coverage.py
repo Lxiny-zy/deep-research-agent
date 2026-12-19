@@ -83,6 +83,12 @@ def coverage_fingerprint(scratch: dict[str, Any], results: list[ResearchResult])
     )
 
 
+COVERAGE_UNCHECKED = "指定文献的任务证据覆盖尚未核对，或材料已变更，需要先完成覆盖检查"
+COVERAGE_RECORD_INCOMPLETE = "任务证据覆盖记录未包含全部已导入文献"
+# 覆盖记录缺失或与材料不符时无法判断覆盖情况，按硬门处理；其余是逐篇覆盖不足（可修订）。
+COVERAGE_RECORD_ISSUES = frozenset({COVERAGE_UNCHECKED, COVERAGE_RECORD_INCOMPLETE})
+
+
 def coverage_issues(scratch: dict[str, Any], results: list[ResearchResult]) -> list[str]:
     contract = contract_from_scratch(scratch)
     if contract is not None and contract.template == "peerReview":
@@ -97,7 +103,7 @@ def coverage_issues(scratch: dict[str, Any], results: list[ResearchResult]) -> l
         or record.get("version") != REVIEW_COVERAGE_VERSION
         or record.get("input_hash") != coverage_fingerprint(scratch, results)
     ):
-        return ["指定文献的任务证据覆盖尚未核对，或材料已变更，需要先完成覆盖检查"]
+        return [COVERAGE_UNCHECKED]
     documents = record.get("documents")
     expected = set(_groups(scratch))
     if (
@@ -107,7 +113,7 @@ def coverage_issues(scratch: dict[str, Any], results: list[ResearchResult]) -> l
         or {d.get("id") for d in documents if isinstance(d, dict) and isinstance(d.get("id"), str)}
         != expected
     ):
-        return ["任务证据覆盖记录未包含全部已导入文献"]
+        return [COVERAGE_RECORD_INCOMPLETE]
     issues = []
     for document in documents:
         if document.get("status") != "pass":

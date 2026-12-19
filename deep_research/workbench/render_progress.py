@@ -24,6 +24,10 @@ class RenderProgressError(RuntimeError):
     """A required format checkpoint cannot be safely saved or restored."""
 
 
+class FormatCrashed(RuntimeError):
+    """A format killed the renderer in an earlier attempt; skip it so the rest can publish."""
+
+
 class RenderProgress:
     def __init__(
         self, store: ArtifactStore, slug: str, version: str, index: dict[str, Any]
@@ -55,6 +59,19 @@ class RenderProgress:
             if stage in used | other_pending:
                 raise RenderProgressError("检查点目录已用于正式交付，拒绝覆盖")
             self.entry = entry
+            # A format still marked in flight when a new attempt starts was being
+            # rendered when the previous child died (OOM kill, timeout, crash).
+            # Retrying it in-line would kill this attempt too and lose every other
+            # finished format, so it is skipped and recorded as a retryable failure.
+            inflight = entry.get("inflight")
+            if isinstance(inflight, list) and inflight:
+                previous = entry.get("crashed")
+                crashed = previous if isinstance(previous, list) else []
+                entry["crashed"] = sorted(
+                    {name for name in [*crashed, *inflight] if isinstance(name, str)}
+                )
+                entry["inflight"] = []
+                self._write_index()
         else:
             reserved = {_stage(key, item) for key, item in pending.items()}
             stage = f"d-{version[:16]}"
@@ -95,6 +112,23 @@ class RenderProgress:
     def flush(self) -> None:
         self._ensure_pending()
         self._write_index()
+
+    def crashed(self, name: str) -> bool:
+        crashed = self.entry.get("crashed")
+        return isinstance(crashed, list) and name in crashed
+
+    def begin(self, name: str) -> None:
+        self._ensure_pending()
+        inflight = self.entry.setdefault("inflight", [])
+        if name not in inflight:
+            inflight.append(name)
+            self.flush()
+
+    def end(self, name: str) -> None:
+        inflight = self.entry.get("inflight")
+        if isinstance(inflight, list) and name in inflight:
+            inflight.remove(name)
+            self.flush()
 
     def load(self, name: str, fmt: str, title: str, role: str) -> DeliveryFile | None:
         from .completion import file_issues
@@ -205,6 +239,22 @@ def checkpoint_rendering(
         _CURRENT.reset(token)
 
 
+@contextmanager
+def rendering_step(name: str, title: str, *, checkpoint: bool = True) -> Iterator[None]:
+    """Cover lazy multi-file generators as well as ordinary single-file renderers."""
+    progress = current_progress() if checkpoint else None
+    if progress is None:
+        yield
+        return
+    if progress.crashed(name):
+        raise FormatCrashed(f"{title}上次生成时渲染进程中断，已先交付其余格式，可稍后单独重试")
+    progress.begin(name)
+    try:
+        yield
+    finally:
+        progress.end(name)
+
+
 def render_file(
     name: str,
     fmt: str,
@@ -219,7 +269,10 @@ def render_file(
     progress = current_progress() if checkpoint else None
     if progress is not None and (cached := progress.load(name, fmt, title, role)) is not None:
         return cached
-    file = DeliveryFile(name, fmt, title, role, build())
-    if progress is not None:
+    if progress is None:
+        return DeliveryFile(name, fmt, title, role, build())
+    # The Markdown source is a plain encode and every bundle requires it.
+    with rendering_step(name, title, checkpoint=fmt != "md"):
+        file = DeliveryFile(name, fmt, title, role, build())
         progress.save(file)
     return file

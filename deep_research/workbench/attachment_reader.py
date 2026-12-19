@@ -106,7 +106,23 @@ class AttachmentReader:
                     ctx.tracer.emit(
                         "RESEARCHER",
                         "error",
-                        f"阅读「{attachment.filename}」第 {index} 批失败：{exc}",
+                        f"阅读「{attachment.filename}」第 {index} 批失败：{type(exc).__name__}",
+                    )
+                    # 保留一条带失败审计的空结果：来源处理门据此标注这部分上传材料没读完，
+                    # 而不是把它当作「材料里没有相关内容」。
+                    from ..models import ExtractionAudit, ResearchResult
+
+                    label = f"上传文件「{attachment.filename}」（第 {index} 组片段）"
+                    bb.results.append(
+                        ResearchResult(
+                            sub_question=label,
+                            findings=[],
+                            extraction_audit=ExtractionAudit(
+                                question=label,
+                                sources=[source.model_copy(deep=True) for source in batch],
+                                issues=[f"extraction_call_failed:{type(exc).__name__}"],
+                            ),
+                        )
                     )
                     continue
                 if result is not None and (result.findings or result.extraction_audit):

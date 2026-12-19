@@ -10,6 +10,8 @@ from ..models import ResearchResult
 from .attachments import attachments_from_scratch
 from .contract import contract_from_scratch, provided_material
 
+NO_PROVIDED_MATERIAL = "没有提供可用于本任务的指定链接或上传材料"
+
 
 def corpus_issues(
     scratch: dict[str, Any],
@@ -46,7 +48,7 @@ def corpus_issues(
     for paper in contract.papers:
         documents.setdefault(paper.url, {"title": paper.value, "source_urls": [paper.url]})
     if not documents:
-        return [] if writable_only else ["没有提供可用于本任务的指定链接或上传材料"]
+        return [] if writable_only else [NO_PROVIDED_MATERIAL]
     usable = {f.source_url for r in results for f in r.findings if report_eligible(f)}
     identities = {document_identity(url)[0] for url in usable}
     cited = {document_identity(url)[0] for url in usable.intersection(cited_urls or [])}

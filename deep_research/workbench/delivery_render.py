@@ -13,7 +13,7 @@ from typing import Any
 
 from .gates import HARD_GATES, GateResult, consistency_gate, slides_gate, territory_gate
 from .publish import DeliveryBundle, DeliveryFile, _deck_from_markdown, _stats_xlsx
-from .render_progress import RenderProgressError, render_file
+from .render_progress import FormatCrashed, RenderProgressError, render_file, rendering_step
 
 logger = logging.getLogger(__name__)
 
@@ -90,6 +90,9 @@ def render_bundle(
             )
         except RenderProgressError:
             raise
+        except FormatCrashed as exc:
+            logger.warning("delivery format %s skipped after a renderer crash", fmt)
+            failed(fmt, label, [str(exc)])
         except Exception as exc:
             logger.exception("delivery format %s failed", fmt)
             failed(fmt, label, [f"生成失败：{type(exc).__name__}: {exc}"[:300]])
@@ -363,31 +366,42 @@ def render_bundle(
                     delivery_index(mindmap()), ensure_ascii=False, indent=2
                 ).encode(),
             )
-        if not context["blocked"] and retry_format in {None, "png"}:
+        # PNG 总览可能已被中断隔离；不能在分页时再次调用同一个失败的生成器。
+        if (
+            not context["blocked"]
+            and retry_format in {None, "png"}
+            and not any(f["format"] == "png" for f in failures)
+        ):
             try:
-                for page, (suffix, data) in enumerate(map_overviews()[1:], 2):
-                    render(
-                        "png",
-                        suffix,
-                        f"{title}（总览第 {page} 页）",
-                        "figure",
-                        partial(bytes, data),
-                    )
-                pages = len(map_overviews())
-                raw_map = mindmap()
-                for branch in range(len(raw_map.get("branches", []))):
-                    for page, (suffix, data) in enumerate(
-                        branch_png_pages(raw_map, branch, max_pages=MAX_PNG_PAGES - pages),
-                        1,
-                    ):
-                        pages += 1
+                # 生成器在进入 render_file 之前已经分配整页图片，需单独记录这个阶段。
+                with rendering_step(
+                    "mindmap:pages", "导图分页", checkpoint=retry_format is None or checkpoint_retry
+                ):
+                    overviews = map_overviews()
+                    for page, (suffix, data) in enumerate(overviews[1:], 2):
                         render(
                             "png",
                             suffix,
-                            f"{title}（分支 {branch + 1} · 第 {page} 页）",
+                            f"{title}（总览第 {page} 页）",
                             "figure",
                             partial(bytes, data),
                         )
+                    pages = len(overviews)
+                    raw_map = mindmap()
+                    for branch in range(len(raw_map.get("branches", []))):
+                        remaining = MAX_PNG_PAGES - pages
+                        branch_pages = branch_png_pages(raw_map, branch, max_pages=remaining)
+                        for page, (suffix, data) in enumerate(branch_pages, 1):
+                            pages += 1
+                            render(
+                                "png",
+                                suffix,
+                                f"{title}（分支 {branch + 1} · 第 {page} 页）",
+                                "figure",
+                                partial(bytes, data),
+                            )
+            except FormatCrashed as exc:
+                failed("png", "分支图片", [str(exc)])
             except MindmapImageLimit as exc:
                 failed("png", "分支图片", [str(exc)], retryable=False)
             except RenderProgressError:
@@ -402,7 +416,8 @@ def render_bundle(
             "data",
             lambda: _stats_xlsx(SimpleNamespace(**context["statistics"])),
         )
-    peer = (extras.get("prose_review") or {}).get("peer_review")
+    review = extras.get("prose_review")
+    peer = review.get("peer_review") if isinstance(review, dict) else None
     if context["template"] == "peerReview" and isinstance(peer, dict):
         render(
             "json",

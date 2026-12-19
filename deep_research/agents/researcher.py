@@ -409,12 +409,15 @@ class Researcher:
                 f"使用 {len(queries)} 组关键词检索，按完整子问题抽取证据",
                 data={"category": "search_queries", "question": sub_question, "queries": queries},
             )
+        from ..tools.composite import partial_search_scope
+
         found: dict[str, Source] = {}
+        partial_search = False
         successful = 0
         search_errors: set[str] = set()
         for query in queries or [sub_question]:
             try:
-                with reading_question_scope(sub_question):
+                with reading_question_scope(sub_question), partial_search_scope() as partial:
                     limit = self.settings.results_per_search
                     if self._query_progress is not None:
                         batch = await self._query_progress.search(
@@ -422,6 +425,7 @@ class Researcher:
                         )
                     else:
                         batch = await self.search.search(query, max_results=limit)
+                partial_search |= partial.is_set()
                 successful += 1
             except (LeaseLostError, ResearchProgressError):
                 raise
@@ -448,10 +452,18 @@ class Researcher:
                 ),
             )
         candidate_sources = list(found.values())
+        gaps = ["retrieval_partial"] if search_errors or partial_search else []
+
+        def empty_result(reason: str) -> ResearchResult:
+            # 保留覆盖信息，不把隔离的原文或后端错误传给写作者。
+            return ResearchResult(
+                sub_question=sub_question,
+                extraction_audit=ExtractionAudit(question=sub_question, issues=[*gaps, reason]),
+            )
 
         if not candidate_sources:
             self.tracer.emit("RESEARCHER", "info", f"无结果：{sub_question}")
-            return ResearchResult(sub_question=sub_question, findings=[])
+            return empty_result("retrieval_empty")
 
         policy_decisions = [self.source_policy.evaluate(source) for source in candidate_sources]
         if self.settings.intent_source_screening:
@@ -487,7 +499,7 @@ class Researcher:
         )
         if not sources:
             self.tracer.emit("RESEARCHER", "info", f"无安全可用来源：{sub_question}")
-            return ResearchResult(sub_question=sub_question, findings=[])
+            return empty_result("retrieval_filtered")
 
         context = self.source_context(sources) if self.source_context else source_context(sources)
         # Keep the unchanged source payload ahead of per-question context so
@@ -528,6 +540,7 @@ class Researcher:
         findings = result.findings
         audit = result.extraction_audit
         assert audit is not None
+        audit.issues.extend(gaps)
         rejected = [item for item in audit.candidates if item.attempts[0].checks[0].problems]
         rejection_reasons: dict[str, int] = {}
         for item in rejected:

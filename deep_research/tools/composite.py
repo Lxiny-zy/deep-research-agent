@@ -33,12 +33,15 @@ _PARTIAL: ContextVar[asyncio.Event | None] = ContextVar("partial_search", defaul
 @contextmanager
 def partial_search_scope() -> Iterator[asyncio.Event]:
     """Nested backends share this request's signal, including across gather()."""
+    parent = _PARTIAL.get()
     partial = asyncio.Event()
     token = _PARTIAL.set(partial)
     try:
         yield partial
     finally:
         _PARTIAL.reset(token)
+        if parent is not None and partial.is_set():
+            parent.set()
 
 
 # 不影响定位、只影响去重的查询参数（跟踪码）。剥掉它们能让同一页面的不同

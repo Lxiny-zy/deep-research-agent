@@ -123,7 +123,11 @@ def derivation_offer(detail: RunDetail, version: str | None = None) -> dict[str,
         reason = "此历史任务缺少任务信息，不能直接生成。"
     elif contract.template not in DERIVABLE:
         reason = _EXCLUDED.get(contract.template, _NOT_DERIVABLE)
-    elif blocking_processing_failures(detail.results):
+    elif blocking_processing_failures(
+        detail.results,
+        strict=contract.quality.get("fail_on_quality") is True,
+        require_corroboration=requires_corroboration(detail),
+    ):
         reason = "材料处理尚未完成，请先处理检索或抽取错误。"
     elif not any(
         report_eligible(finding, require_corroboration=requires_corroboration(detail))

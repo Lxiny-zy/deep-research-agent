@@ -1,5 +1,6 @@
 ﻿"""Regression coverage for task completion, checkpointing and bounded dispatch."""
 
+import time
 from dataclasses import replace
 
 import pytest
@@ -145,7 +146,10 @@ async def test_stage_yield_preserves_success_and_does_not_spend_failure_budget(s
         saved[-1], settings, retry_after=1, elapsed=1, reason="stage_yield"
     )
     assert reason == "scheduled" and "_recovery" not in queued.checkpoint["scratch"]
-    assert queued.checkpoint["scratch"]["_deadline_at"] == deadline
+    # The yield pauses the attempt window; re-admission rebuilds it from the rest.
+    assert "_deadline_at" not in queued.checkpoint["scratch"]
+    remaining = queued.checkpoint["scratch"]["_resource_wait"]["deadline_remaining"]
+    assert 0 < remaining <= deadline - time.time() + 1
     await WorkflowEngine(ctx, resolver=Role, resume_run=queued, recover_transient=True).run(
         wf, Blackboard.model_validate(queued.checkpoint)
     )

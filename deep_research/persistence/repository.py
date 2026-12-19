@@ -53,6 +53,15 @@ class RunHasActiveChildren(RuntimeError):
 RUN_ACTIVE_STATUSES = frozenset({"pending", "running", "cancelling"})
 EXECUTION_LEASE_SECONDS = 120
 RUN_TERMINAL_STATUSES = frozenset({"cancelled", "done", "error", "needs_review"})
+# Generic ``set_status`` guards: target status -> statuses it may replace.
+# ``running`` must never resurrect a cancellation or terminal run, and a late
+# failure handler's ``error`` must not overwrite cancellation or a persisted
+# result.  Targets absent here are unconditional (cancelled/done/needs_review
+# have their own dedicated, fenced paths).
+STATUS_PRECONDITIONS: dict[str, frozenset[str]] = {
+    "running": frozenset({"pending", "running"}),
+    "error": frozenset({"pending", "running"}),
+}
 
 
 @dataclass
@@ -238,7 +247,11 @@ class ResearchRepository(Protocol):
         ``running`` and marks it claimable without broadening the global set of
         active statuses.
         ``restart_seconds`` renews the deadline only for an explicit user retry;
-        ordinary recovery must leave it unset.
+        ordinary recovery must leave it unset.  An explicit retry also grants a
+        fresh failure budget: ``claim_attempts`` and the checkpoint's
+        ``_recovery``/``_resource_wait`` counters are reset together (the
+        worker's poison check subtracts the latter from the former), while
+        cumulative tokens and elapsed time are kept.
         """
         ...
 
@@ -285,7 +298,15 @@ class ResearchRepository(Protocol):
 
     async def set_status(
         self, run_id: str, status: str, *, lease_owner: str | None = None
-    ) -> None: ...
+    ) -> bool:
+        """Write ``status`` if the current status allows it; return whether it did.
+
+        ``running`` may only be entered from ``pending``/``running`` and ``error``
+        never replaces a cancellation or terminal status (see
+        ``STATUS_PRECONDITIONS``).  A refused transition is a silent no-op, not
+        an exception: callers use this from failure handlers.
+        """
+        ...
 
     async def prepare_resume(
         self, run_id: str, *, lease_owner: str, restart_seconds: int | None = None

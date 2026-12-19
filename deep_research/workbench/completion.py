@@ -317,7 +317,9 @@ def assess_uncontracted_completion(detail: RunDetail) -> dict[str, Any] | None:
     prose_failed = isinstance(prose_review, dict) and (
         prose_review.get("status") == "fail" or bool(prose_review.get("model_review_skipped"))
     )
-    advisories: list[str] = []
+    from .extraction import processing_gaps
+
+    advisories = processing_gaps(detail.results)
     if isinstance(incomplete, list):
         advisories.extend(str(item) for item in incomplete if str(item).strip())
     if trimmed:
@@ -438,6 +440,10 @@ def assess_uncontracted_completion(detail: RunDetail) -> dict[str, Any] | None:
                 )
             )
 
+    from .gates import failed_steps_gate
+
+    if (steps_gate := failed_steps_gate(scratch)) is not None:
+        gates.append(steps_gate)
     if not gates and not advisories:
         return None
 

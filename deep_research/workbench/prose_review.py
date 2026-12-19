@@ -964,6 +964,19 @@ class ProseReviewer:
             self.records[content_key] = record
         return record
 
+    async def review_settled(self, markdown: str) -> dict[str, Any]:
+        """终稿复核：核验调用失败、没跑完的单元重试一次再定稿。
+
+        修订循环里同一正文的整篇备忘（``records``）带着「核验没跑完」的结论，直接 ``review``
+        会命中它而不再重试；这里先丢弃该备忘再判一次。逐单元已有确定结论的段落仍从
+        ``SupportReviewer.cache`` 复用，只有没跑完的单元重新调用模型。
+        """
+        record = await self.review(markdown)
+        if record.get("unverified_issues"):
+            self.forget(markdown)
+            record = await self.review(markdown)
+        return record
+
     def check(self, markdown: str, record: Any) -> tuple[bool, list[str]]:
         bound, findings = self.check_findings(markdown, record)
         return bound, [finding["message"] for finding in findings]
@@ -997,7 +1010,7 @@ class ProseReviewer:
         units, locations = self.units(markdown)
         try:
             decisions = [SupportDecision.model_validate(d) for d in record.get("decisions", [])]
-        except ValueError:
+        except (TypeError, ValueError):
             return False, [finding("record_unparseable", "终稿核验记录无法解析")]
         expected = {u.id: u for u in units}
         deferred = record.get("deferred_units", [])
@@ -1206,7 +1219,9 @@ def reviewer_for_report(
     )
 
 
-def stored_review(scratch: dict) -> Any:
-    return scratch.get(PROSE_REVIEW_KEY) or scratch.get("workbench", {}).get("extras", {}).get(
-        PROSE_REVIEW_KEY
-    )
+def stored_review(scratch: dict) -> dict[str, Any] | None:
+    record = scratch.get(PROSE_REVIEW_KEY)
+    if record is None:
+        record = scratch.get("workbench", {}).get("extras", {}).get(PROSE_REVIEW_KEY)
+    # A malformed record is not a legacy absence: fail the binding check.
+    return record if record is None or isinstance(record, dict) else {}

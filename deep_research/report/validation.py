@@ -34,6 +34,42 @@ def heading_matches(heading: str, keys: tuple[str, ...]) -> bool:
     return False
 
 
+# 标题开头的章节编号不是数值：「3.」「3.2」「3.2.1」「第三章」「一、」「（二）」
+# 「Chapter 3」「3 方法」。
+# 只认标题开头一处；四位数（年份）不当作编号，交给下面的数值判定。
+_HEADING_UNIT = r"(?:%|(?:dB|nm|ms)(?![a-z]))"
+_SECTION_NUMBER = re.compile(
+    r"^\s*(?:"
+    r"第\s*[\d一二三四五六七八九十百零〇两]+\s*[章节篇部讲条]"
+    r"|(?:Chapter|Section|Part|Appendix|附录)\s*(?:\d{1,3}(?:\.\d{1,3})*|[IVXLC]+|[A-Z])"
+    r"\b[.:：、]?"
+    r"|[(（]\s*(?:\d{1,3}|[一二三四五六七八九十]+)\s*[)）]"
+    r"|[一二三四五六七八九十]+\s*[、.．]"
+    r"|\d{1,3}(?:[.．]\d{1,3})+[.．、]?(?=\s|$)(?!\s*" + _HEADING_UNIT + r")"
+    r"|\d{1,3}\s*[.．、:：)）](?!\d)"
+    r"|\d{1,2}(?=\s)(?!\s*(?:" + _HEADING_UNIT + r"|个|项|组))"
+    r")\s*",
+    re.I,
+)
+# 标题里的年份写的是时间范围（「2020 年以来」「2018—2023 年」「since 2020」「2010s」），是章节的
+# 时间标签，不是测量值；只在标题中按此认定，正文段落里的年份仍逐个比对素材。
+_HEADING_YEAR = re.compile(
+    r"(?<![\d.])(?:19|20)\d{2}(?![\d.])"
+    r"(?=\s*(?:年|s\b|[-–—~～至到]\s*(?:(?:19|20)\d{2}|今|present\b)))"
+    r"|(?<=[-–—~～至到])\s*(?:19|20)\d{2}(?![\d.])"
+    r"|(?<=since )(?:19|20)\d{2}(?![\d.])",
+    re.I,
+)
+# ATX 标题。一级标题也检查显式测量值，但允许标题仅复述任务主题与版本号。
+_SECTION_HEADING = re.compile(r"^\s{0,3}(#{1,6})\s+(?P<text>.*?)\s*#*\s*$")
+
+
+def heading_claim_text(heading: str) -> str:
+    """标题中需要与素材比对的文字：去掉章节编号与时间范围标签。"""
+    text = _SECTION_NUMBER.sub("", unicodedata.normalize("NFKC", heading), count=1)
+    return _HEADING_YEAR.sub(" ", text)
+
+
 _CITATION = re.compile(r"\[(\d+(?:\s*[,，]\s*\d+)*)\]")
 # 紧跟公式结束符 $ 或 } 的减号是名称连字符（RDLUF-MixS$^2$-9stg），不是负号：
 # 第十三轮线上幻灯片据此报「数字 -9 在所引素材中找不到」，整份回退为证据摘录
@@ -277,6 +313,40 @@ def validate_body(
         ]
         if headings:
             heading = headings[-1]
+        # 标题里的数字与正文同一套判定：去掉章节编号后，按未引用段落的口径（全部已核验素材、
+        # 图表编号与列表序号豁免、二元算式核对）比对；无依据时记作同一种问题代码，进入修订循环。
+        if not paragraph.lstrip().startswith(("```", "~~~")):
+            for line in paragraph.splitlines():
+                match = _SECTION_HEADING.match(line)
+                if match is None:
+                    continue
+                claim = heading_claim_text(match["text"])
+                # 一级标题可复述用户的主题/版本号，但明确的测量结论也必须有依据。
+                if match[1] == "#" and not re.search(r"\d\s*" + _HEADING_UNIT, claim, re.I):
+                    continue
+                cited = [
+                    int(number)
+                    for group in _CITATION.findall(_citation_text(claim))
+                    for number in re.split(r"\s*[,，]\s*", group)
+                ]
+                support_numbers = all_support
+                if cited:
+                    support_numbers = evidence_numbers(
+                        "\n".join(text for idx in cited for text in evidence.get(idx, []))
+                    )
+                absent, invalid = _computed_numbers(claim, support_numbers)
+                where = line.strip()
+                if invalid:
+                    rejected.add(position)
+                    issues.append("invalid_calculation")
+                    codes_at.setdefault(position, []).append("invalid_calculation")
+                    problems.extend(("invalid_calculation", where, item) for item in invalid)
+                if absent:
+                    rejected.add(position)
+                    issues.append("unsupported_number")
+                    codes_at.setdefault(position, []).append("unsupported_number")
+                    shown = "、".join(format(v.normalize(), "f") for v in sorted(absent)[:5])
+                    problems.append(("unsupported_number", where, f"数字 {shown} 在素材中找不到"))
         exempt = bool(uncited_sections) and heading_matches(heading, uncited_sections)
         exempt = exempt or "\n".join(paragraph.splitlines()).strip() in frames
         content = "\n".join(

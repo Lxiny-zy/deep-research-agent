@@ -127,7 +127,11 @@ def append_reading_limits(markdown: str, limits: list[dict[str, Any]]) -> str:
             "unknown_scope": "已取得文本，但读取范围未记录",
         }[item["status"]]
         lines.append(f"- {author + '：' if author else ''}{title}：{state}。")
-    note = "\n".join(lines)
+    return append_scope_note(markdown, "\n".join(lines))
+
+
+def append_scope_note(markdown: str, note: str) -> str:
+    """只在展示稿的参考文献前追加范围说明，不移动正文引用。"""
     if note in markdown:
         return markdown
     from .workbench.delivery.math_markdown import citation_text

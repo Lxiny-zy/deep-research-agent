@@ -217,10 +217,10 @@ async def test_delivery_repair_with_only_table_cells_does_not_rewrite_everything
     assert log.remaining == [CELL] and log.stop_reason == "table_cells"
 
 
-def test_table_cell_stop_skips_the_flagged_repair_round(settings):
+async def test_table_cell_stop_skips_the_flagged_repair_round(settings):
     from deep_research.orchestrator import create_initial_execution
     from deep_research.persistence.repository import RunDetail
-    from deep_research.workbench.completion_repair import _worth_revising_flagged
+    from deep_research.workbench.completion_repair import repair_completion
 
     detail = RunDetail(
         id="r",
@@ -231,7 +231,11 @@ def test_table_cell_stop_skips_the_flagged_repair_round(settings):
     scratch = detail.orchestration.checkpoint.setdefault("scratch", {})
     settings.quality = {"max_revisions": 2}
     scratch["workbench"] = {"extras": {"revision": {"stop_reason": "table_cells"}}}
-    assert not _worth_revising_flagged(detail, settings)
+    record = {"status": "done", "flagged": [{"gate": "table_evidence", "issue": CELL}]}
+    _, kept = await repair_completion(
+        detail, settings, record, revise=pytest.fail, persist=pytest.fail, emit=pytest.fail
+    )
+    assert kept["flagged"] == record["flagged"] and "_completion_repair" not in scratch
 
 
 # ---------------------------------------------------------------- 4. 停滞的定义只有一份
@@ -331,7 +335,8 @@ async def test_best_draft_ignores_unverified_items_like_progress_does():
         return next(drafts)
 
     body, log = await write_with_revisions(draft, assessments.__getitem__, max_revisions=1)
-    # 内容问题 2 → 1；没跑完的核验不是内容问题，不计入
+    # 内容问题 2 → 1；没跑完的核验不是内容问题，按半个问题计入（selection_score）：2×2 = 2×1 + 2，
+    # 同分取后者
     assert body == "v2" and log.chosen == 2
 
 

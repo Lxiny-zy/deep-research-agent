@@ -55,6 +55,9 @@ from .registry import available, create
 from .research_progress import ResearchProgressError
 from .workbench.roles import WORKBENCH_WRITER_ROLES
 
+# 成功收尾但有步骤被隔离失败时，失败步骤的显示名列表（见 WorkflowEngine._run_output）。
+FAILED_STEPS_KEY = "failed_steps"
+
 if TYPE_CHECKING:
     # 仅类型注解需要（本模块所有用法都在 `from __future__ import annotations` 的注解里）。
     # 放到 TYPE_CHECKING 下可切断 workflow → agents 包 → coordinator → workflow 的运行期循环导入。
@@ -874,6 +877,13 @@ class WorkflowEngine:
             bb.scratch["_orchestration_run"] = run.model_dump(
                 mode="json", exclude={"checkpoint", "definition", "steps"}
             )
+            # 被隔离的失败步骤是交付内容的一部分（附件没读、规划或修订失败），不是运行元数据：
+            # 写入交付指纹覆盖的键，交付门据此在完成记录和交付文件里说明缺口。
+            failed_steps = list((run.output or {}).get("failed_steps") or [])
+            if failed_steps:
+                bb.scratch[FAILED_STEPS_KEY] = failed_steps
+            else:
+                bb.scratch.pop(FAILED_STEPS_KEY, None)
             self._graph_journal = None
             await self._checkpoint(wf, bb, publish_event=False)
         finally:

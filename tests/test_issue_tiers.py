@@ -8,7 +8,7 @@ from deep_research.models import Report
 from deep_research.persistence.repository import RunDetail
 from deep_research.report.validation import finalize_report, validate_body
 from deep_research.workbench.completion import assess_completion
-from deep_research.workbench.completion_repair import _worth_revising_flagged
+from deep_research.workbench.completion_repair import repair_completion
 from deep_research.workbench.flag_markers import mark_paragraphs, short_reason
 from deep_research.workbench.gate_classification import blocks_formal_export, classify_gates
 from deep_research.workbench.gates import GateResult
@@ -220,6 +220,8 @@ def test_hard_families_stay_needs_review_and_refuse_formal_export(settings, gate
     assert set(gate.issues) <= set(record["issues"])
     assert not any(item["issue"] in gate.issues for item in record["flagged"])
     assert blocks_formal_export(gate, template)
+    if gate.name == "prose_evidence":
+        assert blocks_formal_export(gate, "autoResearch")
 
 
 @pytest.mark.parametrize(
@@ -363,7 +365,11 @@ def test_markers_keep_tables_and_code_blocks_intact():
     assert len(short_reason("第 3 行：" + "很长的原因" * 30)) <= 40
 
 
-def test_flagged_repair_round_runs_unless_disabled_or_stalled(settings):
+@pytest.mark.parametrize(
+    ("limit", "used", "stop"),
+    [(2, 1, ""), (2, 2, ""), (2, 0, "no_progress"), (2, 0, "revision_failed"), (0, 0, "")],
+)
+async def test_ready_flagged_bundle_does_not_restart_writing(settings, limit, used, stop):
     from deep_research.orchestrator import create_initial_execution
 
     detail = RunDetail(
@@ -373,21 +379,27 @@ def test_flagged_repair_round_runs_unless_disabled_or_stalled(settings):
         orchestration=create_initial_execution("Q", "quick", settings),
     )
     scratch = detail.orchestration.checkpoint.setdefault("scratch", {})
-    settings.quality = {"max_revisions": 2}
-    scratch["workbench"] = {"extras": {"revision": {"revisions_used": 1}}}
-    assert _worth_revising_flagged(detail, settings)
-    # 写作阶段把次数用完不再挡住交付前的那一轮修复。
-    scratch["workbench"]["extras"]["revision"] = {"revisions_used": 2}
-    assert _worth_revising_flagged(detail, settings)
-    for stalled in ("no_progress", "revision_failed"):
-        scratch["workbench"]["extras"]["revision"] = {"revisions_used": 0, "stop_reason": stalled}
-        assert not _worth_revising_flagged(detail, settings)
-    settings.quality = {"max_revisions": 0}
-    scratch["workbench"]["extras"]["revision"] = {"revisions_used": 0}
-    assert not _worth_revising_flagged(detail, settings)
+    settings.quality = {"max_revisions": limit}
+    scratch["workbench"] = {
+        "extras": {"revision": {"revisions_used": used, "stop_reason": stop}}
+    }
+    completion = {
+        "status": "done",
+        "content_version": "accepted",
+        "flagged": [{"gate": "prose_evidence", "issue": "部分段落待核"}],
+    }
+
+    async def forbidden(*args):
+        pytest.fail("已可交付的报告不能自动重写或重建修复状态")
+
+    saved, record = await repair_completion(
+        detail, settings, completion, revise=forbidden, persist=forbidden, emit=pytest.fail
+    )
+    assert record == completion
+    assert "_completion_repair" not in saved.orchestration.checkpoint["scratch"]
 
 
-async def test_uncited_paragraph_end_to_end_is_kept_marked_and_completes(settings):
+async def test_uncited_paragraph_accepted_by_the_loop_is_kept_unmarked_and_completes(settings):
     import tests.test_completion_auto_repair as fixture
 
     original = fixture.BAD
@@ -399,10 +411,13 @@ async def test_uncited_paragraph_end_to_end_is_kept_marked_and_completes(setting
     detail = await repo.get_run(run_id)
     completion = detail.orchestration.checkpoint["scratch"]["_completion"]
     assert detail.status == "done", completion["issues"]
-    assert any(item["gate"] == "uncited_paragraphs" for item in completion["flagged"])
     assert "这一结论只适用于观察性研究。" in detail.report.markdown
+    # 终稿复核与修订循环同一口径（默认 allow_uncited）：循环接受的未引用段落（数字均有依据）
+    # 终稿不再记为 uncited_paragraph，也不加〔待核〕。此前终稿比循环更严，原文保留但被标注。
+    assert not any(item["gate"] == "uncited_paragraphs" for item in completion["flagged"])
     source = next(f for f in build_bundle(detail).files if f.format == "md").data.decode()
-    assert "这一结论只适用于观察性研究。〔待核：这一段没有任何引用角标〕" in source
+    assert "这一结论只适用于观察性研究。" in source
+    assert "〔待核：这一段没有任何引用角标〕" not in source
 
 
 def test_mindmap_nodes_and_slide_notes_carry_markers():

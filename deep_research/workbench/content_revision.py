@@ -118,7 +118,11 @@ def revision_offer(detail: RunDetail, gates: list[Any]) -> dict[str, Any]:
         reason = "请先完成当前任务；执行中断时可使用任务恢复。"
     elif contract is None or contract.template not in WRITERS:
         reason = "此历史任务缺少继续修订所需的任务信息。"
-    elif blocking_processing_failures(detail.results):
+    elif blocking_processing_failures(
+        detail.results,
+        strict=contract.quality.get("fail_on_quality") is True,
+        require_corroboration=requires_corroboration(detail),
+    ):
         reason = "材料处理尚未完成，请先处理检索或抽取错误。"
     elif contract.template == "dataAnalysis" and not (contract.dataset_csv or contract.demo_data):
         reason = "没有保留可复用的原始数据。"

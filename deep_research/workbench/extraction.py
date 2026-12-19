@@ -220,6 +220,17 @@ def merge_extraction_results(
     )
 
 
+def _semantic_errors(audit: ExtractionAudit) -> set[str]:
+    return {
+        problem.partition(":")[2]
+        for candidate in audit.candidates
+        if candidate.attempts
+        for check in candidate.attempts[-1].checks
+        for problem in check.problems
+        if problem.startswith("semantic_verifier_failed:")
+    }
+
+
 async def extract_with_context_budget(
     researcher: Any,
     sources: list[Source],
@@ -356,13 +367,15 @@ async def extract_with_context_budget(
             results.append(result)
             if partitioned:
                 records[index]["status"] = "checked"
-            if any(
-                finding.verification.semantic_reason.startswith("semantic_verifier_failed:")
-                for finding in result.findings
-            ):
-                # A transport/output failure is not a reason to repeat it over
-                # every remaining batch. All untouched sources remain in audit.
-                break
+            assert result.extraction_audit is not None
+            failures = _semantic_errors(result.extraction_audit)
+            if failures:
+                if partitioned:
+                    records[index]["status"] = "verification_incomplete"
+                # A malformed response or rejected input can be specific to one
+                # batch. Don't repeat that call, but let other inputs proceed.
+                if not failures <= {"BadRequestError", "UnprocessableEntityError", "ValueError"}:
+                    break
             index += 1
         if not partitioned and results:
             return results[0]
@@ -390,6 +403,42 @@ async def extract_with_context_budget(
     return merge_extraction_results(results, sources, question, records, issues)
 
 
+_PROCESSING_GAPS = {
+    "retrieval_partial": "部分检索式或检索后端未返回完整结果",
+    "retrieval_empty": "本次检索未找到来源",
+    "retrieval_filtered": "本次检索没有通过来源筛选的材料",
+    "verification_incomplete": "部分证据未完成语义核验",
+    "extraction_partial": "部分批次抽取失败，只使用已核验的材料",
+    "not_attempted": "部分来源未完成读取",
+}
+
+
+def _has_partial_extraction(result: ResearchResult) -> bool:
+    """必须同时有失败批次、已检查批次和合格发现；仅有错误记录不能降级。"""
+    audit = result.extraction_audit
+    if audit is None or not any(i.startswith("extraction_call_failed:") for i in audit.issues):
+        return False
+    states = {str(batch.get("status")) for batch in audit.context_batches}
+    return {"checked", "error"} <= states and any(report_eligible(f) for f in result.findings)
+
+
+def processing_gaps(results: list[ResearchResult]) -> list[str]:
+    """范围说明不同于整项处理失败；可用证据仍由 report_eligible 单独判定。"""
+    gaps = []
+    for result in results:
+        audit = result.extraction_audit
+        if audit is None:
+            continue
+        codes = set(audit.issues)
+        if _has_partial_extraction(result):
+            codes.add("extraction_partial")
+        codes.update(str(batch.get("status")) for batch in audit.context_batches)
+        reasons = [reason for code, reason in _PROCESSING_GAPS.items() if code in codes]
+        if reasons:
+            gaps.append(f"子问题「{result.sub_question}」：" + "；".join(reasons))
+    return list(dict.fromkeys(gaps))
+
+
 def processing_failures(results: list[ResearchResult]) -> list[str]:
     """A model/input failure is not evidence that the paper lacks information."""
     failures = []
@@ -397,7 +446,10 @@ def processing_failures(results: list[ResearchResult]) -> list[str]:
         audit = result.extraction_audit
         if audit is None:
             continue
+        partial = _has_partial_extraction(result)
         for issue in audit.issues:
+            if partial and issue.startswith("extraction_call_failed:"):
+                continue
             if issue.startswith(("extraction_call_failed:", "retrieval_call_failed:")):
                 kind = issue.split(":", 1)[1]
                 reason = (
@@ -806,4 +858,6 @@ async def check_extraction(
             findings.extend(usable)
         elif item.attempts[0].checks[0].finding.verification.status == "verified":
             findings.append(item.attempts[0].checks[0].finding)
+    if _semantic_errors(audit):
+        audit.issues.append("verification_incomplete")
     return ResearchResult(sub_question=question, findings=findings, extraction_audit=audit)

@@ -37,6 +37,7 @@ async def run_fixture(
     max_revisions=0,
     model_call_limit=0,
     withdraw=True,
+    extra_results=(),
 ):
     settings.quality = {
         "max_revisions": max_revisions,
@@ -69,7 +70,7 @@ async def run_fixture(
     execution.definition = workflow.model_dump(mode="json")
     execution.checkpoint = Blackboard(
         query=query,
-        results=findings(),
+        results=[*findings(), *extra_results],
         scratch={CONTRACT_SCRATCH_KEY: contract.model_dump(mode="json")},
     ).model_dump(mode="json")
     repo = repo or InMemoryRepository()
@@ -200,6 +201,9 @@ async def test_recovery_reuses_completed_repair_after_lost_checkpoint(
             repo=repo,
         )
     run_id = next(iter(repo._runs))
+    # Recovery of a failed run goes through requeue (error -> running); a bare
+    # set_status("running") may not resurrect a terminal run.
+    assert await repo.requeue_failed_run(run_id)
     detail = await repo.get_run(run_id)
     agent = DeepResearchAgent(
         settings,

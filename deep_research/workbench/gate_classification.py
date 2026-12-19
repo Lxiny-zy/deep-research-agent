@@ -33,22 +33,20 @@ def blocks_formal_export(gate: GateResult, template: str) -> bool:
     """
     return (
         gate.status == "fail"
-        and (
-            gate.name
-            in {
-                "citation",
-                "source_processing",
-                "node_evidence",
-                "provided_corpus",
-                "review_coverage",
-                "evidence_quote_length",
-                "user_requirements",
-                "task_content",
-                "table_evidence",
-                "table_scope",
-            }
-            or (template == "dataAnalysis" and gate.name == "prose_evidence")
-        )
+        and gate.name
+        in {
+            "citation",
+            "prose_evidence",
+            "source_processing",
+            "node_evidence",
+            "provided_corpus",
+            "review_coverage",
+            "evidence_quote_length",
+            "user_requirements",
+            "task_content",
+            "table_evidence",
+            "table_scope",
+        }
         and bool(hard_issues(gate))
     )
 

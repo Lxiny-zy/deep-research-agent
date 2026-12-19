@@ -602,8 +602,11 @@ async def test_single_entity_vague_comparison_and_context_aware_clarify_options(
 def test_requested_content_preserves_compound_academic_clauses_without_fragments() -> None:
     items_1 = extract_requested_items("请对比 ResNet 和 ViT 的推理速度与显存开销。")
     labels_1 = [item.label for item in items_1]
-    assert "ResNet" not in labels_1
-    assert any("ResNet 和 ViT 的推理速度与显存开销" in label for label in labels_1)
+    # 点名的模型是比较对象（与 “J7和K8、L9的耗时” 同一规则），共享维度不拆成残片。
+    assert {"ResNet", "ViT"} <= set(labels_1)
+    assert not any("的推理速度" in label or label == "显存开销" for label in labels_1)
+    items_1b = extract_requested_items("请比较现有工作的优势与不足。")
+    assert not any(item.label == "不足" for item in items_1b)
 
     items_2 = extract_requested_items("重点分析在极端噪声与跨场景迁移下的鲁棒性表现。")
     labels_2 = [item.label for item in items_2]

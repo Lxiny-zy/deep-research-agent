@@ -85,8 +85,12 @@ _UNIT_SCALE: dict[str, tuple[str, float]] = {
 _UNIT_PATTERN = "|".join(re.escape(unit) for unit in sorted(_UNIT_SCALE, key=len, reverse=True))
 
 # 数值：可带千分位逗号、小数、科学计数法与符号。
-_DECIMAL = r"[-+]?(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+\.?\d*|\.\d+)"
-_NUMBER = rf"{_DECIMAL}(?:[eE][-+]?\d+)?"
+# 符号位包含 U+2212 MINUS SIGN（排版常见的 "−0.3 dB"）；紧跟在数字后的横线是
+# 范围连接符（"450-650 nm"），不是后一个数的负号，所以符号位要求前面不是数字。
+# 千分位分组后不能紧跟数字，"256,512,1024" 不会被切成 "256,512,102" + "4"。
+_SIGN = r"(?:(?<!\d)[-+−])?"
+_DECIMAL = rf"{_SIGN}(?:\d{{1,3}}(?:,\d{{3}})+(?!\d)(?:\.\d+)?|\d+\.?\d*|\.\d+)"
+_NUMBER = rf"{_DECIMAL}(?:[eE][-+−]?\d+)?"
 _TIMES = r"(?:×|[xX*·]|\\times)"
 _SUPERSCRIPTS = "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻"
 _SUPER_TRANSLATION = str.maketrans(_SUPERSCRIPTS, "0123456789+-")
@@ -252,28 +256,55 @@ def has_labelled_units(text: str) -> bool:
     return bool(_labelled_units(text or ""))
 
 
+# 解析中间态：(数值, 原始单位, 起点, 终点, 带标签的上下文)。
+_Labelled = tuple[int, str, str, str, str, str]
+_Piece = tuple[float, str, int, int, _Labelled | None]
+
+
 def parse_measurements(text: str) -> list[Measurement]:
     """抽出文本里所有"数值+单位"。
 
     带千分位的数字先去掉逗号再转 float——``44,250`` 与 ``44250`` 是同一个数。
+    但 ``256,512 and 1024`` 这类逗号分隔的列表按各自的数读（见
+    ``_comma_groups_are_list``）。范围 ``450-650 nm`` 中前一个数沿用后一个数的单位。
     """
-    out: list[Measurement] = []
-    labelled = _labelled_units(text or "")
-    for match in _MEASUREMENT_RE.finditer(text or ""):
+    text = text or ""
+    labelled = _labelled_units(text)
+    pieces: list[_Piece] = []
+    for match in _MEASUREMENT_RE.finditer(text):
         value = _number_value(match)
         if value is None:
             continue
         contextual = labelled.get(match.start())
+        if contextual is None and _comma_groups_are_list(text, match):
+            pieces.extend(_split_comma_list(match))
+            continue
         raw_unit = contextual[1] if contextual else match.group("unit") or ""
-        unit, scale = normalize_unit(raw_unit)
         end = contextual[0] if contextual else match.end()
+        pieces.append((value, raw_unit, match.start(), end, contextual))
+
+    for index in range(len(pieces) - 1):
+        value, raw_unit, start, end, contextual = pieces[index]
+        following = pieces[index + 1]
+        if (
+            not raw_unit
+            and contextual is None
+            and following[1]
+            and following[4] is None
+            and _RANGE_CONNECTOR.fullmatch(text[end : following[2]])
+        ):
+            pieces[index] = (value, following[1], start, end, contextual)
+
+    out: list[Measurement] = []
+    for value, raw_unit, start, end, contextual in pieces:
+        unit, scale = normalize_unit(raw_unit)
         if math.isfinite(value * scale):
             out.append(
                 Measurement(
                     value=value * scale,
                     unit=unit,
-                    raw=text[match.start() : end].strip(),
-                    start=match.start(),
+                    raw=text[start:end].strip(),
+                    start=start,
                     end=end,
                     header_metric=contextual[2] if contextual else "",
                     row_metric=contextual[3] if contextual else "",
@@ -282,6 +313,68 @@ def parse_measurements(text: str) -> list[Measurement]:
                 )
             )
     return out
+
+
+# 范围连接符：数字之间的横线、波浪线或 "to"（"450-650 nm"、"from 30 to 32 dB"）。
+_RANGE_CONNECTOR = re.compile(r"\s*(?:-|–|—|~|～|to)\s*", re.IGNORECASE)
+_THOUSANDS_GROUPED = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?")
+# 与逗号分组数字相邻、用列表分隔符连接的另一个数。
+_LIST_NEIGHBOR_BEFORE = re.compile(r"(?<![\d.,])(\d[\d,]*(?:\.\d+)?)\s*[,、]\s*$")
+_LIST_NEIGHBOR_AFTER = re.compile(
+    r"\s*(?:,|、|&|/|\band\b|\bor\b)\s*[-+−]?(\d[\d,]*(?:\.\d+)?)", re.IGNORECASE
+)
+
+
+def _comma_groups_are_list(text: str, match: re.Match[str]) -> bool:
+    """``256,512`` 是千分位还是两个数？只在不像列表时才当千分位合并。
+
+    * 带小数（``1,234.5``）或某组以 0 开头（``1,024``、``10,000``）：必是千分位；
+    * 两侧都没有用列表分隔符（``,``、``、``、``and``、``or``……）连着的另一个数：
+      按千分位；
+    * 相邻的数本身也用千分位书写（``1,500 and 2,500``）：写法一致，按千分位；
+    * 其余情况（``256,512 and 1024``）像列表，拿不准时宁可按两个数读。
+    """
+    if match.group("mantissa") or match.group("ambiguous"):
+        return False
+    number = match.group("number")
+    digits = number.lstrip("+-−")
+    if "," not in digits or "." in digits or "e" in digits.casefold():
+        return False
+    groups = digits.split(",")
+    if any(group.startswith("0") for group in groups[1:]):
+        return False
+    neighbors: list[str] = []
+    before = _LIST_NEIGHBOR_BEFORE.search(text[max(0, match.start() - 48) : match.start()])
+    if before:
+        neighbors.append(before.group(1))
+    after = _LIST_NEIGHBOR_AFTER.match(text, match.start("number") + len(number))
+    if after:
+        neighbors.append(after.group(1))
+    if not neighbors:
+        return False
+    return not any(_THOUSANDS_GROUPED.fullmatch(neighbor) for neighbor in neighbors)
+
+
+def _split_comma_list(
+    match: re.Match[str],
+) -> list[_Piece]:
+    """把被误读成千分位的逗号列表拆成各自的数；单位只属于最后一个数。"""
+    number = match.group("number")
+    number_start = match.start("number")
+    signed = number[:1] in ("+", "-", "−")
+    sign = -1.0 if number[:1] in ("-", "−") else 1.0
+    groups = (number[1:] if signed else number).split(",")
+    cursor = number_start + (1 if signed else 0)
+    pieces: list[_Piece] = []
+    for index, group in enumerate(groups):
+        last = index == len(groups) - 1
+        start = number_start if index == 0 else cursor
+        end = match.end() if last else cursor + len(group)
+        value = float(group) * (sign if index == 0 else 1.0)
+        unit = (match.group("unit") or "") if last else ""
+        pieces.append((value, unit, start, end, None))
+        cursor += len(group) + 1
+    return pieces
 
 
 def _with_literal_unit(
@@ -309,11 +402,11 @@ def _with_literal_unit(
 def _number_value(match: re.Match[str]) -> float | None:
     if match.group("ambiguous"):
         return None
-    number = match.group("number").replace(",", "")
+    number = match.group("number").replace(",", "").replace("−", "-")
     if match.group("mantissa"):
         exponent = match.group("exponent").translate(_SUPER_TRANSLATION)
         exponent = re.sub(r"[\s^{}]", "", exponent).replace("−", "-")
-        number = match.group("mantissa").replace(",", "") + "e" + exponent
+        number = match.group("mantissa").replace(",", "").replace("−", "-") + "e" + exponent
     try:
         value = float(number)
     except ValueError:
@@ -580,6 +673,36 @@ def tolerance_for(rendered: str, value: float) -> float:
     return max(absolute, abs(value) * 1e-9)
 
 
+def _rendered_display(rendered: str, unit: str) -> tuple[float, float] | None:
+    """报告显示值（按 ``unit`` 的归一化尺度）及其末位容差。
+
+    rendered 里没有唯一的普通数值（范围、``±``、科学计数法另行处理），或显示单位
+    与声明单位不是同一物理量时返回 ``None``，沿用以 value 为中心的旧口径。
+    """
+    matches = [
+        m
+        for m in _MEASUREMENT_RE.finditer(rendered or "")
+        if not m.group("mantissa") and not m.group("ambiguous")
+    ]
+    if len(matches) != 1:
+        return None
+    display_value = _number_value(matches[0])
+    if display_value is None:
+        return None
+    canonical_unit, _ = normalize_unit(unit)
+    display_unit, display_scale = normalize_unit(matches[0].group("unit") or unit)
+    if display_unit != canonical_unit:
+        return None
+    text = matches[0].group("number").replace(",", "")
+    if "e" in text.casefold():
+        return None
+    decimals = len(text.split(".", 1)[1]) if "." in text else 0
+    target = display_value * display_scale
+    # 末位的一半，再加一点浮点余量：38.35 与显示值 38.4 正好相差半个末位。
+    tolerance = 0.5 * (10.0**-decimals) * display_scale
+    return target, tolerance + 1e-9 * max(1.0, abs(target))
+
+
 def measurement_supported(
     *,
     value: float,
@@ -616,6 +739,17 @@ def measurement_supported(
             display_value * display_scale, target, rel_tol=1e-9, abs_tol=0.0
         ):
             return (False, "quantity_rendered_value_mismatch")
+    else:
+        # 报告显示的是 rendered。value=38.36、rendered="38" 时，容差必须以 38 为
+        # 中心（±0.5），否则证据 38.7（应显示 39）也会"支持"报告里的 38。
+        shown = _rendered_display(rendered, unit)
+        if shown is not None and not math.isclose(shown[0], target, rel_tol=1e-9):
+            display_target, display_tolerance = shown
+            if abs(target - display_target) > display_tolerance:
+                # 结构化数值与显示值四舍五入后都对不上：两者至少有一个是错的。
+                return (False, "quantity_rendered_value_mismatch")
+            target, tolerance = display_target, display_tolerance
+    checked_value = target / scale
 
     found = _with_literal_unit(parse_measurements(evidence), evidence, unit, canonical_unit)
     if not found:
@@ -629,7 +763,9 @@ def measurement_supported(
         _measurement_metric_matches(metric, item) for item in same_measurement
     ):
         return (False, f"metric_mismatch: labelled value is not attached to {metric}")
-    if metric and not _metric_context_supported(metric, value, unit, rendered, evidence):
+    if metric and not _metric_context_supported(
+        metric, checked_value, unit, rendered, evidence
+    ):
         return (False, f"metric_mismatch: value is not attached to {metric}")
 
     # 第一轮：数值与单位都要对上。单位是"同一个数字属于哪个指标"的唯一线索，

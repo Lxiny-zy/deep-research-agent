@@ -19,13 +19,16 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from .body_length import BodyLengthRule
 from .delivery.markdown import parse_blocks, plain
 from .delivery.math_markdown import citation_text
 from .issue_tiers import MATH_MARKUP, MATH_RESIDUAL
 from .templates import TaskTemplate
+
+if TYPE_CHECKING:
+    from ..persistence.repository import RunDetail
 
 Status = Literal["pass", "warn", "fail"]
 
@@ -549,6 +552,87 @@ def revision_gate(extras: dict[str, Any]) -> GateResult | None:
     return GateResult("revision", "pass", advisories[:12], metrics)
 
 
+def failed_steps_gate(scratch: dict[str, Any]) -> GateResult | None:
+    """被隔离的失败步骤不等同于整份任务失败，但需要向读者说明覆盖范围。"""
+    from ..workflow import FAILED_STEPS_KEY
+
+    raw = scratch.get(FAILED_STEPS_KEY)
+    if not isinstance(raw, list):
+        return None
+    steps = list(dict.fromkeys(s.strip() for s in raw if isinstance(s, str) and s.strip()))
+    if not steps:
+        return None
+    return GateResult(
+        "workflow_steps",
+        "warn",
+        [
+            f"处理步骤「{step}」未能完成，交付内容可能缺少这一步的结果，请对照原始材料核对"
+            for step in steps
+        ],
+        {"failed_steps": steps},
+    )
+
+
+def node_evidence_gate(detail: RunDetail, scratch: dict[str, Any]) -> GateResult:
+    """两条导出路径均核对原始导图和大纲，不以展示用的文本改写重算签名。"""
+    from ..document_corpus import corpus_from_inputs
+    from .contract import contract_from_scratch, open_evidence
+    from .mindmap_contract import checked_review_findings
+
+    extras = scratch["workbench"]["extras"]
+    review = extras.get("node_review")
+    citations = detail.report.citations if detail.report else []
+    bound, findings = checked_review_findings(
+        extras["mindmap"],
+        citations,
+        detail.results,
+        review,
+        detail.report.markdown if detail.report else "",
+        corpus=corpus_from_inputs(
+            detail.results,
+            {url: i for i, url in enumerate(citations, 1)},
+            scratch,
+            detail.sources,
+        ),
+        query=detail.query,
+        open_evidence=open_evidence(contract_from_scratch(scratch)),
+    )
+    status: Status = "fail" if findings else "pass"
+    if review is None and [item["code"] for item in findings] == ["record_missing"]:
+        status = "warn"
+    return GateResult(
+        "node_evidence",
+        status,
+        [item["message"] for item in findings],
+        {"review_bound": bound, "findings": findings},
+    )
+
+
+def prose_evidence_gate(
+    record: dict[str, Any], bound: bool, findings: list[dict[str, Any]]
+) -> GateResult:
+    """工作台与单独导出共用的正文检查结果；只信当前正文上重算的分级。"""
+    findings = list(findings)
+    if record.get("body_replaced"):
+        findings.append({"code": "body_replaced", "message": "正文已被替换为素材摘录"})
+    if record.get("model_review_skipped") and not findings:
+        findings.append({"code": "diagnostic_only", "message": "最终正文尚未核验"})
+    if not bound and not findings:
+        findings.append({"code": "record_stale", "message": "正文核验记录与当前正文不一致"})
+    units = record.get("units")
+    return GateResult(
+        "prose_evidence",
+        "fail" if findings else "pass",
+        [item["message"] for item in findings],
+        {
+            "review_bound": bound,
+            "units": len(units) if isinstance(units, list) else 0,
+            "method": "not_reviewed" if record.get("model_review_skipped") else "model_assessment",
+            "findings": findings,
+        },
+    )
+
+
 def processing_coverage(
     results: list[Any], *, require_corroboration: bool = False
 ) -> tuple[list[str], int, int, bool]:
@@ -573,7 +657,7 @@ def processing_coverage(
 
 
 def missing_subquestions(results: list[Any]) -> list[str]:
-    """少数子问题抽取或检索未完成、其余照常交付时，缺了素材的子问题标题（按原顺序）。
+    """部分子问题抽取或检索未完成、其余照常交付时，缺了素材的子问题标题（按原顺序）。
 
     写作者据此在局限或范围说明里写明哪些方面没有覆盖；整份交付被拦下时返回空列表
     （那时不写正文，见 ``blocking_processing_failures``）。
@@ -587,37 +671,43 @@ def missing_subquestions(results: list[Any]) -> list[str]:
     )
 
 
-def blocking_processing_failures(results: list[Any]) -> list[str]:
-    """抽取失败拦下整份交付的情形：全部或过半子问题失败、或其余子问题没有任何发现。
-
-    10 月有 9 个任务因个别子问题的抽取调用失败（输出被截断、接口错误）被整份拦下，
-    其余子问题的已核验素材一句都没交付（F32）。模型调用失败不是论文缺少信息的证据，
-    但也不该株连其余子问题：少数失败时用其余素材继续，缺口作为待核说明列出
-    （``source_processing_gate``）。返回空列表表示不拦截。
-    """
-    failures, failed, total, usable = processing_coverage(results)
-    if not failures:
-        return []
-    return failures if failed * 2 > total or not usable else []
+def blocking_processing_failures(
+    results: list[Any], *, strict: bool = False, require_corroboration: bool = False
+) -> list[str]:
+    """写作和发布共用同一判定，不能因失败比例直接抛弃已核验材料。"""
+    gate = source_processing_gate(
+        results, strict=strict, require_corroboration=require_corroboration
+    )
+    return gate.issues if gate is not None and gate.status == "fail" else []
 
 
-def source_processing_gate(results: list[Any]) -> GateResult | None:
-    """子问题抽取/检索未完成：过半或无其余素材时是硬门，少数失败时标注缺口后交付。"""
-    failures, failed, total, usable = processing_coverage(results)
+def source_processing_gate(
+    results: list[Any], *, strict: bool = False, require_corroboration: bool = False
+) -> GateResult | None:
+    """有可用证据时按覆盖范围交付。严格模式保留原有过半失败的阻断。"""
+    failures, failed, total, usable = processing_coverage(
+        results, require_corroboration=require_corroboration
+    )
     if not failures:
         return None
     metrics = {"failed_subquestions": failed, "subquestions": total}
-    if failed * 2 > total or not usable:
+    limited = failed * 2 > total
+    if not usable or (strict and limited):
         return GateResult("source_processing", "fail", failures, metrics)
+    notice = (
+        f"仅部分覆盖：{total} 个子问题中有 {failed} 个处理失败。结论只适用于已核验的材料。"
+        if limited
+        else ""
+    )
     return GateResult(
         "source_processing",
         "warn",
         [
-            f"{failure}；交付内容只用了其余 {total - failed} 个子问题的素材，"
-            "这一子问题的结论缺失，可在任务页继续研究补齐"
+            f"{failure}；本次仅使用其余 {total - failed} 个子问题中已核验的材料，"
+            "不能据此判断缺失部分没有相关证据"
             for failure in failures
         ],
-        {**metrics, "partial": True},
+        {**metrics, "partial": True, "scope_notice": notice},
     )
 
 

@@ -62,8 +62,9 @@ def render_markdown(doc: ReportDocument) -> str:
     if title:
         sections.append(f"# {_inline(title)}")
     sections.append(provenance)
-    if doc.final_validation and doc.final_validation.support_status == "fail":
-        sections.append("> **待核验草稿**：正文结论依据尚未通过核验，本文件供检查。")
+    validation = doc.final_validation
+    if validation and validation.support_status == "fail":
+        sections.append(f"> **{validation.support_label}**：{validation.support_notice}")
     if doc.abstract:
         sections.append("## 摘要\n\n" + doc.abstract.strip())
     if doc.keywords:

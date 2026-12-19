@@ -22,14 +22,13 @@ def bind_review(
         return False
     bound, findings = reviewer.check_findings(markdown, record)
     status = record.get("status") if isinstance(record, dict) else None
+    # 可修订问题（含 peer_review、missing_translation 这类不落在某一段的问题）只让所在段落
+    # 不绑定句级依据，不让整篇作废；硬门代码与「pass 却带问题」的记录仍拒绝整篇绑定。
     if (
         not bound
         or status not in {"pass", "fail"}
         or (status == "pass" and findings)
-        or any(
-            not item.get("unit") or item.get("code") not in REVISABLE_PROSE_CODES
-            for item in findings
-        )
+        or any(item.get("code") not in REVISABLE_PROSE_CODES for item in findings)
     ):
         catalog.binding_status = "invalid"
         return False

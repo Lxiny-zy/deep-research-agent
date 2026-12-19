@@ -494,10 +494,10 @@ def render_latex(
                 r"\end{quote}",
             ]
         )
-    if document.final_validation and document.final_validation.support_status == "fail":
-        lines.extend(
-            [r"\begin{quote}", _inline("待核验草稿：正文结论依据尚未通过核验。"), r"\end{quote}"]
-        )
+    validation = document.final_validation
+    if validation and validation.support_status == "fail":
+        notice = _inline(f"{validation.support_label}：{validation.support_notice}")
+        lines.extend([r"\begin{quote}", notice, r"\end{quote}"])
     if document.sections:
         for section in document.sections:
             section_title = _inline(section.title, math_fallbacks=recorded_fallbacks)

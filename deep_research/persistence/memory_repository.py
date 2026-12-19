@@ -29,6 +29,7 @@ from ..scheduling import (
 from .repository import (
     EXECUTION_LEASE_SECONDS,
     RUN_ACTIVE_STATUSES,
+    STATUS_PRECONDITIONS,
     ClaimedRun,
     IdempotencyConflictError,
     LeaseLostError,
@@ -305,9 +306,14 @@ class InMemoryRepository:
         ):
             raise LeaseLostError(f"run {run_id} lease is no longer owned by this worker")
 
-    async def set_status(self, run_id: str, status: str, *, lease_owner: str | None = None) -> None:
+    async def set_status(self, run_id: str, status: str, *, lease_owner: str | None = None) -> bool:
         self._assert_lease(run_id, lease_owner)
-        self._runs[run_id].status = status
+        rec = self._runs[run_id]
+        allowed = STATUS_PRECONDITIONS.get(status)
+        if allowed is not None and rec.status not in allowed:
+            return False
+        rec.status = status
+        return True
 
     async def prepare_resume(
         self, run_id: str, *, lease_owner: str, restart_seconds: int | None = None
@@ -521,7 +527,7 @@ class InMemoryRepository:
         )
         if restart_seconds is not None:
             rec.orchestration.checkpoint = renewed_checkpoint(
-                rec.orchestration.checkpoint, restart_seconds
+                rec.orchestration.checkpoint, restart_seconds, reset_budgets=True
             )
             rec.claim_attempts = 0
         rec.status = "running"

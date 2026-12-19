@@ -55,6 +55,7 @@ from .coordination import transaction_lock
 from .repository import (
     EXECUTION_LEASE_SECONDS,
     RUN_ACTIVE_STATUSES,
+    STATUS_PRECONDITIONS,
     ClaimedRun,
     IdempotencyConflictError,
     LeaseLostError,
@@ -558,12 +559,20 @@ class SqlRepository:
             select(orm.WorkflowRunRow).where(orm.WorkflowRunRow.research_run_id == run_id)
         )
 
-    async def set_status(self, run_id: str, status: str, *, lease_owner: str | None = None) -> None:
+    async def set_status(self, run_id: str, status: str, *, lease_owner: str | None = None) -> bool:
         async with self._sm() as s, s.begin():
             await self._owned_workflow_row(s, run_id, lease_owner)
-            run = await s.get(orm.ResearchRun, run_id)
-            if run is not None:
-                run.status = status
+            statement = update(orm.ResearchRun).where(orm.ResearchRun.id == run_id)
+            allowed = STATUS_PRECONDITIONS.get(status)
+            if allowed is not None:
+                # Conditional UPDATE: the precondition and the write are one
+                # statement, so a concurrent request_cancel/finalize cannot
+                # slip in between a read and the overwrite.
+                statement = statement.where(orm.ResearchRun.status.in_(allowed))
+            result = await s.execute(
+                statement.values(status=status).execution_options(synchronize_session=False)
+            )
+            return bool(cast("CursorResult[Any]", result).rowcount)
 
     async def request_cancel(self, run_id: str) -> str | None:
         async with self._sm() as s, s.begin():
@@ -1147,7 +1156,12 @@ class SqlRepository:
                 workflow.lease_expires_at = None
                 return False
             if restart_seconds is not None:
-                workflow.checkpoint = renewed_checkpoint(workflow.checkpoint, restart_seconds)
+                # claim_attempts was reset above; reset the recovery and
+                # resource-wait counters with it so the poison check stays
+                # symmetric (cumulative usage is preserved).
+                workflow.checkpoint = renewed_checkpoint(
+                    workflow.checkpoint, restart_seconds, reset_budgets=True
+                )
             workflow.lease_owner = None
             workflow.lease_expires_at = None
             return True

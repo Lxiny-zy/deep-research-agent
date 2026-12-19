@@ -223,7 +223,8 @@ async def test_legacy_enqueue_requires_checkpoint_and_never_takes_a_live_lease(c
     await repo.release_lease(run_id, "owner")
     await repo.set_status(run_id, "cancelling")
     assert not await repo.enqueue_run(run_id)
-    await repo.set_status(run_id, "running")
+    # set_status("running") may not undo a cancellation; reset the fixture directly.
+    repo._runs[run_id].status = "running"
     assert await repo.enqueue_run(run_id)
     assert not await repo.enqueue_run(run_id)
     assert (await repo.claim_next_run("replacement")).resumed

@@ -219,4 +219,9 @@ def checkpointable(result: ResearchResult) -> bool:
     """Content verdicts and deterministic failures are reusable; transient failures retry."""
     if result.extraction_audit is None:
         return False
+    audit = result.extraction_audit
+    if "retrieval_partial" in audit.issues or any(
+        batch.get("status") == "not_attempted" for batch in audit.context_batches
+    ):
+        return False
     return not has_transient_failure(result)

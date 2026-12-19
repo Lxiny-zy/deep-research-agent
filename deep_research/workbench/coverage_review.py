@@ -408,6 +408,15 @@ def coverage_hash(
     )
 
 
+# 问题代码：冻结的用户要求被改动或编号重复是记录完整性问题（硬门）。
+# 覆盖核查没跑、过期（如核查规则或哈希口径升级后的历史任务）、调用失败、没有逐项
+# 处理完，都只说明「尚未按当前正文核对」，与逐项覆盖不足一样是可修订问题：
+# 正式文件照常生成并标注待核，不因核查记录本身拦下交付。
+REQUIREMENT_RECORD = "requirement_record"
+REQUIREMENT_UNCHECKED = "requirement_unchecked"
+REQUIREMENT_GAP = "requirement_gap"
+
+
 def coverage_issues(
     contract: Any,
     markdown: str,
@@ -415,28 +424,46 @@ def coverage_issues(
     bases: list[dict[str, Any]],
     reference_context: str = "",
 ) -> list[str]:
+    return [
+        item["message"]
+        for item in coverage_findings(contract, markdown, record, bases, reference_context)
+    ]
+
+
+def coverage_findings(
+    contract: Any,
+    markdown: str,
+    record: Any,
+    bases: list[dict[str, Any]],
+    reference_context: str = "",
+) -> list[dict[str, str]]:
+    """Requirement coverage problems with checker codes, deduplicated by message."""
+
+    def found(code: str, messages: list[str]) -> list[dict[str, str]]:
+        return [{"code": code, "message": m} for m in dict.fromkeys(messages)]
+
     contract = effective_contract(contract)
     if contract is None:
         return []
     if issue := contract_issue(contract):
-        return [issue]
+        return found(REQUIREMENT_RECORD, [issue])
     if not contract.requested_items:
         return []
     if not isinstance(record, dict) or record.get("input_hash") != coverage_hash(
         contract, markdown, bases, reference_context
     ):
-        return ["缺少与用户点名要求和当前正文一致的覆盖核查记录"]
+        return found(REQUIREMENT_UNCHECKED, ["缺少与用户点名要求和当前正文一致的覆盖核查记录"])
     if record.get("error"):
-        return ["用户要求覆盖核验未完成：" + str(record["error"])]
+        return found(REQUIREMENT_UNCHECKED, ["用户要求覆盖核验未完成：" + str(record["error"])])
     expected = {item.id: item for item in contract.requested_items}
     try:
         decisions = [CoverageDecision.model_validate(item) for item in record["decisions"]]
     except (KeyError, TypeError, ValueError):
-        return ["用户要求覆盖记录无法解析"]
+        return found(REQUIREMENT_UNCHECKED, ["用户要求覆盖记录无法解析"])
     if len(decisions) != len(expected) or {item.requirement_id for item in decisions} != set(
         expected
     ):
-        return ["覆盖核查没有逐项处理全部用户点名要求"]
+        return found(REQUIREMENT_UNCHECKED, ["覆盖核查没有逐项处理全部用户点名要求"])
     available = {region["id"]: region for region in regions(markdown)}
     allowed_bases = {basis["id"] for basis in bases}
     issues = []
@@ -478,7 +505,7 @@ def coverage_issues(
                     issues.append(f"用户要求「{item.label}」的说明未对应到已核查的全文缺口")
     if any(len(tables) > 1 for tables in groups.values()):
         issues.append("同一张对比表要求的字段或对象被分散到不对应的表格，未完整交付")
-    return list(dict.fromkeys(issues))
+    return found(REQUIREMENT_GAP, issues)
 
 
 def material_bases(

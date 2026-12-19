@@ -93,6 +93,53 @@ def setup(store, llm, papers=None, *, run_id="run-a", semantic=None):
     )
 
 
+async def test_later_batch_failure_does_not_discard_verified_material(tmp_path):
+    from deep_research.workbench.extraction import processing_gaps
+    from deep_research.workbench.extraction_progress import checkpointable
+    from deep_research.workbench.gates import blocking_processing_failures
+
+    class SecondRejected(Extractor):
+        async def parse(self, system, user, schema, **kwargs):
+            if schema is ExtractedFindingList and len(self.requests) == 1:
+                raise ValueError("batch rejected")
+            return await super().parse(system, user, schema, **kwargs)
+
+    researcher, ctx, _ = setup(ArtifactStore(tmp_path), SecondRejected())
+    result = (await researcher.step(initial(), ctx)).results[0]
+    assert "extraction_call_failed:ValueError" in result.extraction_audit.issues
+    assert [b["status"] for b in result.extraction_audit.context_batches] == [
+        "checked",
+        "error",
+        "not_attempted",
+    ]
+    assert not checkpointable(result) and not blocking_processing_failures([result])
+    assert "部分批次抽取失败" in processing_gaps([result])[0]
+    without_evidence = result.model_copy(update={"findings": []})
+    assert blocking_processing_failures([without_evidence])
+
+
+async def test_bad_verifier_input_does_not_abandon_other_batches(tmp_path):
+    from deep_research.workbench.extraction import processing_gaps
+
+    class FirstRejected(Semantic):
+        async def verify_batch(self, findings, llm, **kwargs):
+            if not self.calls:
+                self.calls.append([])
+                raise ValueError("batch rejected")
+            return await super().verify_batch(findings, llm, **kwargs)
+
+    researcher, ctx, verifier = setup(ArtifactStore(tmp_path), Extractor(), semantic=FirstRejected())
+    result = (await researcher.step(initial(), ctx)).results[0]
+    assert len(verifier.calls) == 3
+    assert [b["status"] for b in result.extraction_audit.context_batches] == [
+        "verification_incomplete",
+        "checked",
+        "checked",
+    ]
+    assert sum(f.verification.semantic_status == "supported" for f in result.findings) == 2
+    assert "未完成语义核验" in processing_gaps([result])[0]
+
+
 async def test_completed_batch_survives_discarded_subquestion_and_new_context(tmp_path):
     store = ArtifactStore(tmp_path)
     llm = Extractor(fail_url="https://example.org/paper-1")

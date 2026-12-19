@@ -243,18 +243,26 @@ def eligible_material(
 
 
 def _coverage_note(results: list[ResearchResult]) -> str:
-    """少数子问题抽取失败、其余照常写作时，告诉写作者缺了哪些子问题（F32）。
+    """部分子问题抽取失败、其余照常写作时，告诉写作者缺了哪些子问题（F32）。
 
     交付门会标注「交付内容只用了其余 N 个子问题的素材」，但写作者此前不知道缺的是哪一个，
     局限一节写不出来。整份交付被拦下时不写正文，这里也不会被用到。
     """
+    from .extraction import processing_gaps
     from .gates import missing_subquestions
 
     missing = missing_subquestions(results)
+    gaps = processing_gaps(results)
+    note = ""
+    if gaps:
+        note = (
+            "\n\n## 材料处理范围\n" + "\n".join(f"- {gap}" for gap in gaps)
+            + "\n只使用通过核验的证据，在局限中说明检索或核验范围，不推断原文没有相关内容。"
+        )
     if not missing:
-        return ""
+        return note
     listed = "\n".join(f"- {question}" for question in missing)
-    return (
+    return note + (
         "\n\n## 未覆盖的子问题\n以下子问题的材料处理没有完成，本次没有它们的已核验素材：\n"
         f"{listed}\n在局限或范围说明里写明这些方面本次未覆盖，不为它们补写内容，也不推测结论。"
     )
@@ -375,7 +383,13 @@ _CONCEPT_FIGURE_TEMPLATES = {"litReview", "autoResearch", "paperRead", "slides"}
 def _stop_incomplete_input(bb: Blackboard, ctx: RunContext, template: TaskTemplate) -> bool:
     from .gates import blocking_processing_failures
 
-    failures = blocking_processing_failures(bb.results)
+    contract = contract_from_scratch(bb.scratch)
+    policy = writer_policy(contract.quality if contract else ctx.settings.quality, bb.scratch)
+    failures = blocking_processing_failures(
+        bb.results,
+        strict=policy.fail_on_quality,
+        require_corroboration=_corroboration_for_template(bb, template, ctx.settings),
+    )
     if not failures:
         return False
     bb.report = Report(
@@ -399,28 +413,32 @@ def _corroboration_for_template(
     bb: Blackboard, template: TaskTemplate, settings: Any | None = None
 ) -> bool:
     """Resolve corroboration for a task template, exempting single-paper inputs."""
-    if template.input_kind == "paper":
-        return False
-    if settings is not None and effective_require_corroboration(bb, settings):
-        return True
-    from ..checkpoints import RUN_SETTINGS_KEY
-    from ..reproducibility import RUN_MANIFEST_CHECKPOINT_KEY
+    from .quality import input_corroboration
 
-    raw_manifest = bb.scratch.get(RUN_MANIFEST_CHECKPOINT_KEY)
-    if isinstance(raw_manifest, dict):
-        manifest_settings = raw_manifest.get("settings")
-        if (
-            isinstance(manifest_settings, dict)
-            and manifest_settings.get("require_corroboration") is True
-        ):
-            return True
-    raw_settings = bb.scratch.get(RUN_SETTINGS_KEY)
-    if isinstance(raw_settings, dict) and raw_settings.get("require_corroboration") is True:
-        return True
-    raw_policy = bb.scratch.get("intent_execution_policy")
-    if isinstance(raw_policy, dict) and raw_policy.get("requires_corroboration") is True:
-        return True
-    return bool(bb.scratch.get("require_corroboration", False))
+    return input_corroboration(
+        bb.scratch,
+        single_paper=template.input_kind == "paper",
+        enabled=settings is not None and settings.require_corroboration,
+    )
+
+
+def corroboration_for_report(bb: Blackboard, settings: Any) -> bool:
+    """编排器终稿复核与自动修订用的交叉印证口径：与写作者同一判定。
+
+    写作者按 ``_corroboration_for_template`` 豁免论文类模板（单篇论文天然没有第二来源）；
+    终稿复核若改用 ``effective_require_corroboration``，开启交叉印证后精读 / 评审任务的证据
+    全部不合格，``finalize_report`` 返回 ``no_eligible_evidence``，整篇正文被替换。
+    任务模板优先取自冻结契约，其次是写作者写入的 ``workbench`` 记录；都没有（非工作台工作流）
+    时沿用 ``effective_require_corroboration``。
+    """
+    workbench = bb.scratch.get(WORKBENCH_SCRATCH_KEY)
+    contract = contract_from_scratch(bb.scratch)
+    template = get_template(contract.template) if contract is not None else None
+    if template is None and isinstance(workbench, dict):
+        template = get_template(str(workbench.get("template", "")))
+    if template is None:
+        return effective_require_corroboration(bb, settings)
+    return _corroboration_for_template(bb, template, settings)
 
 
 class TemplateWriter:
@@ -1423,6 +1441,67 @@ class TemplateWriter:
         )
         return candidate
 
+    def _deterministic_issues(
+        self,
+        bb: Blackboard,
+        body: str,
+        tables_record: Any,
+        *,
+        template: TaskTemplate,
+        url_to_idx: dict[str, int],
+        policy: QualityPolicy,
+        min_citations: int,
+        corroboration: bool,
+    ) -> set[str]:
+        """一版正文的全部确定性问题（修订循环的确定性检查 + 按已存记录重算的表格检查）。
+
+        只做程序检查、不调用模型：表格逐格核验沿用记录里已有的判定。供修订循环之后
+        正文又被程序改动（表格挽救、整表省略）时，判断哪些遗留问题已经随之解决。
+        """
+        from .tables import table_issues
+
+        checked = peer_factual_body(body) if template.key == "peerReview" else body
+        section_support = (
+            abstract_section_support(bb.scratch) if template.key == "paperRead" else None
+        )
+        assessment = assess_draft(
+            checked,
+            template=template,
+            query=bb.query,
+            results=bb.results,
+            url_to_idx=url_to_idx,
+            policy=policy,
+            min_citations=min_citations,
+            require_corroboration=corroboration,
+            check_citations=self.check_citations,
+            scratch=bb.scratch,
+            section_support=section_support,
+        )
+        issues = set(assessment.hard)
+        if self.check_citations and url_to_idx:
+            # assess_draft 只列前 12 条引用 / 数值问题；这里取全量，避免截断误判为「已解决」
+            check = validate_body(
+                checked,
+                bb.results,
+                url_to_idx,
+                require_corroboration=corroboration,
+                fallback=False,
+                uncited_sections=abstract_sections(template.key, policy),
+                section_support=section_support,
+                allow_uncited=not policy.fail_on_quality,
+            )
+            issues.update(describe_problems(check, limit=len(check.problems)))
+        issues.update(
+            table_issues(
+                body,
+                bb.results,
+                url_to_idx,
+                tables_record if isinstance(tables_record, dict) else {},
+                corroboration=corroboration,
+            )
+        )
+        return issues
+
     async def step(self, bb: Blackboard, ctx: RunContext) -> Blackboard:
         template = get_template(self.template_key)
         assert template is not None, self.template_key
@@ -1501,6 +1580,8 @@ class TemplateWriter:
             self._step_accept_analysis = previous_accept_analysis
         citations = [url for url, _ in sorted(url_to_idx.items(), key=lambda item: item[1])]
         if template.key not in {"slides", "mindmap"}:
+            drafted_body = body
+            drafted_tables = deepcopy(bb.scratch.get(TABLES_KEY))
             body = await self._salvage_tables(
                 bb, ctx, body, url_to_idx, corroboration, progress=progress
             )
@@ -1511,6 +1592,36 @@ class TemplateWriter:
                 ctx.tracer.emit(
                     "SYNTHESIZER", "info", f"{dropped} 张表格规格无法渲染，已从交付稿中移除"
                 )
+            if revision_log is not None and revision_log.remaining and body != drafted_body:
+                # 表格挽救或整表省略在修订循环之后改了正文：遗留问题是对改动前那一稿说的。
+                # 用最终正文重算确定性问题，只剔除改动前存在、改动后已不再出现的条目
+                # （如「表格规格未能渲染」、已省略表格的逐格核验），其余条目原样保留。
+                def recheck(text: str, record: Any) -> set[str]:
+                    return self._deterministic_issues(
+                        bb,
+                        text,
+                        record,
+                        template=template,
+                        url_to_idx=url_to_idx,
+                        policy=policy,
+                        min_citations=min_citations,
+                        corroboration=corroboration,
+                    )
+
+                resolved = recheck(drafted_body, drafted_tables) - recheck(
+                    body, bb.scratch.get(TABLES_KEY)
+                )
+                settled_tables = [item for item in revision_log.remaining if item in resolved]
+                if settled_tables:
+                    revision_log.remaining = [
+                        item for item in revision_log.remaining if item not in resolved
+                    ]
+                    ctx.tracer.emit(
+                        "SYNTHESIZER",
+                        "info",
+                        f"{len(settled_tables)} 条遗留问题已随表格挽救或省略解决",
+                        data={"category": "table_issues_settled", "count": len(settled_tables)},
+                    )
             if revision_log is not None and revision_log.remaining:
                 # 公式写法是排版问题：修订轮次内没补上数学标记的，交付文件按原文字符显示，
                 # 不作为遗留问题挂在交付上（线上近期拦下交付最多的一类）。
@@ -1552,6 +1663,9 @@ class TemplateWriter:
                 # 修订用尽后只剩可修订问题的段落原文保留，交付时标注待核；
                 # 引用越界、无依据数值与错误算式仍删去或替换。
                 keep_revisable=template.key not in {"slides", "mindmap"},
+                # 与修订循环（``assess_draft``）同一口径：循环里接受的过渡段、分析段
+                # 终稿不再记为 uncited_paragraph；其中的数字仍须出现在已核验素材里。
+                allow_uncited=not policy.fail_on_quality,
             )
             trimmed = check.partial
             body_replaced = bool(check.issues) and not trimmed
@@ -1608,12 +1722,13 @@ class TemplateWriter:
                 if previous := reviewer.cached_review(body):
                     extras["unapproved_draft_review"] = previous
                 extras[PROSE_REVIEW_KEY] = (
-                    await reviewer.review(report.markdown)
+                    await reviewer.review_settled(report.markdown)
                     if trimmed
                     else reviewer.diagnostic_record(report.markdown)
                 )
             else:
-                extras[PROSE_REVIEW_KEY] = await reviewer.review(report.markdown)
+                # 终稿复核前重试核验没跑完的单元一次，不命中带失败结论的整篇备忘
+                extras[PROSE_REVIEW_KEY] = await reviewer.review_settled(report.markdown)
             # The body crossed deterministic finalization above. Only this
             # writer's trusted postprocess (e.g. a subjective review score) ran after it.
             extras[PROSE_REVIEW_KEY]["mechanically_finalized"] = True

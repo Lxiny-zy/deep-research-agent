@@ -354,7 +354,7 @@ def checked_review_findings(
         return False, [finding("record_stale", "导图或证据已变更，原核对记录不再适用")]
     try:
         decisions = [SupportDecision.model_validate(d) for d in record.get("decisions", [])]
-    except ValueError:
+    except (TypeError, ValueError):
         return False, [finding("record_unparseable", "导图节点核对记录无法解析")]
     from .mindmap_edit import review_units
 

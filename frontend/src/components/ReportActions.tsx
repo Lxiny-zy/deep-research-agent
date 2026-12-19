@@ -40,6 +40,7 @@ function ReportActions({
   onBeforePrint,
   capabilities,
   supportFailed = false,
+  supportBlocked = supportFailed,
   documentError,
   onRetryDocument,
   documentRetrying = false,
@@ -60,6 +61,7 @@ function ReportActions({
   onBeforePrint?: () => void | Promise<void>
   capabilities?: Partial<Record<RunDocumentFormat, boolean>>
   supportFailed?: boolean
+  supportBlocked?: boolean
   /** 结构化文档读取失败（区别于「尚未就绪」）；有值时显示错误与重试 */
   documentError?: unknown
   onRetryDocument?: () => void
@@ -237,7 +239,7 @@ function ReportActions({
     options: { disabled: boolean; title?: string; busyLabel?: string; icon?: 'download' | 'file' },
   ) {
     const busy = exporting
-    const failedReview = supportFailed && (format === 'pdf' || format === 'paper_pdf')
+    const failedReview = supportBlocked && (format === 'pdf' || format === 'paper_pdf')
     return (
       <button
         type="button"

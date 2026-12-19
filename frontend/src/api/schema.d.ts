@@ -3255,6 +3255,8 @@ export interface components {
         };
         /** FinalReportValidation */
         FinalReportValidation: {
+            /** Blocking Issues */
+            blocking_issues?: string[] | null;
             /**
              * Fallback
              * @default false

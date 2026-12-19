@@ -21,15 +21,19 @@ def detail(body="A verified result."):
     )
 
 
-def build(value):
+def build(value, *, mindmap=False):
     return render_bundle(
         {
             "title": "Report",
             "stem": "report",
             "markdown": value.report.markdown,
             "canonical_markdown": value.report.markdown,
-            "template": "autoResearch",
-            "extras": {},
+            "template": "mindmap" if mindmap else "autoResearch",
+            "extras": (
+                {"mindmap": {"root": "主题", "branches": [{"label": "方法", "kind": "concept"}]}}
+                if mindmap
+                else {}
+            ),
             "citations": [],
             "evidence": [],
             "references": {},
@@ -37,7 +41,7 @@ def build(value):
                 GateResult(name, "pass").to_dict()
                 for name in ("markdown", "structure", "length", "prose_evidence")
             ],
-            "wants": ["md", "html", "docx", "pdf"],
+            "wants": ["md", "mindmap"] if mindmap else ["md", "html", "docx", "pdf"],
             "blocked": False,
             "fail_on_quality": False,
             "generated_at": "2026-10-05T00:00:00Z",
@@ -278,6 +282,39 @@ def test_damaged_pending_format_is_regenerated_without_repeating_other_formats(
     assert result.status == "pass"
 
 
+def test_retry_cannot_hide_a_lost_figure_behind_another_png(tmp_path):
+    from io import BytesIO
+
+    from PIL import Image
+
+    from deep_research.workbench.delivery_store import INDEX, retry_format
+    from deep_research.workbench.publish import DeliveryFile
+
+    def with_pngs(value):
+        bundle = build(value)
+        for name, color in (("a", "red"), ("b", "green")):
+            data = BytesIO()
+            Image.new("RGB", (100, 100), color).save(data, "PNG")
+            bundle.files.append(
+                DeliveryFile(f"figures/{name}.png", "png", name, "figure", data.getvalue())
+            )
+        return bundle
+
+    value = detail()
+    root = str(tmp_path)
+    first = build_or_load(value, root, None, with_pngs)
+    store, slug = delivery_store(value, root)
+    registry = store.read_control_json(INDEX)["versions"][first.content_version]
+    store.write(
+        slug, registry["storage_stage"], "figures/a.png", b"damaged",
+        area="output", update_manifest=False,
+    )
+    repaired = retry_format(value, root, None, first.content_version, "png", "retry-figure")
+    assert repaired.status == "fail"
+    assert "figures/a.png" in str(repaired.failures)
+    assert any(file.name == "figures/b.png" for file in repaired.files)
+
+
 def test_published_files_are_never_repaired_by_overwriting_the_original(tmp_path, monkeypatch):
     from deep_research.workbench.delivery_store import INDEX
 
@@ -438,3 +475,46 @@ def test_statistical_pngs_survive_rendering_interruption(tmp_path, settings, mon
     assert counts["xlsx"] == 1
     assert len([file for file in resumed.files if file.format == "png"]) == len(computed.figures)
     assert all(file.status != "fail" for file in resumed.files)
+
+
+@pytest.mark.parametrize("phase", ["overview_pages", "branch_png_pages"])
+def test_mindmap_interruption_does_not_restart_failed_generator(tmp_path, monkeypatch, phase):
+    from deep_research.workbench import mindmap_delivery, render_progress
+
+    def interrupted(*args, **kwargs):
+        raise ProcessStopped()
+
+    def build_map(value):
+        return build(value, mindmap=True)
+
+    value = detail()
+    monkeypatch.setattr(mindmap_delivery, phase, interrupted)
+    with monkeypatch.context() as killed:
+        killed.setattr(render_progress.RenderProgress, "end", lambda self, name: None)
+        with pytest.raises(ProcessStopped):
+            build_or_load(value, str(tmp_path), None, build_map)
+    resumed = build_or_load(value, str(tmp_path), None, build_map)
+    assert {"md", "html", "json"} <= {file.format for file in resumed.files}
+    assert any(f["format"] == "png" and f["retryable"] for f in resumed.failures)
+
+
+def test_format_that_killed_the_renderer_is_skipped_so_other_formats_publish(
+    tmp_path, monkeypatch
+):
+    from deep_research.workbench import render_progress
+
+    counts = counted_renderers(monkeypatch)
+    value = detail()
+    # A SIGKILL (OOM, watchdog timeout) never runs the child's cleanup, so the
+    # format stays marked in flight in the pending checkpoint.
+    with monkeypatch.context() as killed:
+        killed.setattr(render_progress.RenderProgress, "end", lambda self, name: None)
+        with pytest.raises(ProcessStopped):
+            build_or_load(value, str(tmp_path), None, build)
+    resumed = build_or_load(value, str(tmp_path), None, build)
+    # The crashing PDF is not attempted again in-line; finished formats are reused.
+    assert counts == {"html": 1, "docx": 1, "pdf": 1}
+    assert {file.format for file in resumed.files} == {"md", "html", "docx"}
+    failure = next(f for f in resumed.failures if f["format"] == "pdf")
+    assert failure["retryable"] and "渲染进程中断" in failure["issues"][0]
+    assert current_version(value, str(tmp_path)) == resumed.content_version

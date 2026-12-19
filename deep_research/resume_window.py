@@ -8,7 +8,17 @@ from copy import deepcopy
 from typing import Any
 
 
-def renewed_checkpoint(checkpoint: dict[str, Any], seconds: int) -> dict[str, Any]:
+def renewed_checkpoint(
+    checkpoint: dict[str, Any], seconds: int, *, reset_budgets: bool = False
+) -> dict[str, Any]:
+    """Renew the attempt window; optionally grant a fresh failure budget.
+
+    ``reset_budgets`` must accompany a ``claim_attempts`` reset.  The worker's
+    poison check is ``claim_attempts - recoveries - resource_waits``; resetting
+    only one side either hides real crash loops (stale large wait counts) or
+    makes the first transient failure after recovery terminal (stale recovery
+    count at its limit).  Cumulative tokens and elapsed time are preserved.
+    """
     if seconds <= 0:
         raise ValueError("resume execution window must be positive")
     updated = deepcopy(checkpoint)
@@ -26,6 +36,15 @@ def renewed_checkpoint(checkpoint: dict[str, Any], seconds: int) -> dict[str, An
         recovery = scratch.get(key)
         if isinstance(recovery, dict):
             recovery["not_before"] = 0
+            # A paused stage-yield window is superseded by the fresh window.
+            recovery.pop("deadline_remaining", None)
+            if reset_budgets:
+                recovery["count"] = 0
+                if key == "_recovery":
+                    recovery["no_progress"] = 0
+                    # A stale fingerprint would charge the first post-resume
+                    # failure as "no progress" against the fresh budget.
+                    recovery.pop("progress", None)
     return updated
 
 

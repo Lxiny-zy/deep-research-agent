@@ -26,7 +26,7 @@ from uuid import uuid4
 from pydantic import BaseModel
 
 from .agents import Planner, Reflector, Researcher, Synthesizer  # noqa: F401 触发角色注册
-from .agents.base import Blackboard, RunContext, effective_require_corroboration
+from .agents.base import Blackboard, RunContext
 from .artifacts import ArtifactStore, _validate_component
 from .blocking import run_blocking
 from .checkpoints import RUN_SETTINGS_KEY as RUN_SETTINGS_CHECKPOINT_KEY
@@ -1292,7 +1292,10 @@ class DeepResearchAgent:
                     if engine.runtime.run is not None:
                         await engine.save_completed_state(bb)
         from .workbench.prose_review import PROSE_REVIEW_KEY, reviewer_for_report, stored_review
+        from .workbench.writers import corroboration_for_report
 
+        # 与写作者同一交叉印证口径（论文类模板豁免），否则精读 / 评审的终稿复核整篇被替换
+        final_corroboration = corroboration_for_report(bb, self.settings)
         prose_reviewer = reviewer_for_report(
             ctx.llm_for("evidence_verifier"),
             bb.query,
@@ -1300,7 +1303,7 @@ class DeepResearchAgent:
             bb.report.citations,
             bb.scratch,
             self.settings.llm_max_input_chars,
-            corroboration=effective_require_corroboration(bb, self.settings),
+            corroboration=final_corroboration,
             sources=ctx.evidence_sources,
         )
         previous_review = stored_review(bb.scratch)
@@ -1342,7 +1345,7 @@ class DeepResearchAgent:
             from .workbench.scholarly import uncited_sections_for
 
             uncited = tuple(dict.fromkeys([*uncited_sections_for(bb.scratch), *synthesis_uncited]))
-            corroboration = effective_require_corroboration(bb, self.settings)
+            corroboration = final_corroboration
             section_sup = abstract_section_support(bb.scratch)
             candidate_report, check = await run_blocking(
                 finalize_report,
@@ -1412,7 +1415,7 @@ class DeepResearchAgent:
                 bb.report.citations,
                 bb.scratch,
                 self.settings.llm_max_input_chars,
-                corroboration=effective_require_corroboration(bb, self.settings),
+                corroboration=final_corroboration,
                 sources=ctx.evidence_sources,
             )
             if prose_reviewer is not None:
@@ -1560,6 +1563,7 @@ class DeepResearchAgent:
             from .workbench.content_revision import REVISION_KEY, WRITERS
             from .workbench.contract import contract_from_scratch
             from .workbench.prose_review import stored_review
+            from .workbench.writers import corroboration_for_report
 
             assert working.orchestration is not None and engine.runtime.run is not None
             candidate = Blackboard.model_validate(working.orchestration.checkpoint)
@@ -1648,7 +1652,7 @@ class DeepResearchAgent:
                     candidate.report.citations,
                     candidate.scratch,
                     self.settings.llm_max_input_chars,
-                    corroboration=effective_require_corroboration(candidate, self.settings),
+                    corroboration=corroboration_for_report(candidate, self.settings),
                     sources=ctx.evidence_sources,
                 )
                 if checker is None or not checker.check(candidate.report.markdown, record)[0]:
@@ -1736,7 +1740,9 @@ class DeepResearchAgent:
                 )
                 candidate = Blackboard.model_validate(working_copy.orchestration.checkpoint)
                 assert candidate.report is not None
-                corroboration = effective_require_corroboration(candidate, self.settings)
+                from .workbench.writers import corroboration_for_report
+
+                corroboration = corroboration_for_report(candidate, self.settings)
                 reviewer = reviewer_for_report(
                     ctx.llm_for("evidence_verifier"),
                     candidate.query,

@@ -78,6 +78,13 @@ it('requires a known document version and tables for table exports', () => {
   expect(screen.getByRole('button', { name: /下载 PDF/ })).toBeEnabled()
 })
 
+it.each([undefined, true, false])('separates review warnings from PDF blocking: %s', (blocked) => {
+  renderActions({ supportFailed: true, supportBlocked: blocked })
+  const button = screen.getByRole('button', { name: '下载 PDF' })
+  if (blocked === false) expect(button).toBeEnabled()
+  else expect(button).toBeDisabled()
+})
+
 it.each(['CSV', 'PDF', '.md'])(
   'pins %s to the preview version and downloads the submitted receipt',
   async (format) => {

@@ -107,7 +107,10 @@ def test_binding_upgrade_invalidates_delivery_cache_and_generates_promised_forma
     assert detail.report.markdown == frozen["markdown"] and scratch == original
     assert delivery_fingerprint(detail) == before
     assert {file.format for file in bundle.files} >= {"md", "html", "pdf", "docx", "xlsx"}
-    assert not [gate for gate in bundle.gates if gate.status == "fail"]
+    from deep_research.workbench.issue_tiers import hard_issues
+
+    # 历史覆盖核查记录的哈希口径已升级：标注「尚未按当前正文核对」后照常交付，不是硬门。
+    assert not [gate for gate in bundle.gates if gate.status == "fail" and hard_issues(gate)]
     state = derive_workflow_state(detail, bundle)
     phases = {phase["id"]: phase for phase in state["phases"]}
     assert phases["evidence"]["status"] == "done"

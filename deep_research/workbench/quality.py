@@ -18,6 +18,28 @@ from pydantic import BaseModel, ConfigDict, Field
 FieldKind = Literal["int", "bool"]
 
 
+def input_corroboration(
+    scratch: dict[str, Any], *, single_paper: bool, enabled: bool = False
+) -> bool:
+    """写作、终稿复核与交付统一读取冻结设置；意图策略可加严，单篇任务豁免。"""
+    from ..checkpoints import RUN_SETTINGS_KEY
+    from ..reproducibility import RUN_MANIFEST_CHECKPOINT_KEY
+
+    if single_paper:
+        return False
+    if enabled or scratch.get("require_corroboration") is True:
+        return True
+    policy = scratch.get("intent_execution_policy")
+    if isinstance(policy, dict) and policy.get("requires_corroboration") is True:
+        return True
+    manifest = scratch.get(RUN_MANIFEST_CHECKPOINT_KEY)
+    frozen = manifest.get("settings") if isinstance(manifest, dict) else None
+    return any(
+        isinstance(values, dict) and values.get("require_corroboration") is True
+        for values in (frozen, scratch.get(RUN_SETTINGS_KEY))
+    )
+
+
 def effective_citation_minimum(requested: int, available: int) -> int:
     """Writing and delivery require the same attainable number of sources."""
     return min(max(0, requested), max(0, available))
@@ -188,7 +210,7 @@ QUALITY_FIELDS: tuple[QualityField, ...] = (
         "最多返工次数",
         "返工与收敛",
         "int",
-        "写作阶段自动修订的次数上限。修订后仍有问题时，交付前还会再做一轮定向修复，"
+        "写作阶段自动修订的次数上限。仅剩待核事项时直接交付；内容仍阻断交付时可再做一轮定向修复，"
         "不占这里的次数；设为 0 则两者都不做，只按下一项处理剩余问题。"
         "问答中仅计引用和数值等机械问题，断言问题另计轮数，两者还受问答自动修订总次数约束。"
         "每次返工都会消耗额外 token；相同问题没有改善时提前停止，保留问题最少的一版。",
@@ -245,8 +267,8 @@ QUALITY_FIELDS: tuple[QualityField, ...] = (
         "质量不合格即判失败",
         "返工与收敛",
         "bool",
-        "开启后，返工用尽仍有硬性问题（引用越界、缺章节、引用不足等）的运行判为失败，"
-        "不交付正式格式；关闭时照常交付，但运行标为「部分完成」并在交付页列出问题。",
+        "默认允许有合格证据的部分成果带待核说明交付。开启后，可修订问题也会阻断验收，"
+        "过半子问题处理失败时停止写作。关闭本项不会放行无依据数值、无效引用或损坏文件。",
     ),
     QualityField(
         "extraction_max_revisions",

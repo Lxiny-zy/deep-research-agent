@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import time
 from dataclasses import replace
 from typing import Any
@@ -134,9 +135,19 @@ def start_window(execution: WorkflowRun, seconds: int, total_seconds: int) -> No
     """Start only after admission; a crash never silently resets an existing clock."""
     scratch = execution.checkpoint.setdefault("scratch", {})
     now = time.time()
+    waiting = scratch.get("_resource_wait")
+    if isinstance(waiting, dict):
+        # A stage yield pauses (rather than renews) the attempt window: rebuild
+        # the deadline from the remaining time so queue wall time is not charged.
+        remaining = waiting.pop("deadline_remaining", None)
+        if (
+            "_deadline_at" not in scratch
+            and isinstance(remaining, (int, float))
+            and math.isfinite(remaining)
+        ):
+            scratch["_deadline_at"] = now + min(seconds, max(0.0, float(remaining)))
     scratch.setdefault("_deadline_at", now + seconds)
     scratch.setdefault("_task_deadline_at", now + total_seconds)
-    waiting = scratch.get("_resource_wait")
     if isinstance(waiting, dict):
         waiting["not_before"] = 0
         waiting["resumed_at"] = now
@@ -275,8 +286,15 @@ def resource_wait_checkpoint(
     }
     scratch["_attempt_elapsed_origin"] = elapsed
     scratch.setdefault("_runtime_metrics", {})["elapsed"] = elapsed
-    if reason != "stage_yield":
-        scratch.pop("_deadline_at", None)
+    attempt_deadline = scratch.pop("_deadline_at", None)
+    if (
+        reason == "stage_yield"
+        and isinstance(attempt_deadline, (int, float))
+        and math.isfinite(attempt_deadline)
+    ):
+        # A yield continues the same attempt window after re-admission; store
+        # what is left so start_window rebuilds it without charging queue time.
+        scratch["_resource_wait"]["deadline_remaining"] = max(0.0, attempt_deadline - now)
     return updated, "scheduled"
 
 

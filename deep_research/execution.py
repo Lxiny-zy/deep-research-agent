@@ -41,7 +41,7 @@ from .execution_policy import (
 from .observability import Event, EventHub
 from .orchestration import WorkflowRun
 from .orchestrator import RUN_SETTINGS_CHECKPOINT_KEY, DeepResearchAgent, create_initial_execution
-from .persistence.repository import LeaseLostError, ResearchRepository
+from .persistence.repository import EXECUTION_LEASE_SECONDS, LeaseLostError, ResearchRepository
 from .planning import stable_slug
 from .provider_limits import coordinator_for, current_coordinator
 from .runner import CommandRunner
@@ -53,6 +53,13 @@ logger = logging.getLogger(__name__)
 
 _LEASE_RENEW_INTERVAL_SECONDS = 60.0
 _CANCEL_POLL_SECONDS = 0.5
+# A renewal that *raises* (SQLite "database is locked", a PostgreSQL connection
+# blip) says nothing about ownership.  Retry it on a short interval and only
+# give up once the last confirmed renewal is about to lapse; an explicit False
+# (the lease really belongs to someone else) still aborts immediately.
+_LEASE_RENEW_RETRY_SECONDS = 5.0
+_LEASE_TTL_SECONDS = float(EXECUTION_LEASE_SECONDS)
+_LEASE_EXPIRY_MARGIN_SECONDS = 15.0
 
 # 允许从 checkpoint 还原的 per-run 行为参数。密钥与端点**不在**其中：它们来自
 # 当前进程配置，恢复一个旧 run 不应复活一份旧凭据。
@@ -479,6 +486,9 @@ class RunExecutor:
         search_tool: SearchTool | None = None
         release_lease = True
         provider_token = current_coordinator.set(coordinator_for(ctx.repo, settings))
+        # The claim granted (or last renewed) the lease no later than this point;
+        # used as the baseline for tolerating failed renewal attempts.
+        lease_baseline = time.monotonic()
 
         async def defer_failure(error: BaseException) -> tuple[bool, str]:
             from .execution_policy import TaskYield
@@ -622,6 +632,7 @@ class RunExecutor:
                 execution_task = asyncio.current_task()
 
                 async def monitor_execution() -> None:
+                    lease_confirmed_at = lease_baseline
                     next_renewal = time.monotonic() + _LEASE_RENEW_INTERVAL_SECONDS
                     while True:
                         await asyncio.sleep(
@@ -650,10 +661,27 @@ class RunExecutor:
                         except asyncio.CancelledError:
                             raise
                         except Exception:
-                            logger.exception("run %s lease renewal failed", run_id)
+                            # Infrastructure jitter is not proof of a lost lease.
+                            # Keep executing while the confirmed lease is still
+                            # comfortably valid and retry soon.
+                            unconfirmed = time.monotonic() - lease_confirmed_at
+                            if unconfirmed < _LEASE_TTL_SECONDS - _LEASE_EXPIRY_MARGIN_SECONDS:
+                                logger.warning(
+                                    "run %s lease renewal failed; retrying "
+                                    "(%.0fs since last confirmed renewal)",
+                                    run_id,
+                                    unconfirmed,
+                                    exc_info=True,
+                                )
+                                next_renewal = time.monotonic() + _LEASE_RENEW_RETRY_SECONDS
+                                continue
+                            logger.exception(
+                                "run %s lease renewal kept failing until expiry", run_id
+                            )
                             renewed = False
                         if renewed:
-                            next_renewal = time.monotonic() + _LEASE_RENEW_INTERVAL_SECONDS
+                            lease_confirmed_at = time.monotonic()
+                            next_renewal = lease_confirmed_at + _LEASE_RENEW_INTERVAL_SECONDS
                             continue
                         hub.publish(
                             Event(

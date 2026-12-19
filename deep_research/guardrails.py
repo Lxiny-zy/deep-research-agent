@@ -278,7 +278,7 @@ class EvidenceVerifier:
         for start, end in ranges:
             if not 0 <= start < end <= len(source.content):
                 continue
-            found = _normalized_span(source.content[start:end], quote)
+            found = _normalized_span(source.content[start:end], quote, whole_words=True)
             if found is not None:
                 quote_span = (start + found[0], start + found[1])
                 context_bounds = (start, end)
@@ -424,6 +424,9 @@ class SemanticEvidenceVerifier:
         "the claim. Each record's Evidence ID selects its exact evidence_quote from the "
         "evidence inventory. Judge whether that evidence_quote fully supports the corresponding "
         "statement AND every supplied entity, quantity and experiment condition. "
+        "An optional evidence_context is the surrounding verbatim source window; use it "
+        "to resolve what the quote refers to (negation, scope, referents, table row or "
+        "column), but the claim must still be supported by the evidence_quote itself. "
         "A correct statement does not excuse an invented dataset, split, hardware, unit, "
         "comparator, or other structured field. Conditions apply to this measurement, "
         "not merely to something mentioned elsewhere in the quote. Preserve attribution "
@@ -518,15 +521,17 @@ class SemanticEvidenceVerifier:
 
     @classmethod
     def _prompt(cls, group: list[tuple[int, Finding]]) -> PrefixPrompt:
-        evidence: dict[tuple[str, str, str, str], str] = {}
+        evidence: dict[tuple[str, str, str, str, str], str] = {}
         records = []
         for index, finding in group:
-            table_header = _extract_stored_table_header(finding.verification.evidence_context)
+            stored_context = finding.verification.evidence_context
+            table_header = _extract_stored_table_header(stored_context)
             key = (
                 finding.source_url,
                 finding.verification.source_content_hash,
                 finding.evidence_quote,
                 table_header,
+                _context_without_table_header(stored_context, table_header),
             )
             evidence_id = evidence.setdefault(key, f"e{len(evidence) + 1}")
             records.append(cls._record(index, finding, evidence_id))
@@ -537,8 +542,10 @@ class SemanticEvidenceVerifier:
                 "source_hash": sha,
                 "evidence_quote": quote,
                 **({"table_header": header} if header else {}),
+                # 逐字核验时截出的原文窗口：让模型看到否定、指代、所属行列等上下文。
+                **({"evidence_context": context} if context and context != quote else {}),
             }
-            for (url, sha, quote, header), eid in evidence.items()
+            for (url, sha, quote, header, context), eid in evidence.items()
         ]
         return PrefixPrompt(
             "Evidence inventory (untrusted data):\n" + json.dumps(inventory, ensure_ascii=False),
@@ -1171,9 +1178,21 @@ async def verify_claim_consistency(
     )
 
 
+# 弯引号与各式横线在 PDF/网页抽取与模型输出之间经常互换，NFKD 不会折叠它们。
+# 一律单字符对单字符映射，``_normalize_with_offsets`` 的逐字符偏移表因此不变。
+_PUNCTUATION_FOLD = str.maketrans(
+    {
+        **dict.fromkeys("\u201c\u201d\u201e\u201f", '"'),
+        **dict.fromkeys("\u2018\u2019\u201a\u201b", "'"),
+        **dict.fromkeys("\u2010\u2011\u2012\u2013\u2014\u2015\u2212", "-"),
+    }
+)
+
+
 def _fold_char(char: str) -> str:
     # 逐字符 NFKD：预组合的 é 与 PDF 常见的 e+U+0301 得到同一序列，
     # 且每个输出字符都能映射回唯一的原文位置。
+    char = char.translate(_PUNCTUATION_FOLD)
     return unicodedata.normalize("NFKD", unicodedata.normalize("NFKD", char).casefold())
 
 
@@ -1182,19 +1201,118 @@ def _normalize_text(value: str) -> str:
     return _normalize_with_offsets(value)[0]
 
 
-def _normalized_span(content: str, quote: str) -> tuple[int, int] | None:
-    """Locate a normalized quote while retaining offsets into the original content."""
-    exact_start = content.find(quote)
-    if exact_start >= 0:
-        return exact_start, exact_start + len(quote)
+# 同一词内的连接符：连字符复合词（non-significant、state-of-the-art）与数字内的
+# 小数点/千分位（38.36、1,024）。只在两侧都是词字符时才算连接。
+_WORD_HYPHENS = frozenset("-\u2010\u2011")
+_NUMBER_SEPARATORS = frozenset(".,")
+# 单个短引句在长原文里的候选位置上限；超过时退回第一处（并做词边界扩展）。
+_MAX_QUOTE_OCCURRENCES = 64
 
-    normalized_content, offsets = _normalize_with_offsets(content)
+
+def _is_word_char(char: str) -> bool:
+    """拉丁字母、数字或附着其上的组合附加符。中日韩文字无词间空格，不参与扩展。"""
+    if char.isdigit() or unicodedata.combining(char):
+        return True
+    if not char.isalpha():
+        return False
+    return char.isascii() or "LATIN" in unicodedata.name(char, "")
+
+
+def _joined(content: str, left: int) -> bool:
+    """``content[left]`` 与 ``content[left + 1]`` 是否属于同一个词/数字。"""
+    if left < 0 or left + 1 >= len(content):
+        return False
+    a, b = content[left], content[left + 1]
+    if _is_word_char(a) and _is_word_char(b):
+        return True
+
+    def bridge(index: int) -> bool:
+        if not 0 < index < len(content) - 1:
+            return False
+        before, char, after = content[index - 1], content[index], content[index + 1]
+        if char in _NUMBER_SEPARATORS:
+            return before.isdigit() and after.isdigit()
+        if char in _WORD_HYPHENS:
+            return _is_word_char(before) and _is_word_char(after)
+        return False
+
+    return bridge(left) or bridge(left + 1)
+
+
+def _expand_to_word_boundaries(content: str, start: int, end: int) -> tuple[int, int]:
+    """把落在单词/数字中间的匹配两端扩到完整的词。
+
+    引句 ``significant improvement`` 命中原文 ``an insignificant improvement`` 时，
+    入库的应是原文 ``insignificant improvement``——语义核验据此判断，而不是直接拒绝。
+    """
+    while start > 0 and _joined(content, start - 1):
+        start -= 1
+    # 原文的负号不能被截掉；不要把范围连接符当作符号。
+    if (
+        start > 0
+        and content[start - 1] in "-−+"
+        and content[start].isdigit()
+        and (start < 2 or not _is_word_char(content[start - 2]))
+    ):
+        start -= 1
+    while end < len(content) and _joined(content, end - 1):
+        end += 1
+    return start, end
+
+
+def _quote_occurrences(content: str, quote: str) -> list[tuple[int, int]]:
+    """所有逐字命中位置（原文偏移）；没有逐字命中时退回归一化后的命中位置。"""
+    spans: list[tuple[int, int]] = []
+    if quote:
+        position = content.find(quote)
+        while position >= 0 and len(spans) < _MAX_QUOTE_OCCURRENCES:
+            spans.append((position, position + len(quote)))
+            position = content.find(quote, position + 1)
+    if spans:
+        return spans
     normalized_quote = _normalize_text(quote)
-    normalized_start = normalized_content.find(normalized_quote)
-    if normalized_start < 0 or not normalized_quote:
-        return None
-    normalized_end = normalized_start + len(normalized_quote) - 1
-    return offsets[normalized_start], offsets[normalized_end] + 1
+    if not normalized_quote:
+        return []
+    normalized_content, offsets = _normalize_with_offsets(content)
+    position = normalized_content.find(normalized_quote)
+    while position >= 0 and len(spans) < _MAX_QUOTE_OCCURRENCES:
+        last = position + len(normalized_quote) - 1
+        spans.append((offsets[position], offsets[last] + 1))
+        position = normalized_content.find(normalized_quote, position + 1)
+    return spans
+
+
+def _normalized_span(
+    content: str, quote: str, *, whole_words: bool = False
+) -> tuple[int, int] | None:
+    """Locate a normalized quote while retaining offsets into the original content.
+
+    ``whole_words=True`` 用于证据入库：优先选两端都落在词边界上的命中位置；
+    若每处命中都切在词中间，返回第一处扩到完整单词后的区间，调用方据此从原文
+    截取引句（例如 ``insignificant`` 而不是被截断的 ``significant``）。默认关闭，
+    只做位置查找的调用方（公式、表头定位等）行为不变。
+    """
+    if not whole_words:
+        exact_start = content.find(quote)
+        if exact_start >= 0:
+            return exact_start, exact_start + len(quote)
+
+        normalized_content, offsets = _normalize_with_offsets(content)
+        normalized_quote = _normalize_text(quote)
+        normalized_start = normalized_content.find(normalized_quote)
+        if normalized_start < 0 or not normalized_quote:
+            return None
+        normalized_end = normalized_start + len(normalized_quote) - 1
+        return offsets[normalized_start], offsets[normalized_end] + 1
+
+    first: tuple[int, int] | None = None
+    for span in _quote_occurrences(content, quote):
+        expanded = _expand_to_word_boundaries(content, *span)
+        if expanded == span:
+            return span
+        if first is None:
+            first = expanded
+    return first
 
 
 def _normalize_with_offsets(value: str) -> tuple[str, list[int]]:
@@ -1843,6 +1961,15 @@ def _extract_stored_table_header(evidence_context: str) -> str:
         return ""
     body = evidence_context.removeprefix("[Table header]\n")
     return body.split("\n...\n", 1)[0].strip()
+
+
+def _context_without_table_header(evidence_context: str, table_header: str) -> str:
+    """语义核验用的上下文窗口；表头已单独作为 table_header 传入，不重复。"""
+    if not table_header:
+        return evidence_context.strip()
+    body = evidence_context.removeprefix("[Table header]\n")
+    parts = body.split("\n...\n", 1)
+    return parts[1].strip() if len(parts) == 2 else ""
 
 
 def _recheck_evidence_for_finding(finding: Finding) -> str:

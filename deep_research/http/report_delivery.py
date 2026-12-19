@@ -48,15 +48,22 @@ def render_retry_token(request: Request) -> str | None:
 
 
 def require_supported_report(document: ReportDocument) -> None:
-    """Refuse a formal PDF export when the final support gate failed."""
+    """Refuse a formal PDF export only for hard support failures.
+
+    逐段支持存疑等可修订问题与交付包同级处理：照常导出并标注待核（COMPLETION_POLICY v3）。
+    没有逐条分级的历史校验记录（只有 support_status）沿用旧规则拒绝。
+    """
 
     validation = document.final_validation
-    if validation is not None and validation.support_status == "fail":
-        raise HTTPException(
-            409,
-            {
-                "code": "report_support_failed",
-                "message": "正文结论依据未通过核验，暂不生成正式 PDF",
-                "issues": validation.issues,
-            },
-        )
+    if validation is None or validation.support_status != "fail":
+        return
+    if validation.only_flagged:
+        return
+    raise HTTPException(
+        409,
+        {
+            "code": "report_support_failed",
+            "message": "正文结论依据未通过核验，暂不生成正式 PDF",
+            "issues": validation.blocking_issues or validation.issues,
+        },
+    )

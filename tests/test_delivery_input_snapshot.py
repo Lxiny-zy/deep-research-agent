@@ -34,6 +34,24 @@ def task(settings, *, title="Frozen topic", formats=("md", "html")):
     )
 
 
+def test_intent_corroboration_survives_a_false_default_and_render_snapshot(settings):
+    from deep_research.agents.base import Blackboard
+    from deep_research.render_tasks import freeze_detail, thaw_detail
+    from deep_research.report.service import requires_corroboration
+    from deep_research.workbench.writers import corroboration_for_report
+
+    detail = task(settings)
+    scratch = detail.orchestration.checkpoint["scratch"]
+    scratch["intent_execution_policy"] = {"requires_corroboration": True}
+    scratch["run_manifest"] = {"settings": {"require_corroboration": False}}
+    assert corroboration_for_report(Blackboard(query="Q", scratch=scratch), settings)
+    assert requires_corroboration(detail)
+    assert requires_corroboration(thaw_detail(freeze_detail(detail)))
+    scratch[CONTRACT_SCRATCH_KEY] = build_contract(get_template("paperRead"), "Q").model_dump()
+    assert not requires_corroboration(detail)
+    assert not corroboration_for_report(Blackboard(query="Q", scratch=scratch), settings)
+
+
 def test_bundle_uses_frozen_sections_and_formats_after_template_changes(settings, monkeypatch):
     detail = task(settings)
     current = get_template("autoResearch")

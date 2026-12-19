@@ -210,6 +210,15 @@ async def test_closed_workflow_recovers_omitted_method_before_writing(settings):
     bundle = build_bundle(detail)
     assert next(g for g in bundle.gates if g.name == "review_coverage").status == "pass"
     detail.orchestration.checkpoint["scratch"]["review_coverage"]["documents"][0]["status"] = "fail"
+    flagged = build_bundle(detail)
+    gate = next(g for g in flagged.gates if g.name == "review_coverage")
+    # 逐篇覆盖不足是可修订缺口：正式文件照常生成，缺口标注待核。
+    from deep_research.workbench.issue_tiers import hard_issues
+
+    assert gate.status == "fail" and not hard_issues(gate)
+    assert {"md", "html", "docx", "pdf"} <= {file.format for file in flagged.files}
+    # 覆盖记录与材料不符时无法判断覆盖情况，仍拦下正式文件。
+    del detail.orchestration.checkpoint["scratch"]["review_coverage"]["documents"][0]
     blocked = build_bundle(detail)
-    assert next(g for g in blocked.gates if g.name == "review_coverage").status == "fail"
+    assert hard_issues(next(g for g in blocked.gates if g.name == "review_coverage"))
     assert {file.format for file in blocked.files} == {"md"} and blocked.files[0].status == "fail"

@@ -380,6 +380,31 @@ def retry_format(
                 previous_failures=previous.failures,
                 checkpoint_retry=True,
             )
+            expected = {
+                item["name"] for item in registry["items"] if item["format"] == target
+            }
+            produced = {file.name for file in bundle.files if file.format == target}
+            if (not produced or expected - produced) and not any(
+                failure["format"] == target for failure in bundle.failures
+            ):
+                # 交付包阶段生成的文件（如概念图、统计图 PNG）不能由单格式重试重画：
+                # 明确记为失败，不能让新版本悄悄少一个文件还显示为完整。
+                message = "该文件不能单独重新生成，请重新生成整个交付包"
+                if expected - produced:
+                    message += "：" + "、".join(sorted(expected - produced))
+                bundle.status = "fail"
+                bundle.gates.append(GateResult("render", "fail", [message]))
+                bundle.failures.append(
+                    {
+                        "format": target,
+                        "title": next(
+                            (i["title"] for i in registry["items"] if i["format"] == target),
+                            target.upper(),
+                        ),
+                        "issues": [message],
+                        "retryable": False,
+                    }
+                )
             bundle.input_version = source
             bundle.parent_version = version
             bundle.content_version = result_version

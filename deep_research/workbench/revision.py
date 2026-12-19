@@ -18,8 +18,8 @@
   上一轮修订让问题数下降三分之一以上才继续，直到 ``max_revisions``；进展不明显以
   ``diminishing_returns`` 停下。轮数上限与草稿身份不变，旧任务恢复时仍按固定轮数。
 * **名额排队超时不结束修订**：有持久进度时把模型名额繁忙交给执行层让出、稍后从同一轮续上。
-* **取最好的一版**：每一版都记下硬性问题数，最终交付问题最少的一版（同分取后者；与判断
-  进展同一口径，不计核验没跑完的条目），返工不会让结果变差。
+* **取最好的一版**：每一版都记下硬性问题数，最终交付问题最少的一版（同分取后者；核验没跑完
+  的条目按半个问题计入，``selection_score``），返工不会让结果变差。
 * **整篇重写不改坏已通过的段落**：重写稿里未通过核验的段落，若上一稿同一章节有一段与它
   高度相似且已通过，换回原段落（``prose_edit.restore_verified``），问题确实变少才采用。
 * **修不好的段落撤回，不搁置**：循环结束后仍未获证据支持、且能定位到单个段落的内容，
@@ -171,6 +171,8 @@ def assess_draft(
                     "invalid_calculation",
                 }
                 or not excerpt
+                # 标题不是正文段落单元，局部修订定位不到：交给整篇修订按清单改
+                or excerpt.lstrip().startswith("#")
             ):
                 local_problems = None
                 break
@@ -443,6 +445,18 @@ def countable_issues(assessment: Assessment) -> int:
 
 _countable = countable_issues
 
+
+def selection_score(assessment: Assessment) -> int:
+    """挑选最好一版的分数（越小越好）：已核验问题记 2 分，核验没跑完的段落记 1 分。
+
+    没跑完的段落不是内容问题，不交给写作者，也不计入修订进展（``countable_issues``）；
+    但它同样没有获得证据支持，不能当作通过。按半个问题计入，「3 个实际问题 + 10 段
+    核验调用失败」（16 分）不再胜过「5 个已核验问题」（10 分）。
+    """
+    skipped = set(assessment.unverified)
+    unverified = sum(1 for item in assessment.hard if item in skipped)
+    return 2 * countable_issues(assessment) + unverified
+
 _HARD_VALIDATION_CODES = frozenset(
     {
         "no_eligible_evidence",
@@ -598,9 +612,9 @@ async def write_with_revisions(
         assessment = draft.assessment.restore()
         log.attempts = index + 1
         log.history.append({"attempt": index + 1, "hard": len(assessment.hard)})
-        # 与判断进展同一口径：核验没跑完的条目不计入，否则多一段没跑完的稿子会被当成更差的一版
-        if best is None or countable_issues(assessment) <= best[0]:
-            best = (countable_issues(assessment), draft.body, assessment)
+        # 核验没跑完的段落按半个问题计入（``selection_score``），与恢复前同一口径
+        if best is None or selection_score(assessment) <= best[0]:
+            best = (selection_score(assessment), draft.body, assessment)
             best_index, log.chosen = index, index + 1
         revision = revision_prompt(draft.body, assessment)
         previous_issues = issue_signature(assessment)
@@ -643,8 +657,8 @@ async def write_with_revisions(
             draft.context = progress.snapshot()
         log.attempts = attempt + 1
         log.history.append({"attempt": attempt + 1, "hard": len(assessment.hard)})
-        if best is None or countable_issues(assessment) <= best[0]:
-            best = (countable_issues(assessment), body, assessment)
+        if best is None or selection_score(assessment) <= best[0]:
+            best = (selection_score(assessment), body, assessment)
             best_index = attempt
             log.chosen = attempt + 1
         issues = issue_signature(assessment)
@@ -714,5 +728,6 @@ __all__ = [
     "formula_markup_issues",
     "mechanical_hard_issues",
     "revision_prompt",
+    "selection_score",
     "write_with_revisions",
 ]

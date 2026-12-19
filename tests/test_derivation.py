@@ -31,6 +31,7 @@ from deep_research.workbench.support import SupportDecisions
 from deep_research.workbench.templates import get_template
 from deep_research.workbench.writers import Mindmap, SlideDeck
 from tests.fakes import FakeLLM, FakeSearch, verified_finding
+from tests.status_helpers import force_status
 from tests.test_content_revision import failed_parent, service  # noqa: F401  （夹具）
 
 FILES = (
@@ -287,7 +288,8 @@ async def test_derivation_needs_a_finished_task_with_verified_evidence(service):
             client, parent, "slides", f"derive-{token}", Authorization=f"Bearer {token}"
         )
         assert result.status_code == expected
-    await repo.set_status(parent.id, "running")
+    # Guarded set_status cannot resurrect a finished run; force the fixture state.
+    await force_status(repo, parent.id, "running")
     running = await repo.get_run(parent.id)
     assert derivation_offer(running)["targets"] == []
     assert (await _derive(client, running, "slides", "derive-running")).status_code == 409
@@ -388,19 +390,35 @@ async def test_derived_closed_slides_are_checked_against_every_supplied_file(ser
     omitted.report.markdown = omitted.report.markdown.replace("[2]", "")
     _, gate = _corpus_gate(omitted)
     assert gate.status == "fail" and "beta.txt" in str(gate.issues)
-    # 材料清单里多出一份没有已核验证据的文件：同样失败，且不交付正式文件
+    # 材料清单里多出一份没有已核验证据的文件：门失败，缺口标注待核；
+    # 覆盖缺口不涉及事实真伪，正式文件照常生成，不拦下交付。
+    from deep_research.workbench.issue_tiers import hard_issues
+
     extra = await parse_attachment(b"Gamma is another required material.", "gamma.txt")
     missing = deepcopy(child)
     missing.orchestration.checkpoint["scratch"]["attachments"].append(extra.model_dump())
-    failed, gate = _corpus_gate(missing)
+    flagged, gate = _corpus_gate(missing)
     assert gate.status == "fail" and "gamma.txt" in str(gate.issues)
-    assert failed.status == "fail" and {file.format for file in failed.files} == {"md"}
-    # 材料登记整份丢失：没有可核对的材料同样不能通过
+    assert not hard_issues(gate) and "pptx" in {file.format for file in flagged.files}
+    from io import BytesIO
+
+    from pptx import Presentation
+
+    pptx = next(file for file in flagged.files if file.format == "pptx")
+    # 渲染器可能另加封面；标记绑定的是原始内容页而非固定的物理页码。
+    slides = Presentation(BytesIO(pptx.data)).slides
+    first_note = next(
+        slide.notes_slide.notes_text_frame.text
+        for slide in slides
+        if "本页讨论" in slide.notes_slide.notes_text_frame.text
+    )
+    assert "覆盖或处理缺口" in first_note
+    # 材料登记整份丢失：没有可核对的材料，记录完整性问题仍是硬门
     stripped = deepcopy(child)
     for key in ("attachments", "intake_sources"):
         del stripped.orchestration.checkpoint["scratch"][key]
     _, gate = _corpus_gate(stripped)
-    assert gate.status == "fail"
+    assert gate.status == "fail" and hard_issues(gate)
 
 
 async def test_paper_reading_seeds_slides_and_mindmap_from_the_paper(service):  # noqa: F811

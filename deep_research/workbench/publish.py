@@ -32,7 +32,6 @@ from .contract import contract_from_scratch, open_evidence
 from .gate_classification import blocks_formal_export
 from .gates import (
     GateResult,
-    Status,
     citation_gate,
     length_gate,
     markdown_gate,
@@ -234,6 +233,27 @@ _DELIVERY_RUNTIME_KEYS = frozenset(
 )
 
 
+# 覆盖类门的问题代码：逐项缺口可修订（正式文件照常生成并标注待核）；
+# 材料或覆盖记录本身缺失时无法判断，按硬门处理（见 issue_tiers._FINDING_GATES）。
+TABLE_SCOPE_GAP = "table_scope_gap"
+MATERIAL_GAP = "material_gap"
+COVERAGE_GAP = "coverage_gap"
+
+
+def _coverage_findings(
+    issues: list[str], code: str, *, hard: dict[str, str] | None = None
+) -> dict[str, Any]:
+    if not issues:
+        return {}
+    hard = hard or {}
+    return {
+        "findings": [
+            {"code": hard.get(message, code), "message": message}
+            for message in dict.fromkeys(issues)
+        ]
+    }
+
+
 def content_failure(title: str, markdown: str, validation: Any, prose: Any) -> str:
     """说清交付稿实际保留了什么：整篇换成素材摘要，与只删去或标记个别段落，是两回事。"""
     if "## 已验证素材摘要" in markdown:
@@ -256,8 +276,8 @@ def delivery_fingerprint(detail: RunDetail) -> str:
     from .support import SUPPORT_POLICY_VERSION
 
     payload = {
-        # 79：保持已持久化 Source 原始指纹不变，仅在 PDF 解析与 SQL 落库处清理 NUL 字节。
-        "format_version": 79,
+        # 81：支持受限范围交付并标明覆盖情况；旧文件仍可按原版本读取。
+        "format_version": 81,
         "support_policy": SUPPORT_POLICY_VERSION,
         "mindmap_policy": MINDMAP_POLICY_VERSION,
         "query": detail.query,
@@ -764,19 +784,28 @@ def build_bundle(detail: RunDetail) -> DeliveryBundle:
             {"findings": quote_findings, "limit": quote_limit},
         )
     )
+    from ..report.service import requires_corroboration
+    from .extraction import processing_gaps
     from .gates import source_processing_gate
 
-    if (processing_gate := source_processing_gate(detail.results)) is not None:
+    processing_gate = source_processing_gate(
+        detail.results,
+        strict=policy.fail_on_quality,
+        require_corroboration=requires_corroboration(detail),
+    )
+    if processing_gate is not None:
         gates.append(processing_gate)
     research_incomplete = scratch.get("_research_incomplete")
-    if isinstance(research_incomplete, list) and research_incomplete:
-        gates.append(GateResult("research_progress", "warn", research_incomplete))
+    progress_notes = processing_gaps(detail.results)
+    if isinstance(research_incomplete, list):
+        progress_notes.extend(research_incomplete)
+    if progress_notes:
+        gates.append(GateResult("research_progress", "warn", list(dict.fromkeys(progress_notes))))
     gates.append(structure_gate(markdown, template, extras))
-    from .coverage_review import coverage_issues as requested_coverage_issues
+    from .coverage_review import coverage_findings as requested_coverage_findings
     from .coverage_review import effective_contract, material_bases, table_scope_issues
 
     canonical_body = report.markdown if report is not None else markdown
-    from ..report.service import requires_corroboration
     from .tables import TABLES_KEY
     from .tables import table_issues as rendered_table_issues
 
@@ -813,7 +842,14 @@ def build_bundle(detail: RunDetail) -> DeliveryBundle:
         )
     )
     table_issues = table_scope_issues(canonical_body)
-    gates.append(GateResult("table_scope", "fail" if table_issues else "pass", table_issues))
+    gates.append(
+        GateResult(
+            "table_scope",
+            "fail" if table_issues else "pass",
+            table_issues,
+            _coverage_findings(table_issues, TABLE_SCOPE_GAP),
+        )
+    )
     validation = scratch.get("_report_validation")
     prose = extras.get("prose_review")
     if not computed_fallback and (
@@ -835,12 +871,34 @@ def build_bundle(detail: RunDetail) -> DeliveryBundle:
         issues = corpus_issues(
             scratch, detail.results, [u for i, u in enumerate(citations, 1) if i in selected]
         )
-        gates.append(GateResult("provided_corpus", "fail" if issues else "pass", issues))
+        from .corpus import NO_PROVIDED_MATERIAL
+
+        gates.append(
+            GateResult(
+                "provided_corpus",
+                "fail" if issues else "pass",
+                issues,
+                _coverage_findings(
+                    issues, MATERIAL_GAP, hard={NO_PROVIDED_MATERIAL: "material_registry"}
+                ),
+            )
+        )
         if provided_review(contract):
-            from .review_coverage import coverage_issues
+            from .review_coverage import COVERAGE_RECORD_ISSUES, coverage_issues
 
             coverage = coverage_issues(scratch, detail.results)
-            gates.append(GateResult("review_coverage", "fail" if coverage else "pass", coverage))
+            gates.append(
+                GateResult(
+                    "review_coverage",
+                    "fail" if coverage else "pass",
+                    coverage,
+                    _coverage_findings(
+                        coverage,
+                        COVERAGE_GAP,
+                        hard=dict.fromkeys(COVERAGE_RECORD_ISSUES, "coverage_record"),
+                    ),
+                )
+            )
     if template.key == "peerReview":
         from .peer_coverage import coverage_issues as peer_coverage_issues
 
@@ -854,44 +912,17 @@ def build_bundle(detail: RunDetail) -> DeliveryBundle:
             )
         )
     if template.key == "mindmap" and extras.get("mindmap"):
-        from ..document_corpus import corpus_from_inputs
-        from .gates import mindmap_composition_gate
-        from .mindmap_contract import Mindmap, checked_review_findings
+        from .gates import mindmap_composition_gate, node_evidence_gate
+        from .mindmap_contract import Mindmap
 
         raw = extras["mindmap"]
         gates.append(mindmap_composition_gate(Mindmap.model_validate(raw)))
-        review = extras.get("node_review")
-        node_bound, node_findings = checked_review_findings(
-            raw,
-            citations,
-            detail.results,
-            review,
-            markdown,
-            corpus=corpus_from_inputs(
-                detail.results,
-                {url: i for i, url in enumerate(citations, 1)},
-                scratch,
-                detail.sources,
-            ),
-            query=detail.query,
-            open_evidence=open_evidence(contract),
-        )
-        issues = [item["message"] for item in node_findings]
-        status: Status = "fail" if issues else "pass"
-        if review is None and issues and issues[0].startswith("历史导图"):
-            status = "warn"
-        gates.append(
-            GateResult(
-                "node_evidence",
-                status,
-                issues,
-                {"review_bound": node_bound, "findings": node_findings},
-            )
-        )
-        if node_bound:
+        node_gate = node_evidence_gate(detail, scratch)
+        gates.append(node_gate)
+        if node_gate.metrics["review_bound"]:
             from .flag_markers import node_targets
 
-            flagged_nodes = node_targets(node_findings)
+            flagged_nodes = node_targets(node_gate.metrics["findings"])
     if template.key != "mindmap" and report is not None:
         from ..report.service import requires_corroboration
         from .prose_review import reviewer_for_report, stored_review
@@ -918,31 +949,19 @@ def build_bundle(detail: RunDetail) -> DeliveryBundle:
                     if prose_check is not None
                     else prose.check_findings(report.markdown, record)
                 )
-                issues = [item["message"] for item in findings]
-                gates.append(
-                    GateResult(
-                        "prose_evidence",
-                        "fail" if issues or not bound else "pass",
-                        issues,
-                        {
-                            "review_bound": bound,
-                            "units": len(record.get("units", [])),
-                            "method": "not_reviewed"
-                            if record.get("model_review_skipped")
-                            else "model_assessment",
-                            # 每条问题的检查代码与所在单元：交付分级据此区分硬门与待核。
-                            "findings": findings,
-                        },
-                    )
-                )
+                from .gates import prose_evidence_gate
+
+                gates.append(prose_evidence_gate(record, bound, findings))
     if contract is not None:
         required_contract = effective_contract(contract, scratch)
         if template.key == "mindmap" and extras.get("mindmap"):
             from .mindmap_edit import review_units
             from .writers import Mindmap
 
-            required_record = extras.get("node_review") or {}
-            required_units = review_units(Mindmap.model_validate(extras["mindmap"]), detail.query)
+            original = workbench["extras"]
+            node_review = original.get("node_review")
+            required_record = node_review if isinstance(node_review, dict) else {}
+            required_units = review_units(Mindmap.model_validate(original["mindmap"]), detail.query)
             required_ref_context = ""
         else:
             from .prose_review import reviewer_for_report, stored_review
@@ -973,7 +992,7 @@ def build_bundle(detail: RunDetail) -> DeliveryBundle:
                 )
             else:
                 required_ref_context = ""
-        required_issues = requested_coverage_issues(
+        required_findings = requested_coverage_findings(
             required_contract,
             canonical_body,
             required_record.get("requirements_review"),
@@ -982,12 +1001,16 @@ def build_bundle(detail: RunDetail) -> DeliveryBundle:
             # reorder or append presentation text afterwards.
             required_ref_context,
         )
+        required_issues = [item["message"] for item in required_findings]
         gates.append(
             GateResult(
                 "user_requirements",
                 "fail" if required_issues else "pass",
                 required_issues,
-                {"required": len(required_contract.requested_items)},
+                {
+                    "required": len(required_contract.requested_items),
+                    **({"findings": required_findings} if required_findings else {}),
+                },
             )
         )
     if min_citations or citations:
@@ -1050,6 +1073,10 @@ def build_bundle(detail: RunDetail) -> DeliveryBundle:
                 {"paragraphs": len(validation_flagged)},
             )
         )
+    from .gates import failed_steps_gate
+
+    if (steps_gate := failed_steps_gate(scratch)) is not None:
+        gates.append(steps_gate)
     quality_failed = any(
         g.name
         in {
@@ -1104,8 +1131,38 @@ def build_bundle(detail: RunDetail) -> DeliveryBundle:
     preview = [GateResult(**gate.to_dict()) for gate in gates]
     classify_gates(preview, minimum_length=template.min_length, strict=policy.fail_on_quality)
     flagged = flagged_items(preview)
+    scope_notice = processing_gate.metrics.get("scope_notice") if processing_gate else ""
+    if scope_notice:
+        # 交付展示稿醒目标明范围，不写回定稿或干扰已绑定的引用。
+        first, _, rest = markdown.lstrip().partition("\n")
+        notice = f"**{scope_notice}** 未覆盖范围见文末待核事项。"
+        if first.startswith("# "):
+            markdown = f"{first}\n\n{notice}\n\n{rest.lstrip()}"
+        else:
+            markdown = f"{notice}\n\n{markdown}"
     if flagged:
-        markdown = markdown.rstrip() + "\n\n" + flagged_appendix(flagged)
+        appendix = flagged_appendix(flagged)
+        # 附录理由里的 [n] 是引用位置编号；与正文一样按文献重新编号，读者才能对照参考文献。
+        if citations:
+            appendix = project_citations(appendix, catalog, links=False)
+        markdown = markdown.rstrip() + "\n\n" + appendix
+    from .flag_markers import unresolved_appendix
+
+    # 不拦正式导出的门里仍有硬门问题（如核验记录过期、覆盖不全）：任务停在待复核，
+    # 文件照常生成，但必须在文件里写明尚未定稿，而不是看起来像一份干净的正式稿。
+    shown_flags = {item["issue"] for item in flagged}
+    unresolved = [
+        {"gate": gate.name, "issue": message}
+        for gate in preview
+        if not blocks_formal_export(gate, template.key)
+        for message in gate.blocking_issues or []
+        if message not in shown_flags
+    ]
+    if unresolved:
+        unresolved_text = unresolved_appendix(list({i["issue"]: i for i in unresolved}.values()))
+        if citations:
+            unresolved_text = project_citations(unresolved_text, catalog, links=False)
+        markdown = markdown.rstrip() + "\n\n" + unresolved_text
     # 交付出口：正文、附录与待核清单里没有数学标记的公式写法，能排的排成公式，
     # 排不了的按原文字符显示。只改展示稿，定稿原文（canonical_markdown）与核验记录不动。
     markdown, _ = settle_prose_math(markdown)
@@ -1115,6 +1172,16 @@ def build_bundle(detail: RunDetail) -> DeliveryBundle:
         if template.key == "slides" and isinstance(extras.get("deck"), dict)
         else {}
     )
+    # 演示文稿和导图不读取 Markdown 附录；在讲稿/根节点提示全局覆盖缺口。
+    gap_gates = {
+        "user_requirements", "provided_corpus", "review_coverage", "table_scope",
+        "workflow_steps", "research_progress", "source_processing",
+    }
+    gaps = [item for item in flagged if item["gate"] in gap_gates]
+    if gaps and template.key in {"slides", "mindmap"}:
+        notice = scope_notice or f"{len(gaps)} 项覆盖或处理缺口，详见 Markdown 待核事项"
+        target, key = (flagged_slides, "0") if template.key == "slides" else (flagged_nodes, "root")
+        target[key] = "；".join(filter(None, (notice, target.get(key))))
     if settled_structure is not None:
         extras = {**extras, settled_structure[0]: settled_structure[1]}
 

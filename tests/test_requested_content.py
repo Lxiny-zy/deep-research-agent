@@ -177,6 +177,19 @@ def test_comparison_table_cannot_borrow_a_name_from_the_paragraph_before_it():
 
 
 @pytest.mark.parametrize(
+    "query",
+    ["比较上传的两份材料的方法与结论", "比较现有工作的优势与不足", "比较三类编码孔径的设计与标定"],
+)
+def test_dimensions_of_one_subject_are_not_named_comparison_targets(query):
+    # “X 的 A 与 B”：A、B 是同一对象的比较维度。把“结论”“不足”“标定”当成必须逐字点名的
+    # 比较对象，会让正文没逐字写出该词时用户要求门失败、正式文件被拦下。
+    contract = build_contract(get_template("autoResearch"), query)
+    items = [i for i in contract.requested_items if i.kind == "comparison"]
+    assert not [i.label for i in items if i.exact_name]
+    assert [i.label for i in items] == [query.removeprefix("比较")]
+
+
+@pytest.mark.parametrize(
     ("query", "names"),
     [
         ("比较 岩松、深潭的吞吐量。", ["岩松", "深潭"]),
@@ -586,8 +599,15 @@ async def test_writer_repairs_named_content_and_delivery_blocks_an_unresolved_ga
         assert gate.status == "pass"
         assert {"md", "html", "docx", "pdf"} <= {file.format for file in bundle.files}
     else:
+        # 要求未覆盖是可修订缺口：正式文件照常生成，缺口标注待核，不阻断交付。
         assert gate.status == "fail"
-        assert {file.format for file in bundle.files} == {"md"}
+        assert {"md", "html", "docx", "pdf"} <= {file.format for file in bundle.files}
+        from deep_research.workbench.gate_classification import classify_gates
+
+        classify_gates([gate])
+        assert gate.flagged and not gate.blocking_issues
+        md = next(file for file in bundle.files if file.format == "md").data.decode("utf-8")
+        assert gate.issues[0] in md
 
 
 @pytest.mark.asyncio

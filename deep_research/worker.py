@@ -55,6 +55,27 @@ ExecuteRun = Callable[..., Awaitable[None]]
 TaskCallback = Callable[[ClaimedRun, asyncio.Task[None]], None]
 
 
+def unexplained_claims(claimed: ClaimedRun) -> int:
+    """Claims not explained by a scheduled recovery or resource wait (= crashes).
+
+    Each automatic recovery / resource wait re-queues the run and so legitimately
+    costs one claim.  An explicit user resume resets ``claim_attempts`` together
+    with both checkpoint counters, keeping this difference meaningful.
+    """
+    scratch = claimed.execution.checkpoint.get("scratch", {})
+    if not isinstance(scratch, dict):
+        scratch = {}
+    explained = 0
+    for key in ("_recovery", "_resource_wait"):
+        state = scratch.get(key)
+        if isinstance(state, dict):
+            try:
+                explained += max(0, int(state.get("count", 0) or 0))
+            except (TypeError, ValueError):
+                continue
+    return claimed.claim_attempts - explained
+
+
 class Worker:
     """一个执行进程：并发领取并执行研究任务，直到收到停止信号。"""
 
@@ -274,15 +295,7 @@ class Worker:
                 self._unstarted_claim = None
             return self.settings.worker_poll_seconds
 
-        scratch = claimed.execution.checkpoint.get("scratch", {})
-        recoveries = scratch.get("_recovery", {})
-        resource_waits = scratch.get("_resource_wait", {})
-        if (
-            claimed.claim_attempts
-            - int(recoveries.get("count", 0))
-            - int(resource_waits.get("count", 0))
-            > self.settings.max_claim_attempts
-        ):
+        if unexplained_claims(claimed) > self.settings.max_claim_attempts:
             # 领取次数超限意味着这个任务每次执行都崩：再派发一次只是重复浪费。
             await self._poison(claimed)
             return _BUSY_POLL_SECONDS

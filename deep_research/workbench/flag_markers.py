@@ -27,10 +27,15 @@ GATE_LABELS = {
     "review_coverage": "评审覆盖",
     "research_sufficiency": "检索充分性",
     "research_progress": "检索进度",
+    "source_processing": "来源处理",
     "figure_evidence": "图示",
     "slides": "幻灯片版式",
     "table_evidence": "表格逐格依据",
     "uncited_paragraphs": "引用角标",
+    "user_requirements": "用户要求覆盖",
+    "provided_corpus": "指定材料覆盖",
+    "table_scope": "表格范围",
+    "workflow_steps": "未完成的处理步骤",
 }
 
 
@@ -46,7 +51,19 @@ def short_reason(message: str, limit: int = REASON_LIMIT) -> str:
 
 
 def marker(message: str) -> str:
-    return f"〔待核：{short_reason(message)}〕"
+    # 行内标注不带引用角标：理由里的「所引 [3]」是引用位置编号，插进正文会被当成一处新引用，
+    # 并打乱引用序列，使整篇句级依据绑定失效（见 bibliography.project_citations）。
+    reason = re.sub(r"\s*\[\d+(?:\s*[,，]\s*\d+)*\]\s*", "", short_reason(message))
+    return f"〔待核：{reason or '支持关系待核'}〕"
+
+
+# 交付展示稿中插入的待核标注（含表格单元格前的空格、代码块后的空行）。
+MARKER_PATTERN = re.compile(r"(?: |\n\n)?〔待核：[^〔〕\n]*〕")
+
+
+def strip_markers(markdown: str) -> str:
+    """去掉 ``mark_paragraphs`` 插入的标注，还原写作者原文。"""
+    return MARKER_PATTERN.sub("", markdown)
 
 
 def mark_paragraphs(markdown: str, targets: list[tuple[str, str]]) -> str:
@@ -171,8 +188,25 @@ def flagged_appendix(items: list[dict[str, str]]) -> str:
     lines = [
         "## 待核事项",
         "",
-        f"以下 {len(items)} 项在修订轮次内未能消除，相关段落已在正文中以〔待核〕标出；"
-        "这些段落的结论请对照原始来源确认。",
+        f"以下 {len(items)} 项仍需核对。能定位到具体段落的已在正文中标注，"
+        "其余为整篇报告的覆盖或处理说明。请对照原始来源确认。",
+        "",
+    ]
+    for item in items:
+        label = GATE_LABELS.get(item.get("gate", ""), "其他")
+        lines.append(f"- {label}：{_appendix_reason(item.get('issue', ''))}")
+    return "\n".join(lines) + "\n"
+
+
+def unresolved_appendix(items: list[dict[str, str]]) -> str:
+    """正式文件照常生成、但仍有未完成核验的问题时，在文件末尾如实说明，不能让文件看起来已定稿。"""
+    if not items:
+        return ""
+    lines = [
+        "## 尚未完成的核验",
+        "",
+        f"以下 {len(items)} 项核验尚未完成，处理后才算最终定稿；本文件照常生成供阅读，"
+        "相关结论请对照原始来源确认。",
         "",
     ]
     for item in items:
