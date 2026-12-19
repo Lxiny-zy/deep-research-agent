@@ -1,5 +1,13 @@
 # 最新上线记录
 
+## 2026-12-19 任务交付分级、引文绑定与中断恢复（`4524f1b`）
+
+- 北京时间 23:59，[线上入口](https://search.lxinyer.com/)切至 [`4524f1b`](https://github.com/Lxiny-zy/deep-research-agent/commit/4524f1b6a21490b61ceb492dfc4cbcf28e0d76f1)。交付指纹 81：区分可标注交付的局部问题与阻断项，统一文档和工作台导出判定；有合格依据才允许默认策略部分覆盖交付，保留严格策略，隔离格式失败。未修改依赖或迁移。
+- 首个候选 `c85971b` / `0f12762c020f` 仅构建，未上线。根据远程 Ruff 结果修改两处换行；新旧快照 1,738 个文件中仅这两项不同。最终快照 `5ebde135ede9c2d85c1274c8f372538beb257e97d132139ed3f593c29a342c79`，归档 20,980,569 字节，SHA-256 `f3bd8fa21dfa07f32aec1024741cfcdcdb1b166bd75cc42a0d81ec393dae3e6a`。Aliyun 限额断网构建镜像 `deep-research-agent:snapshot-5ebde135ede9`，ID `sha256:c9337191c0f1e72f03d3b204a2c6ec13e473abcbb7a3c1350c5f4bd68f24704b`。
+- 云端候选容器核对 921 个运行文件、数据库版本、OpenAPI 与局部待核、过期记录、未分级失败和回退稿的分级断言。切换前后数据库版本均为 `0046`，研究、问答、渲染活动数均为 0。仅重建 API，保留旧镜像 `snapshot-ba46255e8d02` 及历史文件。发布目录 `/www/wwwroot/deep-research-agent-deploy/no-task-quota-delivery-20261219-5ebde135ede9` 保存原 Compose 清单、旧镜像 ID 和 `database-before.sql.gz`（388,382,543 字节，SHA-256 `9da804cceaf292263174a32c7819ca9c93c7851dac6f9cd1e19a2bf8c863b084`，`gzip -t` 通过）。
+- API 健康、重启 0 次，数据库健康；生产容器非 root、就绪和公共资源、合成 XLSX 及中文 PDF 冒烟通过。公网根路径、`/readyz` 和新版 RunPage 资源 200，匿名 `/api/config` 为 401。
+- [应用提交 CI](https://github.com/Lxiny-zy/deep-research-agent/actions/runs/50507686432) 5/8 通过：前端、PostgreSQL 集成、Docker、wheel、Linux 沙箱。Ruff 规则通过但格式检查报未格式化文件并崩溃，后续 mypy 和非 PG 测试未运行；Python 生产依赖审计报告 4 个包共 85 条（certifi、filelock、brotli、pillow）；Playwright 安装 Chromium 时不支持该运行器的 Ubuntu 26.04。未运行本机测试或提交真实研究任务，本次上线不代表完整功能验收。
+
 ## 2026-12-17 独立云端实测（`4fa36f30`）后低内存 PDF 渲染、局部待核引文绑定与 PDF NUL 字节边界修复（`99fb4394`）
 
 [线上入口](https://search.lxinyer.com/)运行应用提交 `99fb4394`（由 `7afc188c` 与 `99fb4394` 两个显式白名单提交组成，零前端文件改动、无数据库迁移）。时间为北京时间。
