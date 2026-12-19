@@ -65,7 +65,11 @@ class ReportService:
         if detail is None:
             raise ReportNotFoundError(run_id)
         events = await self.repo.get_events(run_id, limit=self.event_limit)
-        from ..reading_limits import append_reading_limits, append_scope_note, collect_reading_limits
+        from ..reading_limits import (
+            append_reading_limits,
+            append_scope_note,
+            collect_reading_limits,
+        )
         from ..workbench.contract import contract_from_scratch
         from ..workbench.gates import source_processing_gate
         from ..workbench.quality import coerce_policy

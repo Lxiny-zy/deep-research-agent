@@ -128,7 +128,9 @@ async def test_bad_verifier_input_does_not_abandon_other_batches(tmp_path):
                 raise ValueError("batch rejected")
             return await super().verify_batch(findings, llm, **kwargs)
 
-    researcher, ctx, verifier = setup(ArtifactStore(tmp_path), Extractor(), semantic=FirstRejected())
+    researcher, ctx, verifier = setup(
+        ArtifactStore(tmp_path), Extractor(), semantic=FirstRejected()
+    )
     result = (await researcher.step(initial(), ctx)).results[0]
     assert len(verifier.calls) == 3
     assert [b["status"] for b in result.extraction_audit.context_batches] == [
